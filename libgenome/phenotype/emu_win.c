@@ -496,6 +496,57 @@ uint64_t kgenome_emu_win_addr_of(struct kgenome_emu *e, const char *name)
 }
 
 /*
+ * THE EXPORT AN ADDRESS IS - kgenome_emu_win_addr_of the other way round, read from the same layout the
+ * module images are built from (emu_unpack_pe_module.c): in a library's image the stubs start at
+ * KGENOME_EMU_WIN_STUB_RVA, one KGENOME_EMU_WIN_STUB apart, the modelled functions of the library first in
+ * win_api order and then the names emu_win_names.c lists for it (kernelbase lists kernel32's). Answers 1
+ * with the library index and the name when `va` is exactly a stub of a mapped library, 0 otherwise - a miss
+ * thunk (an export this environment lacks, kgenome_emu_win_miss_thunk) carries no name and is answered 0.
+ * What a rebuilt image's import table is made from (kgenome_emu_unp_pe_image, THM imports).
+ */
+int kgenome_emu_win_name_at(const struct kgenome_emu *e, uint64_t va, unsigned *mod, const char **fn)
+{
+	unsigned m;
+
+	if (!e)
+		return 0;
+	for (m = 0; m < KGENOME_EMU_WIN_MOD_COUNT; m++) {
+		const uint64_t base = e->win_mod_base[m];
+		const unsigned src = m == KGENOME_EMU_WIN_MOD_KBASE ? KGENOME_EMU_WIN_MOD_K32 : m;
+		const struct kgenome_emu_win_name *w = NULL;
+		unsigned first = 0, nx, nm = 0, i;
+		uint64_t off, slot;
+
+		if (!base || va < base + KGENOME_EMU_WIN_STUB_RVA || va - base >= KGENOME_EMU_WIN_MOD_SPAN)
+			continue;
+		off = va - base - KGENOME_EMU_WIN_STUB_RVA;
+		if (off % KGENOME_EMU_WIN_STUB)
+			return 0;
+		slot = off / KGENOME_EMU_WIN_STUB;
+		for (i = 0; i < KGENOME_EMU_WIN_API_COUNT; i++) {
+			if (win_api[i].mod != src)
+				continue;
+			if (nm++ == slot) {
+				if (mod)
+					*mod = m;
+				if (fn)
+					*fn = win_api[i].name;
+				return 1;
+			}
+		}
+		nx = kgenome_emu_win_export_names(src, &w, &first);
+		if (slot - nm >= nx || !w)
+			return 0;
+		if (mod)
+			*mod = m;
+		if (fn)
+			*fn = w[slot - nm].name;
+		return 1;
+	}
+	return 0;
+}
+
+/*
  * AN EXPORT THIS ENVIRONMENT LACKS IS NOT AN EXPORT THAT DOES NOT EXIST.
  *
  * The libraries here carry eighty-odd of kernel32's fifteen hundred names, so
@@ -633,16 +684,17 @@ uint64_t kgenome_emu_win_fake_lib(struct kgenome_emu *e, const char *name)
 }
 
 /*
- * The heap's block table (see `hblk` in struct kgenome_emu). Both arenas hand out ascending addresses, so a
- * new block always sorts last; a block that is not above the last one (a guest that mapped over it) is not
- * recorded and the call says so.
+ * The heap's block table (see `hblk` in struct kgenome_emu). The heap's region and the page arena each hand out
+ * ascending addresses, so a block sorts last within its own kind, and a block of the region (below the image)
+ * sorts below every page block: it is placed where it sorts. A block at an address already recorded (a guest
+ * that mapped over one) is not recorded twice, and the call says so.
  */
 int kgenome_emu_win_heap_note(struct kgenome_emu *e, uint64_t va, uint64_t size)
 {
+	uint32_t lo = 0, hi;
+
 	if (!va)
 		return 1;
-	if (e->hblk_n && va <= e->hblk[e->hblk_n - 1u].va)
-		return 0;
 	if (e->hblk_n == e->hblk_cap) {
 		uint32_t cap = e->hblk_cap ? e->hblk_cap * 2u : 64u;
 		struct kgenome_emu_hblk *t = realloc(e->hblk, (size_t)cap * sizeof *t);
@@ -652,10 +704,138 @@ int kgenome_emu_win_heap_note(struct kgenome_emu *e, uint64_t va, uint64_t size)
 		e->hblk = t;
 		e->hblk_cap = cap;
 	}
-	e->hblk[e->hblk_n].va = va;
-	e->hblk[e->hblk_n].size = size;
+	hi = e->hblk_n;
+	if (hi && e->hblk[hi - 1u].va < va)
+		lo = hi;                        /* the common case: after every block */
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2u;
+
+		if (e->hblk[mid].va < va)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
+	if (lo < e->hblk_n && e->hblk[lo].va == va)
+		return 0;
+	memmove(e->hblk + lo + 1u, e->hblk + lo, (size_t)(e->hblk_n - lo) * sizeof *e->hblk);
+	e->hblk[lo].va = va;
+	e->hblk[lo].size = size;
 	e->hblk_n++;
 	return 1;
+}
+
+/*
+ * THE PROCESS HEAP IS A REGION OF ITS OWN, WITH THE HEADER A WINDOWS HEAP HAS (THM7-D3).
+ *
+ * It was the page after the loader data, 0x7ffe4000 on i386: inside the 64 KB of KUSER_SHARED_DATA, not on the
+ * 64 KB allocation granularity every Windows heap base is on, with no _HEAP signature, and a block allocated from
+ * it came from the page arena (0x20002000), outside it. Measured on telvm: GetProcessHeap 0x7ffe4000,
+ * RtlAllocateHeap(0x7ffe4000, 8, 0x1000) 0x20002000. A protector that checks the handle, the header or that a
+ * block lies in its heap read an emulator.
+ *
+ * Now: KGENOME_EMU_WIN_HEAP_SPAN (the 1 MB a PE header reserves for its heap by default) on a 64 KB boundary,
+ * directly below the image when the image leaves room, else from the page arena on the same boundary. The first
+ * page holds the _HEAP fields a Windows 10 build 19045 heap has (the version RtlGetVersion reports): the segment
+ * signature 0xffeeffee, Heap and BaseAddress (itself), NumberOfPages, FirstEntry, LastValidEntry, Flags 2
+ * (HEAP_GROWABLE) and ForceFlags 0 (what a process with no debugger has), VirtualMemoryThreshold 0xfe00 granules
+ * and the signature 0xeeffeeff; EncodeFlagMask is 0, so the block headers are in the clear. Offsets are the
+ * public layout of that build's _HEAP (i386 / amd64). Returns the heap, 0 when no region could be made.
+ */
+#define WIN_HEAP_ALIGN      0x10000ull          /* the allocation granularity: a heap base is a multiple */
+#define WIN_HEAP_THRESHOLD  0xfe00u             /* VirtualMemoryThreshold, in granules */
+
+uint64_t kgenome_emu_win_heap_make(struct kgenome_emu *e, uint64_t below)
+{
+	const int b64 = e->bits == 64;
+	const unsigned g = b64 ? 16u : 8u;
+	const uint64_t span = KGENOME_EMU_WIN_HEAP_SPAN;
+	uint64_t h = 0, at;
+	uint8_t p[0x100];
+
+	if (below >= span + WIN_HEAP_ALIGN) {
+		h = (below - span) & ~(WIN_HEAP_ALIGN - 1u);
+		if (!kgenome_emu_vma_add(e, h, span, 0, KGENOME_EMU_R | KGENOME_EMU_W, 0))
+			h = 0;
+	}
+	if (!h) {
+		at = b64 ? kgenome_emu_win_alloc(e, span + WIN_HEAP_ALIGN, KGENOME_EMU_R | KGENOME_EMU_W)
+			 : kgenome_emu_win_alloc32(e, span + WIN_HEAP_ALIGN, KGENOME_EMU_R | KGENOME_EMU_W);
+		if (!at)
+			return 0;
+		h = (at + WIN_HEAP_ALIGN - 1u) & ~(WIN_HEAP_ALIGN - 1u);
+	}
+	memset(p, 0, sizeof p);
+	kof_st_le32(p + (b64 ? 0x10u : 0x08u), 0xffeeffeeu);          /* SegmentSignature */
+	kof_st_le32(p + (b64 ? 0x28u : 0x18u), (uint32_t)h);           /* Heap */
+	kof_st_le32(p + (b64 ? 0x30u : 0x1cu), (uint32_t)h);           /* BaseAddress */
+	kof_st_le32(p + (b64 ? 0x38u : 0x20u), (uint32_t)(span / KGENOME_EMU_PAGE)); /* NumberOfPages */
+	kof_st_le32(p + (b64 ? 0x40u : 0x24u), (uint32_t)(h + KGENOME_EMU_WIN_HEAP_FIRST(g)));  /* FirstEntry */
+	kof_st_le32(p + (b64 ? 0x48u : 0x28u), (uint32_t)(h + span)); /* LastValidEntry */
+	if (b64) {
+		kof_st_le32(p + 0x2cu, (uint32_t)(h >> 32));
+		kof_st_le32(p + 0x34u, (uint32_t)(h >> 32));
+		kof_st_le32(p + 0x44u, (uint32_t)((h + KGENOME_EMU_WIN_HEAP_FIRST(g)) >> 32));
+		kof_st_le32(p + 0x4cu, (uint32_t)((h + span) >> 32));
+	}
+	kof_st_le32(p + (b64 ? 0x70u : 0x40u), 2u);                    /* Flags: HEAP_GROWABLE */
+	kof_st_le32(p + (b64 ? 0x74u : 0x44u), 0u);                    /* ForceFlags */
+	kof_st_le32(p + (b64 ? 0x94u : 0x5cu), WIN_HEAP_THRESHOLD);    /* VirtualMemoryThreshold */
+	kof_st_le32(p + (b64 ? 0x98u : 0x60u), 0xeeffeeffu);           /* Signature */
+	/* Through kgenome_emu_map, as the TEB/PEB/LDR pages are (emu_unpack_pe_teb.c), never kgenome_emu_mem_wr: the
+	 * environment built this page, the program did not write it, so it is not marked written and no harvest takes it
+	 * as a payload. Through mem_wr every run made one more child: a zip of 100 spinning PEs gave 108 objects, not 101
+	 * (hunt_emu_tree). */
+	if (!kgenome_emu_map(e, h, p, sizeof p, sizeof p, KGENOME_EMU_R | KGENOME_EMU_W))
+		return 0;
+	e->win_heap = h;
+	e->wheap.next = h + KGENOME_EMU_WIN_HEAP_FIRST(g) - g;          /* the first block's header */
+	e->wheap.end = h + span;
+	e->wheap.last = 0;
+	return h;
+}
+
+/*
+ * A heap block: carved from the heap's region after an entry header (_HEAP_ENTRY: Size and PreviousSize in
+ * granules, Flags 1 = busy, UnusedBytes = what the block holds past the request), 8-byte granules on i386 and 16
+ * on amd64. A request of VirtualMemoryThreshold granules or more is fresh pages, as Windows gives it its own
+ * allocation, and so is any block once the region is full - Windows grows a heap by another segment, and nothing
+ * the guest asked for is refused for the region's size. Never reused (see HeapFree), so the block is zero, and
+ * HEAP_ZERO_MEMORY is honoured whether asked or not. Returns 0 only where a page allocation would.
+ */
+uint64_t kgenome_emu_win_heap_alloc(struct kgenome_emu *e, uint64_t sz)
+{
+	const int b64 = e->bits == 64;
+	const unsigned g = b64 ? 16u : 8u;
+	uint64_t at;
+
+	if (e->wheap.end && sz < (uint64_t)WIN_HEAP_THRESHOLD * g) {
+		/* the header, the request rounded to the granule, at least one granule of body */
+		const uint64_t need = (g + (sz ? sz : 1u) + g - 1u) & ~(uint64_t)(g - 1u);
+
+		if (need <= e->wheap.end - e->wheap.next) {
+			uint8_t hd[16];
+			const unsigned o = b64 ? 8u : 0u;
+
+			at = e->wheap.next;
+			memset(hd, 0, sizeof hd);
+			kof_st_le16(hd + o, (uint16_t)(need / g));                         /* Size */
+			hd[o + 2u] = 1u;                                                   /* Flags: busy */
+			kof_st_le16(hd + o + 4u, (uint16_t)(e->wheap.last ? (at - e->wheap.last) / g : 0u)); /* PreviousSize */
+			hd[o + 7u] = (uint8_t)(need - sz);                                 /* UnusedBytes */
+			/* the heap writes the entry header, not the program: not marked written (see heap_make) */
+			if (!kgenome_emu_map(e, at, hd, g, g, KGENOME_EMU_R | KGENOME_EMU_W))
+				return 0;
+			e->wheap.last = at;
+			e->wheap.next = at + need;
+			(void)kgenome_emu_win_heap_note(e, at + g, sz);
+			return at + g;
+		}
+	}
+	at = b64 ? kgenome_emu_win_alloc(e, sz, KGENOME_EMU_R | KGENOME_EMU_W)
+		 : kgenome_emu_win_alloc32(e, sz, KGENOME_EMU_R | KGENOME_EMU_W);
+	if (at)
+		(void)kgenome_emu_win_heap_note(e, at, sz);
+	return at;
 }
 
 struct kgenome_emu_hblk *kgenome_emu_win_heap_find(const struct kgenome_emu *e, uint64_t va)

@@ -7,7 +7,7 @@
  * plus anomaly bits.
  *
  * The structure only. Nothing here joins a stream's sectors together or decodes a
- * VBA module: the first costs memory and is reached through kunp_static_gather_all() from an
+ * VBA module: the first costs memory and is reached through kof_rebuild_gather_all() from an
  * unpacker, and the second is a decompressor. Identifying an object must not cost
  * the reconstruction of it, or every file in a scan pays for the ones that turn out
  * to be documents.

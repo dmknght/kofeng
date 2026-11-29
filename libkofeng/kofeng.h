@@ -45,6 +45,13 @@
 const char *kverdict_broken_name(uint32_t reason);
 
 /*
+ * The name the format's parser gives bit `bit` of an anomaly word (kof_result.anomalies, read with
+ * kof_result.anomaly_fmt): the parser's own text, so a host prints the engine's word and never keeps a table of its
+ * own. NULL for a format with no anomaly vocabulary, an unnamed bit, or bit > 63.
+ */
+const char *kverdict_anomaly_name(uint8_t fmt, uint32_t bit);
+
+/*
  * The id for a field name, so a caller can compute the handful it cares about
  * once and then compare integers:
  *
@@ -585,6 +592,10 @@ struct kdet_diag {
 	int      has_form;                 /* 1 when `form` and `expr` are the diagnose's detection form (kind == KDET_KIND_FORM) */
 	struct kdb_diag_form form;
 	char     expr[160];
+	/* THE LENGTH OF THE WHOLE EXPRESSION (appended 2026-11-26: a condition's elements grow, so its expression can be longer than `expr`):
+	 * what kdb_diagnose_form_expr answers for this diagnose. When it is past sizeof expr - 1, `expr` holds its start and the host asks
+	 * kdb_diagnose_form_expr with room for expr_len + 1 for all of it. */
+	size_t   expr_len;
 };
 
 void kdet_info(const kof_engine *, const struct kof_result *, struct kdet_info *out);

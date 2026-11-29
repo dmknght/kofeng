@@ -498,7 +498,8 @@ void cnd_id_click(struct view *v, uint32_t g)
 {
 	uint32_t m;
 
-	for (m = 0; m < v->ed.dr.n_grp && m < MAX_GROUP; m++) {
+	/* By the leaf's slot: a matcher, a fact or an anomaly (struct cond). */
+	for (m = 0; m < LEAF_SLOTS; m++) {
 		if (v->cnd_ids[g][m][0] < 0)
 			continue;
 		if (g_mx >= v->cnd_ids[g][m][0] &&

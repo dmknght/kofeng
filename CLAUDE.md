@@ -60,7 +60,7 @@ Measured in this tree:
   scanner called the same file infected. One spelling now, `kof_verdict_name`
   (`libkofeng/verdictor/verdict.h`), and the tools quote `kof_result.verdict`.
 - The scanner's own name-matching guess at "did a packer produce this" was
-  retired by the engine publishing `from_packer`.
+  retired by the engine publishing the object's level (`KOF_LEVEL_UNPACK`).
 - A verdict was composed in the tool and in the engine; the tool's copy went.
 
 When a caller needs something the API nearly gives, **change the API**. Do not
@@ -73,8 +73,8 @@ A property of an object lives in exactly one field, on the object.
 "Has this been normalised" was stored three ways at once: `entry_kind ==
 KOF_ENT_NORMALIZED`, a boolean `is_view`, and the word `norm` in the name -
 with the scanner keeping a fourth copy in `cur_is_view`. They drifted, and an
-object came back labelled `NORMALIZED norm`. The kind is the carrier; the
-others are gone.
+object came back labelled `NORMALIZED norm`. The level (`KOF_LEVEL_NORMALIZE`)
+is the carrier; the others are gone.
 
 Scanner state is a step of the scan. Whether an object has been normalised,
 unpacked, or emulated is a property of the **object**, not of the pass that
@@ -116,8 +116,8 @@ produced-bytes budget, the resident ceiling, the child quota, the window allowan
 `oc_window` for every container), an allocation - is sticky (`oc_scan_broken`:
 `open.stop`) and ends the walk, and the parent says Limit. One sticky stop for both
 was the defect: an 84 MB archive with one 91 MB member lost the 5700 entries after
-it. A module's loop ends on a refusal of the HOST's (`kunp_rcstruct_done` or
-`_window` answering 0 because the tree will take no more), never on one entry's cut.
+it. A module's loop ends on a refusal of the HOST's (`kof_rebuild_done` or
+`kof_rebuild_window` answering 0 because the tree will take no more), never on one entry's cut.
 
 **A bound of WORK is the tree's too, sized from the ROOT.** A per-object limit with a floor restarts
 for every child, and a file chooses how many children it has: a zip of 100 one-KB spinning PEs cost
@@ -310,8 +310,8 @@ being asked; do not add code that contradicts it.
   `kofmod/kofmutation.h`, `kgenome_mutation_*`); what a program DOES is a
   DIAGNOSE (a generated `.c` under `diagnoses/` of a content tree; `kofmod/kofdiagtree.h` holds its graph layout); a
   module asking
-  the host to undo a coding says `kunp_*` (the unpack ABI) while the algorithm it
-  asks for lives in kuncoat. Rename the file or directory when it is free to
+  the host to undo a coding says `kof_rebuild_*` (the child ABI) while the algorithm it
+  asks for lives in kuncoat (`kuncoat_*`, its method ids `KUNCOAT_METHOD_*`). Rename the file or directory when it is free to
   move; leave an ABI name until the ABI version moves.
 - Errors: each lib has its own status enum - what fails in an unpacker is not
   what fails in a disassembler. A status says whether the answer is complete;

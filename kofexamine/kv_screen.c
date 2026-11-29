@@ -203,9 +203,11 @@ static int redraw_under(struct view *v, int wiped)
 			  : cfgd_up(v)     ? 9 : 0;
 
 		/* A bar menu opened over the dialog is another picture: it has to be
-		 * erased when it moves or closes, and only the panes can do that. */
+		 * erased when it moves or closes, and only the panes can do that. Its
+		 * submenu too: the drop-down is drawn over the dialog (enum kv_layer),
+		 * so a submenu that closes leaves what it covered to the panes. */
 		if (modal)
-			modal = modal * 100 + (v->bar_open + 2);
+			modal = (modal * 100 + (v->bar_open + 2)) * 1000 + (v->bar_sub + 2);
 
 		under = !modal || wiped || v->scr_modal != modal;
 		/*
@@ -474,6 +476,48 @@ static void redraw_dialogs(struct out *o, struct view *v)
 	}
 }
 
+int kv_layer_draw(struct out *o, struct view *v, enum kv_layer l)
+{
+	switch (l) {
+	case KV_LAYER_PROP:
+		if (v->prop_open)
+			draw_prop(o, v);
+		return -1;
+	case KV_LAYER_FAM:
+		if (!fam_up(v))
+			return -1;
+		draw_fam(o, v);
+		return fam_uncovered(v);
+	case KV_LAYER_TAGS:
+		if (!tags_up(v))
+			return -1;
+		draw_tags(o, v);
+		return tags_uncovered(v);
+	case KV_LAYER_CFGD:
+		if (!cfgd_up(v))
+			return -1;
+		draw_cfgd(o, v);
+		return cfgd_uncovered(v);
+	case KV_LAYER_OBFD:
+		if (!obfd_up(v))
+			return -1;
+		draw_obfd(o, v);
+		return obfd_uncovered(v);
+	case KV_LAYER_HELP:
+		if (v->help_open)
+			draw_help(o, v);
+		return -1;
+	case KV_LAYER_CHOOSER:
+		draw_chooser(o, v);
+		return -1;
+	case KV_LAYER_BAR:
+		draw_bar(o, v);
+		return -1;
+	default:
+		return -1;
+	}
+}
+
 /*
  * Write the frame unless it is the one already on the screen, and keep it for
  * the comparison. Frees the frame either way.
@@ -578,35 +622,20 @@ static int redraw_pass(struct view *v, int force_under)
 		redraw_panes(&o, v);
 	redraw_dialogs(&o, v);
 	/*
-	 * THE BAR IS DRAWN ON EVERY FRAME, modal or not.
-	 *
-	 * It sat inside the block above, so once a full-screen page was up
-	 * nothing repainted that row - and whatever stood there when the
-	 * page opened stayed on the screen underneath it. A message from
-	 * just before, "switched file" and the like, then read as part of
-	 * the page's bottom border.
-	 *
-	 * The reason the panes are skipped does not reach it: they are 15 KB
-	 * of a 16 KB frame and this is one line.
+	 * THE OVERLAYS, IN THE ONE Z-ORDER (enum kv_layer, kv_shared.h): click() asks them in the reverse of this order. The bar is one of them and
+	 * is drawn on every frame, modal or not: it sat inside the block above once, so a full-screen page left whatever stood on that row before
+	 * it opened ("switched file" read as part of the page's border). The panes are skipped for a modal; the bar is one line of a 16 KB frame.
 	 */
-	draw_bar(&o, v);
-	if (v->prop_open)
-		draw_prop(&o, v);
-	if (fam_up(v)) {
-		draw_fam(&o, v);
-		moved = fam_uncovered(v);
+	{
+		int l;
+
+		for (l = 0; l < (int)KV_LAYER_COUNT; l++) {
+			int r = kv_layer_draw(&o, v, (enum kv_layer)l);
+
+			if (r >= 0)
+				moved = r;
+		}
 	}
-	if (tags_up(v)) {
-		draw_tags(&o, v);
-		moved = tags_uncovered(v);
-	}
-	if (cfgd_up(v)) {
-		draw_cfgd(&o, v);
-		moved = cfgd_uncovered(v);
-	}
-	if (v->help_open)
-		draw_help(&o, v);
-	draw_chooser(&o, v);
 	out_str(&o, "\033[?2026l");
 
 	if (moved && !under) {

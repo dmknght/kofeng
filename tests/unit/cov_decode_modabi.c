@@ -1,5 +1,5 @@
 /*
- * cov_decode_modabi - the host's static decoders, as a module reaches them (kunp_static_decode), against
+ * cov_decode_modabi - the host's static decoders, as a module reaches them (kuncoat_decompress), against
  * independent encoders and against the compression tools of the machine.
  *
  * probe_decode_00 (tests/sigs) fires on "KOFPRB06", takes the method id and the output hint from the
@@ -361,10 +361,10 @@ static size_t e_xz(const struct codec *c, const uint8_t *p, size_t n, uint8_t *o
 	if (!have_tool("/usr/bin/xz"))
 		return 0;
 	switch (c->method) {
-	case KOF_UNP_LZMA2:         cmd = "/usr/bin/xz -c --format=raw --lzma2=preset=6,dict=1MiB"; break;
-	case KOF_UNP_LZMA2_BCJ_X86: cmd = "/usr/bin/xz -c --format=raw --x86 --lzma2=preset=6,dict=1MiB"; break;
+	case KUNCOAT_METHOD_LZMA2:         cmd = "/usr/bin/xz -c --format=raw --lzma2=preset=6,dict=1MiB"; break;
+	case KUNCOAT_METHOD_LZMA2_BCJ_X86: cmd = "/usr/bin/xz -c --format=raw --x86 --lzma2=preset=6,dict=1MiB"; break;
 	default:
-		cmd = c->method == KOF_UNP_LZMA_PROPS(0, 2, 0)
+		cmd = c->method == KUNCOAT_METHOD_LZMA_PROPS(0, 2, 0)
 		      ? "/usr/bin/xz -c --format=raw --lzma1=lc=0,lp=2,pb=0,dict=1MiB"
 		      : "/usr/bin/xz -c --format=raw --lzma1=lc=3,lp=0,pb=2,dict=1MiB";
 		break;
@@ -435,16 +435,16 @@ static size_t e_lzw(const struct codec *c, const uint8_t *p, size_t n, uint8_t *
 
 static void t_codecs(kof_scanner *sc)
 {
-	static const struct codec defl = { "deflate (gzip)", KOF_UNP_DEFLATE, 0, 0 },
-				  deflfix = { "deflate (fixed blocks)", KOF_UNP_DEFLATE, 0, 0 }, zl = { "zlib", KOF_UNP_ZLIB, 0, 0 },
-				  zlraw = { "zlib on a raw stream", KOF_UNP_ZLIB, 0, 0 }, bz = { "bzip2", KOF_UNP_BZIP2, 0, 0 },
-				  l2 = { "lzma2", KOF_UNP_LZMA2, 0, 0 }, l2b = { "lzma2 + x86 filter", KOF_UNP_LZMA2_BCJ_X86, 0, 4 },
-				  l1 = { "lzma lc3 lp0 pb2", KOF_UNP_LZMA_PROPS(3, 0, 2), 1, 0 },
-				  l1b = { "lzma lc0 lp2 pb0", KOF_UNP_LZMA_PROPS(0, 2, 0), 1, 0 },
-				  a85 = { "ascii85", KOF_UNP_ASCII85, 0, 0 }, a85w = { "ascii85 wrapped", KOF_UNP_ASCII85, 0, 0 },
-				  ahx = { "asciihex", KOF_UNP_ASCIIHEX, 0, 1 }, ahxs = { "asciihex with blanks", KOF_UNP_ASCIIHEX, 0, 0 },
-				  hx = { "hex text", KOF_UNP_HEXTEXT, 0, 0 }, rle = { "runlength", KOF_UNP_RUNLENGTH, 0, 0 },
-				  lzw = { "lzw", KOF_UNP_LZW, 0, 0 };
+	static const struct codec defl = { "deflate (gzip)", KUNCOAT_METHOD_DEFLATE, 0, 0 },
+				  deflfix = { "deflate (fixed blocks)", KUNCOAT_METHOD_DEFLATE, 0, 0 }, zl = { "zlib", KUNCOAT_METHOD_ZLIB, 0, 0 },
+				  zlraw = { "zlib on a raw stream", KUNCOAT_METHOD_ZLIB, 0, 0 }, bz = { "bzip2", KUNCOAT_METHOD_BZIP2, 0, 0 },
+				  l2 = { "lzma2", KUNCOAT_METHOD_LZMA2, 0, 0 }, l2b = { "lzma2 + x86 filter", KUNCOAT_METHOD_LZMA2_BCJ_X86, 0, 4 },
+				  l1 = { "lzma lc3 lp0 pb2", KUNCOAT_METHOD_LZMA_PROPS(3, 0, 2), 1, 0 },
+				  l1b = { "lzma lc0 lp2 pb0", KUNCOAT_METHOD_LZMA_PROPS(0, 2, 0), 1, 0 },
+				  a85 = { "ascii85", KUNCOAT_METHOD_ASCII85, 0, 0 }, a85w = { "ascii85 wrapped", KUNCOAT_METHOD_ASCII85, 0, 0 },
+				  ahx = { "asciihex", KUNCOAT_METHOD_ASCIIHEX, 0, 1 }, ahxs = { "asciihex with blanks", KUNCOAT_METHOD_ASCIIHEX, 0, 0 },
+				  hx = { "hex text", KUNCOAT_METHOD_HEXTEXT, 0, 0 }, rle = { "runlength", KUNCOAT_METHOD_RUNLENGTH, 0, 0 },
+				  lzw = { "lzw", KUNCOAT_METHOD_LZW, 0, 0 };
 
 	round_trip(sc, &defl, e_gzip_raw, ALL);
 	round_trip(sc, &deflfix, e_fixed_deflate, ALL);
@@ -467,18 +467,18 @@ static void t_codecs(kof_scanner *sc)
 static void t_hostile(kof_scanner *sc)
 {
 	static const struct { struct codec c; enc_fn enc; unsigned shape; } tab[] = {
-		{ { "deflate", KOF_UNP_DEFLATE, 0, 0 }, e_gzip_raw, P_TEXT },
-		{ { "deflate fixed", KOF_UNP_DEFLATE, 0, 0 }, e_fixed_deflate, P_TEXT },
-		{ { "zlib", KOF_UNP_ZLIB, 0, 0 }, e_zlib, P_TEXT },
-		{ { "bzip2", KOF_UNP_BZIP2, 0, 0 }, e_bzip2, P_TEXT },
-		{ { "lzma2", KOF_UNP_LZMA2, 0, 0 }, e_xz, P_TEXT },
-		{ { "lzma2 + x86", KOF_UNP_LZMA2_BCJ_X86, 0, 4 }, e_xz, P_X86 },
-		{ { "lzma", KOF_UNP_LZMA_PROPS(3, 0, 2), 1, 0 }, e_xz, P_TEXT },
-		{ { "ascii85", KOF_UNP_ASCII85, 0, 0 }, e_a85, P_TEXT },
-		{ { "asciihex", KOF_UNP_ASCIIHEX, 0, 1 }, e_ahx, P_TEXT },
-		{ { "hex text", KOF_UNP_HEXTEXT, 0, 0 }, e_hextext, P_TEXT },
-		{ { "runlength", KOF_UNP_RUNLENGTH, 0, 0 }, e_rle, P_TEXT },
-		{ { "lzw", KOF_UNP_LZW, 0, 0 }, e_lzw, P_TEXT }
+		{ { "deflate", KUNCOAT_METHOD_DEFLATE, 0, 0 }, e_gzip_raw, P_TEXT },
+		{ { "deflate fixed", KUNCOAT_METHOD_DEFLATE, 0, 0 }, e_fixed_deflate, P_TEXT },
+		{ { "zlib", KUNCOAT_METHOD_ZLIB, 0, 0 }, e_zlib, P_TEXT },
+		{ { "bzip2", KUNCOAT_METHOD_BZIP2, 0, 0 }, e_bzip2, P_TEXT },
+		{ { "lzma2", KUNCOAT_METHOD_LZMA2, 0, 0 }, e_xz, P_TEXT },
+		{ { "lzma2 + x86", KUNCOAT_METHOD_LZMA2_BCJ_X86, 0, 4 }, e_xz, P_X86 },
+		{ { "lzma", KUNCOAT_METHOD_LZMA_PROPS(3, 0, 2), 1, 0 }, e_xz, P_TEXT },
+		{ { "ascii85", KUNCOAT_METHOD_ASCII85, 0, 0 }, e_a85, P_TEXT },
+		{ { "asciihex", KUNCOAT_METHOD_ASCIIHEX, 0, 1 }, e_ahx, P_TEXT },
+		{ { "hex text", KUNCOAT_METHOD_HEXTEXT, 0, 0 }, e_hextext, P_TEXT },
+		{ { "runlength", KUNCOAT_METHOD_RUNLENGTH, 0, 0 }, e_rle, P_TEXT },
+		{ { "lzw", KUNCOAT_METHOD_LZW, 0, 0 }, e_lzw, P_TEXT }
 	};
 	static uint8_t plain[8192], coded[OBJ_MAX / 2];
 	unsigned i;
@@ -497,19 +497,19 @@ static void t_hostile(kof_scanner *sc)
 	}
 }
 
-/* the methods the engine decodes only for an ENTRY of a parsed container (kunp_static_entry): asked for a bare range
+/* the methods the engine decodes only for an ENTRY of a parsed container (kuncoat_decompress_entry): asked for a bare range
  * they give nothing - no child and a byte count of zero, which is what an unsupported method and a corrupt stream both say */
 static void t_entry_only(kof_scanner *sc)
 {
 	static uint8_t plain[8192], coded[OBJ_MAX / 2];
 	size_t n = make_plain(P_TEXT, plain), m;
-	struct codec ov = { "ms-ovba", KOF_UNP_OVBA, 0, 0 }, st = { "stored", KOF_UNP_STORED, 0, 0 };
+	struct codec ov = { "ms-ovba", KUNCOAT_METHOD_OVBA, 0, 0 }, st = { "stored", KUNCOAT_METHOD_STORED, 0, 0 };
 
 	m = e_ovba(&ov, plain, n, coded, sizeof coded);
-	decode(sc, KOF_UNP_OVBA, 0, coded, m, &g_seen);
+	decode(sc, KUNCOAT_METHOD_OVBA, 0, coded, m, &g_seen);
 	CK(!g_seen.child_ok && g_seen.has_ret && g_seen.ret == 0, "ms-ovba over a range is not a static decode (it is an entry's)");
 	m = e_stored(&st, plain, n, coded, sizeof coded);
-	decode(sc, KOF_UNP_STORED, 0, coded, m, &g_seen);
+	decode(sc, KUNCOAT_METHOD_STORED, 0, coded, m, &g_seen);
 	CK(!g_seen.child_ok && g_seen.has_ret && g_seen.ret == 0, "nor is a stored range: it is a window, not a decode");
 }
 
@@ -523,30 +523,30 @@ static void t_ids(kof_scanner *sc)
 		decode(sc, unknown[i], 0, junk, sizeof junk, &g_seen);
 		CK(!g_seen.child_ok, "method id %#x is not one the host knows: no child (%llu)", unknown[i], (unsigned long long)g_seen.child_len);
 	}
-	decode(sc, KOF_UNP_DEFLATE, 0, junk, 0, &g_seen);
+	decode(sc, KUNCOAT_METHOD_DEFLATE, 0, junk, 0, &g_seen);
 	CK(!g_seen.child_ok && g_seen.has_ret && g_seen.ret == 0, "deflate of nothing: no child, the host says 0");
-	decode(sc, KOF_UNP_DEFLATE, 0, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_DEFLATE, 0, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok || g_seen.child_len <= 16u * 1032u, "deflate of noise: nothing, or a bounded something");
 	/* the LZX ids carry their window: 14 and 22 are outside 15..21 */
-	decode(sc, KOF_UNP_LZX(14), 0, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_LZX(14), 0, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok, "an LZX window of 14 bits is refused");
-	decode(sc, KOF_UNP_LZX(22), 0, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_LZX(22), 0, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok, "and of 22");
-	decode(sc, KOF_UNP_LZX(16), 0, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_LZX(16), 0, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok || g_seen.child_len <= 1u << 20, "an LZX stream of noise is refused or bounded");
-	decode(sc, KOF_UNP_LZX_RESET(16), 0, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_LZX_RESET(16), 0, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok || g_seen.child_len <= 1u << 20, "the reset form too");
 	/* the methods that need more than a range: a stored range with a hint that lies, MSZIP outside a cabinet */
-	decode(sc, KOF_UNP_MSZIP, 0, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_MSZIP, 0, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok, "MSZIP alone has no block list: no child");
-	decode(sc, KOF_UNP_BCJ2, 0, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_BCJ2, 0, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok, "BCJ2 needs four streams: no child from one range");
-	decode(sc, KOF_UNP_STORED, 1000000, junk, sizeof junk, &g_seen);
+	decode(sc, KUNCOAT_METHOD_STORED, 1000000, junk, sizeof junk, &g_seen);
 	CK(!g_seen.child_ok || g_seen.child_len == sizeof junk, "a stored range whose hint lies is the range");
 	{
 		/* a hint that says the plaintext is tiny: the decode is bounded by it */
 		static uint8_t plain[8192], coded[OBJ_MAX / 2];
-		struct codec c = { "lzma", KOF_UNP_LZMA_PROPS(3, 0, 2), 1, 0 };
+		struct codec c = { "lzma", KUNCOAT_METHOD_LZMA_PROPS(3, 0, 2), 1, 0 };
 		size_t n = make_plain(P_TEXT, plain), m = e_xz(&c, plain, n, coded, sizeof coded);
 
 		if (m) {

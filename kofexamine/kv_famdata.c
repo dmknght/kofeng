@@ -85,12 +85,7 @@ int32_t kv_fam_find_family(const struct kof_famcat *c, const char *name)
 
 int32_t kv_fam_find_variant(const struct kof_famcat *c, const char *name)
 {
-	uint32_t i;
-
-	for (i = 0; i < c->n_var; i++)
-		if (!strcmp(c->var[i].name, name))
-			return (int32_t)i;
-	return -1;
+	return kof_famcat_variant_index(c, name);     /* the catalog's one lookup by name */
 }
 
 int32_t kv_fam_find_family_id(const struct kof_famcat *c, uint64_t id)

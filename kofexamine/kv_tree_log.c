@@ -90,6 +90,7 @@ static void log_win_reset(struct view *v, const struct kofevt_log_hdr *h)
 		 */
 		free(v->obj[i].carve);
 		free(v->obj[i].pretty_p);
+		free(v->obj[i].obf);
 		dash_drop(&v->obj[i]);
 		memset(&v->obj[i], 0, sizeof v->obj[i]);
 	}

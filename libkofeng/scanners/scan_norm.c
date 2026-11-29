@@ -126,7 +126,7 @@ static int norm_wanted(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * once blind to each other (a shell script came back with four views, each a walk
 	 * over bytes already in the tree), and a second, identical test used to follow.
 	 */
-	if (kof_src_kind_of(sc->cur.src) == KOF_ENT_NORMALIZED)
+	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE)
 		return 0;
 	/*
 	 * AND NOT WHEN NOTHING CAN READ IT. A view exists for what reads it: a detector module, a
@@ -363,6 +363,24 @@ static void norm_free_all(struct norm_work *w)
 	norm_free_drop(w);
 }
 
+/* Narrow every range a module declared (scan_norm_patch.c), in place; non-zero when a byte changed. Why: at the
+ * call in norm_decode. */
+static int norm_patch_unwide(const struct kof_scanner *sc, uint8_t *tmp, uint64_t n)
+{
+	const struct kof_scan_obj_npatch *t = &sc->obj.npatch;
+	uint32_t i;
+	int changed = 0;
+
+	for (i = 0; i < t->n; i++) {
+		const struct kof_norm_patch *r = &t->p[i];
+
+		if (r->off >= n)
+			break;
+		changed |= kof_exe_unwide_min(tmp + r->off, r->len > n - r->off ? n - r->off : r->len, tmp + r->off, 1u);
+	}
+	return changed;
+}
+
 /* What may not be rewritten: the kept regions, and the instructions in code. */
 static void norm_keep_build(struct norm_work *w, struct kof_obj_ctx *ctx,
 			    kof_buf buf)
@@ -426,6 +444,12 @@ static int norm_view_possible(const struct norm_work *w, kof_buf buf)
 		KOF_TRACE("[norm] possible: yes, big-endian twin\n");
 		return 1;
 	}
+	/* A module declared what ranges hold once decrypted: the view is where they are written (the DECRYPT step,
+	 * norm_decode), so there is a view to make whatever the probes below would say of the file's own bytes. */
+	if (w->sc->obj.npatch.n) {
+		KOF_TRACE("[norm] possible: yes, %u decrypted range(s) declared\n", (unsigned)w->sc->obj.npatch.n);
+		return 1;
+	}
 	for (a = 0; a < w->lib->n; a++)
 		if (w->lib->span[a].off < buf.n && w->lib->span[a].len) {
 			KOF_TRACE("[norm] possible: yes, the static library has a span to cut\n");
@@ -473,6 +497,17 @@ static void norm_decode(struct kof_scanner *sc, struct norm_work *w, kof_buf buf
 	 * decode has to happen while offsets still mean what the bitmap says.
 	 */
 	memcpy(w->tmp, buf.p, (size_t)buf.n);
+	/*
+	 * DECRYPT, THEN NORM (owner, 2026-11-19: "ý tôi là đoạn norm sẽ là decrypt -> norm thì tổng hợp luôn" - the
+	 * norm is decrypt, then norm, combined; and of the strings child it replaces, "không cái //0 này không phải
+	 * unpacked. Không hiển thị nó. Cái decrypt string treat nó như một đoạn norm thì được luôn").
+	 *
+	 * The ranges a module declared (scan_norm_patch.c) are written first, 1:1, so every pass below reads the
+	 * DECRYPTED object: its text is narrowed, decoded or kept by the same rules as any other, and no byte moves
+	 * (the boundary table is the object's). The restore of the kept bytes below puts back the decrypted object's
+	 * bytes, not the file's: that is the second call, over the kept bytes only.
+	 */
+	sx_norm_patch_apply(sc, w->tmp, buf.n, NULL);
 	/* UTF-16BE text first, so what follows reads it as the text it is. */
 	if (w->nr)
 		sx_endian_wide(&w->en, w->tmp, buf.n, w->keep);
@@ -484,6 +519,7 @@ static void norm_decode(struct kof_scanner *sc, struct norm_work *w, kof_buf buf
 	 */
 	w->changed = kof_exe_strtab(w->tmp, buf.n, w->nr ? w->keep : NULL, NULL);
 	w->changed |= kof_exe_decode_ex(w->tmp, buf.n, &dres);
+	w->changed |= sc->obj.npatch.n != 0;
 	/* A bound of the decode fired: layers under what it left were not read, and
 	 * the parent says so rather than reading as fully decoded. */
 	if (dres.limit)
@@ -496,6 +532,7 @@ static void norm_decode(struct kof_scanner *sc, struct norm_work *w, kof_buf buf
 		for (j = 0; j < buf.n; j++)
 			if (keep[j >> 3] & (uint8_t)(1u << (j & 7u)))
 				tmp[j] = buf.p[j];
+		sx_norm_patch_apply(sc, tmp, buf.n, keep);
 		/*
 		 * AND THE ANSWER IS WHAT SURVIVED THE RESTORE, NOT WHAT THE
 		 * DECODE DID.
@@ -516,6 +553,20 @@ static void norm_decode(struct kof_scanner *sc, struct norm_work *w, kof_buf buf
 		 */
 		w->changed = memcmp(w->tmp, buf.p, (size_t)buf.n) != 0;
 	}
+	/*
+	 * THE DECLARED RANGES ARE NARROWED, KEPT CODE OR NOT (owner, 2026-11-20: "kofviewer khi xem mẫu filedata_1
+	 * đang bị thiếu nhiều string như là svchost, cminfo.lic, spoolsv.exe" - "mày bị điên à cái đấy là string đã
+	 * decrypt thì phải ghi vào chứ": they are decrypted strings, so they must be written in).
+	 *
+	 * A range a module declared through norm_patch is decoded TEXT with exact bounds, not instructions; the keep
+	 * map keeps a read-only code section verbatim (sx_norm_keep_exec_pe), so the plaintext of the records in .text
+	 * stayed UTF-16 (filedata_1: 38 of 42). The keep map is NOT cleared for them: a cleared range would also lose
+	 * its zero fill to the collapse and move every byte after it. Each range is narrowed here, in place and 1:1, by
+	 * the one narrowing routine (the text packed left, the rest of the range zero) and no byte outside a range
+	 * changes. Floor 1, not KOF_EXE_NORM_WIDE_MIN: that floor stands in for the evidence that a run is text, and a
+	 * declared range is that evidence ("Svchost" is 7 characters).
+	 */
+	w->changed |= norm_patch_unwide(sc, w->tmp, buf.n);
 	/* The kept bytes are back: now the instruction words and the tables. */
 	if (w->nr && sx_endian_apply(&w->en, w->tmp, buf.n))
 		w->changed = 1;
@@ -1035,9 +1086,15 @@ static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 */
 	/* The word itself is in kofeng.h, because the tools read it back out
 	 * of the object's name - see kobj_label. */
-	sc->pend.label_len = (uint32_t)snprintf(sc->pend.label,
-						sizeof sc->pend.label, "%s",
-						KOF_OBJ_LABEL_NORM);
+	/* Said through the one declaration every producer makes (oc_rebuild_host), with the level only the host
+	 * may say: this object written another way. The name, the format (raw: see below) and the kind, at once. */
+	{
+		struct kof_rebuild_id_req id = { sizeof id, kof_src_kind_of(sc->cur.src), 0, 0, (uint8_t)KOF_FMT_DECLARED_RAW, { 0, 0 },
+						 0, 0, KOF_OBJ_LABEL_NORM };
+		const struct oc_rebuild_req h = { &id, KOF_LEVEL_NORMALIZE, 0, 0, NULL };
+
+		(void)oc_rebuild_host(ctx, &h);
+	}
 	/*
 	 * RAW, ALWAYS, AND THE DESCRIPTION DECLARED BESIDE IT.
 	 *
@@ -1050,9 +1107,8 @@ static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * and the parse is not run. A view with no description (nothing could be
 	 * copied) is raw, which is what it always was without regions.
 	 */
-	sc->pend.fmt = (uint8_t)KOF_FMT_DECLARED_RAW;
 	if (w->img)
-		oc_child_desc(ctx, ctx->format, ctx->arch, ctx->subtype, w->entry_off, w->img, w->img_len);
+		oc_rebuild_desc(ctx, ctx->format, ctx->arch, ctx->subtype, w->entry_off, w->img, w->img_len);
 	/*
 	 * AND NO LANGUAGE. This stage renders only an ELF or a PE (norm_wanted), and what such a view
 	 * is - format, architecture, subtype - is the description above. A declared language is the
@@ -1062,18 +1118,15 @@ static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * named in the script vocabulary (NV-1, 2026-11-15, norm_defect_engine nv1_view_format).
 	 */
 	/*
-	 * AND WHAT IT IS, in the enum every consumer already reads.
-	 *
-	 * KOF_ENT_NORMALIZED is the one carrier: it is both the engine's
-	 * own guard against normalising a view twice and
-	 * the published fact, the one kof_result.entry_kind carries to a
-	 * caller - and without it the viewer saw a child of unknown kind and
-	 * had nothing to go on but its label.
+	 * AND WHAT IT IS: its parent's kind, declared with the name above. That it
+	 * is a VIEW is its level (KOF_LEVEL_NORMALIZE, stamped by oc_kid_push), the
+	 * one carrier: the engine's own guard against normalising a view twice and
+	 * the published fact (kof_result.level) - the kind no longer says it.
 	 *
 	 * The script normaliser in objctx.c has declared this from the start;
 	 * this one did not, and the two produce the same kind of thing.
 	 */
-	sc->pend.kind = KOF_ENT_NORMALIZED;
+	/* (declared with the name above: kof_rebuild_id_req.kind) */
 	/* AND THE UNITS IT KEEPS WHOLE - what the view's cut leaves alone; see kof_src_declare_fixed. */
 	if (w->n_fixed) {
 		if (sc->pend.fixed_cap < w->n_fixed) {
@@ -1164,7 +1217,7 @@ static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 
 		if (take > (1u << 20))
 			take = 1u << 20;
-		if (!ctx->content->emit(ctx, w->out + sent, (uint32_t)take))
+		if (!oc_rebuild_write_slot(ctx, w->out + sent, (uint32_t)take))
 			break;                  /* a limit said no; keep what is */
 		sent += take;
 	}
@@ -1231,14 +1284,9 @@ static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		 * damaged executable. See the sentinel in scan.h.
 		 */
 		{
-			uint32_t k0 = sc->child.n;
-			(void)ctx->content->child(ctx);
-			/* Counted only if it was actually taken: the child cap
-			 * can refuse it, and a view that was refused is not a
-			 * view that has to be discounted later. */
-			if (sc->child.n > k0)
-				sc->child.n_views++;
-			else
+			/* Counted where it is pushed, by its level (oc_kid_push): a view that was
+			 * refused is not a view, and is said. */
+			if (!oc_rebuild_done(ctx))
 				/* The push said no (the child quota, the resident ceiling, the table of children
 				 * that could not grow): that is oc_scan_broken's, the sticky stop of the OPEN stage,
 				 * and nothing copies it into this object's result from here - st_verdict reads only
@@ -1268,6 +1316,10 @@ static void norm_emit_work(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * A VIEW, NOT A SECOND EXECUTABLE - AND THE ORDER OF THE THREE PASSES
 	 * IS DECIDED RATHER THAN INCIDENTAL.
 	 *
+	 *   0  decrypt   the ranges a module declared are written as they read
+	 *                once decrypted (scan_norm_patch.c; owner, 2026-11-19:
+	 *                the norm is decrypt, then norm). 1:1, before the rest,
+	 *                so the plaintext goes through 1-3 like any text.
 	 *   1  unwide    UTF-16 ASCII becomes ASCII. Length preserving: the
 	 *                vacated half of the run is zeroed.
 	 *   2  unb64     the payload of `... | base64 -d` becomes what it
@@ -1404,13 +1456,16 @@ void sx_norm_emit(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		      kof_buf buf)
 {
 	struct norm_work w;
-	uint32_t views0 = sc->child.n_views;
+	uint32_t views0 = sc->child.n_lvl[KOF_LEVEL_NORMALIZE];
 
 	memset(&w, 0, sizeof w);
 	w.sc = sc;
 	norm_emit_work(sc, ctx, buf, &w);
-	KOF_TRACE("[norm] emit done: %s\n", sc->child.n_views > views0 ? "a view was produced" : "no view was produced");
-	sx_endian_finish(sc, ctx, buf, &w.en, sc->child.n_views > views0);
+	KOF_TRACE("[norm] emit done: %s\n", sc->child.n_lvl[KOF_LEVEL_NORMALIZE] > views0 ? "a view was produced" : "no view was produced");
+	/* The decrypted ranges went into this view (norm_decode); one not made reports them at the object's end. */
+	if (sc->child.n_lvl[KOF_LEVEL_NORMALIZE] > views0)
+		sc->obj.npatch.carried = 1;
+	sx_endian_finish(sc, ctx, buf, &w.en, sc->child.n_lvl[KOF_LEVEL_NORMALIZE] > views0);
 	kgenome_endian_plan_free(&w.en.plan);
 	/* The boundary table and the description's copy outlive every early
 	 * return above; they are released here, once. */

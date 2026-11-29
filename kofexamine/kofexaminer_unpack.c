@@ -55,8 +55,6 @@ struct unp_run {
 	 * opener says its piece once and then yields forty entries, and every
 	 * one of them came from it.
 	 */
-	/* And which build of it - see kof_result.packer_build. */
-	char        build[48];
 	/* The engine, to turn the ids a verdict lists back into names. */
 	const kof_engine *eng;
 	uint32_t    produced;
@@ -101,9 +99,8 @@ static void on_debug(uint32_t fact, const char *what, uint64_t value,
 	 *
 	 * It remembered the name in front of the last debug note anybody
 	 * emitted and used it as "what opened this object". That is now a fact
-	 * the engine reports - kof_result.packer_build, filled wherever
-	 * something opened the object and carrying the build as well - so a
-	 * debug note is a debug note again.
+	 * the engine reports - kof_result.opened_by and packer_build, the name
+	 * and the version - so a debug note is a debug note again.
 	 */
 	(void)u;
 }
@@ -168,11 +165,12 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 		 * and the file's own block has already been written.
 		 */
 		if (res->opened_by && res->opened_by[0]) {
-			/* The build when there is one, the module's own name
-			 * when there is not - see the same choice below. */
-			printf("  packer    %s%s%s\n", kex_C_BAD,
-			       res->packer_build ? res->packer_build
-						 : res->opened_by, kex_C_OFF);
+			/* The name and the version as the engine gave them, in the
+			 * engine's one text for them (kof_packer_label). */
+			char pk[96];
+
+			kof_packer_label(res->opened_by, res->packer_build, pk, sizeof pk);
+			printf("  packer    %s%s%s\n", kex_C_BAD, pk, kex_C_OFF);
 		}
 		print_verdict(u, res);
 		return 0;
@@ -199,16 +197,6 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 	 * its strings already decrypted and no layer left on it - read
 	 * "StrXor.tab", which is the thing that had just been taken OFF it.
 	 */
-	/*
-	 * ONE FIELD FROM THE ENGINE AND NOTHING ASSEMBLED HERE.
-	 * kof_result.packer_build is the whole answer - format, name, and the
-	 * build where the module could tell one. It is filled whenever anything
-	 * opened the object, so there is no second field to fall back to.
-	 */
-	if (res->packer_build && res->packer_build[0])
-		snprintf(u->build, sizeof u->build, "%s", res->packer_build);
-	else
-		u->build[0] = 0;
 	/*
 	 * <number>.<name>, or <number> alone.
 	 *
@@ -256,15 +244,16 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 	}
 	printf("  recovered %s%-18s%s %s%10llu%s bytes", kex_C_ID, tag, kex_C_OFF,
 	       kex_C_SIZE, (unsigned long long)len, kex_C_OFF);
-	if (u->build[0]) {
-		int packed = kex_g_parent_format == KOF_FMT_ELF ||
-			     kex_g_parent_format == KOF_FMT_PE ||
-			     kex_g_parent_format == KOF_FMT_MACHO;
+	if (res->opened_by && res->opened_by[0]) {
+		char pk[96];
 
 		/* "is", not "via": the name says what this object IS - the
 		 * layer still on it - and not what it came out of. See
-		 * kof_result.packer_build. */
-		printf("   is %s%s%s", packed ? kex_C_BAD : kex_C_NOTE, u->build,
+		 * kof_result.opened_by. Red when the engine says a packer
+		 * opened it (opened_by_packer), the engine's text for the two
+		 * values (kof_packer_label). */
+		kof_packer_label(res->opened_by, res->packer_build, pk, sizeof pk);
+		printf("   is %s%s%s", res->opened_by_packer ? kex_C_BAD : kex_C_NOTE, pk,
 		       kex_C_OFF);
 	}
 	if (res->broken)
@@ -282,8 +271,7 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 	kex_g_decl_syms_n = res->n_syms;
 	kex_g_decl_fixed = res->fixed;
 	kex_g_decl_fixed_n = res->n_fixed;
-	kex_g_decl_view = res->entry_kind == KOF_ENT_NORMALIZED;
-	kex_g_decl_evidence = res->evidence_only;
+	kex_g_decl_level = res->level;
 	kex_g_decl_lang = res->lang_known;
 	kex_g_decl_code = (uint8_t)kof_script_entry_is_code(res->entry_kind);
 	kex_g_decl_subtype = res->subtype;
@@ -304,8 +292,7 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 		kex_g_decl_syms_n = 0;
 		kex_g_decl_rgn_n = 0;
 		kex_g_decl_lang = 0;
-		kex_g_decl_view = 0;
-		kex_g_decl_evidence = 0;
+		kex_g_decl_level = KOF_LEVEL_NONE;
 		return 0;
 	}
 	/*
@@ -350,8 +337,7 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 	kex_g_decl_syms_n = 0;
 	kex_g_decl_rgn_n = 0;
 	kex_g_decl_lang = 0;
-	kex_g_decl_view = 0;
-	kex_g_decl_evidence = 0;
+	kex_g_decl_level = KOF_LEVEL_NONE;
 	return 0;
 }
 

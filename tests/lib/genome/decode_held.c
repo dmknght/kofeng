@@ -513,11 +513,16 @@ static void t_scan(int is64)
 		CK(obj_open(&x, img, sizeof img, is64));
 		w1 = kgenome_diag_walk_new();
 		w2 = kgenome_diag_walk_new();
+		/* PHP-D5 (2026-11-17): an EMPTY walk is no longer a scan without a trace. Since the wrapper analysis reads the object's
+		 * function table (lin, LE-D1), the scan builds the table, and with it the walk and its trace, before the sweep reads -
+		 * decoded once, as it should be - so `w2` held after all and the comparison below compared the trace with itself. A walk
+		 * whose trace is refused room (a cap of one byte: `capped`) is the scan that decodes everything. */
+		kgenome_diag_walk_set_cap(w2, 1u);
 		CK(kgenome_diag_walk_ensure(w1, &x.o, x.b, x.n, 1));    /* held: a trace of these bytes */
 		memset(&in1, 0, sizeof in1);
 		memset(&in2, 0, sizeof in2);
 		in1.walk = w1;
-		in2.walk = w2;                                          /* empty: nothing is held */
+		in2.walk = w2;                                          /* no room for a trace: nothing is held */
 		s1 = kgenome_diag_scan_with_inputs(&x.o, x.b, x.n, KGENOME_DIAG_RUN_SYSCALL, &in1);
 		s2 = kgenome_diag_scan_with_inputs(&x.o, x.b, x.n, KGENOME_DIAG_RUN_SYSCALL, &in2);
 		CK(s1 && s2);
@@ -535,6 +540,7 @@ static void t_scan(int is64)
 		 * both: half is the floor here (the real binaries measured give nearly all) */
 		CK(served * 2u >= asked);
 		CK(kgenome_diag_walk_held_count(w2, &asked) == 0 && asked == 0);
+		CK(kgenome_diag_walk_capped(w2) > 0);                  /* the scan did ask for a trace, and was refused */
 		kgenome_diag_scan_free(s1);
 		kgenome_diag_scan_free(s2);
 		kgenome_diag_walk_free(w1);

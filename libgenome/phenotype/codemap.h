@@ -40,7 +40,8 @@ enum kgenome_codemap_kind {
 #define KGENOME_CMF_INDIRECT (1u << 1)
 /* The number of a SYSCALL is in `nr`. */
 #define KGENOME_CMF_NR       (1u << 2)
-/* The target is a hole a relocation fills: the file says nothing about where this goes, the relocation's symbol does. */
+/* The target is a hole a relocation fills: the file says nothing about where this goes, the relocation's symbol does - `to` is that symbol's
+ * offset when the object defines it (a direct call or jump), KGENOME_BROKEN otherwise. */
 #define KGENOME_CMF_RELOC    (1u << 3)
 /* int 0x80 and not syscall: the number is the 32-bit table's whatever the object's width. */
 #define KGENOME_CMF_INT80    (1u << 4)

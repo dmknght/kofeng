@@ -70,7 +70,7 @@ def blocks_rows(v, sel):
         pt = panel_text(v)
         text += '\n' + pt
         for l in pt.splitlines():
-            m = re.search(r'\[(.)\]\s+0x([0-9a-f]{8})\s+([0-9a-f]{8})\s+(?:(\S+)\s+)?\d+\s+(?:CODE|DATA)\s+(\d+)%', l)
+            m = re.search(r'\[(.)\]\s+0x([0-9a-f]{8})\s+M:([0-9a-f]{8})\s+(?:(\S+)\s+)?\d+\s+(?:CODE|DATA)\s+(\d+)%', l)   # M: the hash's kind (2026-11-26)
             if m:
                 got[m.group(3)] = (m.group(1), m.group(4) or '', m.group(5))
         v.wheel(60, top + 4, n=1)
@@ -95,9 +95,9 @@ def the_blocks_tab_ticks_the_blocks_that_decided_and_parses_the_diagnose_into_th
                 check(got.get(bid) == ('x', name, '100'), '%s: block %s %s is not ticked with 100%%: %r' % (sel, bid, name, got.get(bid)))
             check(len([1 for x in got.values() if x[0] == 'x']) == 2, 'not exactly the two data blocks are ticked: %r' % got)
             check('Family [ Mirai ]  Variant [ A ]  [Well known IOT botnet]' in head, 'the head is not parsed from the diagnose: %r' % head)
-            check(len(re.findall(r'\d\.\s+(?:\S+: )?[0-9a-f]{8}\s+Threshold: >= \[ 70\]%[^\n]*\n\s+Type: Botnet\s+Tag: Mirai-(?:Ops-Str|wordlist)', text)) >= 2,
+            check(len(re.findall(r'H\d+\s+(?:\S+: )?M:[0-9a-f]{8}\s+Threshold: >= \[ 70\]%[^\n]*\n\s+Type: Botnet\s+Tag: Mirai-(?:Ops-Str|wordlist)', text)) >= 2,
                   'the matchers do not carry threshold 70 and the tag:\n' + text[-1500:])
-            check(re.search(r'^\s+\d+\.\s+[0-9a-f]{8}\s+Threshold', text, re.M) and 'find_sim' not in text, 'a data block prints the bare hash and no find_sim word:\n' + text[-1500:])
+            check(re.search(r'^\s+H\d+\s+M:[0-9a-f]{8}\s+Threshold', text, re.M) and 'find_sim' not in text, 'a data block prints the bare hash and no find_sim word:\n' + text[-1500:])
             check('Scan region' not in text, 'the Scan region row is on the Blocks tab')
 
 
@@ -105,7 +105,7 @@ def tick_rows(v):
     """The ticked rows of the Blocks table now on the screen: block id -> the screen position of its [x]."""
     got = {}
     for y in range(1, v.rows):
-        m = re.search(r'\[x\]\s+0x[0-9a-f]{8}\s+([0-9a-f]{8})\s', v.row(y))
+        m = re.search(r'\[x\]\s+0x[0-9a-f]{8}\s+M:([0-9a-f]{8})\s', v.row(y))
         if m:
             got[m.group(1)] = (v.row(y).index('[x]') + 2, y)
     return got

@@ -277,7 +277,7 @@ static char txt_glyph(uint8_t c)
  * THE SCRIPT NORM CHILD, LAID OUT FOR A READER (kgenome_textual_pretty, textual.h) - owner, 2026-11-11:
  * "viết và hiển thị trong kofviewer thay thế nội dung phần norm" (write it and show it in kofviewer,
  * replacing the norm section's content). Built once, lazily, and only for the object this IS: the form
- * child of a KOF_FMT_SCRIPT object (entry_kind KOF_ENT_NORMALIZED), in a language the call lays out
+ * child of a KOF_FMT_SCRIPT object (level KOF_LEVEL_NORMALIZE), in a language the call lays out
  * (kof_script_textual_lang answers KGENOME_TEXTUAL_LANG_NONE for one it does not). Answers 0 - every
  * caller then keeps ob->buf.p/buf.n exactly as before - for anything else, including a call that wrote
  * nothing: a cosmetic failure is never evidence lost, the raw form is always there to fall back to (see
@@ -308,7 +308,7 @@ int txt_pretty_view(struct object *ob, const uint8_t **p, uint64_t *n)
 		return 1;
 	}
 	ob->pretty_done = 1;
-	if (ob->ctx.format != KOF_FMT_SCRIPT || ob->entry_kind != KOF_ENT_NORMALIZED ||
+	if (ob->ctx.format != KOF_FMT_SCRIPT || ob->level != KOF_LEVEL_NORMALIZE ||
 	    !ob->buf.p || !ob->buf.n)
 		return 0;
 	lang = kof_script_textual_lang(ob->ctx.subtype);

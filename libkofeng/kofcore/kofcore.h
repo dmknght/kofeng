@@ -698,5 +698,66 @@ static inline char *kof_strdup_n(const char *s, uint64_t n)
 	return p;
 }
 
+/*
+ * TEXT IN THE ENCODINGS A FILE STORES IT IN (kofcore/koftext.c).
+ *
+ * A Windows binary keeps its strings as UTF-16LE, so a text typed as "Kernel32" is in the file as
+ * "K\0e\0r\0..." and a byte search for what was typed never finds it. The one ENCODER of a text into
+ * UTF-16 code units and the one FINDER of a text in any of its encodings live here, so the viewer's Find
+ * and the pattern builders (kof_dsrc_widen) ask the same code what a wide text is.
+ *
+ * KOF_TENC_BYTES is the text's own bytes, as typed (UTF-8, or anything: it is not validated, because a
+ * byte search has always found any byte). The UTF-16 forms read the text as UTF-8 - strictly: an
+ * overlong form, a surrogate, a code point past U+10FFFF or a cut sequence is refused with a reason,
+ * never encoded as something else - and write each code point as one unit, or two (a surrogate pair)
+ * above U+FFFF.
+ *
+ * THE CASE RULE is the one a byte search has: ASCII letters only. On UTF-16 it folds a UNIT whose high
+ * byte is zero, never a byte on its own - folding the low byte of U+0141 would make it U+0161.
+ *
+ * kof_tenc_encode answers the length written, or -1 with `*why` (`out` too small included).
+ * kof_tenc_find answers the first place at or after `from` where the text is in one of the encodings
+ * `encs` asks for (KOF_TENC_BIT), every byte offset tried (a UTF-16 string may start at an odd one). At one
+ * offset UTF-16LE is tried first, then UTF-16BE, then the bytes: the longer reading of the same place
+ * is the one reported; a UTF-16BE hit that is the same bytes as the UTF-16LE text one byte on (a LE string after a
+ * zero byte) is not reported, the LE one is. 1 and `hit` filled, or 0. An encoding that was asked for and could not be searched
+ * (the text is not UTF-8, or longer than KOF_TENC_TEXT_MAX bytes) is a bit of `hit->skipped` with the
+ * reason in `hit->why`, set whether or not something was found: a search that skipped is not "no match".
+ * The work is linear in the haystack times the text; nothing is allocated.
+ */
+enum kof_tenc {
+	KOF_TENC_BYTES = 0,
+	KOF_TENC_UTF16LE,
+	KOF_TENC_UTF16BE,
+	KOF_TENC_N
+};
+
+#define KOF_TENC_BIT(e)    (1u << (e))
+#define KOF_TENC_ALL       (KOF_TENC_BIT(KOF_TENC_N) - 1u)
+/* The longest text searched as UTF-16: its units are encoded on the stack (two bytes a byte of UTF-8 at
+ * most). The DoS bound of one call; a longer text is searched as bytes and the rest is reported. */
+#define KOF_TENC_TEXT_MAX  512u
+
+struct kof_tenc_find_req {
+	kof_buf        hay;
+	uint64_t       from;
+	const uint8_t *text;
+	size_t         text_n;
+	uint8_t        encs;     /* KOF_TENC_BIT of each encoding to look for */
+	uint8_t        icase;    /* ASCII letters compare either way */
+};
+
+struct kof_tenc_hit {
+	uint64_t    at;          /* where the hit starts */
+	uint32_t    len;         /* its bytes in the haystack */
+	uint8_t     enc;         /* enum kof_tenc it was found in */
+	uint8_t     skipped;     /* KOF_TENC_BIT of each encoding asked for and not searched */
+	const char *why;         /* the reason for the first one skipped, else NULL */
+};
+
+const char *kof_tenc_name(enum kof_tenc e);
+long        kof_tenc_encode(const uint8_t *in, size_t n, enum kof_tenc enc, uint8_t *out, size_t cap,
+			    const char **why);
+int         kof_tenc_find(const struct kof_tenc_find_req *rq, struct kof_tenc_hit *hit);
 
 #endif /* KOFENG_KOFCORE_H */

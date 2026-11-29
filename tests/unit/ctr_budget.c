@@ -287,7 +287,7 @@ static int zip_deflated_cut(void *unused)
 	cw_deflate_stored(&df, big, sizeof big);
 	e[0].name = "head"; e[0].data = sm; e[0].len = sizeof sm;
 	e[1].name = "BIG";  e[1].data = df.p; e[1].len = df.n; e[1].method = 8;
-	e[1].claimed = 1; e[1].claim_packed = df.n; e[1].claim_unpacked = sizeof big;
+	e[1].claimed = 1; e[1].claim_packed = df.n; e[1].claim_unpacked = sizeof big; e[1].crc = cw_crc32(big, sizeof big);
 	for (i = 0; i < TAILN; i++) {
 		e[2u + i].name = "t";
 		e[2u + i].data = t;

@@ -207,7 +207,7 @@ def region_add_two_and_both_listed():
 @case(A)
 def options_menu_entries():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         for o in ('File size >=', 'File size <=', 'Architecture', 'File subtype'):
             check(v.has(o), 'option %s missing' % o)
         v.esc()
@@ -216,7 +216,7 @@ def options_menu_entries():
 @case(A)
 def option_file_size_row_defaults_to_object_size_and_is_editable():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         pick_menu_item(v, 'File size >=')
         y = line(v, 'File size >=')
         check(y and '2274791' in v.row(y), 'size row: %r' % (v.row(y)[:60] if y else None))
@@ -228,7 +228,7 @@ def option_file_size_row_defaults_to_object_size_and_is_editable():
 @case(A)
 def option_row_remove_button():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         pick_menu_item(v, 'File size <=')
         y = line(v, 'File size <=')
         x = v.row(y).index('[x') + 2 if '[x' in v.row(y) else None
@@ -241,7 +241,7 @@ def option_row_remove_button():
 def option_architecture_and_subtype_rows():
     with ko() as v:
         for opt, label in (('Architecture', 'Architecture'), ('File subtype', 'File subtype')):
-            click_in_panel(v, '[+ Options]')
+            click_in_panel(v, '[+ Metadata]')
             pick_menu_item(v, opt)
             check(line(v, label), '%s row missing after adding' % label)
         check(v.alive())
@@ -250,9 +250,9 @@ def option_architecture_and_subtype_rows():
 @case(A)
 def option_menu_does_not_offer_what_is_already_set():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         pick_menu_item(v, 'File size >=')
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         txt = [v.row(y) for y in panel(v)]
         n = sum(1 for l in txt if 'File size >=' in l)
         check(n <= 2, 'File size >= offered/duplicated: %d' % n)
@@ -260,7 +260,7 @@ def option_menu_does_not_offer_what_is_already_set():
 
 
 # ------------------------------------------------- the gate of the signature (owner 2026-11-17: anomalies, nucleo)
-# The two rows of [+ Options] the owner named: "Anomaly" opens the engine's anomaly list for the object (sunrpc.ko: its parse
+# The two lists the owner named: [+ Anomalies] opens the engine's anomaly list for the object (sunrpc.ko: its parse
 # raises SECNAME_TRUNC), "Nucleo" the engine's list of the nucleo seen in it; a row taken is a condition of the draft, shown on
 # a row of its own under the options, and not offered again. The lists themselves are pinned against the engine in
 # tests/unit/diag_form_generate.c (gate_draft, run1 included); here is the screen.
@@ -280,14 +280,13 @@ def _sub_first_item(v, before):
 @case(A)
 def gate_anomaly_is_added_from_the_engine_list():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
-        pick_menu_item(v, 'Anomaly')
-        p = v.find('ELF SECNAME_TRUNC')
+        click_in_panel(v, '[+ Anomalies]')
+        p = v.find('SECNAME_TRUNC')
         check(p, 'the anomaly the engine reports for the object is not listed')
         v.click(*p)
         y = line(v, 'Anomaly')
-        check(y is not None and 'ELF SECNAME_TRUNC' in v.row(y), 'no gate row: %r' % (v.row(y) if y else None))
-        click_in_panel(v, '[+ Options]')
+        check(y is not None and 'SECNAME_TRUNC' in v.row(y), 'no gate row: %r' % (v.row(y) if y else None))
+        click_in_panel(v, '[+ Anomalies]')
         n = sum(1 for yy in range(1, v.rows + 1) if 'Anomaly' in v.row(yy))
         check(n == 1, 'Anomaly offered again after its only anomaly was added (%d rows say it)' % n)
         v.esc()
@@ -296,9 +295,9 @@ def gate_anomaly_is_added_from_the_engine_list():
 @case(A)
 def gate_nucleo_is_added_from_the_list_seen_in_the_file():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         p = v.find('Nucleo')
-        check(p, 'no Nucleo row in [+ Options]')
+        check(p, 'no Nucleo row in [+ Metadata]')
         before = [v.row(y) for y in range(1, v.rows + 1)]
         v.click(*p)
         v.pump_quiet()
@@ -314,12 +313,11 @@ def gate_nucleo_is_added_from_the_list_seen_in_the_file():
 def gate_rows_have_no_control():
     """A gate row is read only: the owner named adding, nothing else (no [x], no click target)."""
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
-        pick_menu_item(v, 'Anomaly')
-        v.click(*v.find('ELF SECNAME_TRUNC'))
+        click_in_panel(v, '[+ Anomalies]')
+        v.click(*v.find('SECNAME_TRUNC'))
         y = line(v, 'Anomaly')
         check(y is not None and '[x]' not in v.row(y), 'a gate row carries a control: %r' % (v.row(y) if y else None))
-        v.click(v.row(y).index('ELF SECNAME_TRUNC') + 2, y)
+        v.click(v.row(y).index('SECNAME_TRUNC') + 2, y)
         v.pump_quiet()
         check(line(v, 'Anomaly') == y and v.alive(), 'a click on a gate row changed the panel')
 
@@ -688,7 +686,7 @@ def keyboard_in_popup_menus():
 @case(A)
 def option_architecture_chooser_lists_architectures_and_applies():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         pick_menu_item(v, 'Architecture')
         y = [y for y in panel(v) if 'Architecture' in v.row(y)][0]
         v.click(v.row(y).index('X86_64') + 2, y)
@@ -703,7 +701,7 @@ def option_architecture_chooser_lists_architectures_and_applies():
 @case(A)
 def option_subtype_chooser_applies():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         pick_menu_item(v, 'File subtype')
         y = [y for y in panel(v) if 'File subtype' in v.row(y)][0]
         cur = v.row(y).split()[-1] if v.row(y).split() else ''

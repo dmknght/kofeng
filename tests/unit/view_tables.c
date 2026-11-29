@@ -97,6 +97,12 @@ struct zspec {
 	unsigned fake_eocds;     /* "PK\5\6" signatures stuffed into the comment */
 };
 
+/* The CRC-32 both headers of entry i state: of its eight bytes, the marker for the last. */
+static uint32_t zb_crc(unsigned i, unsigned n)
+{
+	return kof_crc32(i + 1u == n ? MARKER : "DATADATA", 8);
+}
+
 static uint8_t *zip_build(const struct zspec *sp, size_t *len)
 {
 	unsigned n = sp->n, i;
@@ -112,6 +118,7 @@ static uint8_t *zip_build(const struct zspec *sp, size_t *len)
 
 		le32(f + at, 0x04034b50u);
 		le16(f + at + 4, 10);
+		le32(f + at + 14, zb_crc(i, n));
 		le32(f + at + 18, 8);
 		le32(f + at + 22, 8);
 		le16(f + at + 26, nl);
@@ -126,6 +133,7 @@ static uint8_t *zip_build(const struct zspec *sp, size_t *len)
 		le32(f + at, 0x02014b50u);
 		le16(f + at + 4, 20);
 		le16(f + at + 6, 10);
+		le32(f + at + 16, zb_crc(i, n));
 		le32(f + at + 20, 8);
 		le32(f + at + 24, 8);
 		le16(f + at + 28, nl);
@@ -819,7 +827,10 @@ static void engine_cases(void)
 			scan(g, at, &s);
 			printf("  engine, 5000 entries over one 1 MB blob: %u children, top broken=%u, %.2fs\n", s.objs ? s.objs - 1u : 0u,
 			       s.top_broken, s.secs);
-			CK(s.objs - 1u > 3u && s.objs - 1u <= (at + (at * 64u > (64u << 20) ? at * 64u : (64u << 20))) / blob &&
+			/* every record names the same member ('a') at the same place: one member, one child (the same-object
+			 * rule, oc_kid_push, owner 2026-11-23; it was one child a window, about 80) - the windows are still
+			 * charged, so the allowance still ends the walk and says Limit */
+			CK(s.objs - 1u == 1u &&
 			   s.top_broken == KOF_BROKEN_LIMIT && s.secs < 2.0,
 			   "overlapping entries: stopped when the windows span the root plus the produced budget, and said so (%u children, broken %u, %.2fs)",
 			   s.objs ? s.objs - 1u : 0u, s.top_broken, s.secs);

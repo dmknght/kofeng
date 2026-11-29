@@ -9,13 +9,17 @@
  */
 
 #include "kofeditor_private.h"
+#include "../libkofeng/databases/pack/diagform.h"
+#include "../libkofeng/detectors/linkage/kofmeta.h"
 
 
 /*
  * THE DETECTION PART OF A UNIT, as the declarations a diagnose source reads (databases/diagsrc.h, the form).
  *
- * A PATTERNS CONDITION is the markers of the matchers its expression names, a range for each distinct region they search,
- * the matchers, and the expression over them; a BLOCKS MATCHER is the blocks it holds, and itself. Every line is a diagsrc
+ * A CONDITION is the markers of the string matchers its expression names, a range for each distinct region they search,
+ * those matchers, the blocks and matchers of the block matchers it names, its fact and anomaly leaves, and the expression
+ * over them (every leaf under its one name, kofeditor_leaf_name); a BLOCKS MATCHER no condition names is the blocks it holds,
+ * and itself. Every line is a diagsrc
  * item, printed by the shared printer: this file has no string code of its own for a declaration, and it computes nothing
  * the engine decides - what a marker matches, what a block scores are the engine's, this only says what was drawn.
  *
@@ -167,28 +171,28 @@ static const char *form_str(struct kof_dsrc *d, const struct decl *dc, const cha
 	return NULL;
 }
 
-/* The expression of a condition in the source's operators and the matchers' names ("m1 && !m2"). */
-static const char *form_expr(const struct kof_editor *e, const struct cond *c, char *out, size_t cap)
+/* The structure of a unit (cnd_unit_text) in the source's operators and the leaves' names ("M1 && !F2"): every name read and
+ * written again by the one spelling (kofeditor_leaf_parse, kofeditor_leaf_name). A group "Sub group" opened and left empty is
+ * refused, not dropped: the file would say less than the panel does. */
+static const char *form_expr(const struct kof_editor *e, const char *text, char *out, size_t cap)
 {
-	const char *p = c->expr;
+	const char *p = text;
 	size_t at = 0;
 	int depth = 0;
 
 	out[0] = 0;
 	for (; *p; p++) {
-		const char *t = NULL;
-		char num[24];
+		const char *t = NULL, *end;
+		char name[24];
+		uint8_t k;
+		uint32_t num;
 
 		if (*p == ' ')
 			continue;
-		if (*p >= '0' && *p <= '9') {
-			unsigned long n = 0;
-
-			while (*p >= '0' && *p <= '9' && n < 1000ul)
-				n = n * 10ul + (unsigned long)(*p++ - '0');
-			p--;
-			snprintf(num, sizeof num, "m%lu", n);
-			t = num;
+		if (kofeditor_leaf_parse(p, &k, &num, &end)) {
+			kofeditor_leaf_name(k, num, name, sizeof name);
+			p = end - 1;
+			t = name;
 		} else if (*p == '&') {
 			t = " && ";
 			if (p[1] == '&')
@@ -200,6 +204,14 @@ static const char *form_expr(const struct kof_editor *e, const struct cond *c, c
 		} else if (*p == '!') {
 			t = "!";
 		} else if (*p == '(' || *p == ')') {
+			if (*p == ')') {
+				const char *q = p;
+
+				while (q > text && q[-1] == ' ')
+					q--;
+				if (q > text && q[-1] == '(')
+					return "its expression has an empty group";
+			}
 			depth += *p == '(' ? 1 : -1;
 			if (depth < 0)
 				return "its expression has a parenthesis that does not match";
@@ -217,25 +229,49 @@ static const char *form_expr(const struct kof_editor *e, const struct cond *c, c
 	return at ? NULL : "its expression names no matcher";
 }
 
-/* The declarations of one PATTERNS condition. */
-static const char *form_condition(const struct kof_editor *e, uint32_t ci, struct kof_dsrc *d)
+/*
+ * A MATCHER AT AN OFFSET OR IN A RANGE OVER ITS STRINGS (owner, 2026-11-25: "find at và find in range"; a string counts
+ * when its match STARTS in [start, end]): the engine's RANGE rule (pack/diagform.h, KOF_FIND_IN_RANGE), its mode the
+ * matcher's, its anchor and its two steps the matcher's - an offset is the range of one place (start == end), so "at
+ * least N at an offset" is this rule too. The engine looks each string up in the range, counts the hits and returns as
+ * soon as the mode is decided (the owner's rule: "look up luôn và kiểu tìm 1 thì return sớm"). One string at an offset
+ * stays the AT rule it always was.
+ */
+static const char *form_find_range(const struct kof_editor *e, uint32_t g, uint32_t k, struct kof_dsrc_item *it)
 {
-	const struct cond *c = &e->dr.cnd[ci];
+	const struct group *q = &e->dr.grp[g];
+	int64_t end = q->at_range ? q->at_end : q->at_off;
+	uint32_t th = grp_thresh_eff((struct kof_editor *)(uintptr_t)e, g);
+
+	if (end < q->at_off)
+		return "the end of its range is before its start";
+	if ((uint64_t)(end - q->at_off) > 0xffffffffull)
+		return "its range is longer than 4 GiB";
+	it->a = (uint16_t)(q->rule == 1 ? KOF_FORM_R_RANGE_ANY : q->rule == 2 ? KOF_FORM_R_RANGE_MULTI : KOF_FORM_R_RANGE_ALL);
+	if (q->rule == 2 && (th < 1u || th > k || th > 255u))
+		return "a threshold the matcher cannot reach";
+	it->b = (uint16_t)(q->at_anchor | (q->rule == 2 ? th << 8 : 0u));
+	it->v = (uint64_t)q->at_off;
+	it->v2 = (uint64_t)end;
+	return NULL;
+}
+
+/* The ranges, markers and matchers of one PATTERNS condition (form_condition writes the expression after them). */
+static const char *form_condition_body(const struct kof_editor *e, uint32_t top, uint32_t *n_rng_out,
+				       uint32_t *rng_mask, struct kof_dsrc *d)
+{
 	const char *why = NULL;
-	uint32_t g, i, n_rng = 0, rng_mask[MAX_GROUP];
-	char expr[256];
+	uint32_t g, i, n_rng = 0;
 	struct kof_dsrc_item *it;
 
-	if ((why = form_expr(e, c, expr, sizeof expr)) != NULL)
-		return why;
-	/* (A matcher that is not on this tab was refused before any text is made: draft_generate_with.)
+	/* (A leaf the draft does not have was refused before any text is made: cnd_foreign, draft_generate_with.)
 	 * The ranges, one per distinct mask of the matchers that search. */
 	for (g = 0; g < e->dr.n_grp; g++) {
 		const struct group *q = &e->dr.grp[g];
 		uint32_t mask, k;
 		char words[256];
 
-		if (!cnd_uses(e, c, g) || grp_is_at(q->rule))     /* cnd_uses: a matcher of the Patterns tab, which is a string matcher */
+		if (!cnd_unit_uses(e, top, g) || q->kind != GRP_KIND_STR || grp_is_at(q))
 			continue;
 		mask = grp_mask((struct kof_editor *)(uintptr_t)e, g);
 		for (k = 0; k < n_rng && rng_mask[k] != mask; k++)
@@ -259,41 +295,45 @@ static const char *form_condition(const struct kof_editor *e, uint32_t ci, struc
 		char name[FORM_NAME_MAX];
 
 		for (g = 0; g < e->dr.n_grp; g++)
-			if (cnd_uses(e, c, g) && (e->dr.decl[i].grp & (1u << g)))
+			if (cnd_unit_uses(e, top, g) && e->dr.grp[g].kind == GRP_KIND_STR && (e->dr.decl[i].grp & (1u << g)))
 				break;
 		if (g == e->dr.n_grp)
 			continue;
-		snprintf(name, sizeof name, "s%u", i);
+		/* Numbered from 1, as the strings table numbers its rows (owner, 2026-11-25: "string bắt đầu id là s1"). */
+		snprintf(name, sizeof name, "s%u", i + 1u);
 		if ((why = form_str(d, &e->dr.decl[i], name)) != NULL)
 			return why;
 	}
-	/* The matchers. */
+	/* The string matchers. */
 	for (g = 0; g < e->dr.n_grp; g++) {
 		const struct group *q = &e->dr.grp[g];
 		char names[KOF_FORM_MAX_ARG * (FORM_NAME_MAX + 2u)];
 		size_t at = 0;
 		uint32_t k = 0, mask;
 
-		if (!cnd_uses(e, c, g))
+		if (!cnd_unit_uses(e, top, g) || q->kind != GRP_KIND_STR)
 			continue;
 		for (i = 0; i < e->dr.n_decl; i++)
 			if (e->dr.decl[i].grp & (1u << g)) {
 				if (at + FORM_NAME_MAX + 2u >= sizeof names)
 					return "a matcher lists more markers than a diagnose allows";
-				at += (size_t)snprintf(names + at, sizeof names - at, "%ss%u", k ? ", " : "", (unsigned)i);
+				at += (size_t)snprintf(names + at, sizeof names - at, "%ss%u", k ? ", " : "", (unsigned)(i + 1u));
 				k++;
 			}
 		if (!k)
 			return "it names a matcher with no marker";
 		if (k > KOF_FORM_MAX_ARG)
-			return "a matcher lists more than sixteen markers";
+			return "a matcher lists more than 255 markers";
 		if (!(it = form_item(d, KDS_FIND, &why)))
 			return why;
-		snprintf(it->s1, sizeof it->s1, "m%u", (unsigned)grp_loc(e, g));
-		it->a = (uint16_t)(q->rule > 3 ? 0 : q->rule);
-		if (grp_is_at(q->rule)) {
-			if (k != 1u)
-				return "an AT matcher compares ONE marker";
+		kofeditor_leaf_name(LEAF_M, grp_loc(e, g), it->s1, sizeof it->s1);
+		it->a = (uint16_t)(q->rule > 2 ? 0 : q->rule);
+		if (grp_is_at(q) && (k > 1u || q->at_range)) {
+			if ((why = form_find_range(e, g, k, it)) != NULL)
+				return why;
+		} else if (grp_is_at(q)) {
+			/* One string at the offset: the engine's AT, whatever the mode (one comparison, one answer). */
+			it->a = (uint16_t)KOF_FORM_R_AT;
 			it->b = q->at_anchor;
 			it->v = (uint64_t)q->at_off;
 		} else {
@@ -315,6 +355,27 @@ static const char *form_condition(const struct kof_editor *e, uint32_t ci, struc
 			return why;
 		d->n++;
 	}
+	*n_rng_out = n_rng;
+	return NULL;
+}
+
+static const char *form_condition_leaves(const struct kof_editor *e, uint32_t top, struct kof_dsrc *d);
+
+/* The declarations of one top-level condition and its sub conditions (one unit: cnd_unit_text). */
+static const char *form_condition(const struct kof_editor *e, uint32_t ci, struct kof_dsrc *d)
+{
+	const char *why = NULL;
+	uint32_t n_rng = 0, rng_mask[MAX_GROUP];
+	char text[4u * MAX_GROUP * sizeof e->dr.cnd[0].expr], expr[sizeof text * 2u];
+	struct kof_dsrc_item *it;
+
+	/* The expression is checked first, before anything is made, and written after the matchers it names. */
+	if ((why = cnd_unit_text(e, ci, text, sizeof text)) != NULL || (why = form_expr(e, text, expr, sizeof expr)) != NULL)
+		return why;
+	if ((why = form_condition_body(e, ci, &n_rng, rng_mask, d)) != NULL)
+		return why;
+	if ((why = form_condition_leaves(e, ci, d)) != NULL)
+		return why;
 	if (!(it = form_item(d, KDS_EXPR, &why)))
 		return why;
 	if (!form_text(d, &it->t1, &it->n1, expr, strlen(expr), &why))
@@ -323,8 +384,17 @@ static const char *form_condition(const struct kof_editor *e, uint32_t ci, struc
 	return NULL;
 }
 
-/* The declarations of one BLOCKS matcher: its blocks, and itself. */
-static const char *form_block_matcher(const struct kof_editor *e, uint32_t g, struct kof_dsrc *d)
+/* The blocks a source already declares (a block named by two matchers is declared once), at most the form's own bound. */
+struct form_seen {
+	uint32_t blk[KOF_FORM_MAX_BLOCK];
+	uint32_t n;
+};
+
+/*
+ * THE DECLARATIONS OF ONE BLOCK MATCHER: the blocks it holds and itself, named `name` (H1). `seen` is the blocks this source
+ * already declares, NULL for a matcher that is a unit alone.
+ */
+static const char *form_sim(const struct kof_editor *e, uint32_t g, const char *name, struct form_seen *seen, struct kof_dsrc *d)
 {
 	const struct group *q = &e->dr.grp[g];
 	const char *why = NULL;
@@ -333,15 +403,14 @@ static const char *form_block_matcher(const struct kof_editor *e, uint32_t g, st
 	size_t at = 0;
 	uint8_t k;
 
+	/* (n_sim is at most GRP_SIM_MAX, under a matcher's one-byte count of names: KOF_FORM_MAX_ARG) */
 	if (!q->n_sim)
 		return "it holds no block";
-	if (q->n_sim > KOF_FORM_MAX_ARG)
-		return "it holds more than sixteen blocks";
 	if (q->pct < 1u || q->pct > 100u)
 		return "its threshold is not a percentage from 1 to 100";
 	for (k = 0; k < q->n_sim; k++) {
 		const struct mtn_block *b;
-		char words[64], name[FORM_NAME_MAX];
+		char words[64], bname[FORM_NAME_MAX];
 		uint32_t mask = 0, j;
 
 		if (q->sim[k].what != SIM_IT_BLOCK || q->sim[k].blk >= e->dr.n_blk || !e->dr.blk)
@@ -353,29 +422,130 @@ static const char *form_block_matcher(const struct kof_editor *e, uint32_t g, st
 			return "a block's region has no name the source reader knows";
 		if (b->n_hash < kgenome_mutation_block_min(mask) || b->n_hash > KOF_FORM_HASH_MAX)
 			return "a block has too few or too many hashes";
-		snprintf(name, sizeof name, "b%u", (unsigned)q->sim[k].blk);
+		snprintf(bname, sizeof bname, "b%u", (unsigned)q->sim[k].blk);
 		/* a block named twice is one block */
 		for (j = 0; j < k; j++)
 			if (q->sim[j].blk == q->sim[k].blk)
 				return "it names a block twice";
+		at += (size_t)snprintf(names + at, sizeof names - at, "%s%s", k ? ", " : "", bname);
+		if (seen) {
+			for (j = 0; j < seen->n && seen->blk[j] != q->sim[k].blk; j++)
+				;
+			if (j < seen->n)
+				continue;
+			if (seen->n >= KOF_FORM_MAX_BLOCK)
+				return "it names more blocks than a diagnose may hold";
+			seen->blk[seen->n++] = q->sim[k].blk;
+		}
 		if (!(it = form_item(d, KDS_BLOCK, &why)))
 			return why;
-		snprintf(it->s1, sizeof it->s1, "%s", name);
+		snprintf(it->s1, sizeof it->s1, "%s", bname);
 		it->b = b->side == (uint8_t)KGENOME_MUTATION_SIDE_LIB ? 1u : 0u;
 		it->v = mask;
 		if (!form_text(d, &it->t1, &it->n1, words, strlen(words), &why) ||
 		    !form_text(d, &it->t2, &it->n2, (const char *)b->hash, (size_t)b->n_hash * sizeof b->hash[0], &why))
 			return why;
 		d->n++;
-		at += (size_t)snprintf(names + at, sizeof names - at, "%s%s", k ? ", " : "", name);
 	}
 	if (!(it = form_item(d, KDS_SIMILAR, &why)))
 		return why;
-	snprintf(it->s1, sizeof it->s1, "m%u", (unsigned)grp_loc(e, g));
+	snprintf(it->s1, sizeof it->s1, "%s", name);
 	it->a = q->pct;
 	if (!form_text(d, &it->t1, &it->n1, names, at, &why))
 		return why;
 	d->n++;
+	return NULL;
+}
+
+/* The declarations of one BLOCKS matcher that is a unit of its own: its blocks, and itself. */
+static const char *form_block_matcher(const struct kof_editor *e, uint32_t g, struct kof_dsrc *d)
+{
+	char name[FORM_NAME_MAX];
+
+	kofeditor_leaf_name(LEAF_H, grp_loc(e, g), name, sizeof name);
+	return form_sim(e, g, name, NULL, d);
+}
+
+/*
+ * A METADATA LEAF THAT IS NOT ONE ENGINE FACT, as KOF_META (owner, 2026-11-29: "Metadata là query ... phải dùng macro để gọi kết quả"):
+ * the leaf made into the engine's query (draft_mblock_query, checked by the engine's own check) and its bytes - the reader's and the
+ * wire's one encoding - so what Save writes is what the builder reads and the loader takes. A leaf 1:1 with a fact stays KOF_DIAG_FACT
+ * (form_condition_leaves), so a diagnose saved before is written byte for byte as it was.
+ */
+static const char *form_meta(const struct kof_editor *e, uint32_t bi, const char *name, struct kof_dsrc *d)
+{
+	const struct mblock *b = &e->dr.mb[bi];
+	struct kof_form_query *q;
+	struct kof_dsrc_item *it;
+	const char *why = NULL;
+	uint8_t *bytes = NULL;
+	size_t bn = 0;
+
+	if (b->cl.n_val > MB_VAL_MAX)
+		return "a metadata leaf lists more values than the panel holds";
+	if (!(q = draft_mblock_query(e, bi, &why)))
+		return why;
+	bn = kof_form_query_size(q);
+	if (!(bytes = malloc(bn ? bn : 1u)) || kof_form_query_write(q, bytes) != bn)
+		why = "out of memory";
+	kof_form_query_free(q);
+	if (!why && (it = form_item(d, KDS_META_LEAF, &why)) != NULL) {
+		snprintf(it->s1, sizeof it->s1, "%s", name);
+		it->a = b->group;
+		if (form_text(d, &it->t2, &it->n2, (const char *)bytes, bn, &why))
+			d->n++;
+	}
+	free(bytes);
+	return why;
+}
+
+/*
+ * THE LEAVES OF A CONDITION THAT ARE NOT STRING MATCHERS (owner, 2026-11-26): every block matcher it names (H), every fact (F)
+ * and anomaly (A) - each under the name the panel draws (kofeditor_leaf_name), in the order of kofeditor_leaf_order. A fact and
+ * an anomaly are the gate's own condition as a named leaf (KOF_DIAG_FACT, KOF_DIAG_ANOMALY), printed by the shared printer.
+ */
+static const char *form_condition_leaves(const struct kof_editor *e, uint32_t top, struct kof_dsrc *d)
+{
+	uint16_t fact = 0;
+	uint64_t fval = 0;
+	struct form_seen seen;
+	uint32_t slots[LEAF_SLOTS], ns = kofeditor_leaf_order(e, slots, LEAF_SLOTS), i;
+	const char *why = NULL;
+
+	memset(&seen, 0, sizeof seen);
+	for (i = 0; i < ns; i++) {
+		struct kof_dsrc_item *it;
+		char name[FORM_NAME_MAX];
+		uint8_t k;
+		uint32_t n;
+
+		if (!cnd_unit_uses(e, top, slots[i]) || !kofeditor_leaf_of(e, slots[i], &k, &n) || k == LEAF_M)
+			continue;
+		kofeditor_leaf_name(k, n, name, sizeof name);
+		if (k == LEAF_H) {
+			if ((why = form_sim(e, slots[i], name, &seen, d)) != NULL)
+				return why;
+			continue;
+		}
+		/* A METADATA LEAF 1:1 WITH AN ENGINE FACT (draft_mblock_fact) is KOF_DIAG_FACT, as it always was; every other leaf is KOF_META
+		 * (form_meta). */
+		if (k == LEAF_F && !draft_mblock_fact(&e->dr.mb[n - 1u], &fact, &fval)) {
+			if ((why = form_meta(e, n - 1u, name, d)) != NULL)
+				return why;
+			continue;
+		}
+		if (!(it = form_item(d, k == LEAF_F ? KDS_FACT_LEAF : KDS_ANOMALY_LEAF, &why)))
+			return why;
+		snprintf(it->s1, sizeof it->s1, "%s", name);
+		if (k == LEAF_F) {
+			it->a = fact;
+			it->v = fval;
+		} else {
+			it->a = (uint16_t)(e->dr.aleaf[n - 1u].val >> 32);
+			it->b = (uint16_t)(e->dr.aleaf[n - 1u].val & 63u);
+		}
+		d->n++;
+	}
 	return NULL;
 }
 

@@ -419,10 +419,10 @@ static void print_rar(const void *v, const struct kof_obj_ctx *ctx, kof_buf buf)
  */
 
 /* What the entry says it is coded with, as a word. Empty for a stored one,
- * which is most of them - see kof_unp_method_name. */
+ * which is most of them - see kuncoat_method_name. */
 static const char *ent_coding(const struct kof_entry *e)
 {
-	return e->coding[0] ? kof_unp_method_name(e->coding[0]) : "";
+	return e->coding[0] ? kuncoat_method_name(e->coding[0]) : "";
 }
 
 /*
@@ -436,7 +436,7 @@ static const char *ent_coding(const struct kof_entry *e)
  * are the same number; for a coded one they are not, and an ARJ listing that
  * printed the compressed length beside a name read as an archive of tiny files.
  * Every coded entry carries the decoded length in the low half of out_hint -
- * see KOF_UNP_LZX and KOF_UNP_LZHUF_ARJ - whatever the format.
+ * see KUNCOAT_METHOD_LZX and KUNCOAT_METHOD_LZHUF_ARJ - whatever the format.
  *
  * AND A SCATTERED ENTRY HAS NO OFFSET. Its bytes are not a range of the object
  * at all, so `off` is not a number to print; the dash is the honest answer

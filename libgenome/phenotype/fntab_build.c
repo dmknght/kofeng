@@ -341,7 +341,7 @@ static uint32_t fntab_code_extents(const struct kgenome_obj *obj, uint64_t size,
 	}
 	if (obj->format == KGENOME_FMT_ELF) {
 		const struct kgenome_elf_info *e = kgenome_obj_elf(obj);
-		const int rel = e->e_type == KGENOME_ELF_REL;
+		const int rel = kgenome_elf_kind_relocatable(e->kind);
 		uint64_t hdr;
 
 		for (i = 1; i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS && n < cap; i++) {

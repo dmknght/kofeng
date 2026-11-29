@@ -1,7 +1,7 @@
 /*
  * probe_entry_00.c - an unpacker for cabinets that takes the parsed entries by
  * index, to exercise the entry slots of the module ABI: unpack_entry
- * (kunp_static_entry), child_entry (kunp_rcstruct_child_entry) and the indices and
+ * (kuncoat_decompress_entry), the entry of kof_rebuild_id and the indices and
  * hints a module may get wrong.
  *
  * bases/decomp/cab.c does the same with the cabinet's own coding for each entry. This
@@ -27,14 +27,14 @@ KOF_DEFINE_UNPACK
 		return;
 	(void)kof_cab_next(ctx, &cur);         /* the table is read through the walk (see zip.c) */
 	kof_debug("Probe.entries", c->n_entries);
-	kof_debug("Probe.bad_index", kunp_static_entry(KOF_UNP_STORED, 99, 8));
-	kof_debug("Probe.max_index", kunp_static_entry(KOF_UNP_STORED, 0xffffffffu, 8));
-	kof_debug("Probe.bad_method", kunp_static_entry(0xffffu, 0, 8));
-	kof_debug("Probe.e0", kunp_static_entry(KOF_UNP_STORED, 0, 8));
-	kunp_rcstruct_child_entry(0);
-	kof_debug("Probe.done0", kunp_rcstruct_done());
-	kof_debug("Probe.e1", kunp_static_entry(KOF_UNP_STORED, 1, 16));
-	kunp_rcstruct_child_entry(1);
-	kof_debug("Probe.done1", kunp_rcstruct_done());
-	kof_debug("Probe.hint_huge", kunp_static_entry(KOF_UNP_STORED, 0, 0xffffffffffffffffull));
+	kof_debug("Probe.bad_index", kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_STORED, .index = 99, .out_hint = 8 }));
+	kof_debug("Probe.max_index", kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_STORED, .index = 0xffffffffu, .out_hint = 8 }));
+	kof_debug("Probe.bad_method", kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = 0xffffu, .index = 0, .out_hint = 8 }));
+	kof_debug("Probe.e0", kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_STORED, .index = 0, .out_hint = 8 }));
+	kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .entry = 0, .entry_set = 1 });
+	kof_debug("Probe.done0", kof_rebuild_done());
+	kof_debug("Probe.e1", kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_STORED, .index = 1, .out_hint = 16 }));
+	kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .entry = 1, .entry_set = 1 });
+	kof_debug("Probe.done1", kof_rebuild_done());
+	kof_debug("Probe.hint_huge", kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_STORED, .index = 0, .out_hint = 0xffffffffffffffffull }));
 }

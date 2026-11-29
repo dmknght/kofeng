@@ -52,6 +52,7 @@
 
 static int fails;
 static struct kof_editor E;
+#include "draft_cat.h"   /* the tree's Pathogens catalog lent to the editor (dc_load): a unit's type is its variant's */
 static char dir[400], root[300], msg[800];
 static const char *builder = "build/release/bin/ksigbuilder";
 static const char *dbdir = "build/test/databases-sigs";
@@ -185,8 +186,7 @@ static void new_draft(void)
 	memset(&E.dr, 0, sizeof E.dr);
 	E.dr.blk = calloc(64, sizeof *E.dr.blk);
 	E.dr.fmt_mask = 1u << KOF_FMT_ELF;
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
+	(void)dc_load(&E, "bases/pathogens");
 }
 
 /* One block of a real file into the block table, as the engine's carve offers it. */
@@ -237,12 +237,11 @@ static uint32_t load_file(const char *stem, int *linked)
 		if (DS->item[i].kind == KDS_SIMILAR)
 			pct = DS->item[i].a;
 	}
-	snprintf(E.dr.family, sizeof E.dr.family, "%.40s", v.family);
-	snprintf(E.dr.variant, sizeof E.dr.variant, "%.40s_%.20s", v.family, v.variant);
 	blk_set_picked(&E, blk, 1);
 	g = grp_of_block(&E, blk);
+	snprintf(E.dr.grp[g].family, sizeof E.dr.grp[g].family, "%.40s", v.family);
+	snprintf(E.dr.grp[g].variant, sizeof E.dr.grp[g].variant, "%.40s_%.20s", v.family, v.variant);
 	snprintf(E.dr.grp[g].tag, sizeof E.dr.grp[g].tag, "%s", v.tag);
-	E.dr.grp[g].utype = (uint8_t)(v.type + 1u);
 	E.dr.grp[g].pct = (uint8_t)pct;
 	*linked = draft_link_unit(&E, 1, g, dir, kof_diag_id32_(stem), stem);
 	kof_dsrc_view_free(&v);
@@ -380,7 +379,8 @@ static uint32_t tick(uint32_t blk, const char *tag, unsigned pct)
 	blk_set_picked(&E, blk, 1);
 	g = grp_of_block(&E, blk);
 	snprintf(E.dr.grp[g].tag, sizeof E.dr.grp[g].tag, "%s", tag);
-	E.dr.grp[g].utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1u);
+	snprintf(E.dr.grp[g].family, sizeof E.dr.grp[g].family, "%s", "Mirai");
+	snprintf(E.dr.grp[g].variant, sizeof E.dr.grp[g].variant, "%s", "Mirai_A");     /* Botnet in the tree's catalog */
 	E.dr.grp[g].pct = (uint8_t)pct;
 	return g;
 }

@@ -527,6 +527,9 @@ static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, ui
 			kgenome_emu_snap_take(e, a0, a1);
 		return 0;
 	case EMU_SYS_MUNMAP:
+		if (e->lay)
+			kgenome_emu_lay_unmap(e, a0, a1);       /* a forced run's labels: the allocation is gone */
+		return 0;
 	case EMU_SYS_BRK:
 	case EMU_SYS_FTRUNCATE:
 	case EMU_SYS_CLOSE:
@@ -1048,6 +1051,8 @@ static uint64_t sys_io(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t
 	*mine = 1;
 	switch (nr) {
 	case EMU_SYS_PWRITE64:
+		if (a0 > 2 && e->lay)
+			(void)kgenome_emu_lay_export(e, a1, kgenome_emu_sys_arg(e, 2), e->rip);   /* EXPORT_CALL */
 		return kgenome_emu_sys_arg(e, 2);             /* wrote it all */
 	case EMU_SYS_WRITEV:
 	case EMU_SYS_READV: {
@@ -1080,6 +1085,8 @@ static uint64_t sys_io(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t
 				memcpy(&len, ent + 8, 8);
 			}
 			if (nr == EMU_SYS_WRITEV) {
+				if (a0 > 2 && e->lay)
+					(void)kgenome_emu_lay_export(e, base, len, e->rip);   /* EXPORT_CALL */
 				/* Kept, up to what the say buffer holds, the
 				 * same way WRITE keeps it. */
 				if (a0 <= 2u && e->n_say < KGENOME_EMU_SAY) {
@@ -1183,6 +1190,9 @@ static uint64_t sys_io(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t
 	case EMU_SYS_WRITE: {
 		uint64_t n = kgenome_emu_sys_arg(e, 2);
 
+		/* A forced run's EXPORT_CALL: a buffer written out to a file (a memfd is one) - kgenome_emu_set_events */
+		if (a0 > 2 && e->lay)
+			(void)kgenome_emu_lay_export(e, a1, n, e->rip);
 		if (a0 <= 2 && e->n_say < KGENOME_EMU_SAY) {
 			uint64_t room = KGENOME_EMU_SAY - e->n_say;
 
@@ -1309,6 +1319,18 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 				uint64_t r;
 
 				if (wid >= KGENOME_EMU_WIN_API_COUNT) {
+					int mine = 0;
+
+					/* A Zw* alias, an out-parameter answer: see kgenome_emu_win_export_do (THM-6). */
+					r = kgenome_emu_win_export_do(e, wid - KGENOME_EMU_WIN_API_COUNT, stop_out, &mine);
+					if (mine) {
+						const struct kgenome_emu_win_name *w =
+							kgenome_emu_win_export_at(wid - KGENOME_EMU_WIN_API_COUNT, NULL);
+
+						kgenome_emu_win_event_note(e, wid, r);
+						kgenome_emu_win_trace(e, w ? w->name : "?", "= ", r);
+						return r;
+					}
 					/* A name with a stub and no model: answer 0, and say so. On i386 a count nobody knows
 					 * leaves the callee's cleanup a guess. */
 					*stop_out = 0;
@@ -1316,7 +1338,19 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 					if (e->bits == 32 && kgenome_emu_win_export_argc(wid - KGENOME_EMU_WIN_API_COUNT) ==
 								KGENOME_EMU_WIN_ARGC_UNKNOWN)
 						e->unmodelled_guess++;
-					return kgenome_emu_win_export_answer(wid - KGENOME_EMU_WIN_API_COUNT);
+					r = kgenome_emu_win_export_answer(wid - KGENOME_EMU_WIN_API_COUNT);
+					/* SAID, in the same log as a modelled call: the event's id is the trap's, past
+					 * KGENOME_EMU_WIN_API_COUNT, and kgenome_emu_win_export_at(id - COUNT) names it. A
+					 * count alone left 39-55 calls of every Themida run invisible, the anti-debug and
+					 * window probes among them. */
+					kgenome_emu_win_event_note(e, wid, r);
+					{
+						const struct kgenome_emu_win_name *w =
+							kgenome_emu_win_export_at(wid - KGENOME_EMU_WIN_API_COUNT, NULL);
+
+						kgenome_emu_win_trace(e, w ? w->name : "?", "(no model) = ", r);
+					}
+					return r;
 				}
 				r = kgenome_emu_winapi_do(e, wid, stop_out);
 

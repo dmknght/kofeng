@@ -316,7 +316,7 @@ void pdf_dict_scan(kof_buf f, uint64_t off, uint64_t len,
 	 *
 	 * cat_off/cat_len were falling back to the filter's own name when the
 	 * dictionary declared no type, because a filter name IS bytes that are
-	 * in the file and kunp_rcstruct_name needs a range rather than a string. It
+	 * in the file and kof_rebuild_id needs a range rather than a string. It
 	 * built, it named every child, and it read wrong: a document's tree
 	 * came out as "//1.FlateDecode //2.FlateDecode //3.FlateDecode", which
 	 * is a list of how things are compressed where a reader is looking for

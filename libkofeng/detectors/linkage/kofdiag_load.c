@@ -8,8 +8,12 @@
 #include <string.h>
 
 #include "kofdiag.h"
+#include "kofmeta.h"
 #include "../../databases/pack/diagform.h"
 #include "../../analyzers/parsers/kofformat.h"
+#include <kofmod/elf.h>
+#include <kofmod/pe.h>
+#include <kofmod/kofsym.h>
 #include <celllysis/nucleo.h>
 
 int kof_diag_gate_valid(uint16_t fact, uint64_t val)
@@ -35,6 +39,171 @@ int kof_diag_gate_valid(uint16_t fact, uint64_t val)
 		return nm && strcmp(nm, "?") != 0;
 	}
 	return 1;
+}
+
+int kof_diag_form_leaves_valid(const struct kof_form *f)
+{
+	uint16_t i;
+
+	if (!f)
+		return 0;
+	for (i = 0; i < f->n_match; i++) {
+		const struct kof_form_match *m = &f->match[i];
+		uint16_t base = kof_diag_fact_base(m->fact);
+
+		if (m->kind == KOF_FORM_M_FACT &&
+		    (!kof_diag_fact_op_ok(m->fact) || base == KOF_FACT_ANOMALY || base == KOF_FACT_NUCLEO))
+			return 0;
+		if (m->kind == KOF_FORM_M_ANOMALY && !kof_diag_gate_valid((uint16_t)KOF_FACT_ANOMALY, m->val))
+			return 0;
+		/* a metadata query names what kofmeta.h has: its group, attribute, operator and values */
+		if (m->kind == KOF_FORM_M_QUERY && kof_meta_query_why(m->query))
+			return 0;
+	}
+	return 1;
+}
+
+/* How many records of one half of a symbol block (the Imports half is the undefined ones, as kof_sym_extents splits them).
+ * Walked to what the bytes hold, not to the count the header states (the bound kof_sym_extents keeps). */
+static uint64_t sym_half_count(const uint8_t *b, uint32_t n, int exports)
+{
+	uint32_t total = kof_sym_count(b, n), i;
+	uint64_t k = 0;
+
+	if (n < KOF_SYM_HDRLEN)
+		return 0;
+	if (total > (n - KOF_SYM_HDRLEN) / KOF_SYM_RECLEN)
+		total = (n - KOF_SYM_HDRLEN) / KOF_SYM_RECLEN;
+	for (i = 0; i < total; i++) {
+		const uint8_t *r = kof_sym_rec(b, n, i);
+
+		if (r && (((r[KOF_SYM_R_FLAGS] & KOF_SYM_F_UNDEFINED) == 0u) == (exports != 0)))
+			k++;
+	}
+	return k;
+}
+
+/* KNOWN DEFECT META2-D1 (2026-11-25, R) [sev M]: a count fact answers the parser's clamped count, not the file's.
+ * Trigger: an ELF/PE declaring more segments/sections than the parse keeps (phnum 64, ELF shnum 128, PE sec_count 96).
+ * Effect: "> 100 sections" or "== 200" answers wrong instead of "no answer" - a cap deleting evidence.
+ * Reproducer: none yet (constructed ELF with phnum 80, condition SEGMENTS == 80).
+ * Fix: answer 0 (no answer) when the kept count is below the claimed one, or answer the *_claimed value. */
+int kof_diag_fact_value(const struct kof_diag_fact_req *rq, uint16_t fact, uint64_t *val)
+{
+	const struct kof_obj_ctx *ctx = rq ? rq->ctx : NULL;
+	const struct kgenome_elf_info *ei = NULL;
+	const struct kgenome_pe_info *pi = NULL;
+	uint64_t v;
+
+	if (!ctx || !val)
+		return 0;
+	/* The object's size is every object's, whatever its format (KOF_FACT_SIZE_MIN compares against it). */
+	if (fact == KOF_FACT_SIZE_MIN) {
+		*val = ctx->obj_size;
+		return 1;
+	}
+	/* The prelude oc_diag_fact_holds always had: an ELF answers from a valid parse, a PE from any view, nothing else answers. */
+	if (ctx->format == KOF_FMT_ELF) {
+		ei = kof_elf(ctx);
+		if (!ei || !ei->valid)
+			return 0;
+	} else if (ctx->format == KOF_FMT_PE) {
+		pi = kof_pe(ctx);
+	}
+	if (!ei && !pi)
+		return 0;
+	switch (fact) {
+	case KOF_FACT_ENTRY_PERM:
+		/* Each format's own word for it (KOF_PERM_* / KOF_PE_PERM_*): the two enums agree bit for bit by declaration only. */
+		v = ei ? (uint64_t)ei->entry_perm : pi ? (uint64_t)pi->entry_perm : 0u;
+		break;
+	case KOF_FACT_SECTIONS:
+		v = ei ? (uint64_t)ei->shnum : pi ? (uint64_t)pi->sec_count : 0u;
+		break;
+	/* DESIGN (owner 2026-11-25), not built yet: PT_LOAD is a kind of segment, so it is declared inside the Segment metadata
+	 * row, not as a row of its own. The count is kgenome_elf_info.load_count; traps: clamp/past-EOF undercount, PE has none,
+	 * ET_REL has 0. How the Segment row shows the segment type is not decided. */
+	case KOF_FACT_SEGMENTS:
+		if (!ei)
+			return 0;               /* a PE's mappings are its sections: KOF_FACT_SECTIONS */
+		v = (uint64_t)ei->phnum;
+		break;
+	case KOF_FACT_ENTRY_POINT:
+		v = ei ? ei->entry_addr : pi ? pi->entry_rva : 0u;
+		break;
+	case KOF_FACT_IMPORTS:
+	case KOF_FACT_EXPORTS:
+		/* KNOWN DEFECT METAENG-D1 (2026-11-29, R) [sev L]: kof_diag_fact_value answers a count of 0 when the request has no symbol block.
+		 * Trigger: a tool's context (kof_meta_value from the viewer, kof_meta_query with no syms) for a PE that imports. Effect: the menu
+		 * offers "0 (this file)" for the import / export count. Reproducer: kof_meta_value(pe_imports, count) on any PE that imports.
+		 * Fix: no symbol block is no answer (return 0) here, or the tool builds the block once and passes it. */
+		if (rq->sym && kof_sym_truncated(rq->sym, rq->sym_n))
+			return 0;
+		v = rq->sym ? sym_half_count(rq->sym, rq->sym_n, fact == KOF_FACT_EXPORTS) : 0u;
+		break;
+	default:
+		return 0;
+	}
+	*val = v;
+	return 1;
+}
+
+/* The comparison a numeric fact makes when the condition names none: SIZE_MIN is a minimum, a count is equality. */
+unsigned kof_diag_fact_native_op(uint16_t base)
+{
+	switch (base) {
+	case KOF_FACT_SIZE_MIN:
+		return KOF_FACT_OP_GE;
+	case KOF_FACT_SECTIONS:
+	case KOF_FACT_SEGMENTS:
+	case KOF_FACT_IMPORTS:
+	case KOF_FACT_EXPORTS:
+		return KOF_FACT_OP_EQ;
+	default:
+		return KOF_FACT_OP_NATIVE;     /* takes no operator */
+	}
+}
+
+/* A fact a record may hold: a fact this build has, and an operator only on a fact that takes one. */
+int kof_diag_fact_op_ok(uint16_t fact)
+{
+	uint16_t base = kof_diag_fact_base(fact);
+	unsigned op = kof_diag_fact_op(fact);
+
+	if (!base || base >= KOF_FACT_COUNT || op >= KOF_FACT_OP_COUNT)
+		return 0;
+	return op == KOF_FACT_OP_NATIVE || kof_diag_fact_native_op(base) != KOF_FACT_OP_NATIVE;
+}
+
+/* The one form of a condition's fact: an operator equal to the fact's own comparison is written as none. */
+uint16_t kof_diag_fact_canon(uint16_t fact)
+{
+	uint16_t base = kof_diag_fact_base(fact);
+
+	return kof_diag_fact_op(fact) == kof_diag_fact_native_op(base) ? base : fact;
+}
+
+int kof_diag_fact_cmp(uint16_t fact, uint64_t have, uint64_t want)
+{
+	unsigned op = kof_diag_fact_op(fact);
+
+	if (op == KOF_FACT_OP_NATIVE)
+		op = kof_diag_fact_native_op(kof_diag_fact_base(fact));
+	switch (op) {
+	case KOF_FACT_OP_EQ: return have == want;
+	case KOF_FACT_OP_GT: return have > want;
+	case KOF_FACT_OP_LT: return have < want;
+	case KOF_FACT_OP_GE: return have >= want;
+	case KOF_FACT_OP_LE: return have <= want;
+	default:             return 0;
+	}
+}
+
+const char *kof_diag_op_name(unsigned op)
+{
+	static const char *const name[KOF_FACT_OP_COUNT] = { "", "==", ">", "<", ">=", "<=" };
+
+	return op < KOF_FACT_OP_COUNT ? name[op] : "?";
 }
 
 /* ---- loading -------------------------------------------------------------
@@ -397,7 +566,7 @@ static int diag_load_(kof_buf rec, struct kof_diag *out, const struct kof_diag_s
 					uint16_t fc = (uint16_t)(w[0] |
 							 (w[1] << 8));
 
-					if (!fc || fc >= KOF_FACT_COUNT)
+					if (!kof_diag_fact_op_ok(fc))
 						return 0;
 					for (t = 0; t < 8u; t++)
 						v |= (uint64_t)w[2 + t]
@@ -439,7 +608,13 @@ int kof_diag_load(kof_buf rec, struct kof_diag *out, const struct kof_diag_store
 			ok = 0;
 		else if (fa.n) {
 			out->form = kof_form_decode(fa.p, fa.n, NULL);
-			ok = out->form != NULL;
+			/* A leaf that names a fact or an anomaly this build does not have is the record's refusal, as a WHEN
+			 * condition that does is (a condition silently dropped is a diagnose matching what its author excluded). */
+			ok = out->form != NULL && kof_diag_form_leaves_valid(out->form);
+			if (!ok && out->form) {
+				kof_form_free((struct kof_form *)(uintptr_t)out->form);
+				out->form = NULL;
+			}
 		} else {
 			uint8_t k;
 

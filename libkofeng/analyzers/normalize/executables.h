@@ -77,7 +77,7 @@
  *
  * The output is a DERIVED OBJECT with its own offset space, never a rewrite of
  * the original. Nothing that reads or writes the file at a position may be
- * handed an offset from here: kunp_static_peek, kof_find_str_at and above all
+ * handed an offset from here: kuncoat_decompress_peek, kof_find_str_at and above all
  * cure_patch address the object as it lies on disk, and a module author has no
  * way to know which view an offset came from. The span map below is what maps
  * an output position back when a report needs to name one.
@@ -212,6 +212,12 @@ struct kof_exe_norm_span {
  * text and the view would be a copy - and then no view should be made.
  */
 int kof_exe_unwide(const uint8_t *in, uint64_t n, uint8_t *out);
+/*
+ * The same narrowing with the run floor given by the caller (`min` characters, at least 1), and `out` may be `in`.
+ * KOF_EXE_NORM_WIDE_MIN stands in for the evidence that a run is text; a caller that HAS that evidence (a range a
+ * module declared as decrypted text, sx_norm_patch_unwide) passes 1.
+ */
+int kof_exe_unwide_min(const uint8_t *in, uint64_t n, uint8_t *out, uint64_t min);
 
 /*
  * THE OTHER HALF OF THE PROMISE AT THE TOP OF THIS FILE: a base64 payload said

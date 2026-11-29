@@ -18,7 +18,7 @@ static void print_syms(const uint8_t *blk, uint32_t w);
  * reads whatever now lies at a stale offset and finds nothing: this tool
  * printed "symbols none count=0" for a view whose parent has 994 records.
  *
- * File scope, beside kex_g_parent_format, because the printer is reached through
+ * File scope because the printer is reached through
  * the format table and the result is not one of its arguments. Set for the
  * length of one object and cleared with it, so the file's own symbols are never
  * printed under a child's name.

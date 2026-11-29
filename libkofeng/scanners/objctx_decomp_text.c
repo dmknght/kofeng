@@ -135,13 +135,13 @@ uint64_t oc_unpack_hextext(const struct kof_obj_ctx *ctx, kof_buf b,
 		out[n++] = (uint8_t)((hi << 4) | v);
 		hi = -1;
 		if (n == sizeof out) {
-			if (!oc_emit(ctx, out, n))
+			if (!oc_rebuild_write(ctx, out, n))
 				return produced;
 			produced += n;
 			n = 0;
 		}
 	}
-	if (n && oc_emit(ctx, out, n))
+	if (n && oc_rebuild_write(ctx, out, n))
 		produced += n;
 	KOF_TRACE("[decomp] hextext off=%llu len=%llu produced %llu byte(s)\n", (unsigned long long)off,
 		  (unsigned long long)len, (unsigned long long)produced);
@@ -183,7 +183,7 @@ uint64_t oc_unpack_textcode(const struct kof_obj_ctx *ctx, uint32_t method,
 	 * textcode.h. Answered first so the buffer below is only ever
 	 * allocated for a coding that can be bounded.
 	 */
-	if (method == KOF_UNP_RUNLENGTH) {
+	if (method == KUNCOAT_METHOD_RUNLENGTH) {
 		struct expand_sink snk = { 0 };
 
 		snk.ctx = ctx;
@@ -206,7 +206,7 @@ uint64_t oc_unpack_textcode(const struct kof_obj_ctx *ctx, uint32_t method,
 	}
 	scan_charge(sc, len);
 
-	st = method == KOF_UNP_ASCII85
+	st = method == KUNCOAT_METHOD_ASCII85
 	   ? kuncoat_a85_decode(b.p + off, len, buf, len, &got)
 	   : kuncoat_ahx_decode(b.p + off, len, buf, len, &got);
 	if (st != KUNCOAT_OK) {
@@ -218,7 +218,7 @@ uint64_t oc_unpack_textcode(const struct kof_obj_ctx *ctx, uint32_t method,
 		 * damaged archive. */
 		oc_scan_broken(sc, oc_broken_of_status(st));
 	}
-	at = oc_emit_all(ctx, buf, got);
+	at = oc_rebuild_write_all(ctx, buf, got);
 	KOF_TRACE("[decomp] textcode method=%u got %llu of %llu byte(s), status %d\n", (unsigned)method,
 		  (unsigned long long)got, (unsigned long long)len, (int)st);
 	free(buf);

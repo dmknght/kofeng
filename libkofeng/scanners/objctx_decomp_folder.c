@@ -144,7 +144,7 @@ uint64_t oc_unpack_bcj2(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 	}
 	if (produced != out_len)
 		oc_scan_broken(sc, KOF_BROKEN_DAMAGED);
-	oc_emit_all(ctx, out, produced);
+	oc_rebuild_write_all(ctx, out, produced);
 done:
 	KOF_TRACE("[decomp] bcj2 folder %u produced %llu of %llu byte(s)\n", (unsigned)index,
 		  (unsigned long long)produced, (unsigned long long)out_len);
@@ -206,7 +206,7 @@ static int mszip_sink_fn(void *user, const uint8_t *p, uint32_t n)
 
 		if ((uint64_t)take > o->left)
 			take = (uint32_t)o->left;
-		if (!oc_emit(o->ctx, p + at, take)) {
+		if (!oc_rebuild_write(o->ctx, p + at, take)) {
 			o->stopped = 1;
 			return 0;
 		}
@@ -265,7 +265,7 @@ uint64_t oc_unpack_mszip(struct kof_scanner *sc,
 	 * `out_hint` carries where the file starts inside the folder and how
 	 * long it is - the two numbers a CFFILE has and a range cannot hold.
 	 * Packed rather than added to the entry: the entry is the host's shape
-	 * and this is one format's business. See KOF_UNP_MSZIP.
+	 * and this is one format's business. See KUNCOAT_METHOD_MSZIP.
 	 */
 	snk.skip = out_hint >> 32;
 	snk.left = out_hint & 0xffffffffu;

@@ -850,8 +850,11 @@ static void t_misc(unsigned bits)
 	CK(r.ret == 1, "RtlAddFunctionTable");
 
 	/* the Nt layer */
-	r = call(e, bits, "NtQueryInformationProcess", (uint64_t)-1, 7, DATA + 0x400, 8, 0, 0, 0, 0);
-	CK((uint32_t)r.ret == 0xc0000003u && get(e, DATA + 0x400, 8) == 0, "ProcessDebugPort: refused, the buffer left zero: no debugger is the answer");
+	/* THM-7 (flipped): ProcessDebugPort is ANSWERED - success, a zero port - as Windows with no debugger answers it; it was refused
+	 * (STATUS_INVALID_INFO_CLASS) with the buffer left as it was. Its length is a pointer's. */
+	{ uint64_t ones = ~0ull; put(e, DATA + 0x400, &ones, 8u); }
+	r = call(e, bits, "NtQueryInformationProcess", (uint64_t)-1, 7, DATA + 0x400, bits == 32 ? 4u : 8u, 0, 0, 0, 0);
+	CK((uint32_t)r.ret == 0 && get(e, DATA + 0x400, bits == 32 ? 4u : 8u) == 0, "ProcessDebugPort: success, the port zero: no debugger is the answer");
 	/* EMU-NTQIP: the classes a loader reads are answered (old tests missed it: (c) only the debugger class was
 	 * ever asked, and "refused" was pinned for it alone). ProcessBasicInformation: 6 pointers; WoW64: zero. */
 	{
@@ -867,8 +870,10 @@ static void t_misc(unsigned bits)
 		{ uint64_t ones = ~0ull; put(e, DATA + 0x480, &ones, pw); }
 		r = call(e, bits, "NtQueryInformationProcess", (uint64_t)-1, 26, DATA + 0x480, pw, 0, 0, 0, 0);
 		CK(r.ret == 0 && get(e, DATA + 0x480, pw) == 0, "ProcessWow64Information: native, zero");
-		r = call(e, bits, "NtQueryInformationProcess", (uint64_t)-1, 0x1e, DATA + 0x400, 8, 0, 0, 0, 0);
-		CK((uint32_t)r.ret == 0xc0000003u, "ProcessDebugObjectHandle: still refused");
+		/* THM-7 (flipped): no debug object - a zero handle and STATUS_PORT_NOT_SET; it was refused. */
+		{ uint64_t ones = ~0ull; put(e, DATA + 0x400, &ones, pw); }
+		r = call(e, bits, "NtQueryInformationProcess", (uint64_t)-1, 0x1e, DATA + 0x400, pw, 0, 0, 0, 0);
+		CK((uint32_t)r.ret == 0xc0000353u && get(e, DATA + 0x400, pw) == 0, "ProcessDebugObjectHandle: STATUS_PORT_NOT_SET, the handle zero");
 	}
 	r = C1(e, bits, "RtlGetVersion", DATA + 0x500);
 	w = (uint32_t)get(e, DATA + 0x504, 4);

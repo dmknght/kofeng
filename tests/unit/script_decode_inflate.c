@@ -53,7 +53,7 @@ static int collect(const char *name, const void *bytes, uint64_t len, const stru
 		s->limit = 1;
 	if (len > s->biggest)
 		s->biggest = len;
-	if (res->entry_kind == KOF_ENT_NORMALIZED && !s->view && len < (64u << 20)) {
+	if (res->level == KOF_LEVEL_NORMALIZE && !s->view && len < (64u << 20)) {
 		s->view = malloc((size_t)len);
 		if (s->view) {
 			memcpy(s->view, bytes, (size_t)len);

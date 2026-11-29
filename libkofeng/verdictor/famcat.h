@@ -81,6 +81,11 @@ struct kof_famcat_fam {
 	uint32_t next;              /* the letter number the next variant takes unless it is given a deleted one */
 };
 
+/*
+ * DESIGN (owner 2026-11-25), not built yet: a variant carries its tags. When a variant is created, tags are added to it as a
+ * cluster. A tag is declared once in the tag catalog (tagcat.h) and REUSED by reference: Mirai's Flood and Gafgyt's Flood are
+ * the same tag when the second variant picks the one already declared. Tags no longer stand apart from the variants that use them.
+ */
 struct kof_famcat_var {
 	char     name[KOF_FAMCAT_NAME_MAX + 1];
 	char     comment[KOF_FAMCAT_COMMENT_MAX + 1];
@@ -195,6 +200,16 @@ enum kof_famcat_status kof_famcat_set_family_comment(struct kof_famcat *c, uint3
 /* Display order: families in creation order, each followed by its variants in creation order. Writes at most `cap`
  * items and returns how many the catalog has (so a short buffer is seen, not silent). */
 uint32_t kof_famcat_list(const struct kof_famcat *c, struct kof_famcat_item *out, uint32_t cap);
+/* The variant called `name` (the catalog's own name, "Mirai_A"): its index, or -1. */
+int32_t kof_famcat_variant_index(const struct kof_famcat *c, const char *name);
+/*
+ * THE TYPE A DIAGNOSE UNIT OF VARIANT `var` IS WRITTEN WITH (owner, 2026-11-27: a condition chooses a family and a variant, no type;
+ * the verdict name still needs one): the variant's catalog types, and of several the lowest enum kof_maltype value. 1 and *type
+ * set, or 0 when `var` is no variant of the catalog or declares no type (the unit then has no type and cannot be written).
+ * TODO(owner): a variant that declares several types. Default implemented: the lowest type id. Alternative: a per-unit choice
+ * among the variant's types.
+ */
+int kof_famcat_variant_type(const struct kof_famcat *c, uint32_t var, uint32_t *type);
 
 /* ---- restoring a saved catalog: the three steps a loader takes, each with the checks of the dialog's own call --------------- */
 

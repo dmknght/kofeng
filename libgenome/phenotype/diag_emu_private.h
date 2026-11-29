@@ -429,7 +429,7 @@ void kgenome_diag_emu_pages_release(struct kgenome_diag_scan *s);
  * object's own - there is nothing to run, KGENOME_BAD_INPUT; the allowance said no - the ledger already holds
  * KGENOME_OVER_BUDGET and it is not worded again; otherwise a plain allocation failed, KGENOME_NOMEM. Also gives
  * back whatever the failed construction had charged. */
-void kgenome_diag_emu_build_failed(struct kgenome_diag_scan *s, const char *refused);
+void kgenome_diag_emu_build_failed(struct kgenome_diag_scan *s, unsigned refused);
 int kgenome_diag_emu_account(void *user, int64_t bytes);
 void kgenome_diag_emu_stop_status(struct kgenome_diag_scan *s, enum kgenome_emu_stop st);
 struct kgenome_emu *kgenome_diag_emu_build_rel_image(struct kgenome_diag_scan *s,
@@ -446,8 +446,6 @@ uint16_t kgenome_diag_emu_callee_node(const struct kgenome_diag_scan *s,
 int kgenome_diag_emu_has_cr_write(const uint8_t *p, uint64_t n);
 void kgenome_diag_emu_promote_wrappers(struct kgenome_diag_scan *s,
 		const struct kgenome_func *fns, uint32_t n_fn);
-void kgenome_diag_emu_field_value(struct kgenome_diag_hit *fh, const struct kgenome_cell_insn *ci,
-		unsigned mi);
 int kgenome_diag_emu_rel_span_too_sparse(struct kgenome_diag_emu_rel_walk *R, struct kgenome_diag_emu_rel_span *S);
 int kgenome_diag_emu_rel_span_no_producer(struct kgenome_diag_emu_rel_walk *R, struct kgenome_diag_emu_rel_span *S);
 int kgenome_diag_emu_rel_span_open(struct kgenome_diag_emu_rel_walk *R, struct kgenome_diag_emu_rel_span *S);
@@ -461,5 +459,8 @@ enum kgenome_diag_emu_rel_act kgenome_diag_emu_rel_step_emulate(struct kgenome_d
 void kgenome_diag_emu_run_rel_gaps(struct kgenome_diag_scan *s,
 		const struct kgenome_obj *obj,
 		const uint8_t *base, uint64_t size);
+
+/* A field node (mem-action-read/-write) already at instruction `rip` (diag_emu_step.c). */
+int kgenome_diag_emu_field_dup(const struct kgenome_diag_hit *e, uint64_t rip);
 
 #endif /* KGENOME_DIAG_EMU_PRIVATE_H */

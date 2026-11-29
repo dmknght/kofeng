@@ -123,7 +123,7 @@ static uint32_t put_unit(char *line, uint32_t n, const char *attr, const char *c
 
 /* One line: the margin, then every visible column. `cell` NULL entries are "". */
 static void emit_line(char *line, const struct kv_tab_spec *t, const struct tab_lay *L, uint32_t hoff,
-		      int margin, const char *const *cell, const char *row_attr, const char *head)
+		      int margin, const char *const *cell, const char *row_attr, const char *head, uint32_t row)
 {
 	uint32_t k, n = 0, from, to, at;
 
@@ -132,7 +132,8 @@ static void emit_line(char *line, const struct kv_tab_spec *t, const struct tab_
 	line[n] = 0;
 	for (k = 0; k < L->n && n + 16u < KV_TAB_LINE; k++) {
 		const char *c = head ? (t->col[k] ? t->col[k] : "") : (cell[k] ? cell[k] : "");
-		const char *at_s = head ? head : row_attr ? row_attr : t->colattr[k];
+		const char *ca = !head && !row_attr && t->cellattr ? t->cellattr(t->user, row, k) : NULL;
+		const char *at_s = head ? head : row_attr ? row_attr : ca && *ca ? ca : t->colattr[k];
 
 		if (lay_slice(L, k, hoff, &from, &to, &at))
 			n = put_unit(line, n, at_s, c, L->w[k], t->right[k], from, to);
@@ -275,7 +276,7 @@ uint32_t kv_tab_render(const struct kv_tab_spec *t, const struct kv_tab_in *in,
 	g->width = in->width > 0 ? in->width : 0;
 	geo_cols(t, &L, in, hoff, g);
 	if (in->heading && nl < max_line) {
-		emit_line(line[nl++], t, &L, hoff, in->margin, NULL, NULL, t->head_attr ? t->head_attr : "");
+		emit_line(line[nl++], t, &L, hoff, in->margin, NULL, NULL, t->head_attr ? t->head_attr : "", 0u);
 		g->has_head = 1;
 	}
 	row0 = in->row0 < t->n_row ? in->row0 : t->n_row;
@@ -289,7 +290,7 @@ uint32_t kv_tab_render(const struct kv_tab_spec *t, const struct kv_tab_in *in,
 
 		t->cell(t->user, row0 + i, cell);
 		emit_line(line[nl++], t, &L, hoff, in->margin, cell, t->rowattr ? t->rowattr(t->user, row0 + i) : NULL,
-			  NULL);
+			  NULL, row0 + i);
 		if (rec)
 			rec_row(rec, rec->n_col, cell);
 	}

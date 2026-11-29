@@ -45,7 +45,7 @@ void kgenome_fntab_gopcln(kof_buf file, const struct kgenome_elf_info *e, struct
 	int be, have_prev = 0;
 	kof_buf t;
 
-	if (!file.p || !e || !e->valid || !out || e->e_type == KGENOME_ELF_REL)
+	if (!file.p || !e || !e->valid || !out || kgenome_elf_kind_relocatable(e->kind))
 		return;
 	if (!kgenome_fntab_elf_section(e, KGENOME_ELF_SHT_PROGBITS, ".gopclntab", &k) || e->sec[k].file_off >= file.n)
 		return;

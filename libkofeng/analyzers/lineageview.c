@@ -78,20 +78,6 @@ static uint8_t lgv_sure(uint8_t how)
 	}
 }
 
-/* The words of a link's row: the engine spells them, the viewer prints the row as it is. */
-static const char *lgv_how_word(uint8_t how, char *tmp, size_t cap)
-{
-	switch (how) {
-	case KGENOME_DIAG_LINK_PROVEN:  return "proven";
-	case KGENOME_DIAG_LINK_MAY:     return "may";
-	case KGENOME_DIAG_LINK_UNKNOWN: return "unknown";
-	case KGENOME_DIAG_LINK_BROKEN:  return "broken";
-	default:
-		snprintf(tmp, cap, "how-%u", (unsigned)how);
-		return tmp;
-	}
-}
-
 static const char *lgv_role_word(uint8_t role, char *tmp, size_t cap)
 {
 	static const char *const w[KGENOME_DIAG_ROLE_COUNT] = { "-", "buffer", "target", "fd", "path", "source", "value", "number", "content" };
@@ -102,7 +88,53 @@ static const char *lgv_role_word(uint8_t role, char *tmp, size_t cap)
 	return tmp;
 }
 
-/* Where a link starts, as its row says it: a node of this function (L<n>), a node outside it, the stack, or a record that does not exist. */
+/*
+ * WHAT AN INPUT IS THAT IS NO PARAMETER (kof_diag_lineage_in.param == KOF_LINEAGE_PARAM_NONE), by its role - spelled here once (owner
+ * 2026-11-26: "prepare cred làm gì có parameter là buffer?"): a store or a read through the producer's pointer takes it as the ADDRESS it
+ * goes through (role BUFFER or SOURCE on a node whose shape names no argument: mem-action-write / -read), a jump through a register its
+ * TARGET, a system call its NUMBER, an exec of a region it filled its CONTENT. Never the role word "buffer" for a store.
+ */
+static const char *lgv_nonparam_word(uint8_t role, char *tmp, size_t cap)
+{
+	switch (role) {
+	case KGENOME_DIAG_ROLE_NONE:    return "arg";
+	case KGENOME_DIAG_ROLE_BUFFER:
+	case KGENOME_DIAG_ROLE_SOURCE:  return "address";
+	default:                        return lgv_role_word(role, tmp, cap);    /* target, number, content (fd, path, value: no such input measured) */
+	}
+}
+
+/*
+ * THE CONSUMER'S INPUT A LINK FEEDS - its label on the edge and in the To cell of its row, ONE rule (owner 2026-11-26): `<role>_<i>` when the
+ * engine resolved the role (fd_0, buffer_1), `arg_<i>` when it did not; `<i>` is the parameter of the consumer's call (kof_diag_lineage_in.param),
+ * `?` when the engine does not know which one; an input that is no parameter is what lgv_nonparam_word says it is (address, target, number,
+ * content).
+ * TODO(owner): the spelling `<role>_<i>` / `arg_<i>` / `<role>_?` is the coordinator's reading of "cũng phải có id": the id is the parameter index.
+ */
+static const char *lgv_param_word(const struct kof_diag_lineage_in *x, char *tmp, size_t cap)
+{
+	char tr[16];
+	const char *role = x->role == KGENOME_DIAG_ROLE_NONE ? "arg" : lgv_role_word(x->role, tr, sizeof tr);
+
+	if (x->param == KOF_LINEAGE_PARAM_NONE)
+		snprintf(tmp, cap, "%s", lgv_nonparam_word(x->role, tr, sizeof tr));
+	else if (x->param < KOF_LINEAGE_PARAM_NONE)
+		snprintf(tmp, cap, "%s_%u", role, (unsigned)x->param);
+	else
+		snprintf(tmp, cap, "%s_?", role);
+	return tmp;
+}
+
+/* A node of the function as a row names it: its id and the original call, when the engine named one (the box shows the rest). */
+static void lgv_node_text(const struct kof_diag_lineage_rec *r, uint32_t id, char *out, size_t cap)
+{
+	if (r->call && r->call[0])
+		snprintf(out, cap, "L%u %s", (unsigned)id, r->call);
+	else
+		snprintf(out, cap, "L%u", (unsigned)id);
+}
+
+/* Where a link starts, as its row says it: a node of this function, a node outside it (no box: what it is and where), the stack, or a record that does not exist. */
 static void lgv_from_text(const struct kof_lineageview_req *rq, const uint32_t *local, uint16_t from, char *out, size_t cap)
 {
 	if (from == KGENOME_DIAG_FROM_STACK) {
@@ -110,15 +142,39 @@ static void lgv_from_text(const struct kof_lineageview_req *rq, const uint32_t *
 	} else if (from >= rq->n_lin) {
 		snprintf(out, cap, "record %u (none such)", (unsigned)from);
 	} else if (local[from] == KOF_LGV_NONE) {
-		snprintf(out, cap, "%s 0x%llx (outside)", kgenome_nucleo_cap_name(rq->lin[from].cap), (unsigned long long)rq->lin[from].at);
+		const struct kof_diag_lineage_rec *r = &rq->lin[from];
+
+		snprintf(out, cap, "outside 0x%llx %s", (unsigned long long)r->at, r->call && r->call[0] ? r->call : kgenome_nucleo_cap_name(r->cap));
 	} else {
-		snprintf(out, cap, "L%u %s 0x%llx", (unsigned)local[from], kgenome_nucleo_cap_name(rq->lin[from].cap), (unsigned long long)rq->lin[from].at);
+		lgv_node_text(&rq->lin[from], local[from], out, cap);
 	}
 }
 
+/*
+ * THE CONSUMER AND ITS INPUT, as the To cell of a row says it - the input belongs to the consumer, so it is written on its side (owner 2026-11-26:
+ * the row "L0 prepare_creds | L1 | buffer" read as if prepare_creds had a buffer parameter): `L5 commit_creds(buffer_0)` for a call the engine
+ * named, `L1 (address)` for a node with no call (a store, a jump).
+ * TODO(owner): the spelling of the To cell.
+ */
+static void lgv_to_text(const struct kof_diag_lineage_rec *r, uint32_t id, const char *input, char *out, size_t cap)
+{
+	{
+		const char *call = r->call ? r->call : "";       /* no name: "L1 (address)" - the same format with an empty name */
+		/* the input is never the part cut: a name longer than the cell leaves (a C++ name) is cut, and says so with `~` (the room is at least 31:
+		 * a cell is KGENOME_GV_CELL, an id at most "L4294967295 ", an input word at most 23, lgv_fill_links' buffer) */
+		const int head = snprintf(NULL, 0, "L%u ", (unsigned)id), tail = (int)strlen(input) + 2;
+		const int room = (int)cap - 1 - head - tail, len = (int)strlen(call);
+
+		const int cut = len > room;
+
+		(void)snprintf(out, cap, "L%u %.*s%s(%.23s)", (unsigned)id, cut ? room - 1 : len, call, cut ? "~" : "", input);
+	}
+}
+
+
 struct lgv_tmp_edge {
 	uint32_t from, to, link;
-	uint8_t  sure, carry;
+	uint8_t  sure, carry, back;
 	char     label[KGENOME_GV_LABEL];
 };
 
@@ -172,28 +228,79 @@ static int lgv_key_cmp(const void *a, const void *b)
 }
 
 /*
- * PROGRAM ORDER. A node's index (L<n>) is its rank in the order of the ADDRESSES of the sites inside (a tie by record index), so the drawing stands
- * the program top to bottom (gview.h, `ordered`) and an L number says where it is: the records come in the order the routes made them, which
- * put an exec-memory node above the read that filled its region (cleartext, 2026-11-17). `ord[k]` is the record of node k.
+ * PROGRAM ORDER. A node's index (L<n>) is its place in the order of the PROGRAM, so the drawing stands the program top to bottom (gview.h,
+ * `ordered`) and every link is drawn downward except the ones the engine says come round a loop (KGENOME_DIAG_IN_RETREAT). The order is the
+ * addresses of the sites (a tie by record index), corrected by the links: a node is placed only after every producer inside that feeds it
+ * by a drawn link that is no loop - the first such node by address each time (a topological order, smallest address first). LGC-9 (lgfix1):
+ * the order was the addresses alone and a link from a higher address was drawn as a loop, so gcc -O2's else arm (laid after its join)
+ * looked like a loop. A cycle of links none of which the engine calls a loop (no frame, another function: not established) is broken at the
+ * node of the lowest address, and its back link is drawn back. O(n^2) in the nodes of one function's extent. `ord[k]` is the record of node k.
  */
 static enum kgenome_status lgv_order(const struct kof_lineageview_req *rq, uint32_t *local, uint32_t n, uint32_t *ord)
 {
 	struct lgv_key *ky = malloc((size_t)n * sizeof *ky);
-	uint32_t i, k = 0;
+	uint32_t *rank = malloc((size_t)n * sizeof *rank), *need = calloc(n, sizeof *need);
+	uint8_t *done = calloc(n, 1);
+	uint32_t i, k = 0, placed;
+	int view = 0;
 
-	if (!ky)
+	if (!ky || !rank || !need || !done) {
+		free(ky);
+		free(rank);
+		free(need);
+		free(done);
 		return KGENOME_NOMEM;
+	}
 	for (i = 0; i < rq->n_lin; i++)
 		if (local[i] != KOF_LGV_NONE) {
 			ky[k].at = rq->lin[i].at;
 			ky[k++].rec = i;
 		}
 	qsort(ky, n, sizeof *ky, lgv_key_cmp);
+	for (k = 0; k < n; k++)
+		local[ky[k].rec] = k;   /* the address rank, for the order below */
+	/* how many drawn, non-loop links into each node come from another node inside */
 	for (k = 0; k < n; k++) {
-		local[ky[k].rec] = k;
-		ord[k] = ky[k].rec;
+		const struct kof_diag_lineage_in *x;
+		uint32_t nx, q;
+
+		x = lgv_inputs(rq, ky[k].rec, &nx, &view);
+		for (q = 0; q < nx; q++)
+			if (x[q].from < rq->n_lin && local[x[q].from] != KOF_LGV_NONE && x[q].from != ky[k].rec &&
+			    !(x[q].flags & (KGENOME_DIAG_IN_UNDRAWN | KGENOME_DIAG_IN_RETREAT)))
+				need[k]++;
+	}
+	for (placed = 0; placed < n; placed++) {
+		uint32_t pick = n;
+		const struct kof_diag_lineage_in *x;
+		uint32_t nx, q, j;
+
+		for (k = 0; k < n && pick == n; k++)
+			if (!done[k] && !need[k])
+				pick = k;
+		for (k = 0; k < n && pick == n; k++)
+			if (!done[k])
+				pick = k;       /* a cycle: the lowest address goes first */
+		done[pick] = 1;
+		rank[placed] = pick;
+		/* the nodes it feeds wait for one producer less (each of their inputs from it is one) */
+		for (j = 0; j < n; j++) {
+			if (done[j])
+				continue;
+			x = lgv_inputs(rq, ky[j].rec, &nx, &view);
+			for (q = 0; q < nx; q++)
+				if (x[q].from == ky[pick].rec && !(x[q].flags & (KGENOME_DIAG_IN_UNDRAWN | KGENOME_DIAG_IN_RETREAT)) && need[j])
+					need[j]--;
+		}
+	}
+	for (k = 0; k < n; k++) {
+		local[ky[rank[k]].rec] = k;
+		ord[k] = ky[rank[k]].rec;
 	}
 	free(ky);
+	free(rank);
+	free(need);
+	free(done);
 	return KGENOME_OK;
 }
 
@@ -206,8 +313,13 @@ static void lgv_fill_nodes(const struct kof_lineageview_req *rq, const uint32_t 
 		struct kgenome_gv_node *n = &out->node[node_i];
 
 		n->off = r->at;
-		snprintf(n->line[0], KGENOME_GV_LINE, "L%u %s", (unsigned)node_i, kgenome_nucleo_cap_name(r->cap));
-		snprintf(n->line[1], KGENOME_GV_LINE, "0x%llx", (unsigned long long)r->at);
+		snprintf(n->id, sizeof n->id, "L%u", (unsigned)node_i);
+		/* the site, then the ORIGINAL call the engine translated (kof_diag_lineage_rec.call); none named, none shown */
+		if (r->call && r->call[0])
+			snprintf(n->line[0], KGENOME_GV_LINE, "0x%llx %s", (unsigned long long)r->at, r->call);
+		else
+			snprintf(n->line[0], KGENOME_GV_LINE, "0x%llx", (unsigned long long)r->at);
+		snprintf(n->line[1], KGENOME_GV_LINE, "%s", kgenome_nucleo_cap_name(r->cap));
 		n->xtotal = lgv_xcount(r);
 		/*
 		 * WHAT THIS NODE WROTE, AND WHAT IT NAMED - the two facts a hit carries beside its
@@ -252,22 +364,22 @@ static void lgv_fill_links(const struct kof_lineageview_req *rq, const uint32_t 
 		const uint32_t i = ord[j];
 		const struct kof_diag_lineage_in *x;
 		uint32_t nx;
-		char to[16];
 
 		x = lgv_inputs(rq, i, &nx, &view);
-		snprintf(to, sizeof to, "L%u", (unsigned)local[i]);    /* its box says what and where it is */
 		for (k = 0; k < nx && link_i < out->n_note; k++, link_i++) {
 			struct kgenome_gv_note *nt = &out->note[link_i];
-			char from[64], th[16], tr[16];
-			const char *role = lgv_role_word(x[k].role, tr, sizeof tr);    /* ONE word for the row and the edge */
+			char tp[24];
+			const char *role = lgv_param_word(&x[k], tp, sizeof tp);    /* ONE word for the row and the edge */
 
-			lgv_from_text(rq, local, x[k].from, from, sizeof from);
+			/* the row is two cells, From and To with the consumer's input (owner 2026-11-26: the certainty and the kind are not the table's - the
+			 * certainty is the edge's style, the record keeps both) */
+			lgv_from_text(rq, local, x[k].from, nt->cell[0], sizeof nt->cell[0]);
+			lgv_to_text(&rq->lin[i], local[i], role, nt->cell[1], sizeof nt->cell[1]);
 			nt->node = local[i];
-			snprintf(nt->text, KGENOME_GV_NOTE, "%-34.56s -> %-6.6s %-6.8s %-7.8s %.8s", from, to, role,
-				 lgv_how_word(x[k].how, th, sizeof th), x[k].kind == KGENOME_DIAG_KIND_SHARED ? "shared" : "produced");
 			/* a link the engine leaves to its use chain (KGENOME_DIAG_IN_UNDRAWN) is a row and no edge */
 			if (x[k].from < rq->n_lin && local[x[k].from] != KOF_LGV_NONE && !(x[k].flags & KGENOME_DIAG_IN_UNDRAWN) && edge_i < out->n_edge) {
 				te[edge_i].from = local[x[k].from];
+				te[edge_i].back = (x[k].flags & KGENOME_DIAG_IN_RETREAT) != 0;
 				te[edge_i].to = local[i];
 				te[edge_i].link = link_i;
 				te[edge_i].sure = lgv_sure(x[k].how);
@@ -285,12 +397,26 @@ static void lgv_fill_links(const struct kof_lineageview_req *rq, const uint32_t 
 		out->edge[k].sure = te[k].sure;
 		out->edge[k].carry = te[k].carry;
 		memcpy(out->edge[k].label, te[k].label, sizeof out->edge[k].label);
-		/* the nodes stand in address order (`ordered`): a link into a site at or before its producer's goes back */
-		out->edge[k].loop = te[k].to <= te[k].from ? KGENOME_GV_LOOP_RETREAT : KGENOME_GV_LOOP_NONE;
+		/* the nodes stand in program order (`ordered`, lgv_order): a link the engine says comes round a loop goes back, and one that the
+		 * order could not put forward (a cycle the engine did not establish as a loop) */
+		out->edge[k].loop = te[k].back || te[k].to <= te[k].from ? KGENOME_GV_LOOP_RETREAT : KGENOME_GV_LOOP_NONE;
 		out->note[te[k].link].link = k + 1u;
 	}
 }
 
+/*
+ * THE DRAWING OF A NODE AND OF A LINK (owner 2026-11-26, built):
+ *   +-L1----------------+         the node id on the top border (kgenome_gv_node.id)
+ *   | 0xf2 malloc       |         the site, then the ORIGINAL call the engine translated into the nucleo (kof_diag_lineage_rec.call,
+ *   | mem-alloc-heap    |         kgenome_diag_hit_call); none named, none shown - the viewer invents no name
+ *   +-------------------+         then the nucleo, then the extra rows (what it wrote, the symbol it named)
+ * A link's label (edge and row) names the consumer's INPUT, one rule (lgv_param_word): `<role>_<i>` when the engine resolved the role,
+ * `arg_<i>` when it did not, `<i>` the parameter of the call (kof_diag_lineage_in.param, kgenome_diag_hit_param), `?` when the engine does
+ * not know which; two fds or two buffers stay apart by their index; an input that is no parameter says what it is (address, target, number,
+ * content: lgv_nonparam_word). The links are a table (gv.n_note_col, gv.note_col, note.cell): From, and To with the consumer's input in
+ * parentheses; the viewer renders it with its one table (kv_table). How sure a link is and whether its value was produced or shared stay in
+ * the record (kof_diag_lineage_in.how, .kind) and the head's counts; the drawing shows how sure (the edge's style), not the kind (2026-11-26).
+ */
 enum kgenome_status kof_lineageview_build(const struct kof_lineageview_req *rq, struct kgenome_gv *out)
 {
 	uint32_t *local;   /* rq->n_lin entries: KOF_LGV_NONE, or the node's index in `out` */
@@ -382,7 +508,9 @@ enum kgenome_status kof_lineageview_build(const struct kof_lineageview_req *rq, 
 	lgv_fill_links(rq, local, ord, out, te);
 	out->entry = 0;
 	out->note_total = c.link;
-	snprintf(out->note_title, sizeof out->note_title, "links: %u", (unsigned)c.link);
+	out->n_note_col = 2;
+	snprintf(out->note_col[0], sizeof out->note_col[0], "From");
+	snprintf(out->note_col[1], sizeof out->note_col[1], "To");
 	head_lines(out, rq, &c);
 	free(te);
 	free(ord);

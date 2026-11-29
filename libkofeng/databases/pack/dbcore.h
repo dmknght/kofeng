@@ -161,7 +161,7 @@
  * THESE TWO NUMBERS DESCRIBE THE FILE, NOT THE ENGINE, and the distinction is
  * worth stating because it was got wrong once already.
  *
- * KOF_UNP_ZLIB was added to the module ABI and this was bumped to 1 alongside
+ * KUNCOAT_METHOD_ZLIB was added to the module ABI and this was bumped to 1 alongside
  * it, on the reasoning that a pack built afterwards might hold a module asking
  * for a method an older host does not implement. That reasoning is not wrong
  * about the risk and is badly wrong about the remedy: this version gates the

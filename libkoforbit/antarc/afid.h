@@ -38,4 +38,8 @@
  * window an attacker chooses rather than one they have to wait for.
  */
 
+/* The identity of an OPEN file (fstat): what kof_fid_of answers for its path, for a file that may have no path any
+ * more (the running image of kof_self_running). Non-zero on success. */
+int kof_fid_of_fd(int fd, struct kof_fid *out);
+
 #endif /* KOFANTARC_AFID_H */

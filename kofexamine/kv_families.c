@@ -99,6 +99,7 @@ struct kv_fam_ui *fam_ensure(struct view *v, int *created)
 	kof_famcat_init(&u->cat, u->fam, KV_FAM_MAX_FAMILY, u->var, KV_FAM_MAX_VARIANT);
 	kof_famcat_init(&u->snap, u->snap_fam, KV_FAM_MAX_FAMILY, u->snap_var, KV_FAM_MAX_VARIANT);
 	v->fam = u;
+	v->ed.cat = &u->cat;     /* what the draft's units read their type from */
 	fam_fields_init(u);
 	/* The first time it is needed it reads the directory. Later uses keep what is in memory, so an unsaved change is not lost by
 	 * closing the dialog. */
@@ -133,6 +134,7 @@ void fam_free(struct view *v)
 {
 	free(v->fam);
 	v->fam = NULL;
+	v->ed.cat = NULL;
 }
 
 static void fam_close(struct view *v)

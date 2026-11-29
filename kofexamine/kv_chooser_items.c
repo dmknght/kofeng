@@ -249,12 +249,28 @@ uint32_t ch_gate_offers(struct view *v, uint16_t fact, struct kof_diag_when *out
 	return k ? draft_gate_offer(&v->ed, fact, &k->res, out, cap) : 0;
 }
 
+uint32_t ch_aleaf_offers(struct view *v, struct kof_diag_when *out, uint32_t cap)
+{
+	const struct object *ob = cur_obj(v);
+	const struct kdet_object *k;
+
+	if (!ob || v->ed.dr.n_aleaf >= MAX_GROUP)
+		return 0;
+	k = view_explain(v, ob);
+	return k ? draft_aleaf_offer(&v->ed, &k->res, out, cap) : 0;
+}
+
 int ch_opt_offerable(struct view *v, int k)
+{
+	return k >= 0 && k < OPT_COUNT && !v->ed.dr.opt_on[k] && ch_opt_answerable(v, k);
+}
+
+int ch_opt_answerable(struct view *v, int k)
 {
 	uint8_t fm = cur_obj(v)->ctx.format;
 	int exe = fm == KOF_FMT_ELF || fm == KOF_FMT_PE || fm == KOF_FMT_MACHO;
 
-	if (k < 0 || k >= OPT_COUNT || v->ed.dr.opt_on[k])
+	if (k < 0 || k >= OPT_COUNT)
 		return 0;
 
 	/*
@@ -287,6 +303,13 @@ int ch_opt_offerable(struct view *v, int k)
 	 */
 	if (v->log && !v->pe_of[v->node[v->sel_node].obj])
 		return 0;
+	if (draft_opt_fact(k)) {
+		uint64_t val;
+
+		/* The size and the file's metadata: offered when the ENGINE has a value of the fact for this object (draft_opt_value;
+		 * the size is every object's). */
+		return draft_opt_value(cur_obj(v), k, &val);
+	}
 	if (k == OPT_ARCH)
 		return exe && cur_obj(v)->ctx.arch != 0;
 	/*
@@ -305,7 +328,7 @@ int ch_opt_offerable(struct view *v, int k)
 	if (k == OPT_SUBTYPE)
 		return kof_inspect_subtype_name(fm,
 						cur_obj(v)->ctx.subtype) != NULL;
-	return 1;                       /* the two sizes always apply */
+	return 1;
 }
 
 /* Which regions the object HAS, as a mask - what a range may be built from. */

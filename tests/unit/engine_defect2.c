@@ -8,8 +8,8 @@
  *        injected at the one allocation of the exact size the code asks for, through oc_kid_push
  *        with the product pending, and the child must say so.
  *
- *   E3   the import declaration a module makes while it builds a PE child (oc_import, oc_import_at,
- *        oc_import_bytes, oc_image, oc_section, objctx_child_image.c), which no test ran. A module is
+ *   E3   the import declaration a module makes while it builds a PE child (oc_rebuild_import, oc_rebuild_import_at,
+ *        oc_rebuild_import_bytes, oc_rebuild_image, oc_rebuild_section, objctx_child_image.c), which no test ran. A module is
  *        written here (a real unpacker's calls through the module ABI, driven by the walk) and the
  *        child it produces is read back with the library's own import reader:
  *          - the declared imports are what the child holds, thunks included (control);
@@ -18,20 +18,20 @@
  *            is refused where it is declared or where the table is placed, never stored and written
  *            as FirstThunk, and the rest of the child is byte for byte the child without imports;
  *          - the 1025th import and a name that cannot fit the pool are refused and said;
- *          - an allocation refused inside oc_import is said, and the next call neither crashes on a
+ *          - an allocation refused inside oc_rebuild_import is said, and the next call neither crashes on a
  *            half-made table nor leaks the half that was made;
  *          - a table that grows after its place was reserved is not written, and that is said.
  *
- *   E6   the sections a module declares for the child it builds (oc_section, oc_image, oc_layout_of_produced,
+ *   E6   the sections a module declares for the child it builds (oc_rebuild_section, oc_rebuild_image, oc_rebuild_layout_of_image,
  *        the header written at the close). Documented as "ordered and disjoint" and enforced only when a
  *        declaration REPLACES one: a descending or overlapping append was accepted, the span of the image
  *        was taken from the LAST section declared and not the largest end, a rva + size that wraps 2^64 was
  *        stored, and the header writer was given sec[0].rva as the room it may zero in the child's buffer.
- *        A section table recovered from the decoded payload (UPX, kunp_rcstruct_layout_of_image) is the
+ *        A section table recovered from the decoded payload (UPX, kof_rebuild_layout_of_image) is the
  *        payload's own claim: one whose first section starts at 0x30000000 made the engine zero 768 MB
  *        of a 12 KB buffer when the child closed. The case runs in a forked child, so a crash is a result.
  *
- *   E11  what a module says the child IS (kunp_rcstruct_as): an ELF header written from the declaration
+ *   E11  what a module says the child IS (kof_rebuild_as): an ELF header written from the declaration
  *        (class, machine, entry, one PT_LOAD over the image), and a PE whose width and base are the
  *        module's and not the parent's - a 64-bit payload under a 32-bit container, and the reverse, with
  *        the import table's thunks as wide as the child's own width. Read back by the library's parsers.
@@ -95,7 +95,7 @@ static struct {
 	unsigned nth, seen, hit;
 } inj;
 
-/* live allocations of the two sizes oc_import makes: a leak is one still here after the scanner is freed */
+/* live allocations of the two sizes oc_rebuild_import makes: a leak is one still here after the scanner is freed */
 #define TRACK_N 16
 static struct { void *p; size_t n; } live[TRACK_N];
 static size_t track_a, track_b;
@@ -301,9 +301,10 @@ static void e2_declare_refused(void)
 				break;
 			}
 			hits0 = sc->st.limit_hits;
+			sc->pend.level = KOF_LEVEL_CONTAINER;   /* declared, as a host producer does (oc_rebuild_host) */
 			if (!control)
 				arm(KM, want, 1);
-			(void)oc_kid_push(sc, NULL, kid);
+			(void)oc_kid_push(sc, kid);
 			disarm();
 			CK(sc->child.n == 1u);
 			if (sc->child.n != 1u) {
@@ -603,9 +604,9 @@ static int child_of(const struct got *g)
 /* the common prologue of a producer: sections, then the image */
 static void declare_image(const struct kof_obj_ctx *ctx)
 {
-	note_rv(kunp_rcstruct_section(".text", TEXT_RVA, 0x1000, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE));
-	note_rv(kunp_rcstruct_section(".kofimp", IMP_RVA, 0x1000, KUNP_PERM_R, KOF_SECF_DATA | KOF_SECF_SYNTHETIC));
-	note_rv(kunp_rcstruct_image());
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", TEXT_RVA, 0x1000, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".kofimp", IMP_RVA, 0x1000, KOF_REBUILD_PERM_R, KOF_SECF_DATA | KOF_SECF_SYNTHETIC }));
+	note_rv(kof_rebuild_image());
 }
 
 /* ---- the producers, one per case ------------------------------------------------------------- */
@@ -616,7 +617,7 @@ static uint64_t g_hostile;              /* the slot the hostile case declares */
 static void step_none(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_done());
 }
 
 static void step_good(const struct kof_obj_ctx *ctx)
@@ -624,46 +625,46 @@ static void step_good(const struct kof_obj_ctx *ctx)
 	const uint64_t st = g_plus ? 8u : 4u, s0 = 0x1100u;
 
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, s0));
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "Sleep", 0, s0 + st));
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", NULL, 5, s0 + 2u * st));
-	note_rv(kunp_rcstruct_import("USER32.dll", "MessageBoxA", 0, s0 + 4u * st));
-	note_rv(kunp_rcstruct_import("USER32.dll", "NoSlot", 0, 0));            /* a declared import with no slot */
-	note_rv((int)(kunp_rcstruct_import_bytes() != 0));
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, s0 }));
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "Sleep", 0, s0 + st }));
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", NULL, 5, s0 + 2u * st }));
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "USER32.dll", "MessageBoxA", 0, s0 + 4u * st }));
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "USER32.dll", "NoSlot", 0, 0 }));            /* a declared import with no slot */
+	note_rv((int)(kof_rebuild_import_bytes() != 0));
+	note_rv(kof_rebuild_import_at(IMP_RVA));
+	note_rv(kof_rebuild_done());
 }
 
 /* the image is declared first, then a hostile slot, then the good imports */
 static void step_hostile_after_image(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "Hostile", 0, g_hostile));  /* rv[3] */
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, 0x1100u));
-	note_rv((int)(kunp_rcstruct_import_bytes() != 0));
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "Hostile", 0, g_hostile }));  /* rv[3] */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, 0x1100u }));
+	note_rv((int)(kof_rebuild_import_bytes() != 0));
+	note_rv(kof_rebuild_import_at(IMP_RVA));
+	note_rv(kof_rebuild_done());
 }
 
 /* the hostile slot is declared BEFORE the image exists: it can only be refused where the table is placed */
 static void step_hostile_before_image(const struct kof_obj_ctx *ctx)
 {
-	note_rv(kunp_rcstruct_section(".text", TEXT_RVA, 0x1000, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE));
-	note_rv(kunp_rcstruct_section(".kofimp", IMP_RVA, 0x1000, KUNP_PERM_R, KOF_SECF_DATA | KOF_SECF_SYNTHETIC));
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "Hostile", 0, g_hostile));   /* rv[2] */
-	note_rv(kunp_rcstruct_image());
-	note_rv((int)(kunp_rcstruct_import_bytes() != 0));
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));                                /* rv[5] */
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", TEXT_RVA, 0x1000, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".kofimp", IMP_RVA, 0x1000, KOF_REBUILD_PERM_R, KOF_SECF_DATA | KOF_SECF_SYNTHETIC }));
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "Hostile", 0, g_hostile }));   /* rv[2] */
+	note_rv(kof_rebuild_image());
+	note_rv((int)(kof_rebuild_import_bytes() != 0));
+	note_rv(kof_rebuild_import_at(IMP_RVA));                                /* rv[5] */
+	note_rv(kof_rebuild_done());
 }
 
 /* a slot that lies on the table the declaration reserves */
 static void step_slot_on_table(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, IMP_RVA + 4u));   /* rv[3] */
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));                                       /* rv[4] */
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, IMP_RVA + 4u }));   /* rv[3] */
+	note_rv(kof_rebuild_import_at(IMP_RVA));                                       /* rv[4] */
+	note_rv(kof_rebuild_done());
 }
 
 /* the table grows after its place was reserved: it no longer fits where it was put */
@@ -673,49 +674,49 @@ static void step_grown_after_at(const struct kof_obj_ctx *ctx)
 	char fn[32];
 
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, 0x1100u));
-	note_rv(kunp_rcstruct_import_at(IMG_END - 0x30u));          /* room for the small table only */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, 0x1100u }));
+	note_rv(kof_rebuild_import_at(IMG_END - 0x30u));          /* room for the small table only */
 	for (i = 0; i < 40; i++) {
 		snprintf(fn, sizeof fn, "Api%u_with_a_long_name", i);
-		(void)kunp_rcstruct_import("KERNEL32.dll", fn, 0, 0);
+		(void)kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", fn, 0, 0 });
 	}
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_done());
 }
 
 /* the table is placed past the image: the sink grows to hold it (control) */
 static void step_at_past_end(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, 0x1100u));
-	note_rv(kunp_rcstruct_import_at(IMG_END + 0x100u));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, 0x1100u }));
+	note_rv(kof_rebuild_import_at(IMG_END + 0x100u));
+	note_rv(kof_rebuild_done());
 }
 
 /* the placement wraps: rva + size overflows */
 static void step_at_wraps(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, 0x1100u));
-	note_rv(kunp_rcstruct_import_at(UINT64_MAX - 8u));
-	note_rv(kunp_rcstruct_import_at(UINT64_MAX));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, 0x1100u }));
+	note_rv(kof_rebuild_import_at(UINT64_MAX - 8u));
+	note_rv(kof_rebuild_import_at(UINT64_MAX));
+	note_rv(kof_rebuild_done());
 }
 
 /* argument checks: every one of these is refused and stores nothing */
 static void step_args(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import(NULL, "F", 0, 0x1100u));                 /* rv[3] no dll */
-	note_rv(kunp_rcstruct_import("", "F", 0, 0x1100u));                   /* rv[4] empty dll */
-	note_rv(kunp_rcstruct_import("K.dll", "F", 3, 0x1100u));              /* rv[5] a name and an ordinal */
-	note_rv(kunp_rcstruct_import("K.dll", NULL, 0, 0x1100u));             /* rv[6] neither */
-	note_rv(kunp_rcstruct_import("K.dll", "", 0, 0x1100u));               /* rv[7] an empty name, no ordinal */
-	note_rv(kunp_rcstruct_import("K.dll", NULL, 0x10000u, 0x1100u));      /* rv[8] ordinal past 16 bits */
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));                            /* rv[9] nothing declared */
-	note_rv((int)(kunp_rcstruct_import_bytes() != 0));                    /* rv[10] */
-	note_rv(kunp_rcstruct_import("K.dll", "Ok", 0, 0x1100u));             /* rv[11] one good entry */
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ NULL, "F", 0, 0x1100u }));                 /* rv[3] no dll */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "", "F", 0, 0x1100u }));                   /* rv[4] empty dll */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", "F", 3, 0x1100u }));              /* rv[5] a name and an ordinal */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", NULL, 0, 0x1100u }));             /* rv[6] neither */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", "", 0, 0x1100u }));               /* rv[7] an empty name, no ordinal */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", NULL, 0x10000u, 0x1100u }));      /* rv[8] ordinal past 16 bits */
+	note_rv(kof_rebuild_import_at(IMP_RVA));                            /* rv[9] nothing declared */
+	note_rv((int)(kof_rebuild_import_bytes() != 0));                    /* rv[10] */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", "Ok", 0, 0x1100u }));             /* rv[11] one good entry */
+	note_rv(kof_rebuild_import_at(IMP_RVA));
+	note_rv(kof_rebuild_done());
 }
 
 /* the 1025th import, and the pool */
@@ -728,11 +729,11 @@ static void step_fill(const struct kof_obj_ctx *ctx)
 	declare_image(ctx);
 	for (i = 0; i < 1030 && last; i++) {
 		snprintf(fn, sizeof fn, "f%u", i);
-		last = kunp_rcstruct_import("K.dll", fn, 0, 0);
+		last = kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", fn, 0, 0 });
 		if (!last)
 			note_rv((int)i);          /* the index at which it refused */
 	}
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_done());
 }
 
 static char bigname[70000];
@@ -746,63 +747,63 @@ static void step_pool(const struct kof_obj_ctx *ctx)
 	declare_image(ctx);
 	/* one name that cannot fit the pool at all */
 	memset(bigname, 'N', sizeof bigname - 1u);
-	note_rv(kunp_rcstruct_import("K.dll", bigname, 0, 0));                 /* rv[3] */
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", bigname, 0, 0 }));                 /* rv[3] */
 	/* then names of 63 characters until the pool of 64 KiB is full */
 	for (i = 0; i < 1100 && last; i++) {
 		memset(fn, 'a', 63);
 		snprintf(fn + 56, sizeof fn - 56u, "%07u", i);
 		fn[63] = 0;
-		last = kunp_rcstruct_import("K.dll", fn, 0, 0);
+		last = kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", fn, 0, 0 });
 		if (!last)
 			note_rv((int)i);
 	}
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_done());
 }
 
 /* two imports declared with the same slot start (a module that lists one IAT slot twice) */
 static void step_dup_slot(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "A", 0, 0x1100u));
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "B", 0, 0x1100u));
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "A", 0, 0x1100u }));
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "B", 0, 0x1100u }));
+	note_rv(kof_rebuild_import_at(IMP_RVA));
+	note_rv(kof_rebuild_done());
 }
 
 /* the sections are cleared and declared again; a directory is rebuilt; an entry point set */
 static void step_reset(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
-	note_rv(kunp_rcstruct_reset());
-	note_rv(kunp_rcstruct_section(".text", TEXT_RVA, 0x1000, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE));
-	note_rv(kunp_rcstruct_section(".text", TEXT_RVA, 0x800, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE)); /* replaced */
-	note_rv(kunp_rcstruct_dir(3, 0x1200, 0x40));
-	note_rv(kunp_rcstruct_dir(16, 1, 1));                                        /* refused */
-	note_rv(kunp_rcstruct_entry(0x1010));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_reset());
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", TEXT_RVA, 0x1000, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", TEXT_RVA, 0x800, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE })); /* replaced */
+	note_rv(kof_rebuild_dir(3, 0x1200, 0x40));
+	note_rv(kof_rebuild_dir(16, 1, 1));                                        /* refused */
+	note_rv(kof_rebuild_entry_point(0x1010));
+	note_rv(kof_rebuild_done());
 }
 
-/* ---- E11: kunp_rcstruct_as ------------------------------------------------------------------ */
+/* ---- E11: kof_rebuild_as ------------------------------------------------------------------ */
 
 static int as_fmt, as_arch;
 static uint64_t as_base;
 
 static void step_as(const struct kof_obj_ctx *ctx)
 {
-	note_rv(kunp_rcstruct_section(".text", TEXT_RVA, 0x1000, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE));
-	note_rv(kunp_rcstruct_section(".kofimp", IMP_RVA, 0x1000, KUNP_PERM_R, KOF_SECF_DATA | KOF_SECF_SYNTHETIC));
-	kunp_rcstruct_as(as_fmt, as_arch, as_base);
-	note_rv(kunp_rcstruct_image());
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", TEXT_RVA, 0x1000, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".kofimp", IMP_RVA, 0x1000, KOF_REBUILD_PERM_R, KOF_SECF_DATA | KOF_SECF_SYNTHETIC }));
+	kof_rebuild_as(as_fmt, as_arch, as_base);
+	note_rv(kof_rebuild_image());
 	if (as_fmt == KOF_FMT_PE) {
 		const uint64_t st = as_arch == KGENOME_ARCH_X86_64 ? 8u : 4u;
 
-		note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, 0x1100u));
-		note_rv(kunp_rcstruct_import("KERNEL32.dll", "Sleep", 0, 0x1100u + st));
-		note_rv((int)(kunp_rcstruct_import_bytes() != 0));
-		note_rv(kunp_rcstruct_import_at(IMP_RVA));
+		note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, 0x1100u }));
+		note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "Sleep", 0, 0x1100u + st }));
+		note_rv((int)(kof_rebuild_import_bytes() != 0));
+		note_rv(kof_rebuild_import_at(IMP_RVA));
 	}
-	kunp_rcstruct_entry(0x1010);
-	note_rv(kunp_rcstruct_done());
+	kof_rebuild_entry_point(0x1010);
+	note_rv(kof_rebuild_done());
 }
 
 static void e11_as(void)
@@ -874,14 +875,14 @@ static void e11_as(void)
 static void step_regions(const struct kof_obj_ctx *ctx)
 {
 	/* header | CODE CODE (adjacent: one region) | DATA | PAD | gap | DATA | HOLLOW adjacent to it */
-	note_rv(kunp_rcstruct_section(".t1", 0x1000, 0x800, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE));
-	note_rv(kunp_rcstruct_section(".t2", 0x1800, 0x800, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE));
-	note_rv(kunp_rcstruct_section(".d1", 0x2000, 0x400, KUNP_PERM_R | KUNP_PERM_W, KOF_SECF_DATA));
-	note_rv(kunp_rcstruct_section(".pad", 0x2400, 0x100, KUNP_PERM_R, KOF_SECF_PAD));
-	note_rv(kunp_rcstruct_section(".d2", 0x3000, 0x100, KUNP_PERM_R | KUNP_PERM_W, KOF_SECF_DATA));
-	note_rv(kunp_rcstruct_section(".hol", 0x3100, 0x100, KUNP_PERM_R | KUNP_PERM_W, KOF_SECF_DATA | KOF_SECF_HOLLOW));
-	note_rv(kunp_rcstruct_image());
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".t1", 0x1000, 0x800, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".t2", 0x1800, 0x800, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".d1", 0x2000, 0x400, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W, KOF_SECF_DATA }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".pad", 0x2400, 0x100, KOF_REBUILD_PERM_R, KOF_SECF_PAD }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".d2", 0x3000, 0x100, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W, KOF_SECF_DATA }));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ ".hol", 0x3100, 0x100, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W, KOF_SECF_DATA | KOF_SECF_HOLLOW }));
+	note_rv(kof_rebuild_image());
+	note_rv(kof_rebuild_done());
 }
 
 static void step_layout_overlap(const struct kof_obj_ctx *ctx);
@@ -895,10 +896,10 @@ static void step_regions_many(const struct kof_obj_ctx *ctx)
 
 	(void)ctx;
 	for (k = 0; k < many_n; k++)
-		note_rv(k & 1u ? kunp_rcstruct_section(".d", 0x1000 + k * 0x100, 0x100, KUNP_PERM_R | KUNP_PERM_W, KOF_SECF_DATA)
-			       : kunp_rcstruct_section(".c", 0x1000 + k * 0x100, 0x100, KUNP_PERM_R | KUNP_PERM_X, KOF_SECF_CODE));
-	note_rv(kunp_rcstruct_image());
-	note_rv(kunp_rcstruct_done());
+		note_rv(k & 1u ? kof_rebuild_section(&(struct kof_rebuild_section_req){ ".d", 0x1000 + k * 0x100, 0x100, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W, KOF_SECF_DATA })
+			       : kof_rebuild_section(&(struct kof_rebuild_section_req){ ".c", 0x1000 + k * 0x100, 0x100, KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X, KOF_SECF_CODE }));
+	note_rv(kof_rebuild_image());
+	note_rv(kof_rebuild_done());
 }
 
 static void e13_region_clip(void)
@@ -986,7 +987,7 @@ static void step_slot_edges(const struct kof_obj_ctx *ctx)
 	unsigned i;
 
 	for (i = 0; i < sizeof v / sizeof v[0]; i++)
-		note_rv(kunp_rcstruct_import("K.dll", "F", 0, v[i]));      /* before the image: only the 32 bits are known */
+		note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "K.dll", "F", 0, v[i] }));      /* before the image: only the 32 bits are known */
 	(void)ctx;
 }
 
@@ -994,9 +995,9 @@ static void step_slot_beside(const struct kof_obj_ctx *ctx)
 {
 	declare_image(ctx);
 	/* the table for one import: the slot that ends where it begins and the one that begins where it ends */
-	note_rv(kunp_rcstruct_import("KERNEL32.dll", "ExitProcess", 0, IMP_RVA - (g_plus ? 8u : 4u)));
-	note_rv(kunp_rcstruct_import_at(IMP_RVA));
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_import(&(struct kof_rebuild_import_req){ "KERNEL32.dll", "ExitProcess", 0, IMP_RVA - (g_plus ? 8u : 4u) }));
+	note_rv(kof_rebuild_import_at(IMP_RVA));
+	note_rv(kof_rebuild_done());
 }
 
 static void e13_edges(void)
@@ -1035,11 +1036,11 @@ static void step_derive(const struct kof_obj_ctx *ctx)
 {
 	static const uint8_t patch[4] = { 0xde, 0xad, 0xbe, 0xef };
 
-	note_rv(kunp_rcstruct_derive());                          /* rv[0] 1: the parent, as the start of the child */
-	note_rv(kunp_rcstruct_derive());                          /* rv[1] 0: not onto a sink that is not empty */
-	note_rv((int)kunp_rcstruct_poke(0x10, patch, sizeof patch));
-	note_rv(kunp_rcstruct_at(UINT64_MAX));                    /* rv[3] 0: past the extent */
-	note_rv(kunp_rcstruct_done());
+	note_rv(kof_rebuild_derive());                          /* rv[0] 1: the parent, as the start of the child */
+	note_rv(kof_rebuild_derive());                          /* rv[1] 0: not onto a sink that is not empty */
+	note_rv((int)kof_rebuild_poke(0x10, patch, sizeof patch));
+	note_rv(kof_rebuild_at(UINT64_MAX));                    /* rv[3] 0: past the extent */
+	note_rv(kof_rebuild_done());
 }
 
 static void e12_derive(void)
@@ -1072,15 +1073,15 @@ static void e12_derive(void)
 static void step_sec_order(const struct kof_obj_ctx *ctx)
 {
 	(void)ctx;
-	note_rv(kunp_rcstruct_section("A", 0x2000, 0x100, KUNP_PERM_R, KOF_SECF_DATA));            /* rv[0] ok */
-	note_rv(kunp_rcstruct_section("B", 0x1000, 0x100, KUNP_PERM_R, KOF_SECF_DATA));            /* rv[1] descending */
-	note_rv(kunp_rcstruct_section("C", 0x2080, 0x100, KUNP_PERM_R, KOF_SECF_DATA));            /* rv[2] overlaps A */
-	note_rv(kunp_rcstruct_section("W", UINT64_MAX - 0x10u, 0x100, KUNP_PERM_R, KOF_SECF_DATA)); /* rv[3] wraps */
-	note_rv(kunp_rcstruct_section("Z", 0x4000, 0, KUNP_PERM_R, KOF_SECF_DATA));                /* rv[4] empty */
-	note_rv(kunp_rcstruct_section("D", 0x2100, 0x100, KUNP_PERM_R, KOF_SECF_DATA));            /* rv[5] touches A: ok */
-	note_rv(kunp_rcstruct_section("A", 0x2000, 0x200, KUNP_PERM_R, KOF_SECF_DATA));            /* rv[6] grows over D: no */
-	note_rv(kunp_rcstruct_section("A", 0x2000, 0x80, KUNP_PERM_R, KOF_SECF_DATA));             /* rv[7] shrinks: ok */
-	note_rv(kunp_rcstruct_section("A", 0x2000, UINT64_MAX, KUNP_PERM_R, KOF_SECF_DATA));       /* rv[8] wraps: no */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "A", 0x2000, 0x100, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));            /* rv[0] ok */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "B", 0x1000, 0x100, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));            /* rv[1] descending */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "C", 0x2080, 0x100, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));            /* rv[2] overlaps A */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "W", UINT64_MAX - 0x10u, 0x100, KOF_REBUILD_PERM_R, KOF_SECF_DATA })); /* rv[3] wraps */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "Z", 0x4000, 0, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));                /* rv[4] empty */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "D", 0x2100, 0x100, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));            /* rv[5] touches A: ok */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "A", 0x2000, 0x200, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));            /* rv[6] grows over D: no */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "A", 0x2000, 0x80, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));             /* rv[7] shrinks: ok */
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "A", 0x2000, UINT64_MAX, KOF_REBUILD_PERM_R, KOF_SECF_DATA }));       /* rv[8] wraps: no */
 }
 
 /* the 97th section: the table is full, and that is said */
@@ -1091,7 +1092,7 @@ static void step_sec_full(const struct kof_obj_ctx *ctx)
 
 	(void)ctx;
 	for (i = 0; i < 100u; i++) {
-		last = kunp_rcstruct_section("s", 0x1000u + 0x100u * i, 0x100, KUNP_PERM_R, KOF_SECF_DATA);
+		last = kof_rebuild_section(&(struct kof_rebuild_section_req){ "s", 0x1000u + 0x100u * i, 0x100, KOF_REBUILD_PERM_R, KOF_SECF_DATA });
 		if (last < 0) {
 			note_rv((int)i);          /* the index at which it refused */
 			break;
@@ -1107,9 +1108,9 @@ static void step_layout_hostile(const struct kof_obj_ctx *ctx)
 	static uint8_t hdr[0x400];
 	struct ik_pe p;
 
-	note_rv(kunp_rcstruct_section("", 0x1000, 0x2000, KUNP_PERM_R, KOF_SECF_DATA | KOF_SECF_REBUILT));
-	note_rv(kunp_rcstruct_image());
-	note_rv(kunp_rcstruct_at(0));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "", 0x1000, 0x2000, KOF_REBUILD_PERM_R, KOF_SECF_DATA | KOF_SECF_REBUILT }));
+	note_rv(kof_rebuild_image());
+	note_rv(kof_rebuild_at(0));
 	/* the decoded payload carries a header of its own: one section, far beyond the payload */
 	memset(&p, 0, sizeof p);
 	p.entry = 0x30000000u;
@@ -1118,9 +1119,9 @@ static void step_layout_hostile(const struct kof_obj_ctx *ctx)
 	ik_sec(&p, ".far", 0x1000, 0x30000000u, 0x200, 0x200, IK_TEXT);
 	memset(hdr, 0, sizeof hdr);
 	(void)ik_pe_write(hdr, &p);
-	note_rv((int)kunp_rcstruct_write(hdr, sizeof hdr));
-	note_rv((int)(kunp_rcstruct_layout_of_image() != 0));
-	note_rv(kunp_rcstruct_done());                                                      /* rv[5]: refused, not a crash */
+	note_rv((int)kof_rebuild_write(hdr, sizeof hdr));
+	note_rv((int)(kof_rebuild_layout_of_image() != 0));
+	note_rv(kof_rebuild_done());                                                      /* rv[5]: refused, not a crash */
 }
 
 /* ---- E10: the sweep -------------------------------------------------------------------------- */
@@ -1518,9 +1519,9 @@ static void step_layout_overlap(const struct kof_obj_ctx *ctx)
 	static uint8_t hdr[0x400];
 	struct ik_pe p;
 
-	note_rv(kunp_rcstruct_section("", 0x1000, 0x2000, KUNP_PERM_R, KOF_SECF_DATA | KOF_SECF_REBUILT));
-	note_rv(kunp_rcstruct_image());
-	note_rv(kunp_rcstruct_at(0));
+	note_rv(kof_rebuild_section(&(struct kof_rebuild_section_req){ "", 0x1000, 0x2000, KOF_REBUILD_PERM_R, KOF_SECF_DATA | KOF_SECF_REBUILT }));
+	note_rv(kof_rebuild_image());
+	note_rv(kof_rebuild_at(0));
 	memset(&p, 0, sizeof p);
 	p.entry = 0x1000;
 	p.size_of_image = 0x3000;
@@ -1529,9 +1530,9 @@ static void step_layout_overlap(const struct kof_obj_ctx *ctx)
 	ik_sec(&p, ".b", 0x800, 0x1400, 0x200, 0x400, IK_DATA);      /* starts inside .a */
 	memset(hdr, 0, sizeof hdr);
 	(void)ik_pe_write(hdr, &p);
-	note_rv((int)kunp_rcstruct_write(hdr, sizeof hdr));
-	note_rv((int)(kunp_rcstruct_layout_of_image() != 0));
-	note_rv(kunp_rcstruct_done());
+	note_rv((int)kof_rebuild_write(hdr, sizeof hdr));
+	note_rv((int)(kof_rebuild_layout_of_image() != 0));
+	note_rv(kof_rebuild_done());
 }
 
 static void e6_overlap(void)
@@ -1606,7 +1607,7 @@ static void e3_reset(void)
 }
 
 #ifdef CAN_FAIL
-/* an allocation refused inside oc_import: said, no crash on the next call, no leak at the end */
+/* an allocation refused inside oc_rebuild_import: said, no crash on the next call, no leak at the end */
 static void e3_alloc_child(unsigned which)
 {
 	struct run_out o;

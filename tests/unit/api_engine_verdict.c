@@ -141,23 +141,21 @@ static void t_label(void)
 {
 	char out[32];
 
-	kof_object_label(KOF_ENT_UNKNOWN, "UPX", KOF_FMT_ELF, 0, out, sizeof out);
-	CK(strcmp(out, "UPX") == 0, "a packer name wins");
-	kof_object_label(KOF_ENT_NORMALIZED, "", KOF_FMT_ELF, 0, out, sizeof out);
+	/* A module that opened the object is named by kof_packer_label (the two engine values), not here. */
+	CK(kof_packer_label("UPX", NULL, out, sizeof out) == 3 && strcmp(out, "UPX") == 0, "a packer is its name");
+	kof_object_label(KOF_LEVEL_NORMALIZE, KOF_FMT_ELF, 0, out, sizeof out);
 	CK(strcmp(out, "Norm") == 0, "a normalised view is Norm");
-	kof_object_label(KOF_ENT_NORMALIZED, "UPX", KOF_FMT_ELF, 0, out, sizeof out);
-	CK(strcmp(out, "UPX") == 0, "and the packer outranks it");
-	kof_object_label(KOF_ENT_UNKNOWN, NULL, KOF_FMT_SCRIPT, 0, out, sizeof out);
+	kof_object_label(KOF_LEVEL_NONE, KOF_FMT_SCRIPT, 0, out, sizeof out);
 	CK(strcmp(out, kof_format_name(KOF_FMT_SCRIPT)) == 0, "a script of no kind is the format word");
-	kof_object_label(KOF_ENT_UNKNOWN, NULL, KOF_FMT_SCRIPT, 1, out, sizeof out);
+	kof_object_label(KOF_LEVEL_NONE, KOF_FMT_SCRIPT, 1, out, sizeof out);
 	CK(strcmp(out, kof_script_type_name(1)) == 0, "a script of a kind is the kind word");
-	kof_object_label(KOF_ENT_UNKNOWN, NULL, KOF_FMT_ZIP, 0, out, sizeof out);
+	kof_object_label(KOF_LEVEL_NONE, KOF_FMT_ZIP, 0, out, sizeof out);
 	CK(strcmp(out, kof_format_name(KOF_FMT_ZIP)) == 0, "otherwise the format name");
 	memset(out, 'x', sizeof out);
-	kof_object_label(KOF_ENT_UNKNOWN, "AVeryLongPackerNameIndeed", KOF_FMT_ELF, 0, out, 5);
-	CK(strcmp(out, "AVer") == 0 && out[5] == 'x', "cut to cap-1");
-	kof_object_label(KOF_ENT_UNKNOWN, "UPX", KOF_FMT_ELF, 0, NULL, 10);
-	kof_object_label(KOF_ENT_UNKNOWN, "UPX", KOF_FMT_ELF, 0, out, 0);
+	kof_object_label(KOF_LEVEL_NONE, KOF_FMT_MACHO, 0, out, 5);
+	CK(strcmp(out, "Mach") == 0 && out[5] == 'x', "cut to cap-1");
+	kof_object_label(KOF_LEVEL_NONE, KOF_FMT_ELF, 0, NULL, 10);
+	kof_object_label(KOF_LEVEL_NONE, KOF_FMT_ELF, 0, out, 0);
 	CK(1, "NULL out and cap 0 are ignored");
 }
 

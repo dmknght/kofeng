@@ -67,7 +67,7 @@ static uint32_t kid_regions, kid_mask, kid_off, kid_len;
  * AN ISLAND SIBLING (2026-11-10): the deep const-fold's own evaluator can now turn an eval()/
  * create_function() argument it resolves through a variable or a join into a SECOND, real child
  * (KOF_ENT_SCRIPT, objctx_script.c's script_island_declare) beside the normalised view
- * (KOF_ENT_NORMALIZED) - exactly the "hoho's shape" case `computed_values` already names in a
+ * (KOF_LEVEL_NORMALIZE) - exactly the "hoho's shape" case `computed_values` already names in a
  * comment below. `kid`/`kid_n` are kept as THE VIEW specifically (by kind, not by arrival order,
  * since the island is declared first): every existing single-child case still captures the same
  * bytes it always did. `ikid`/`ikid_n` are the island's, when one arrives.
@@ -82,7 +82,7 @@ static int on_object(const char *name, const void *bytes, uint64_t len, const st
 	if (!strstr(name, "//"))
 		return 0;
 	n_kids++;
-	if (res->entry_kind == KOF_ENT_NORMALIZED && bytes && len <= sizeof kid) {
+	if (res->level == KOF_LEVEL_NORMALIZE && bytes && len <= sizeof kid) {
 		memcpy(kid, bytes, (size_t)len);
 		kid_n = len;
 		kid_regions = res->n_region;
@@ -343,7 +343,7 @@ static int view_level(const char *src, int level, const char *const must[], cons
 	kid[kid_n < sizeof kid ? kid_n : sizeof kid - 1u] = 0;
 	/*
 	 * THE NORMALISED VIEW, WHICHEVER CHILD THAT IS (not "the only child"): on_object now keys
-	 * `kid` on KOF_ENT_NORMALIZED, so an island sibling - a second, real child this exact
+	 * `kid` on KOF_LEVEL_NORMALIZE, so an island sibling - a second, real child this exact
 	 * engine's deep const-fold evaluator can now also produce, see the struct field comment
 	 * above `ikid` - never changes what is checked here.
 	 */

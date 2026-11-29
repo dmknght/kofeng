@@ -67,6 +67,12 @@ static inline uint32_t kof_bswap32(uint32_t v)
  * NULL and zero for an object with no symbols - a stripped file, or any
  * non-ELF - which is a normal answer and stops the loop on its first test.
  */
+/*
+ * DESIGN (owner 2026-11-25), not built yet: a CONDITION (if (x) ... else ...) must query what the engine already declares - the
+ * file metadata facts (kof_diag_fact_value, the one carrier), the anomaly word, and the pattern/CFG/lineage answers - so the
+ * global filter and the condition read the same facts. This ABI gets a slot for it, appended to struct kof_content and guarded
+ * like the macros here (slot NULL -> the macro's own "no"), so no ABI version moves. Missing data answers false.
+ */
 #define kof_syms(np) ((ctx)->content->syms ? \
 		      (ctx)->content->syms((ctx), (np)) : 0)
 
@@ -121,6 +127,20 @@ static inline uint32_t kof_bswap32(uint32_t v)
 
 /* KOF_XREF_*: the flags of kof_data_xref - defined by libgenome with the sweep
  * that computes them (<celllysis/xref.h>), included at the top of this file. */
+
+/*
+ * FILE METADATA, ASKED (owner, 2026-11-29: "Metadata là query ... phải dùng macro để gọi kết quả"):
+ *
+ *     if (kof_meta("elf_section", "name", "is", ".text", ".data")) ...
+ *     if (kof_meta("elf_section", "entropy", ">", "7.25") && kof_meta("file", "linking", "is", "static")) ...
+ *
+ * One comparison, in the words a diagnose's KOF_META leaf uses (the group, the attribute, the operator, the values; a name as it is).
+ * The host answers it with the engine's one query (the meta_query slot); a host without the slot answers 0, as does a query it does
+ * not read. A module joins two with C, as a condition joins its leaves.
+ */
+#define kof_meta(...) ((ctx)->content->meta_query ?                                                              \
+	(ctx)->content->meta_query((ctx), (const char *const[]){ __VA_ARGS__ },                                  \
+				   (uint32_t)(sizeof((const char *const[]){ __VA_ARGS__ }) / sizeof(const char *))) : 0)
 
 #define kof_u8(off)  ((ctx)->content->rd8 ((ctx), (uint64_t)(off)))
 #define kof_u16(off) ((ctx)->content->rd16((ctx), (uint64_t)(off)))

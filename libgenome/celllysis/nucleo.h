@@ -451,6 +451,10 @@ uint8_t kgenome_nucleo_cap_role(uint16_t cap, unsigned i);
 /* The one answer for a call: its row's when it has one (row != 0), its capability's otherwise. */
 uint8_t kgenome_nucleo_call_role(uint16_t cap, uint16_t row, unsigned i);
 int kgenome_nucleo_call_hands_on(uint16_t cap, uint16_t row);
+/* And back: the argument of the call that plays `role` (the inverse of kgenome_nucleo_call_role over the same shape), or KGENOME_NUCLEO_ARG_NONE when no
+ * argument does (role NONE, a role the shape does not name: a system call's number, the content an exec runs, a memory access that is no call). One
+ * argument per role: the roles of one call are distinct (tools/gen_nucleo_index.py refuses a shape that repeats one), so the answer is exact. */
+unsigned kgenome_nucleo_call_arg(uint16_t cap, uint16_t row, uint8_t role);
 
 /*
  * THE NAME OF AN IMPORT BY ORDINAL, for the two libraries whose ordinals the Windows Sockets ABI fixes (ws2_32, wsock32), or NULL.

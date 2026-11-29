@@ -88,6 +88,18 @@ static void paint_box(struct kv_graph *g, const struct kv_graph_box *b, const st
 			if (in->mark && p->g != KV_GG_EMPTY)
 				p->kind = mark_kind(in->mark(in->user, b->node, -1));
 		}
+	if (in->id && (t = in->id(in->user, b->node)) != NULL) {     /* "+-L1-----+": after the corner and one dash (box_lines made the room) */
+		size_t n = strlen(t), k;
+
+		if (n > KV_GRAPH_LINE_MAX - 1u)         /* as box_lines measured it: a dash after it before the corner */
+			n = KV_GRAPH_LINE_MAX - 1u;
+		for (k = 0; k < n && 2u + k + 1u < b->w; k++) {
+			struct kv_graph_cell *p = CELL((uint32_t)b->x + 2u + k, (uint32_t)b->y);
+
+			p->g = KV_GG_TEXT;
+			p->ch = t[k] >= 0x20 && t[k] < 0x7f ? t[k] : '?';
+		}
+	}
 	while (i < b->h - 2u && (t = in->text(in->user, b->node, i)) != NULL) {
 		size_t n = strlen(t), k;
 

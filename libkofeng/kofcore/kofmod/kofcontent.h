@@ -14,6 +14,9 @@
 #include "kofregion.h"
 #include "kofentry.h"
 
+struct kof_rebuild_id_req;      /* kofchild.h: what the next child is */
+struct kof_rebuild_state_req;   /* kofchild.h: whether it is whole */
+
 /*
  * Bounded reads over the object under scan, addressed by offset from its start.
  *
@@ -177,6 +180,8 @@ struct kof_content {
 	 * that: I will not say. It is also what happens if this is never
 	 * called.
 	 */
+	/* RETIRED 2026-11-23 (owner: a child's declaration has one source): the slot keeps its place in the
+	 * ABI and the host leaves it NULL; what it said is a field of kof_rebuild_id (rebuild_id, at the end). */
 	void (*child_format)(const struct kof_obj_ctx *, uint8_t fmt);
 
 	/*
@@ -198,6 +203,8 @@ struct kof_content {
 	 * identical rows. The kind is the honest name for those: not what it is
 	 * called, but what it is.
 	 */
+	/* RETIRED 2026-11-23 (owner: a child's declaration has one source): the slot keeps its place in the
+	 * ABI and the host leaves it NULL; what it said is a field of kof_rebuild_id (rebuild_id, at the end). */
 	void (*child_kind)(const struct kof_obj_ctx *, uint32_t kind);
 
 	/*
@@ -280,6 +287,8 @@ struct kof_content {
 	 * stub - simply do not call this, and the child reports
 	 * KOF_ENTRY_NONE.
 	 */
+	/* RETIRED 2026-11-23 (owner: a child's declaration has one source): the slot keeps its place in the
+	 * ABI and the host leaves it NULL; what it said is a field of kof_rebuild_id (rebuild_id, at the end). */
 	void (*child_entry)(const struct kof_obj_ctx *, uint32_t index);
 
 	/*
@@ -325,7 +334,7 @@ struct kof_content {
 	 * means the host's ceiling alone.
 	 *
 	 * Returns bytes emitted, which is short of the region when a cap bound. The
-	 * module closes it with kunp_rcstruct_done() - gathering does not, because a module may
+	 * module closes it with kof_rebuild_done() - gathering does not, because a module may
 	 * want more than one region in one child.
 	 */
 	uint64_t (*gather)(const struct kof_obj_ctx *, uint32_t region_mask,
@@ -356,6 +365,8 @@ struct kof_content {
 	 * Cleared once used, and cleared when the module returns - a name set for a
 	 * child that was never produced does not drift onto the next one.
 	 */
+	/* RETIRED 2026-11-23 (owner: a child's declaration has one source): the slot keeps its place in the
+	 * ABI and the host leaves it NULL; what it said is a field of kof_rebuild_id (rebuild_id, at the end). */
 	void (*name_next)(const struct kof_obj_ctx *, uint64_t off, uint64_t len);
 	/*
 	 * AND A NAME THE MODULE KNOWS RATHER THAN READS.
@@ -370,6 +381,8 @@ struct kof_content {
 	 * The string is copied; it may be a literal. It is spent by the next
 	 * child like every other pending claim.
 	 */
+	/* RETIRED 2026-11-23 (owner: a child's declaration has one source): the slot keeps its place in the
+	 * ABI and the host leaves it NULL; what it said is a field of kof_rebuild_id (rebuild_id, at the end). */
 	void (*note_next)(const struct kof_obj_ctx *, const char *text);
 
 	/*
@@ -475,7 +488,7 @@ struct kof_content {
 	 *
 	 * Late is normal. A module may declare a section before its content
 	 * exists and correct it afterwards with section_set - which is what
-	 * mpress_pe.c's thirteen kunp_rcstruct_poke calls are doing by hand today.
+	 * mpress_pe.c's thirteen kof_rebuild_poke calls are doing by hand today.
 	 */
 	int (*section)(const struct kof_obj_ctx *, const char *name,
 		       uint64_t rva, uint64_t vsize, uint32_t perm,
@@ -569,7 +582,7 @@ struct kof_content {
 	 * which is the only thing that can be asked about a file nobody
 	 * recognised. Either way the ceilings are the host's.
 	 *
-	 * A region is valid until this module returns; kunp_emu_take copies
+	 * A region is valid until this module returns; kof_rebuild_take copies
 	 * one into the child being built, at the current cursor.
 	 */
 	uint32_t (*emu_run)(const struct kof_obj_ctx *, uint32_t vouch_level);
@@ -844,7 +857,7 @@ struct kof_content {
 	 * This replaces three decoders assembling a fifty-two byte ELF header
 	 * by hand out of a shared file. That is exactly the round trip the
 	 * declaration mechanism exists to end, and it had the failure mode that
-	 * argument predicts: the header was written with kunp_rcstruct_write as
+	 * argument predicts: the header was written with kof_rebuild_write as
 	 * ordinary content, so nothing in the engine knew it WAS a header, and
 	 * the child's first fifty-two bytes were a region like any other.
 	 *
@@ -871,9 +884,11 @@ struct kof_content {
 	 * copied on the way in; a module holds no state and the pointer is only
 	 * good for the call.
 	 *
-	 * Free form, and deliberately: "MPRESS 2.12-2.19 LZMAT" is what the
-	 * evidence supports and a range is an honest answer where several
-	 * builds share a layout.
+	 * THE VERSION ALONE: "3.95", "2.12-2.19 LZMAT", "<= 3.8". The packer's
+	 * name is the module's KOF_TARGET_CONTENT and the format is the object's,
+	 * so the host refuses a string that carries a ':' or '?', a format word
+	 * or the module's own name (the object then has no version). A range is
+	 * an honest answer where several builds share a layout.
 	 */
 	void (*packer_build)(const struct kof_obj_ctx *, const char *build);
 
@@ -1229,7 +1244,7 @@ struct kof_content {
 	 * Two facts a packer module knows and the interpreter cannot: what one
 	 * of its anti-emulation tests must be answered, and which bytes of the
 	 * image must not be run as written. Declared like emu_watch_insn - once,
-	 * before kunp_emu_run, and gone when the module returns - so neither is a
+	 * before kgenome_emu_ask_run, and gone when the module returns - so neither is a
 	 * case in the interpreter and neither costs anything for a file no module
 	 * claimed.
 	 *
@@ -1284,7 +1299,7 @@ struct kof_content {
 			       const char *fn);
 	/*
 	 * decrypt        run the cipher a descriptor names over a range of THIS object
-	 *                and produce the result, as repeated kunp_rcstruct_write calls
+	 *                and produce the result, as repeated kof_rebuild_write calls
 	 *                would. Returns the bytes produced - zero when the descriptor
 	 *                is not a cipher or the host refused (budget).
 	 * decrypt_peek   the same into the caller's own buffer, producing nothing: for
@@ -1351,6 +1366,47 @@ struct kof_content {
 	 * which is what KOFSIG_ABI_VERSION is for.
 	 */
 	const void *(*view_next)(const struct kof_obj_ctx *, uint32_t *cursor);
+	/*
+	 * norm_patch  say what bytes [off, off + len) of THIS object hold once a cipher the module knows
+	 *             is undone: `bytes` (n of them, n <= len), the rest of the range zero. The object
+	 *             itself is not changed and nothing is produced; the host writes the range, 1:1, into
+	 *             the bytes its normalised view is made from, BEFORE the view's own passes run, so the
+	 *             plaintext is narrowed, decoded or kept by the same rules as every other byte and the
+	 *             view's offsets stay the object's (owner, 2026-11-19: the decrypted strings are part
+	 *             of the norm, not a child). Answers 1 when taken; 0 when refused: a range that is
+	 *             empty, past the object, shorter than `n`, or that starts before the end of the
+	 *             range declared before it (declared in increasing order, none overlapping), or the
+	 *             object's bound on them (the host reports a bound it hit on the object).
+	 *
+	 * AT THE END OF THE TABLE, so a module built against an older header is unaffected; a module
+	 * built against this one needs a host that has the slot, which is what KOFSIG_ABI_VERSION is for
+	 * (the bump owed for view_next covers this slot too - see kofabi.h).
+	 */
+	int (*norm_patch)(const struct kof_obj_ctx *, uint64_t off, uint64_t len,
+			  const void *bytes, uint32_t n);
+	/*
+	 * rebuild_id     what the NEXT child is - name, kind, format, entry - in one request
+	 *                (kof_rebuild_id, kofchild.h). Replaces the five slots marked RETIRED above.
+	 * rebuild_state  whether the next child holds all of what it is of (kof_rebuild_state).
+	 *                Both answer 1 when taken, 0 when the request is shorter than the fields
+	 *                this host reads (`size`); NULL on a detector, which produces nothing.
+	 *
+	 * AT THE END OF THE TABLE, so a module built against an older header is unaffected in
+	 * layout; the slots it called are NULL now, so its children come out unnamed and untyped.
+	 */
+	int (*rebuild_id)(const struct kof_obj_ctx *, const struct kof_rebuild_id_req *);
+	int (*rebuild_state)(const struct kof_obj_ctx *, const struct kof_rebuild_state_req *);
+	/*
+	 * meta_query  "this object's <group>.<attribute> <operator> <values>": the file metadata query (owner, 2026-11-29: "Metadata là
+	 *             query ... phải dùng macro để gọi kết quả"), the words as a diagnose's KOF_META leaf spells them after its name (a name
+	 *             as it is, no quotes), `n` of them. 1 when the object answers yes; 0 when it does not, when the words are no query this
+	 *             host answers, or when the slot is NULL (kof_meta, kofread.h). The engine's one query (kof_meta_query) answers it, the
+	 *             same function a diagnose's leaf is answered by.
+	 *
+	 * AT THE END OF THE TABLE, so a module built against an older header is unaffected; a module built against this one needs a host
+	 * that has the slot, which is what KOFSIG_ABI_VERSION is for (the bump owed for view_next covers this slot too - see kofabi.h).
+	 */
+	int (*meta_query)(const struct kof_obj_ctx *, const char *const *words, uint32_t n);
 };
 
 #endif /* KOFENG_KOFCONTENT_H */

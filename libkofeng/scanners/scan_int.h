@@ -114,11 +114,12 @@ void sx_scan_file(struct walk *w, const char *path);
 
 /* Whether the object in hand opened into something - a container's member, an
  * unpacked image - and so is not the subject: a normalised view is the object
- * written down again and a carve is a file glued on, neither counts. The one
+ * written down again and an embedded object (a carve, an island) is a thing it
+ * holds, neither counts. Read off the levels the children carry (n_lvl). The one
  * place this is asked. */
 static inline int sx_opened(const struct kof_scanner *sc)
 {
-	return sc->child.n > sc->child.n_views + sc->child.n_carved;
+	return sc->child.n_lvl[KOF_LEVEL_CONTAINER] + sc->child.n_lvl[KOF_LEVEL_UNPACK] > 0;
 }
 
 /* The end of a module's turn: the infected spans it marked, out to the result. */
@@ -127,7 +128,7 @@ void sx_mod_end(struct kof_scanner *sc, struct kof_result *res);
 /* ---- one object (scan.c) --------------------------------------------------- */
 void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 		    const struct kof_scan_option *opt, struct kof_result *out,
-		    uint32_t pdepth, int from_packer,
+		    uint32_t pdepth,
 		    const char *inherit_predict, uint8_t as_fmt);
 
 /* ---- the parallel walk (scan_mt.c) ---------------------------------------- */
@@ -212,6 +213,10 @@ void sx_verdict_gap(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 
 /* ---- the normalised view (scan_norm*.c) ---- */
 void sx_norm_emit(struct kof_scanner *sc, struct kof_obj_ctx *ctx,       kof_buf buf);
+/* The view's DECRYPT step: the ranges a module declared (scan_norm_patch.c, sc->obj.npatch). */
+void sx_norm_patch_apply(const struct kof_scanner *sc, uint8_t *dst, uint64_t dn, const uint8_t *keep);
+void sx_norm_patch_end(struct kof_scanner *sc);
+void sx_norm_patch_drop(struct kof_scanner *sc);
 uint32_t sx_norm_gather(struct kof_obj_ctx *ctx, struct kof_src_region *r, uint32_t cap);
 void sx_bits_set(uint8_t *b, uint64_t from, uint64_t to);
 void sx_norm_keep_bits(uint8_t *keep, uint64_t n, const struct kof_src_region *r,
@@ -231,6 +236,9 @@ void sx_need_multi(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
 void sx_need_mutation(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
 int sx_script_forms(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		    const struct kof_scan_option *opt, uint32_t pdepth);
+/* The SCORE stage (scan_forms.c): the obfuscation scores of a script object into out->obf, once; and the per-object release of what it holds. */
+void sx_script_score(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_buf b, struct kof_result *out);
+void sx_script_score_drop(struct kof_scanner *sc);
 /*
  * WHERE THE OPEN STAGE IS FOR ONE OBJECT. One value, not a flag per question:
  * FRESH until the first step asks, then REFUSED (the gate said no), ACTIVE
@@ -282,8 +290,7 @@ void sx_dense_code_unread(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 struct kof_scan_cut;
 void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t present,
 		 struct kof_scan_cut *cut);
-void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint32_t present,
-		      int from_packer);
+void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint32_t present);
 /* Is any block rule loaded: the one reader of a rendering's functions. */
 int sx_mutation_loaded(const struct kof_scanner *sc);
 void sx_mod_begin(struct kof_scanner *sc, const struct kof_module *m);
@@ -321,6 +328,7 @@ const struct kof_module *sx_derived_by(const struct kof_scanner *sc);
  */
 enum kof_stage {
 	KOF_STAGE_FACTS = 0,    /* identify, regions, library facts - the host    */
+	KOF_STAGE_SCORE,        /* a script's obfuscation scores, as written      */
 	KOF_STAGE_RECOVER,      /* what the object hides about itself - reported  */
 	KOF_STAGE_DETECT,       /* detectors on the object as it arrived          */
 	KOF_STAGE_EXAMINE,      /* what it asks of the engine, before it is opened */
@@ -355,7 +363,6 @@ struct kof_pipeline {
 	struct kof_result               *out;
 	kof_buf                          buf;
 	uint32_t                         pdepth;
-	int                              from_packer;
 	const char                      *inherit_predict;
 	uint8_t                          as_fmt;
 	/* the object's context, built by FACTS */

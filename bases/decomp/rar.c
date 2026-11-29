@@ -110,12 +110,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		}
 
 		/* What this entry is called, for the report. */
-		kunp_rcstruct_name(e->name_off, e->name_len);
+		kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
 
 		if (e->method == KOF_RAR_M_STORE) {
 			/* Free: the child is a view of bytes that already exist. */
 			/* A refusal is this entry's, not the table's end (see tar.c). */
-			if (kunp_rcstruct_window(e->data_off, e->csize))
+			if (kof_rebuild_window(e->data_off, e->csize))
 				opened++;
 			continue;
 		}
@@ -148,15 +148,15 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 				kof_debug("Rar.unp_ver", e->unp_ver);
 				continue;
 			}
-			if (kof_unpack_at(KOF_UNP_RAR5, e->data_off, e->csize,
-					  e->usize) == 0) {
+			if (kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_RAR5, .off = e->data_off, .len = e->csize, .out_hint =
+					  e->usize }) == 0) {
 				packed++;
 				n_dec++;
 				continue;
 			}
 		} else if (r->rar_version == KOF_RAR_V3 && e->unp_ver == 29) {
-			if (kof_unpack_at(KOF_UNP_RAR3, e->data_off, e->csize,
-					  e->usize) == 0) {
+			if (kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_RAR3, .off = e->data_off, .len = e->csize, .out_hint =
+					  e->usize }) == 0) {
 				packed++;
 				n_dec++;
 				continue;
@@ -167,7 +167,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			kof_debug("Rar.unp_ver", e->unp_ver);
 			continue;
 		}
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			break;
 		opened++;
 	}
@@ -207,11 +207,11 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * a better build comes first.
 	 */
 	if (r->anomalies & KOF_RAR_ANOM_ENCRYPTED)
-		kunp_rcstruct_broken(KOF_UNP_ENCRYPTED);
+		kof_rebuild_broken(KOF_BROKEN_ENCRYPTED);
 	if (packed)
-		kunp_rcstruct_broken(KOF_UNP_UNSUPPORTED);
+		kof_rebuild_broken(KOF_BROKEN_UNSUPPORTED);
 	if (r->anomalies & (KOF_RAR_ANOM_TRUNCATED | KOF_RAR_ANOM_BAD_BLOCK))
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 	/* A table of the parse that could not grow is the engine's to report: it reads
 	 * KOF_RAR_ANOM_ENTRIES_FULL and _EXTENTS_FULL after the parse (kof_parser_cut_bits). */
 }

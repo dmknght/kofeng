@@ -73,7 +73,7 @@ fixtures: | $(TEST)
 # chan_ring drives chan_posix.c - shm_open, fork and a SIGSEGV it expects to
 # see. The Windows backend is the same contract over CreateFileMapping and
 # is a test of its own to write, not a define away.
-UNIT_SKIP_WINDOWS := antarc_fan antarc_walk antarc_pev msf_xor ko_anomalies \
+UNIT_SKIP_WINDOWS := antarc_fan antarc_walk antarc_pev msf_xor ko_anomalies ca_model ca_rules ca_lx ca_win ca_procscan ca_self ca_writer \
                      chan_ring
 include mk/tests_orbit.mk
 include mk/tests_kx.mk
@@ -87,7 +87,7 @@ include mk/tests_kx.mk
 #
 # It went unnoticed because `make unit` aborted before reaching it: the fixture
 # race at the bottom of this file stopped the suite in the b's, and this is a t.
-UNIT_SKIP_POSIX   := hostile_mem reg_event thread_region
+UNIT_SKIP_POSIX   := hostile_mem reg_event thread_region ca_wwalk
 
 ifeq ($(NATIVE_OS),windows)
 UNIT_SKIP := $(UNIT_SKIP_WINDOWS)
@@ -351,6 +351,14 @@ $(TEST)/unit_thread_region$(EXE): tests/unit/thread_region.c \
 	      $(LDFLAGS) -ladvapi32 -lpsapi
 
 #
+# THE WINDOWS WALK OVER A FAKE COLLECTOR (CA-W1, and self left to kof_procscan_run): the test defines the kofw_plist /
+# kofw_pmem / kofw_diff functions wwalk.c calls, so wproc.c and wdiff.c are NOT linked.
+$(TEST)/unit_ca_wwalk$(EXE): tests/unit/ca_wwalk.c libkoforbit/grille/wwalk.c $(KOFPROC_SRC) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) -Ilibkoforbit/grille -Ilibkofeng -Ilibkoforbit/evt -Ilibkoforbit/proc \
+	      -Ilibkoforbit/walk -Ilibkoforbit/fridge tests/unit/ca_wwalk.c libkoforbit/grille/wwalk.c $(KOFPROC_SRC) \
+	      -o $@ $(LDFLAGS) -ladvapi32 -lpsapi
+
+#
 # THE REGISTRY DECODE, over records built by hand.
 #
 # -ltdh is the whole reason this is a rule of its own: the test hands a
@@ -548,10 +556,23 @@ UT_DEP_api_engine_modhelpers := $(SDK_HDR)
 UT_SRC_grille_host := $(GRILLE_HOST_SRC)
 UT_INC_grille_host := -Ilibkoforbit/grille -Ilibkoforbit/evt
 
+# Compromise assessment (libkoforbit/ca and its antarc / grille halves). Linux tests: the collectors run on a fake tree
+# made beside the build output, the Windows ones against a fake registry source; ca_procscan drives the shared process
+# walk with a fake walk and the test database.
+CA_TESTS    := ca_model ca_rules ca_lx ca_win ca_procscan ca_self ca_writer
+CA_TEST_SRC := $(CA_SRC) $(CA_LX_SRC) $(CA_W_HOST_SRC) $(KOFPROCSCAN_SRC) $(KOFSELF_SRC) $(KOFPROC_SRC) $(ANTARC_SRC) \
+               libkoforbit/antarc/awalk.c $(KOFEVT_SRC)
+CA_TEST_INC := -Ilibkoforbit/ca -Ilibkoforbit/antarc -Ilibkoforbit/grille -Ilibkoforbit/evt -Ilibkoforbit/mon \
+               -Ilibkoforbit/walk -Ilibkoforbit/proc -Ilibkoforbit/fridge -Ilibkofeng -I$(SDK)/include
+$(foreach t,$(CA_TESTS),$(eval UT_SRC_$(t) := $$(CA_TEST_SRC)))
+$(foreach t,$(CA_TESTS),$(eval UT_INC_$(t) := $$(CA_TEST_INC)))
+$(foreach t,$(CA_TESTS),$(eval UT_LIB_$(t) := yes))
+$(foreach t,$(CA_TESTS),$(eval UT_DEP_$(t) := $$(SDK_HDR)))
+
 UNIT_EXTRA := antarc_fan antarc_pev antarc_walk codec_forms kofscfind cond_expr diag_write diag_save diag_form_generate diag_head cfg_sig_gen blk_table_grow decl_table_grow pattern_audit \
               out_clip fidset fridge proc_rule \
               chan_ring report_model grille_host api_engine_modhelpers code_notes callnames scan_modctx
-UNIT_EXTRA += $(ORBIT_TESTS) $(KX_TESTS)
+UNIT_EXTRA += $(ORBIT_TESTS) $(KX_TESTS) $(CA_TESTS)
 
 define UNIT_EXTRA_RULES
 $$(TEST)/unit_$(1)$$(EXE): tests/unit/$(1).c $$(UT_SRC_$(1)) $$(if $$(UT_LIB_$(1)),$$(LIB)) \
@@ -633,7 +654,21 @@ $(UNIT_RUN): run-%: % | fixtures test-sigs
 	$(info == $(notdir $*))
 	@$(call EXEC,$*)
 
-unit: fixtures test-sigs $(UNIT_RUN)
+#
+# THE LINEAGE GROUND TRUTH (tests/lineage_truth, lgfix1 2026-11-26): small C programs whose links are written above each case, built by gcc
+# (and clang when the host has one) at -O0 and -O2 as PIE, .o and static, scanned through libkgenome.a, and every check held to
+# tests/lineage_truth/expect.txt. A lineage change is judged against the links the programs declare - never against the engine's own
+# output - and a check that moves either way stops `make unit` until expect.txt says why. A Linux step (sh, gcc, readelf, nm, python3).
+ifeq ($(KOF_CMD_SHELL),yes)
+lineage-truth:
+	$(info lineage-truth: not run: the ground truth builds its programs with sh and gcc (run it on Linux))
+else
+lineage-truth: $(KGENOME_LIB)
+	$(KOF_NEED_PYTHON)sh tests/lineage_truth/run.sh . $(BUILD)/lineage_truth
+endif
+.PHONY: lineage-truth
+
+unit: fixtures test-sigs $(UNIT_RUN) lineage-truth
 	$(info all $(words $(UNIT_BIN) $(LIBTEST_BIN)) test(s) passed)
 	$(info $(SP)not built on this host: $(if $(UNIT_SKIP),$(UNIT_SKIP),none))
 	@$(NOOP)

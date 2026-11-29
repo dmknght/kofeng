@@ -30,6 +30,7 @@
 
 static int fails;
 static struct kof_editor E;
+#include "draft_cat.h"   /* the catalog a unit's family and variant name (dc_unit) */
 static char dir[256];
 
 #define CK(cond) do { \
@@ -94,21 +95,21 @@ static void clean(void)
 	(void)system(cmd);
 }
 
-/* A complete draft: Mirai / Mirai_A, ELF, two conditions (Botnet flood, Rootkit c2) and one block matcher (Botnet flood). */
+/* A complete draft: ELF, two conditions (Mirai Botnet flood, Mirai Rootkit c2) and one block matcher (Mirai Botnet flood), each unit with
+ * its own family and variant (draft_cat.h: the variant gives the type). */
 static void draft(void)
 {
 	memset(&E.dr, 0, sizeof E.dr);
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
+	dc_init(&E);
 	E.dr.fmt_mask = 1u << KOF_FMT_ELF;
 	E.dr.n_cnd = 2;
-	E.dr.cnd[0].utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1);
+	dc_unit(E.dr.cnd[0].family, E.dr.cnd[0].variant, KOF_MALTYPE_BOTNET);
 	snprintf(E.dr.cnd[0].tag, sizeof E.dr.cnd[0].tag, "flood");
-	E.dr.cnd[1].utype = (uint8_t)(KOF_MALTYPE_ROOTKIT + 1);
+	dc_unit(E.dr.cnd[1].family, E.dr.cnd[1].variant, KOF_MALTYPE_ROOTKIT);
 	snprintf(E.dr.cnd[1].tag, sizeof E.dr.cnd[1].tag, "c2");
 	E.dr.n_grp = 1;
 	E.dr.grp[0].kind = (uint8_t)GRP_KIND_SIM;
-	E.dr.grp[0].utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1);
+	dc_unit(E.dr.grp[0].family, E.dr.grp[0].variant, KOF_MALTYPE_BOTNET);
 	snprintf(E.dr.grp[0].tag, sizeof E.dr.grp[0].tag, "flood");
 }
 
@@ -144,9 +145,10 @@ static void reads_back(const char *leaf, const char *type, const char *tag)
 		 * refuses it ("a diagnose needs a head") - which is why Generate must not write it until the form is decided. */
 		CK(kof_dsrc_resolve(&d, &v, &rp) > 0 && head_errs == 1);
 	}
-	CK(v.meta == KOF_DSRC_META_ALL && !strcmp(v.family, "Mirai") && !strcmp(v.variant, "A") &&
-	   !strcmp(v.tag, tag));
+	/* the variant's letters are the unit's variant's (draft_cat.h: one variant per type, Mirai_A Botnet), the type the one it gives */
 	CK(kof_maltype_from_name(type, &ty) && v.type == (uint8_t)ty);
+	CK(v.meta == KOF_DSRC_META_ALL && !strcmp(v.family, "Mirai") && !strcmp(v.variant, dc_variant((uint32_t)ty) + 6) &&
+	   !strcmp(v.tag, tag));
 	CK(strstr(t, "KOF_TARGET_FORMAT(KOF_FMT_ELF);") != NULL);
 	free(t);
 }
@@ -179,7 +181,7 @@ static void blocks_only(void)
 	E.dr.n_grp = 3;
 	E.dr.grp[1] = E.dr.grp[0];
 	E.dr.grp[2] = E.dr.grp[0];
-	E.dr.grp[2].utype = (uint8_t)(KOF_MALTYPE_ROOTKIT + 1);
+	dc_unit(E.dr.grp[2].family, E.dr.grp[2].variant, KOF_MALTYPE_ROOTKIT);
 	snprintf(E.dr.grp[2].tag, sizeof E.dr.grp[2].tag, "c2");
 	CK(gen(&E, dir, msg, sizeof msg) == 3 && count_files() == 3u);
 	reads_back("botnet_mirai_flood_01.c", "KOF_MALTYPE_BOTNET", "flood");
@@ -231,7 +233,7 @@ int main(void)
 	/* A NEW, INDEPENDENT UNIT beside the old ones (which are not touched): only the new one is written. It sits among the conditions, so
 	 * the draft's own count gives the old block matcher (flood_02) a different place in the list: the old files must still be recognised. */
 	E.dr.n_cnd = 3;
-	E.dr.cnd[2].utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1);
+	dc_unit(E.dr.cnd[2].family, E.dr.cnd[2].variant, KOF_MALTYPE_BOTNET);
 	snprintf(E.dr.cnd[2].tag, sizeof E.dr.cnd[2].tag, "udp");
 	rc = gen(&E, dir, msg, sizeof msg);
 	CK(rc == 1 && strstr(msg, "Wrote 1 file") != NULL && strstr(msg, "3 already there") != NULL);
@@ -261,25 +263,25 @@ int main(void)
 
 	/* The refusals, each leaves the directory empty and says what is missing. */
 	draft();
-	E.dr.family[0] = 0;
+	E.dr.cnd[0].family[0] = 0;
 	rc = gen(&E, dir, msg, sizeof msg);
-	CK(rc < 0 && strstr(msg, "the header has no family") != NULL && count_files() == 0u);
+	CK(rc < 0 && strstr(msg, "condition 1 it has no family") != NULL && count_files() == 0u);
 	draft();
-	E.dr.variant[0] = 0;
+	E.dr.cnd[0].variant[0] = 0;
 	rc = gen(&E, dir, msg, sizeof msg);
-	CK(rc < 0 && strstr(msg, "the header has no variant") != NULL && count_files() == 0u);
+	CK(rc < 0 && strstr(msg, "condition 1 it has no variant") != NULL && count_files() == 0u);
 	draft();
-	E.dr.cnd[1].utype = 0;
+	snprintf(E.dr.cnd[1].variant, sizeof E.dr.cnd[1].variant, "%s", "Mirai_none");   /* not in the catalog: no type */
 	rc = gen(&E, dir, msg, sizeof msg);
-	CK(rc < 0 && strstr(msg, "condition 2 it has no type") != NULL && count_files() == 0u);
+	CK(rc < 0 && strstr(msg, "condition 2 its variant gives no type") != NULL && count_files() == 0u);
 	draft();
 	E.dr.cnd[0].tag[0] = 0;
 	rc = gen(&E, dir, msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "condition 1 it has no tag") != NULL && count_files() == 0u);
 	draft();
-	E.dr.grp[0].utype = 0;
+	E.dr.grp[0].variant[0] = 0;
 	rc = gen(&E, dir, msg, sizeof msg);
-	CK(rc < 0 && strstr(msg, "block matcher 1 it has no type") != NULL && count_files() == 0u);
+	CK(rc < 0 && strstr(msg, "block matcher 1 it has no variant") != NULL && count_files() == 0u);
 	draft();
 	snprintf(E.dr.cnd[0].tag, sizeof E.dr.cnd[0].tag, "a b");
 	rc = gen(&E, dir, msg, sizeof msg);
@@ -303,7 +305,7 @@ int main(void)
 	free(keep);
 	clean();
 	draft();
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Gafgyt_A");
+	snprintf(E.dr.cnd[0].family, sizeof E.dr.cnd[0].family, "Gafgyt");      /* its variant Mirai_A is not <family>_<letters> */
 	rc = gen(&E, dir, msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "<family>_<letters>") != NULL && count_files() == 0u);
 	clean();

@@ -110,6 +110,9 @@ struct kv_graph_in {
 	uint8_t  sources_first;
 	/* 1: the nodes are given in the order they stand top to bottom (see THE STYLE); `entry` and sources_first are not read (APPENDED). */
 	uint8_t  ordered;
+	/* OPTIONAL: the text the TOP BORDER of the box of `node` carries (the filler's id of the node, a lineage's "L1"), NULL or empty: a plain border.
+	 * The box is at least as wide as it with a border cell on each side; at most KV_GRAPH_LINE_MAX columns are drawn. APPENDED: NULL draws as before. */
+	const char *(*id)(void *user, uint32_t node);
 };
 
 struct kv_graph_box {

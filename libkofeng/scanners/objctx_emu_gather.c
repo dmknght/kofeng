@@ -46,6 +46,8 @@
 /* An assembled image is worth a scan of its own when the run changed more than
  * one part in this many of what it started from. See where it is used. */
 #define IMG_DIFF_DEN 64u
+/* The import trace's own allowance on one image: 64 redirected slots at the dumper's 500,000 a slot. */
+#define EMU_TRACE_OWN (32ull << 20)
 
 static int emu_novel(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
 {
@@ -241,13 +243,104 @@ static void emu_trace_stop(struct kgenome_emu *e,
 	}
 	KOF_TRACE("[emu] why=%d stop=%d insn=%llu entry=%#llx "
 			"images=%u written=%u returned=%d improvised=%d "
-			"detail=%s refused=%s\n",
+			"detail=%s refused=%s unmodelled=%u\n",
 			(int)rep->why, (int)rep->stop,
 			(unsigned long long)rep->insn,
 			(unsigned long long)rep->entry, rep->images, rep->written,
 			rep->returned, rep->improvised,
 			rep->detail ? rep->detail : "-",
-			rep->refused ? rep->refused : "-");
+			kgenome_emu_unp_refused_name(rep->refused), rep->unmodelled);
+}
+
+/*
+ * WHAT THE RUN DID TO THE OBJECT'S CIPHERTEXT (THM-10), compared once, here, where the object's bytes,
+ * its section table and the assembled image are all at hand.
+ *
+ * The object carries the ranges that are still ciphertext (kof_src_cipher_of: a module's
+ * KOF_SECF_CIPHERTEXT sections, or what an earlier run left). Each is walked a page at a time through the
+ * object's own section table to the RVA the image holds it at: a page whose bytes the run CHANGED was
+ * decrypted (counted in sc->emu.cipher_done), a page that is still the same bytes is still ciphertext
+ * (kept in sc->emu.cipher, image offsets, coalesced), and a page that is all zero in the object was never
+ * ciphertext (the tail of a section past its file bytes). Measured on the Themida samples (base build,
+ * dumps of //0 against //0//0): fis 528 of 528 non-zero pages changed, vdr 177 of 177, kiskis 978 of 978,
+ * none unchanged. Identity and not entropy, because a decrypted .NET assembly with a packed resource is
+ * still 8.00 bits a byte (kiskis .text) and is not ciphertext any more.
+ *
+ * A page the image does not hold (past its end) is neither: it stays the object's and is not counted. A
+ * table that cannot grow ends the walk with what it has, said (oc_scan_limit): the child then holds more
+ * ciphertext than it is told, and the cut says the answer is not whole.
+ */
+static void emu_cipher_left(struct kof_scanner *sc, const struct kgenome_pe_info *pi, kof_buf b,
+			    const uint8_t *img, uint64_t img_n)
+{
+	uint32_t nr = 0, r, cap = 0;
+	const struct kof_range *cr = kof_src_cipher_of(sc->cur.src, &nr);
+	struct kof_range *out = NULL;
+	uint32_t n_out = 0;
+	uint64_t done = 0;
+
+	free(sc->emu.cipher);
+	sc->emu.cipher = NULL;
+	sc->emu.n_cipher = 0;
+	sc->emu.cipher_done = 0;
+	if (!cr || !nr || !img)
+		return;
+	for (r = 0; r < nr; r++) {
+		uint64_t o, end = cr[r].off + cr[r].len;
+
+		if (end < cr[r].off || end > b.n)
+			end = b.n;
+		for (o = cr[r].off; o < end; o += KGENOME_EMU_PAGE) {
+			const uint64_t k = end - o < KGENOME_EMU_PAGE ? end - o : KGENOME_EMU_PAGE;
+			uint64_t rva = 0, q;
+			uint32_t si;
+			int found = 0, zero = 1;
+
+			for (si = 0; si < pi->sec_count && si < KGENOME_PE_MAX_SECTIONS; si++) {
+				const struct kgenome_pe_sec *ps = &pi->sec[si];
+
+				if (o >= ps->file_off && o - ps->file_off < ps->file_size) {
+					rva = ps->mem_rva + (o - ps->file_off);
+					found = 1;
+					break;
+				}
+			}
+			if (!found || rva >= img_n || k > img_n - rva)
+				continue;
+			for (q = 0; q < k && zero; q++)
+				zero = b.p[o + q] == 0;
+			if (zero)
+				continue;
+			if (memcmp(b.p + o, img + rva, (size_t)k)) {
+				done += k;
+				continue;
+			}
+			if (n_out && out[n_out - 1u].off + out[n_out - 1u].len == rva) {
+				out[n_out - 1u].len += k;
+				continue;
+			}
+			if (n_out == cap) {
+				uint32_t m = cap ? cap * 2u : 8u;
+				struct kof_range *t = realloc(out, (size_t)m * sizeof *t);
+
+				if (!t) {
+					oc_scan_limit(sc);
+					goto stop;
+				}
+				out = t;
+				cap = m;
+			}
+			out[n_out].off = rva;
+			out[n_out].len = k;
+			n_out++;
+		}
+	}
+stop:
+	sc->emu.cipher = out;
+	sc->emu.n_cipher = n_out;
+	sc->emu.cipher_done = done;
+	KOF_TRACE("[img] ciphertext: %u range(s) of the object, %llu byte(s) changed by the run, %u range(s) still the same bytes\n",
+		  (unsigned)nr, (unsigned long long)done, (unsigned)n_out);
 }
 
 /*
@@ -262,9 +355,25 @@ static void emu_gather_pe_image(const struct kof_obj_ctx *ctx,
 	uint64_t wlen = 0;
 	const struct kgenome_pe_info *pi = kof_pe(ctx);
 
-	int ok = pi && pi->valid &&
-		 kgenome_emu_unp_pe_image(e, pi, pi->image_base,
-				       sc->ledger.obj_cap, &whole, &wlen);
+	/*
+	 * THE IMPORT TRACE'S INSTRUCTIONS ARE THE TREE'S (rule 4): the rebuild runs each slot a protector
+	 * redirected to its library on this machine (emu_unpack_pe_dump.c, iat_trace), inside the ceiling set
+	 * here - EMU_TRACE_OWN or what the tree has left, the smaller - and what it ran is charged back after.
+	 * Nothing left: no slot is traced, and the rebuild counts the slots it could not take (its [iat] line).
+	 */
+	const uint64_t at0 = kgenome_emu_insn_count(e);
+	const uint64_t grant = sc->ledger.emu_insn_left < EMU_TRACE_OWN ? sc->ledger.emu_insn_left : EMU_TRACE_OWN;
+	int ok;
+
+	kgenome_emu_limit_insn(e, at0 + grant);
+	ok = pi && pi->valid &&
+	     kgenome_emu_unp_pe_image(e, pi, pi->image_base, sc->ledger.obj_cap, &whole, &wlen);
+	{
+		const uint64_t ran = kgenome_emu_insn_count(e) - at0;
+
+		oc_emu_charge(sc, ran);
+		sc->obj.emu.spent += ran;
+	}
 
 	if (ok) {
 		/*
@@ -326,6 +435,30 @@ static void emu_gather_pe_image(const struct kof_obj_ctx *ctx,
 					diff++;
 		}
 		changed = seen && diff * IMG_DIFF_DEN > seen;
+		/*
+		 * ROUTINE V2 (a forced PE that handed over into its own layout): any byte it wrote in the image - also where the file
+		 * has none (a section of raw size 0, which the comparison above cannot see) - and each such byte is the END
+		 * state: an older copy laid at a section start by the dump must not stand (F5, test case 7).
+		 */
+		if (kof_emu_stance_only(sc->obj.emu.stance)) {
+			uint64_t wit = 0, rva, rn;
+			const uint8_t *rb;
+			uint32_t lab;
+
+			changed = diff > 0;
+			while (kgenome_emu_next_wrange(e, &wit, &rva, &rb, &rn, &lab)) {
+				if (!lab || lab > sc->emu.v2.n_layout || rva < pi->image_base || rva - pi->image_base >= wlen)
+					continue;
+				rva -= pi->image_base;
+				if (rn > wlen - rva)
+					rn = wlen - rva;
+				if (memcmp(whole + rva, rb, (size_t)rn)) {
+					memcpy(whole + rva, rb, (size_t)rn);   /* the end state, over an older copy */
+					sc->st.emu_rebuild_copied += rn;
+				}
+				changed = 1;
+			}
+		}
 		KOF_TRACE("[img] len=%llu diff=%llu/%llu "
 				"changed=%d\n",
 				(unsigned long long)wlen,
@@ -358,6 +491,18 @@ static void emu_gather_pe_image(const struct kof_obj_ctx *ctx,
 			 */
 			g->built_lo = pi->image_base;
 			g->built_hi = pi->image_base + g->img_n;
+			emu_cipher_left(sc, pi, b, g->img_p, g->img_n);
+			/*
+			 * TODO(owner): the loader's own sections are scanned twice. The image is every section of the
+			 * object, and a protector's loader sections come back byte for byte the object's: measured
+			 * (base dumps, //0 against //0//0), .boot 0 of 1069 pages changed on fis, 0 of 341 on vdr;
+			 * .themida 199 of 1650 and 18 of 850. Every stage of the child (and of its normalised view)
+			 * reads them again; on fis with the release database the whole child costs 0.45 s of 14.6
+			 * (the run on //0 is 14.1). Default (built): KEEP them - the image is the image, and dropping
+			 * a section is the owner's decision. Making it once without dropping needs a per-object
+			 * carrier "these ranges are the parent's bytes, already read" that every byte-reading stage
+			 * honours (the sweep, the module searches, the diagnose walk, the view): not built.
+			 */
 		}
 		free(whole);
 	}
@@ -642,6 +787,11 @@ static void emu_gather_written(const struct kof_obj_ctx *ctx,
 				 */
 				uint8_t *own = malloc((size_t)len);
 
+				/* KNOWN DEFECT EMUUNI-D1 (2026-11-25, R) [sev L]: a refused copy ends the walk with nothing said.
+				 * Trigger: malloc of one written region fails. Effect: that region and every later one are not handed
+				 * over and the object carries no KOF_BROKEN_LIMIT (rule 4: a cap that deletes evidence is reported).
+				 * Reproducer: none (R; needs an allocation failure under a heap limit). Fix: oc_scan_capped(sc,
+				 * KOF_BROKEN_LIMIT) before the break, and charge the copy to the ledger (scan_charge) before taking it. */
 				if (!own)
 					break;
 				memcpy(own, bytes, (size_t)len);
@@ -658,6 +808,23 @@ static void emu_gather_written(const struct kof_obj_ctx *ctx,
 		}
 }
 
+
+/* What the engine now holds for this run: the assembled image and the copies
+ * of the written regions. Charged here, once, and given back when freed or
+ * handed to the child (oc_rebuild_take). */
+static void emu_gather_charge(struct kof_scanner *sc, uint64_t img_n)
+{
+	uint64_t held = img_n;
+	uint32_t q;
+
+	for (q = 0; q < sc->emu.n_rgn; q++)
+		if (sc->emu.rgn[q].own)
+			held += sc->emu.rgn[q].n;
+	oc_scan_release(sc, sc->emu.held);
+	sc->emu.held = held;
+	scan_charge(sc, held);
+}
+
 /* The scanner's region table, from the image and the extras. */
 static void emu_gather_regions(struct kof_scanner *sc,
 			       const struct emu_gather *g)
@@ -670,7 +837,7 @@ static void emu_gather_regions(struct kof_scanner *sc,
 	 * power to create objects as well made the widest surface in the engine
 	 * wider still. It gathers; a module reads the gathering and decides
 	 * what any of it is; the engine builds what the module declares. See
-	 * kof_scan_emu_region and oc_emu_take.
+	 * kof_scan_emu_region and oc_rebuild_take.
 	 *
 	 * The regions point into the machine's own memory, so the machine stays
 	 * alive until the module that asked for the run has returned - see
@@ -699,20 +866,7 @@ static void emu_gather_regions(struct kof_scanner *sc,
 			sc->emu.n_rgn++;
 		}
 	}
-	/* What the engine now holds for this run: the assembled image and the copies
-	 * of the written regions. Charged here, once, and given back when freed or
-	 * handed to the child (oc_emu_take). */
-	{
-		uint64_t held = sc->emu.own && g->img_p == sc->emu.own ? g->img_n : 0u;
-		uint32_t q;
-
-		for (q = 0; q < sc->emu.n_rgn; q++)
-			if (sc->emu.rgn[q].own)
-				held += sc->emu.rgn[q].n;
-		oc_scan_release(sc, sc->emu.held);
-		sc->emu.held = held;
-		scan_charge(sc, held);
-	}
+	emu_gather_charge(sc, sc->emu.own && g->img_p == sc->emu.own ? g->img_n : 0u);
 	if (KOF_TRACING) {
 		uint32_t q;
 
@@ -767,8 +921,14 @@ uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx,
 		 * like this - the stub sits past the compressed data, so the
 		 * part that is missing is the part that would have run.
 		 */
-		if (rep.refused)
+		/* Only an entry past the file's bytes is the file's damage. An object with no start point - no entry, no
+		 * constructor, no TLS callback (kgenome_elf_info.starts / kgenome_pe_info.starts): a resource DLL, an IL-only
+		 * image - reaches here only when a run was asked for over the gate (the gate does not open on it, and counts
+		 * it: kof_stats.emu_no_start); there is nothing the route can start, said as UNSUPPORTED (DMG-1). */
+		if (rep.refused == KGENOME_EMU_UNP_REFUSED_PAST_BYTES)
 			oc_scan_broken(sc, KOF_BROKEN_DAMAGED);
+		else if (rep.refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY)
+			oc_scan_broken(sc, KOF_BROKEN_UNSUPPORTED);
 		return 1;               /* tried, and said why it could not */
 	}
 
@@ -800,6 +960,47 @@ uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx,
 	 * Before the loop below and not instead of it: a run that put nothing
 	 * at a section address falls through to the old behaviour unchanged.
 	 */
+	/*
+	 * A FORCED RUN (KOF_EMU_ONLY) IS ROUTINE V2: its case was decided by the dispatch while it ran
+	 * (objctx_emu_dispatch.c) and it is captured once, at its done point. A PE that handed over into its own layout
+	 * is the image the dump assembles (memory layout, the handover's entry); everything else is built by
+	 * oc_emu_rebuild. The steps below are the ordinary run's.
+	 */
+	if (kof_emu_stance_only(sc->obj.emu.stance)) {
+		sc->emu.n_rgn = 0;
+		if (is_pe && sc->emu.v2.state == OC_EMU_CASE_UNPACK && sc->emu.v2.handoff_to &&
+		    sc->emu.v2.handoff_to <= sc->emu.v2.n_layout) {
+			emu_gather_pe_image(ctx, sc, e, b, &g);
+			/* The image the dispatch decided on was not made (over the object cap: KeyLogger.gen 93af5b62, an
+			 * x64 image of 47 MB against 16 MiB): the run is not silent about it (rule 4). Next algorithm: the
+			 * image cut at the cap as the object's bytes so far, KOF_BROKEN_LIMIT on the child. */
+			if (!g.built)
+				OC_LIMIT(sc, "v2 image not made");
+			emu_gather_regions(sc, &g);
+			if (g.built && sc->emu.n_rgn && sc->emu.rgn[0].p == sc->emu.own) {
+				/* what the run wrote outside the layout, each a section of its exact length: the image
+				 * becomes a FILE-layout PE (emu_harvest.h hands it over as it is) */
+				uint64_t xn = 0;
+				uint8_t *x = oc_emu_image_extras(ctx, sc, e, rep.base,
+								 (kof_buf){ sc->emu.own, sc->emu.rgn[0].n }, &xn);
+
+				if (x) {
+					free(sc->emu.own);
+					sc->emu.own = x;
+					sc->emu.rgn[0].p = x;
+					sc->emu.rgn[0].n = xn;
+					sc->emu.rgn[0].kind = KOF_EMU_RGN_FILE;
+				}
+			}
+		} else {
+			(void)oc_emu_rebuild(ctx, sc, e, &rep);
+		}
+		emu_gather_charge(sc, sc->emu.own && sc->emu.n_rgn && sc->emu.rgn[0].p == sc->emu.own ? sc->emu.rgn[0].n : 0u);
+		KOF_TRACE("[emu] v2 case=%u decided_by=%u insn=%llu stop=%s regions=%u\n", sc->emu.v2.state,
+			  sc->emu.v2.decided_by, (unsigned long long)sc->emu.v2.decided_insn, kgenome_emu_stop_name(rep.stop),
+			  sc->emu.n_rgn);
+		goto reported;
+	}
 	if (is_pe)
 		emu_gather_pe_image(ctx, sc, e, b, &g);
 	emu_gather_header_image(ctx, sc, e, is_pe, &g);
@@ -810,22 +1011,23 @@ uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx,
 	emu_gather_regions(sc, &g);
 
 	/*
-	 * A BUDGET STOP IS NOT REPORTED AS A LIMIT, and that is a departure
-	 * from what a decompressor does on the same event.
-	 *
-	 * For a decompressor the two coincide: hitting the ceiling means bytes
-	 * were left unproduced, so "not fully examined" is exactly true. Here
-	 * they do not. A stub writes its payload and then spends instructions
-	 * on things that produce nothing more - relocating itself, running the
-	 * program it unpacked - so stopping late usually costs nothing at all.
-	 * Measured over 200 UPX-packed binaries: 21 reached the ceiling and
-	 * every one of them had already recovered its payload byte for byte.
-	 *
-	 * Marking those "not fully examined" put 13 objects of a 215-file
-	 * corpus under a heading that means "look again", where looking again
-	 * would have found the same thing. The flag is worth more kept for the
-	 * case it is true of.
+	 * A RUN THAT ENDED AT A BOUND OF THE MACHINE SAYS SO (owner, 2026-11-23: every way a run
+	 * ends short is reported). The instruction budget and the idle ceiling are caps; a run stopped
+	 * by one did not reach an end of its own - the program's entry, an exit, a fault - whatever it
+	 * had written by then. This used to be silent for the budget on the evidence that 21 of 200 UPX
+	 * runs that reached it had already recovered their payload; it was silent for the stall too,
+	 * and measured on a Themida sample (telvm) that stall IS the whole answer: 297,411,099
+	 * instructions in the loader's own code, the program untouched, the object read "Encrypted
+	 * content" and nothing said the run was cut. The harvest above is kept either way; this is a
+	 * report (a cut on this object), not control flow.
 	 */
+reported:
+	if (rep.stop == KGENOME_EMU_STOP_BUDGET || rep.stop == KGENOME_EMU_STOP_STALLED ||
+	    rep.stop == KGENOME_EMU_STOP_QUIET) {
+		KOF_TRACE("[emu] ended short: %s at insn=%llu (a bound of the machine, not an end of the program)\n",
+			  kgenome_emu_stop_name(rep.stop), (unsigned long long)rep.insn);
+		oc_scan_limit(sc);
+	}
 	/*
 	 * WHICH BOUND OF THE MACHINE REFUSED SOMETHING, said to the object.
 	 *
@@ -837,7 +1039,11 @@ uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx,
 	 * loss (see above). `decl_cut` is the same for what the declaration held
 	 * past its arrays.
 	 */
-	if (kgenome_emu_hit(e) || rep.decl_cut)
+	/* The import trace ran out of the tree's allowance or a slot's bound (KGENOME_EMU_HIT_INSN): a redirected
+	 * slot stayed unnamed - said through the carrier of an emulation budget refusal, once (rule 4). */
+	if (kgenome_emu_hit(e) & KGENOME_EMU_HIT_INSN)
+		oc_emu_denied(sc);
+	if ((kgenome_emu_hit(e) & ~(unsigned)KGENOME_EMU_HIT_INSN) || rep.decl_cut)
 		oc_scan_limit(sc);
 	/* KEPT, not freed: the regions above point into it. */
 	sc->emu.live = e;

@@ -532,7 +532,7 @@ static void t_mutation_units(void)
 		b.n = sizeof buf;
 		kof_scan_mutation_feed(NULL, &c, b, 0xffffffffu, 0, NULL, &ext);
 		kof_scan_mutation_feed(&pc, &c, b, 0xffffffffu, 0, NULL, &ext);
-		kof_scan_mutation_feed(&pc, &c, b, 0xffffffffu, 1, NULL, &ext);
+		kof_scan_mutation_feed(&pc, &c, b, 0xffffffffu, KOF_LEVEL_UNPACK, NULL, &ext);
 		CK(pc.set == NULL && pc.bs == NULL, "a feed to a context with no set changes nothing");
 	}
 	kof_scan_free(sc);
@@ -777,6 +777,189 @@ static void t_cfg_crash1_regression(void)
 	   st.code, he_how(st));
 }
 
+/*
+ * PHP-CRASH-1 (2026-11-17): THE FEED OF A SCRIPT WITH NO LIVE SCANNER. kofviewer's mtn_rescore feeds the
+ * object it opened (kof_inspect_identify: no `.priv`) whenever the draft holds a block; on a php file the
+ * feed's script branch asked oc_funcs(ctx) unconditionally, which dereferences kof_scan_of(ctx) == NULL in
+ * funcs_of - SIGSEGV on every redraw of every php file (the samples in samples/php_shells). The units list beside it
+ * already chose the product it built itself; the feed did not. Missed because the no-scanner feed was only
+ * ever driven over an ELF (cfg_crash1_child), so the script branch's no-scanner case was never executed (a),
+ * and the script feed test above checks units only, with a live scanner.
+ * Checked here: no fault, AND the score: a block made of one unit's own sketch (what the viewer's Blocks
+ * table makes) scores 100 against the object it came from, with or without a live scanner (the two agree).
+ */
+struct php_unit_pick {
+	const uint8_t *p;
+	uint32_t hash[KOF_MUTATION_MAX_HASH];
+	uint32_t n_hash;
+	unsigned n_units;
+};
+
+static int php_unit_cb(void *user, uint32_t region, uint64_t off, uint64_t len, uint32_t side,
+		       const struct kgenome_func *first)
+{
+	struct php_unit_pick *k = user;
+	uint32_t h[KOF_MUTATION_MAX_HASH], n;
+
+	(void)region; (void)side;
+	k->n_units++;
+	n = kgenome_mutation_unit_minhash(first, k->p + off, len, h);
+	if (n > k->n_hash) {
+		memcpy(k->hash, h, n * sizeof *h);
+		k->n_hash = n;
+	}
+	return 0;
+}
+
+static unsigned php_feed_pct(const struct kof_obj_ctx *ctx, kof_buf b, const struct php_unit_pick *k)
+{
+	struct kof_range extv[KOF_SCAN_MAX_EXTENTS];
+	struct kof_ext_buf eb = kof_ext_fixed(extv, KOF_SCAN_MAX_EXTENTS);
+	struct kof_mutation_block mblk;
+	struct kof_mutation_set *set;
+	struct kof_mutation_ctx mc;
+	unsigned pct;
+
+	memset(&mblk, 0, sizeof mblk);
+	mblk.n_hash = k->n_hash;
+	mblk.scan_mask = KOF_SCAN_ALL;
+	set = kof_mutation_build(&mblk, 1, k->hash, k->n_hash);
+	if (!set)
+		return 1000u;
+	if (!kof_mutation_ctx_init(&mc, set)) {
+		kof_mutation_set_free(set);
+		return 1001u;
+	}
+	kof_mutation_begin(&mc);
+	kof_scan_mutation_feed(&mc, ctx, b, 0xffffffffu, 0, NULL, &eb);
+	pct = kof_mutation_pct(&mc, 0);
+	kof_mutation_ctx_done(&mc);
+	kof_mutation_set_free(set);
+	return pct;
+}
+
+static uint8_t php_text[4096];
+
+/*
+ * AN OBJECT A PACKER PRODUCED IS ITS LEVEL (2026-11-24: the boolean copies of it - on kof_result, on the scanner's
+ * object in hand and as the feed's int argument - are gone; the feed takes the object's level). The feed lifts the region anchor for
+ * KOF_LEVEL_UNPACK and for no other level. RED on the code before: the argument was a boolean, so a container
+ * member (level CONTAINER, 1) or an embedded child (2) was scored as a packer's output. -1: no set to feed.
+ */
+static int php_feed_any_region(const struct kof_obj_ctx *ctx, kof_buf b, const struct php_unit_pick *k, uint32_t level)
+{
+	struct kof_range extv[KOF_SCAN_MAX_EXTENTS];
+	struct kof_ext_buf eb = kof_ext_fixed(extv, KOF_SCAN_MAX_EXTENTS);
+	struct kof_mutation_block mblk;
+	struct kof_mutation_set *set;
+	struct kof_mutation_ctx mc;
+	int any;
+
+	memset(&mblk, 0, sizeof mblk);
+	mblk.n_hash = k->n_hash;
+	mblk.scan_mask = KOF_SCAN_ALL;
+	set = kof_mutation_build(&mblk, 1, k->hash, k->n_hash);
+	if (!set)
+		return -1;
+	if (!kof_mutation_ctx_init(&mc, set)) {
+		kof_mutation_set_free(set);
+		return -1;
+	}
+	kof_mutation_begin(&mc);
+	kof_scan_mutation_feed(&mc, ctx, b, 0xffffffffu, level, NULL, &eb);
+	any = mc.any_region;
+	kof_mutation_ctx_done(&mc);
+	kof_mutation_set_free(set);
+	return any;
+}
+
+
+static kof_buf php_fixture(void)
+{
+	static const char fn[] =
+		"function f%u($a, $b) {\n\t$k = base64_decode($a . \"%u\");\n\tif (isset($_POST[$b])) {\n"
+		"\t\t$r = str_rot13($k) . md5($b . %u);\n\t\treturn strrev($r);\n\t}\n\treturn $a ^ $b;\n}\n";
+	size_t n = 0;
+	unsigned i;
+
+	n += (size_t)snprintf((char *)php_text + n, sizeof php_text - n, "<?php\n");
+	for (i = 0; i < 12u && n < sizeof php_text - 300u; i++)
+		n += (size_t)snprintf((char *)php_text + n, sizeof php_text - n, fn, i, i * 7919u, i * 104729u);
+	n += (size_t)snprintf((char *)php_text + n, sizeof php_text - n, "echo f3($_GET['q'], 'x');\n?>\n");
+	return kof_buf_make(php_text, n);
+}
+
+static int php_feed_noscan_child(void *arg)
+{
+	struct kof_obj_ctx ctx;
+	void *view = NULL;
+	const struct kof_parser *p;
+	struct kof_range extv[KOF_SCAN_MAX_EXTENTS];
+	struct kof_ext_buf eb = kof_ext_fixed(extv, KOF_SCAN_MAX_EXTENTS);
+	static struct php_unit_pick k;
+	kof_buf b = php_fixture();
+	unsigned pct;
+
+	(void)arg;
+	memset(&ctx, 0, sizeof ctx);
+	p = kof_inspect_identify(b, &ctx, &view);
+	if (!p || ctx.format != KOF_FMT_SCRIPT || !kof_obj_regionless(&ctx)) {
+		kof_inspect_free(p, view);
+		return 21;      /* not a php script the lib lexes: not the scenario */
+	}
+	if (kof_scan_of(&ctx) != NULL) {
+		kof_inspect_free(p, view);
+		return 22;
+	}
+	memset(&k, 0, sizeof k);
+	k.p = b.p;
+	kof_scan_mutation_units(&ctx, b, 0xffffffffu, NULL, &eb, php_unit_cb, &k);
+	if (!k.n_units || k.n_hash < KGENOME_MUTATION_MIN_HASH) {
+		kof_inspect_free(p, view);
+		return 23;      /* no unit with a sketch a block can be made of */
+	}
+	pct = php_feed_pct(&ctx, b, &k);        /* the crash site, before the fix */
+	kof_inspect_free(p, view);
+	return pct == 100u ? 0 : 24;
+}
+
+static void t_php_feed_noscan(void)
+{
+	struct he_status st = he_child(php_feed_noscan_child, NULL, 20);
+	struct kof_scanner *sc;
+	struct kof_script_info info;
+	struct kof_obj_ctx s;
+	static struct php_unit_pick k;
+	struct kof_range extv[KOF_SCAN_MAX_EXTENTS];
+	struct kof_ext_buf eb = kof_ext_fixed(extv, KOF_SCAN_MAX_EXTENTS);
+	kof_buf b;
+
+	CK(he_ok(st), "PHP-CRASH-1, a php file fed with no live scanner (kof_inspect_identify ctx): %s", he_how(st));
+	CK(st.exited && st.code == 0, "a block of one of its own units scores 100 with no live scanner (exit %d, %s)",
+	   st.code, he_how(st));
+	/* the oracle: the same block over the same text with a live scanner scores the same */
+	sc = kof_scan_new(eng);
+	CK(sc != NULL, "a scanner");
+	if (!sc)
+		return;
+	b = php_fixture();
+	memset(&s, 0, sizeof s);
+	kof_mod_attach(&s, sc);
+	sc->match.m.data = b;
+	CK(kof_script_parse(b, &info, &s) == 1 && kof_obj_regionless(&s), "the fixture is a php script with no region");
+	memset(&k, 0, sizeof k);
+	k.p = b.p;
+	kof_scan_mutation_units(&s, b, 0xffffffffu, NULL, &eb, php_unit_cb, &k);
+	CK(k.n_hash >= KGENOME_MUTATION_MIN_HASH && php_feed_pct(&s, b, &k) == 100u,
+	   "with a live scanner the same block scores 100 too (%u hashes)", k.n_hash);
+	CK(php_feed_any_region(&s, b, &k, KOF_LEVEL_UNPACK) == 1, "an UNPACK object is fed without the region anchor");
+	for (uint32_t lv = KOF_LEVEL_NONE; lv < KOF_LEVEL_COUNT; lv++)
+		if (lv != KOF_LEVEL_UNPACK)
+			CK(php_feed_any_region(&s, b, &k, lv) == 0, "an object of level %u (%s) keeps the region anchor: only "
+			   "UNPACK is a packer's output", lv, kof_child_level_name(lv));
+	kof_scan_free(sc);
+}
+
 int main(int argc, char **argv)
 {
 	struct he_status st;
@@ -798,6 +981,7 @@ int main(int argc, char **argv)
 	t_mutation_units();
 	t_prod_sync();
 	t_cfg_crash1_regression();
+	t_php_feed_noscan();
 	keng_close(eng);
 	printf("scan_modctx: %u checks, %u failed\n", he_checks, he_fails);
 	return he_fails != 0 || km_failed();

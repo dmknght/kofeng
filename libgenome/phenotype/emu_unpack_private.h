@@ -126,8 +126,7 @@ int kgenome_emu_unp_map_extent(struct kgenome_emu *e, struct kgenome_emu_unp_map
 			       struct kgenome_emu_unp_extent *x);
 int kgenome_emu_unp_map_flat(struct kgenome_emu *e, struct kgenome_emu_unp_map *m,
 			     uint64_t at, const uint8_t *file, uint64_t n);
-int kgenome_emu_unp_map_entry(struct kgenome_emu_unp_map *m, uint64_t declared,
-			      int flat_is_backed, const char *no_entry,
+int kgenome_emu_unp_map_entry(struct kgenome_emu_unp_map *m, uint64_t declared, int flat_is_backed,
 			      struct kgenome_emu_unp_report *rep, uint64_t *out);
 
 int kgenome_emu_unp_build_teb_pe(struct kgenome_emu *e, unsigned bits, uint64_t image_base,
@@ -138,7 +137,46 @@ unsigned kgenome_emu_unp_fill_iat_pe(struct kgenome_emu *e,
 		uint64_t base, unsigned bits);
 int kgenome_emu_unp_build_stack_pe(struct kgenome_emu *e, unsigned bits);
 unsigned kgenome_emu_unp_perm_of_pe(uint32_t p);
+/* the protector's exception handler at `va` (the dumper's IsTMExceptionHandler, emu_unpack_pe.c) */
+int kgenome_emu_unp_pe_tm_handler(struct kgenome_emu *e, uint64_t va);
 enum kgenome_emu_stop kgenome_emu_unp_emu_run_while_producing(struct kgenome_emu *e,
 		uint64_t slice, int hand_back, unsigned extensions);
+
+/*
+ * THE IMPORT TABLE OF THE REBUILT IMAGE (emu_unpack_pe_iat.c), read and written by the image rebuild
+ * (emu_unpack_pe_dump.c): the slots found and named, the scan's inputs, the machine where the run stopped.
+ */
+struct kgenome_emu_unp_iat {
+	struct kgenome_imp_decl *imp;
+	uint32_t n, cap;
+	char    *pool;
+	uint64_t pool_n, pool_cap;
+	uint32_t dll_off[KGENOME_EMU_WIN_MOD_COUNT + 1u];
+	uint8_t  dll_set[KGENOME_EMU_WIN_MOD_COUNT + 1u];
+	uint32_t unnamed, failed, traced, untraced, fixed;
+	uint64_t lo, hi;        /* the slots' extent, for the IAT directory */
+	/* what the scan reads */
+	struct kgenome_emu *e;
+	const struct kgenome_pe_info *info;
+	uint64_t base, total, limit;
+	unsigned w;
+	uint8_t  prog[KGENOME_PE_MAX_SECTIONS];
+	uint8_t  watched;
+	/* the machine where the run stopped, read before the trace runs it: the stop, the stack and frame, the
+	 * return address on top of the stack */
+	enum kgenome_emu_stop stop;
+	uint64_t sp, bp, ret0;
+	/* the wrappers traced, for the call sites: target address and the slot that holds it */
+	struct { uint64_t va, slot; } *wrap, *pend;
+	uint32_t n_wrap, cap_wrap, n_pend, cap_pend;
+	/* the entry is `jmp` into the protector (CheckVirtualizedOEP) and where it jumps, as an RVA */
+	uint8_t  vmoep;
+	uint64_t vm_tgt;
+};
+
+void kgenome_emu_unp_iat_find(struct kgenome_emu_unp_iat *t, const uint8_t *b, uint64_t entry_rva);
+void kgenome_emu_unp_iat_fix_sites(struct kgenome_emu_unp_iat *t, uint8_t *b);
+void kgenome_emu_unp_iat_fix_guard_sites(struct kgenome_emu_unp_iat *t, uint8_t *b);
+int  kgenome_emu_unp_iat_sec_of(const struct kgenome_emu_unp_iat *t, uint64_t rva);
 
 #endif /* KGENOME_EMU_UNP_PRIVATE_H */

@@ -8,7 +8,7 @@
  * is a different operation from pointing at bytes that already exist.
  *
  * So a stored entry arrives as a child with nothing written here, and this file
- * exists for methods 1 to 3 - one coding, see KOF_UNP_LZHUF_ARJ.
+ * exists for methods 1 to 3 - one coding, see KUNCOAT_METHOD_LZHUF_ARJ.
  *
  * WHAT IS NOT OPENED: method 4, which is a different coding this build has no
  * decoder for, and a GARBLED entry, which is encrypted. The parse counts both
@@ -51,15 +51,15 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			continue;
 		/* The name the entry already carries, so the child is called
 		 * what the archive calls it rather than a number. */
-		kunp_rcstruct_name(e->name_off, e->name_len);
+		kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
 		/*
 		 * out_hint is the original size, and for this coding it is
 		 * what ENDS the stream rather than a guess at its output -
-		 * see KOF_UNP_LZHUF_ARJ.
+		 * see KUNCOAT_METHOD_LZHUF_ARJ.
 		 */
-		if (!kof_unpack_at(e->coding[0], e->off, e->len, e->out_hint))
+		if (!kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = e->coding[0], .off = e->off, .len = e->len, .out_hint = e->out_hint }))
 			continue;
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			break;
 		opened++;
 	}

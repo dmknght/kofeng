@@ -697,6 +697,8 @@ again:
 				struct kgenome_diag_hit *h =
 					kgenome_diag_hit_add(s, in.at, KGENOME_NUCLEO_EXEC_REG, 0);
 
+				kgenome_diag_hit_insn(h, &in);
+
 				kgenome_diag_org_link(s, h, &w, in.o[0].reg, KGENOME_DIAG_ROLE_TARGET,
 				 KGENOME_DIAG_KIND_PRODUCED);
 			}

@@ -56,6 +56,10 @@ static int elf_seg(const struct kgenome_obj *obj, uint64_t off,
 	 * already reports its sites as file offsets. Both sides then speak the
 	 * same numbers.
 	 */
+	/* KNOWN DEFECT KIND-D6 (2026-11-23, R) [sev L]: elf_seg decides "relocatable, addresses are offsets" from an empty program header
+	 * table, not from the object's kind (kgenome_elf_info.kind). Trigger: an ET_EXEC / ET_DYN whose phnum is 0 (stripped or forged).
+	 * Effect: every address of its code is its file offset, though its sections declare real sh_addr. Reproducer: none built.
+	 * Fix: identity only when kgenome_elf_kind_relocatable(e->kind); a linked object with no segments mapped through its sections. */
 	if (!e->seg_count) {
 		out->lo = 0;
 		out->hi = (uint64_t)-1;

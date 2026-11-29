@@ -196,6 +196,64 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 			FZ_CHECK(c, kgenome_nucleo_cap_role(cap, i) < KGENOME_DIAG_ROLE_COUNT, "a capability's role past the enum");
 			fz_digest(c, kgenome_nucleo_row_role(row, i) + 8u * (unsigned)kgenome_nucleo_row_field(row, i));
 		}
+		/* the inverse of call_role (kgenome_nucleo_call_arg) and the node's two answers built on it (kgenome_diag_hit_param, kgenome_diag_hit_call) */
+		{
+			struct kgenome_diag_hit h;
+			unsigned r, named = 0;
+
+			memset(&h, 0, sizeof h);
+			h.cap = cap;
+			h.row = row;
+			for (i = 0; i < 8u; i++)
+				named |= kgenome_nucleo_call_role(cap, row, i) != KGENOME_DIAG_ROLE_NONE;
+			for (r = 0; r < KGENOME_DIAG_ROLE_COUNT + 2u; r++) {
+				const unsigned a = kgenome_nucleo_call_arg(cap, row, (uint8_t)r), p = kgenome_diag_hit_param(&h, (uint8_t)r);
+
+				FZ_CHECK(c, a == KGENOME_NUCLEO_ARG_NONE || (a < 8u && r && kgenome_nucleo_call_role(cap, row, a) == r),
+					 "call_arg names an argument that does not play the role");
+				if (r == KGENOME_DIAG_ROLE_NUMBER || r == KGENOME_DIAG_ROLE_CONTENT || (a == KGENOME_NUCLEO_ARG_NONE && !named))
+					FZ_CHECK(c, p == KGENOME_DIAG_PARAM_NONE, "hit_param: no argument, not NONE");
+				else if (a == KGENOME_NUCLEO_ARG_NONE)
+					FZ_CHECK(c, p == KGENOME_DIAG_PARAM_UNKNOWN, "hit_param: a shape with arguments and none of this role, not UNKNOWN");
+				else
+					FZ_CHECK(c, p == a, "hit_param is not call_arg");
+				fz_digest(c, p);
+			}
+			for (i = 0; i < 8u; i++) {
+				const uint8_t ro = kgenome_nucleo_call_role(cap, row, i);
+
+				FZ_CHECK(c, !ro || ro == KGENOME_DIAG_ROLE_NUMBER || ro == KGENOME_DIAG_ROLE_CONTENT || kgenome_nucleo_call_arg(cap, row, ro) == i,
+					 "call_arg is not the inverse of call_role (a role twice in one shape?)");
+			}
+			FZ_CHECK(c, kgenome_diag_hit_call(&h) == (row ? kgenome_nucleo_name_of(row) : NULL), "hit_call is not the row's name");
+			h.callee = "x";
+			FZ_CHECK(c, kgenome_diag_hit_call(&h) == (row ? kgenome_nucleo_name_of(row) : h.callee), "hit_call: the row does not come first");
+			FZ_CHECK(c, kgenome_diag_hit_call(NULL) == NULL && kgenome_diag_hit_param(NULL, 1) == KGENOME_DIAG_PARAM_NONE, "a NULL node");
+			/* THE ONE SITE CONVENTION (kgenome_diag_hit_site / _insn, lgfix1): the node is at the instruction's first byte, its kind from the
+			 * instruction's class, its length saturated at 255 - for every class and an arbitrary site */
+			{
+				struct kgenome_cell_insn in;
+				const unsigned op = (unsigned)(cap + row) % (unsigned)(KGENOME_CELL_RET + 4u);
+				const int ind = (int)(row & 1u);
+
+				memset(&in, 0, sizeof in);
+				in.at = (uint64_t)cap * 7919u + row;
+				in.len = (uint8_t)(1u + row % 15u);
+				in.op = (uint8_t)op;
+				in.flags = ind ? KGENOME_CELL_F_INDIRECT : 0u;
+				kgenome_diag_hit_insn(&h, &in);
+				FZ_CHECK(c, h.at == in.at && h.ilen == in.len, "hit_insn: not the instruction's first byte and length");
+				FZ_CHECK(c, h.ikind == (op == KGENOME_CELL_CALL ? KGENOME_DIAG_I_CALL :
+						       op == KGENOME_CELL_JMP || op == KGENOME_CELL_JCC ? (ind ? KGENOME_DIAG_I_BRANCH : KGENOME_DIAG_I_TAILJMP) :
+						       op == KGENOME_CELL_SYSCALL || op == KGENOME_CELL_INT ? KGENOME_DIAG_I_KENTRY : KGENOME_DIAG_I_MEM),
+					 "hit_insn: the kind is not the class's");
+				kgenome_diag_hit_site(&h, in.at + 1u, op, ind, 300u + row);
+				FZ_CHECK(c, h.at == in.at + 1u && h.ilen == 255u, "hit_site: the length is not saturated");
+				kgenome_diag_hit_site(NULL, 0, 0, 0, 0);
+				kgenome_diag_hit_insn(&h, NULL);
+				fz_digest(c, h.ikind);
+			}
+		}
 		FZ_CHECK(c, e == KGENOME_NUCLEO_ARG_NONE ? how == 0 : (kgenome_nucleo_row_role(row, e) == KGENOME_DIAG_ROLE_TARGET && how >= 1u && how <= 3u),
 			 "an entry that is not a TARGET argument, or a how without an entry");
 		FZ_CHECK(c, kgenome_nucleo_row_res(row) <= KGENOME_NUCLEO_RES_NORET, "a result kind past the enum");
@@ -256,13 +314,14 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 }
 
 FZ_ADAPTER(tables, .name = "kgenome/diag_tables",
-	   .covers = "kgenome_nucleo_abi_of kgenome_nucleo_sys_ordered kgenome_nucleo_cap_of_syscall_abi kgenome_nucleo_sys_name_abi "
+	   .covers = "kgenome_diag_hit_site kgenome_diag_hit_insn kgenome_nucleo_abi_of kgenome_nucleo_sys_ordered kgenome_nucleo_cap_of_syscall_abi kgenome_nucleo_sys_name_abi "
 		     "kgenome_nucleo_sys_zero_on_success kgenome_nucleo_arg_is_flags kgenome_nucleo_sock_nonblock kgenome_nucleo_sockcall_nonblock "
 		     "kgenome_nucleo_cap_of_sockcall kgenome_nucleo_sys_name kgenome_nucleo_sys_name_all kgenome_nucleo_cap_of_syscall "
 		     "kgenome_nucleo_cap_of_name kgenome_nucleo_cap_named kgenome_nucleo_cap_generic kgenome_nucleo_cap_on_handle kgenome_nucleo_hands_on kgenome_nucleo_name_arg "
 		     "kgenome_nucleo_name_id kgenome_nucleo_name_lookup kgenome_nucleo_cap_of_call kgenome_nucleo_name_of "
 		     "kgenome_nucleo_row_of kgenome_nucleo_row_cap kgenome_nucleo_row_role kgenome_nucleo_row_field kgenome_nucleo_row_res "
 		     "kgenome_nucleo_row_hands_on kgenome_nucleo_row_out kgenome_nucleo_row_release kgenome_nucleo_entry_arg kgenome_nucleo_cap_role "
-		     "kgenome_nucleo_call_role kgenome_nucleo_call_hands_on kgenome_nucleo_ordinal_name "
+		     "kgenome_nucleo_call_role kgenome_nucleo_call_arg kgenome_nucleo_call_hands_on kgenome_nucleo_ordinal_name "
+		     "kgenome_diag_hit_call kgenome_diag_hit_param "
 		     "kgenome_diag_lineage_plan kgenome_diag_oblig_next_stage",
 	   .backstop_s = 3000, .shape = FZ_REQ, .seeds = seeds, .dict = dict, .run = run);

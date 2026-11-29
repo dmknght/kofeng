@@ -3,7 +3,7 @@
 # tests/unit/kx_*.c: the terminal-free API of kofexamine/ (kofinspect*, kofscfind, goto_parse.h, codec_ui, the pure parts
 # of the viewer). Linked like codec_forms: the units under test compiled beside the engine archive. Included from
 # mk/tests.mk next to tests_orbit.mk and extended into UNIT_EXTRA after it is set.
-KX_TESTS := kx_inspect kx_dump kx_viewpure kx_find kx_spl kx_dash kx_dashdata kx_dashapi kx_famdata kx_tagdata kx_formdata kx_popup kx_input kx_form kx_identify kx_clip kx_dlgsel kx_graph kx_graph_chain
+KX_TESTS := kx_inspect kx_dump kx_viewpure kx_find kx_spl kx_dash kx_dashdata kx_dashapi kx_famdata kx_tagdata kx_formdata kx_popup kx_input kx_form kx_identify kx_clip kx_dlgsel kx_obfdlg kx_graph kx_graph_chain kx_cadd kx_unppin kx_keys
 
 $(foreach t,$(KX_TESTS),$(eval UT_SRC_$(t) := $$(KOFINSPECT_SRC) $$(KOFEVT_SRC)))
 $(foreach t,$(KX_TESTS),$(eval UT_INC_$(t) := -I$$(SDK)/include -Ilibkoforbit/evt))
@@ -32,6 +32,22 @@ UT_LIB_kx_input := yes
 UT_DEP_kx_input := $(SDK_HDR) kofexamine/kv_input.c $(wildcard kofexamine/kv_*.h kofexamine/kv_*.inc)
 UT_LDX_kx_input := -no-pie -Wl,--unresolved-symbols=ignore-all
 
+# The one text field (field_key) as the number boxes and the Go to box use it (metaid): kv_input.c, kv_keys.c and kv_field.c are #included
+# by the test; what the tested keys do not reach is left unresolved.
+UT_SRC_kx_keys := $(KOFEVT_SRC)
+UT_INC_kx_keys := $(UT_INC_kx_find)
+UT_LIB_kx_keys := yes
+UT_DEP_kx_keys := $(SDK_HDR) kofexamine/kv_input.c kofexamine/kv_keys.c kofexamine/kv_field.c $(wildcard kofexamine/kv_*.h kofexamine/kv_*.inc)
+UT_LDX_kx_keys := -no-pie -Wl,--unresolved-symbols=ignore-all
+
+# A condition's [+ Add] and leaf menu at the API level (condui, 2026-11-27): kv_chooser.c and the parts it needs are #included by the
+# test; the draft model, the catalog's (kv_famdata.c, kv_families.c) and the engine are linked; the drawing is left unresolved.
+UT_SRC_kx_cadd := $(KOFEVT_SRC) $(KOFEDITOR_SRC) $(KOFVIEW_SRC) kofexamine/kv_state.c kofexamine/kv_famdata.c kofexamine/kv_families.c kofexamine/kv_tagdata.c
+UT_INC_kx_cadd := $(UT_INC_kx_find)
+UT_LIB_kx_cadd := yes
+UT_DEP_kx_cadd := $(SDK_HDR) $(KOFEDITOR_SRC) kofexamine/kv_chooser.c kofexamine/kv_chooser_items.c kofexamine/kv_decl_conds.c kofexamine/kv_decl_head.c kofexamine/kv_decl_meta.c $(wildcard kofexamine/kv_*.h kofexamine/kv_*.inc)
+UT_LDX_kx_cadd := -no-pie -Wl,--unresolved-symbols=ignore-all
+
 # kv_form.c is #included by its test (the tick-cell writer); kofview.c is linked for the output buffer.
 UT_SRC_kx_form := $(KOFEVT_SRC) $(KOFVIEW_SRC) kofexamine/kv_formdata.c
 UT_INC_kx_form := $(UT_INC_kx_find)
@@ -51,6 +67,12 @@ UT_SRC_kx_dlgsel := $(KOFEVT_SRC) $(KOFVIEW_SRC)
 UT_INC_kx_dlgsel := $(UT_INC_kx_find)
 UT_LDX_kx_dlgsel := -no-pie -Wl,--unresolved-symbols=ignore-all
 UT_DEP_kx_dlgsel := $(SDK_HDR) kofexamine/kv_dlgsel.c $(wildcard kofexamine/kv_*.h kofexamine/kv_*.inc)
+# kx_obfdlg #includes kv_dlgsel.c (the recording) and kv_obfdlg.c (the press and the dialog), and links the data layer's text and the props page's
+# table hit (kv_dashdata.c, kv_props_table.c, kv_table.c); the rest of the viewer is not reached.
+UT_SRC_kx_obfdlg := $(KOFEVT_SRC) $(KOFVIEW_SRC) kofexamine/kv_dashdata.c kofexamine/kv_props_table.c kofexamine/kv_table.c
+UT_INC_kx_obfdlg := $(UT_INC_kx_find)
+UT_LDX_kx_obfdlg := -no-pie -Wl,--unresolved-symbols=ignore-all
+UT_DEP_kx_obfdlg := $(SDK_HDR) kofexamine/kv_dlgsel.c kofexamine/kv_obfdlg.c kofexamine/kv_dashdata.c $(wildcard kofexamine/kv_*.h kofexamine/kv_*.inc)
 
 # kx_identify wraps kof_parser_list to hand kof_inspect_identify a table of its own.
 UT_LDX_kx_identify := -Wl,--wrap=kof_parser_list
@@ -108,4 +130,9 @@ UT_DEP_kx_graph := kofexamine/kv_graph.c kofexamine/kv_graph_rank.c kofexamine/k
 UT_SRC_kx_graph_chain :=
 UT_INC_kx_graph_chain := -Ilibgenome -Ilibkofeng -Ilibkofeng/kofcore -Ilibkofeng/analyzers -I$(SDK)/include
 UT_LIB_kx_graph_chain := yes
-UT_DEP_kx_graph_chain := $(SDK_HDR) kofexamine/kv_graph.c kofexamine/kv_graph_rank.c kofexamine/kv_graph_route.c kofexamine/kv_graph_paint.c kofexamine/kv_graph_private.h kofexamine/kv_graph.h tests/unit/kx_graph_chain_gold.h
+UT_DEP_kx_graph_chain := $(SDK_HDR) kofexamine/kv_graph.c kofexamine/kv_graph_rank.c kofexamine/kv_graph_route.c kofexamine/kv_graph_paint.c kofexamine/kv_graph_private.h kofexamine/kv_graph.h tests/unit/kx_graph_chain_gold.h \
+                         kofexamine/kv_lineagebody.c kofexamine/kv_lineagebody.h kofexamine/kv_table.c kofexamine/kv_table.h
+
+# kx_unppin pins the defects of the Unpack button (unpbug 2026-11-29); it reads the engine's internal region bits and the fixture builder.
+UT_INC_kx_unppin := -I$(SDK)/include -Ilibkoforbit/evt -Ilibkofeng -Ilibgenome
+UT_DEP_kx_unppin := $(SDK_HDR) tests/unit/normalizer_fx.h

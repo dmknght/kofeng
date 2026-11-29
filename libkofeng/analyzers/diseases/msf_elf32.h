@@ -39,11 +39,11 @@
  * DECLARE the ELF a payload of `payload_n` bytes is to become. Returns 0 when
  * the host refused, so a caller stops.
  *
- * Call this, then write the payload, then kunp_rcstruct_done().
+ * Call this, then write the payload, then kof_rebuild_done().
  *
  * IT USED TO WRITE THE HEADER ITSELF - fifty-two bytes of ELF header and
  * thirty-two of program header, assembled field by field right here and handed
- * over with kunp_rcstruct_write like any other content. That is the round trip
+ * over with kof_rebuild_write like any other content. That is the round trip
  * the declaration mechanism exists to end, and it had the failure the argument
  * for that mechanism predicts: nothing in the engine knew those bytes were a
  * header, so the child's first fifty-two bytes were content like the rest, and
@@ -63,15 +63,15 @@ static int msf_decl_elf32(const struct kof_obj_ctx *ctx, uint32_t payload_n)
 {
 	if (!payload_n)
 		return 0;
-	if (kunp_rcstruct_section(".text", MSF_ELF32_HDR, payload_n,
-				  KUNP_PERM_R | KUNP_PERM_W | KUNP_PERM_X,
-				  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT) < 0)
+	if (kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", MSF_ELF32_HDR, payload_n,
+				  KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X,
+				  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT }) < 0)
 		return 0;
-	kunp_rcstruct_as(KOF_FMT_ELF, KGENOME_ARCH_X86, MSF_ELF32_BASE);
-	if (!kunp_rcstruct_image())
+	kof_rebuild_as(KOF_FMT_ELF, KGENOME_ARCH_X86, MSF_ELF32_BASE);
+	if (!kof_rebuild_image())
 		return 0;
-	kunp_rcstruct_entry(MSF_ELF32_HDR);
-	return kunp_rcstruct_at(MSF_ELF32_HDR);
+	kof_rebuild_entry_point(MSF_ELF32_HDR);
+	return kof_rebuild_at(MSF_ELF32_HDR);
 }
 
 /*

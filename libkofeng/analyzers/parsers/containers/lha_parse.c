@@ -307,7 +307,7 @@ int kof_lha_parse(kof_buf file, struct kof_lha_info *l, struct kof_obj_ctx *ctx)
 			 * "-lh0-" and "-lz4-" are stored: the body IS the file
 			 * and it becomes a child with no module at all.
 			 * "-lh5-", "-lh6-" and "-lh7-" are one coding under
-			 * three dictionary sizes - see KOF_UNP_LZHUF_LH5 - and
+			 * three dictionary sizes - see KUNCOAT_METHOD_LZHUF_LH5 - and
 			 * the size is what the name picks.
 			 *
 			 * The older ones, "-lh1-" through "-lh4-" and "-lzs-",
@@ -318,11 +318,11 @@ int kof_lha_parse(kof_buf file, struct kof_lha_info *l, struct kof_obj_ctx *ctx)
 			uint32_t coding = 0;
 
 			if (strcmp(m, "-lh5-") == 0)
-				coding = KOF_UNP_LZHUF_LH5;
+				coding = KUNCOAT_METHOD_LZHUF_LH5;
 			else if (strcmp(m, "-lh6-") == 0)
-				coding = KOF_UNP_LZHUF_LH6;
+				coding = KUNCOAT_METHOD_LZHUF_LH6;
 			else if (strcmp(m, "-lh7-") == 0)
-				coding = KOF_UNP_LZHUF_LH7;
+				coding = KUNCOAT_METHOD_LZHUF_LH7;
 
 			if (strcmp(m, "-lhd-") == 0) {
 				l->n_dirs++;

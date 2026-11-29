@@ -7,6 +7,28 @@
  * lib's too (objctx_script_consts.c), for every language its evaluator serves.
  */
 
+/*
+ * TODO(owner) 2026-11-21, THE SCRIPT PIPELINE FOR UNKNOWN-MALWARE COLLECTION (owner's design, experimental; owner: "pipeline sẽ là
+ * normalize + tokenize; sử dụng thuật toán để scoring anomalies -> phù hợp collection unknown malware; normalize ở tầng decrypt,
+ * deobfuscate đã biết; scan ... có thể không chỉ sử dụng một thuật toán mà có thể 3 thuật toán ... mỗi thuật toán cover một kiểu").
+ *   ORDER (owner, corrected 2026-11-21: "norm cơ bản (tokenize) -> đánh giá anomalies rồi mới đi deobfus các kiểu"):
+ *   (1) basic normalize + tokenize with the ONE lexer of the language (libgenome/textual, per island: script_islands.h) -> (2) anomaly
+ *   scoring on those tokens -> (3) known decrypt / deobfuscate -> (4) scan. The anomaly is measured on the script AS WRITTEN, before
+ *   any known deobfuscation removes the evidence of obfuscation.
+ *   Coordinator's optional suggestion, NOT the owner's design: a second scoring after step 3 would show obfuscation left over that no
+ *   known deobfuscator removed. Only if the owner asks for it.
+ *   SCORERS (owner: "thử nghiệm là sẽ thử nghiệm hết và chọn thuật toán hợp nhất"): EVERY candidate is run in the experiment and the
+ *   fittest is chosen from the results - Mahalanobis with Ledoit-Wolf, OAS and MCD covariance; per-feature Median/MAD; character and
+ *   token n-gram Jensen-Shannon divergence (single and multi-scale); feature-ratio variants; conformal calibration over each. Same corpus,
+ *   same split, same metrics (TPR at fixed FPR, per-transformation coverage: concat, lookup, encoded string, rename, arithmetic, flatten,
+ *   dynamic exec, dead code; minified clean code; cross-project, cross-obfuscator). Several may be kept if the results show each covers a
+ *   kind the others miss; kept scorers stay SEPARATE evidence, never summed into one number.
+ *   OUTPUT: an ANOMALY (kof anomaly with score, conformal p-value and the deviating features), per island and per object, feeding sample
+ *   collection; never a verdict. Thresholds come from conformal calibration on a large clean corpus PER LANGUAGE (minified, generated
+ *   and bundled clean code included); the first 8-pair experiment (clean max D=6.97, obfuscated min 9.54) is promising but cannot set a
+ *   threshold: 6.97 already sits near the 1e-4 tail of a chi-square(18), so the clean tail is heavier than Gaussian. Measure next on
+ *   real obfuscators (samples/php_shells, Webshell-Collection) against WordPress-scale clean code; compression ratio is dropped.
+ */
 #ifndef KOFENG_SCRIPT_ROUTE_H
 #define KOFENG_SCRIPT_ROUTE_H
 
@@ -56,22 +78,24 @@ struct kgenome_func_set;
 void kof_script_funcs_build(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n, struct kgenome_func_set *out);
 
 /*
- * THE ISLANDS THE MEASURE READS: the level-0 islands of the server layer (script_islands.h), in file order and never overlapping, as
- * places, allocated to their number (no cap: the module ABI's kof_script_info.island holds 256 and this does not); the count, 0 when there
- * are none. `*out` is malloc'd (NULL when 0): the caller frees it.
+ * THE ISLANDS OF A SCRIPT AS PLACES: the level-0 islands of the server layer (script_islands.h), in file order and never overlapping, allocated to
+ * their number (no cap: the module ABI's kof_script_info.island holds 256 and this does not); the count, 0 when there are none. `*out` is malloc'd
+ * (NULL when 0): the caller frees it. The SCORE stage hands them to the obfuscation scores (scan_forms.c, sx_script_score).
  */
 struct kgenome_script_islands;
 struct kgenome_diag_text_place;
 uint32_t kof_script_places(const struct kgenome_script_islands *isl, struct kgenome_diag_text_place **out);
 
 /*
- * THE OBFSCORE OF A SCRIPT OBJECT (EXPERIMENTAL, owner 2026-11-14): kgenome_diag_text_obf over the object's bytes `p`, `n`, the language
- * and the string functions (kof_script_apply) the engine's own text scan reads it with (objctx_textscan.c), and the islands of the engine's
- * table (kof_script_parts_build, kof_script_places), so a tool with no live scan shows the scan's number and not a second one. One record
- * per island, one for the text no island holds, one per layer of code it computes; `out` is zeroed first and empty when the kind has no
- * lexer. kgenome_diag_text_obf_free returns what it holds.
+ * THE LINE AND COLUMN OF A BYTE OF A SCRIPT, the engine's one count (it was objctx_script.c's island_line_of, which counted LF only and served the
+ * island's label; owner, 2026-11-23: the obfuscation table shows a place as L<line>-C<column>). Both 1-based; a line ends at LF, at CR, and at
+ * CRLF taken as one break; the column counts BYTES from the line's first byte. `at` past `n` is taken as `n`. A cursor walks forward only, so
+ * offsets asked in increasing order cost one pass over the text (the places of an island table); an offset before the cursor restarts it.
+ * TODO(owner) 2026-11-23: 1-based, bytes not characters, CR/LF/CRLF one break each - the defaults applied until the owner says otherwise.
  */
-struct kgenome_diag_text_obf_set;
-void kof_script_obf(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n, struct kgenome_diag_text_obf_set *out);
+struct kof_line_cur {
+	uint64_t i, line, start;        /* the next byte to read, the line it is on, where that line starts; zero: the text's start */
+};
+void kof_script_line_col(const uint8_t *p, uint64_t n, uint64_t at, struct kof_line_cur *cur, uint64_t *line, uint64_t *col);
 
 #endif /* KOFENG_SCRIPT_ROUTE_H */

@@ -8,7 +8,8 @@
 # "TOOL INCLUDES"): no program under kofscanner/, ksigbuilder/, kofwatcher/ or
 # tools/ names the engine's tree by a relative path.
 
-SCANNER_SRC := kofscanner/kofscanner.c kofscanner/kofscan_out.c kofscanner/kofscan_procs.c
+SCANNER_SRC := kofscanner/kofscanner.c kofscanner/kofscan_out.c kofscanner/kofscan_procs.c \
+               kofscanner/kofscan_ca.c
 
 #
 # THE SCANNER LINKS THE LINUX COLLECTOR ON LINUX.
@@ -40,7 +41,7 @@ ifeq ($(NATIVE_OS),windows)
 SCANNER_EXTRA = libkoforbit/grille/wwalk.c libkoforbit/grille/wdiff.c libkoforbit/grille/wproc.c \
                 libkoforbit/grille/wcmdline.c libkoforbit/grille/wtext.c \
                 libkoforbit/grille/wfid.c \
-                $(KOFPROC_SRC) $(KOFRIDGE_SRC) $(KOFEVT_SRC)
+                $(KOFPROC_SRC) $(KOFPROCSCAN_SRC) $(KOFSELF_SRC) $(KOFRIDGE_SRC) $(KOFEVT_SRC) $(CA_SRC) $(CA_W_SRC)
 #
 # -Ilibkofeng IS IN THIS LIST AND NOT LEFT TO $(SDK)/include.
 #
@@ -52,7 +53,7 @@ SCANNER_EXTRA = libkoforbit/grille/wwalk.c libkoforbit/grille/wdiff.c libkoforbi
 SCANNER_INC   = -Ilibkoforbit/grille -Ilibkofeng -Ilibkoforbit/evt \
                 -Ilibkoforbit/mon \
                 -Ilibkoforbit/proc -Ilibkoforbit/fridge \
-                -Ilibkoforbit/walk
+                -Ilibkoforbit/walk -Ilibkoforbit/ca
 #
 # NAMED HERE, NOT INHERITED. wproc.c enumerates modules through psapi and reads
 # a token through advapi32, and this is the first rule outside the collector's
@@ -61,17 +62,17 @@ SCANNER_INC   = -Ilibkoforbit/grille -Ilibkofeng -Ilibkoforbit/evt \
 # guard - so it would expand to nothing here and the link would fail naming
 # two symbols instead of the missing flag. See the note beside kofmemscan's
 # old rule for the last time that happened.
-SCANNER_LIBS  = -ladvapi32 -lpsapi
+SCANNER_LIBS  = -ladvapi32 -lpsapi -lole32 -loleaut32 -lwbemuuid
 # The examiner links no collector at all, and still needs advapi32: kofeditor
 # asks the caller's own token for the account name to sign a draft with (see
 # meta_user), which is where the environment variable it used to read went.
 EXAMINE_LIBS  = -ladvapi32
 else
 SCANNER_EXTRA = $(ANTARC_SRC) libkoforbit/antarc/awalk.c $(KOFPROC_SRC) \
-                $(KOFRIDGE_SRC) $(KOFEVT_SRC)
+                $(KOFPROCSCAN_SRC) $(KOFSELF_SRC) $(KOFRIDGE_SRC) $(KOFEVT_SRC) $(CA_SRC) $(CA_LX_SRC)
 SCANNER_INC   = -Ilibkoforbit/antarc -Ilibkoforbit/evt -Ilibkoforbit/mon \
                 -Ilibkoforbit/proc -Ilibkoforbit/fridge \
-                -Ilibkoforbit/walk
+                -Ilibkoforbit/walk -Ilibkoforbit/ca
 SCANNER_LIBS  =
 EXAMINE_LIBS  =
 endif
@@ -146,6 +147,7 @@ VIEWER_UNITS := kofexamine/kv_actions.c \
                 kofexamine/kv_decl.c \
                 kofexamine/kv_decl_blocks.c \
                 kofexamine/kv_decl_conds.c \
+                kofexamine/kv_decl_meta.c \
                 kofexamine/kv_decl_head.c \
                 kofexamine/kv_decl_match.c \
                 kofexamine/kv_decl_opts.c \
@@ -181,6 +183,7 @@ VIEWER_UNITS := kofexamine/kv_actions.c \
                 kofexamine/kv_state.c \
                 kofexamine/kv_cfgbody.c \
                 kofexamine/kv_cfgdlg.c \
+                kofexamine/kv_obfdlg.c \
                 kofexamine/kv_lineagebody.c \
                 kofexamine/kv_dash_dialog.c \
                 kofexamine/kv_graph.c \

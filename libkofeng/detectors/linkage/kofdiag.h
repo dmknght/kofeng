@@ -144,4 +144,70 @@ void kof_diag_form_free(struct kof_diag *d);
  */
 int kof_diag_gate_valid(uint16_t fact, uint64_t val);
 
+/*
+ * THE LEAVES OF A DETECTION FORM THAT NAME THE ENGINE'S OWN TABLES (pack/diagform.h, KOF_FORM_M_FACT, KOF_FORM_M_ANOMALY):
+ * a fact leaf names a fact the engine publishes with a comparison that fact takes (kof_diag_fact_op_ok), and not the two
+ * gate facts, which have leaves of their own; an anomaly leaf names a format and a bit its parser names
+ * (kof_diag_gate_valid). 1 when every leaf does, else 0. The ONE check, asked by the loader for every record and by the
+ * source reader (databases/diagsrc_form_resolve.c) for every source, after kof_form_check.
+ */
+struct kof_form;
+int kof_diag_form_leaves_valid(const struct kof_form *f);
+
+/*
+ * WHAT A FACT'S VALUE IS FOR ONE OBJECT - the ONE carrier of it (owner, 2026-11-25: the file metadata a draft states).
+ * The gate compares a condition against it (oc_diag_fact_holds, scanners/objctx_diag_gate.c) and the viewer seeds a draft's row
+ * from it, so the two cannot read a number two ways. Answers KOF_FACT_ENTRY_PERM, KOF_FACT_SECTIONS, KOF_FACT_SEGMENTS,
+ * KOF_FACT_IMPORTS, KOF_FACT_EXPORTS and KOF_FACT_ENTRY_POINT of an ELF (a valid parse) or a PE; 1 with *val set, 0 when the
+ * object has no answer (another format, a fact it does not have, a fact not listed here). SEGMENTS is the program headers an
+ * ELF declares (phnum after clamping, as SECTIONS is shnum; a PE has none), ENTRY_POINT the entry its header declares in the
+ * format's own word (e_entry, AddressOfEntryPoint), all four new facts compared by equality. The two symbol facts count the
+ * halves of the object's symbol block (`sym`, `sym_n`: the scanner's oc_syms, a tool's copy of the same block); no block is
+ * no symbols (0), and a block the cap cut (kof_sym_truncated) is no answer - a count of what was kept is not the file's.
+ */
+struct kof_diag_fact_req {
+	const struct kof_obj_ctx *ctx;
+	const uint8_t            *sym;
+	uint32_t                  sym_n;
+};
+int kof_diag_fact_value(const struct kof_diag_fact_req *rq, uint16_t fact, uint64_t *val);
+
+/*
+ * THE COMPARISON A CONDITION STATES (owner, 2026-11-25: "toán tử thì click vào hiển thị lên cái menu gồm ==, >, <, >=, <=").
+ *
+ * TODO(owner): the encoding. Default implemented: the operator is the top four bits of the condition's fact
+ * (KOF_FACT_OP_SHIFT), so a condition is still (u16 fact, u64 val) - no record layout and no version moved - and an older
+ * engine REFUSES it: its loader and its reader both reject a fact >= KOF_FACT_COUNT. Zero is the fact's own comparison
+ * (SIZE_MIN >=, the counts ==), and the reader writes an operator equal to it as zero (kof_diag_fact_canon), so
+ * KOF_DIAG_HAS_ATTRB(KOF_FACT_SIZE_MIN, n) and KOF_DIAG_HAS_ATTRB(KOF_FACT_SIZE_MIN | KOF_FACT_OP_GE, n) are one record,
+ * the record every older source already makes. Spelled in a source as a word joined to the fact with `|`. Alternative:
+ * a fact per comparison (SIZE_MAX, SECTIONS_MIN...), which multiplies the facts by five.
+ *
+ * Only the numeric facts take one (kof_diag_fact_op_ok): KOF_FACT_SIZE_MIN, _SECTIONS, _SEGMENTS, _IMPORTS, _EXPORTS.
+ * kof_diag_fact_cmp is the ONE comparison the gate makes and kof_diag_op_name the one spelling a tool shows.
+ */
+enum kof_diag_op {
+	KOF_FACT_OP_NATIVE = 0,
+	KOF_FACT_OP_EQ, KOF_FACT_OP_GT, KOF_FACT_OP_LT, KOF_FACT_OP_GE, KOF_FACT_OP_LE,
+	KOF_FACT_OP_COUNT
+};
+#define KOF_FACT_OP_SHIFT 12u
+#define KOF_FACT_OP_WORD(op) ((uint16_t)((unsigned)(op) << KOF_FACT_OP_SHIFT))
+
+static inline uint16_t kof_diag_fact_base(uint16_t fact)
+{
+	return (uint16_t)(fact & ((1u << KOF_FACT_OP_SHIFT) - 1u));
+}
+
+static inline unsigned kof_diag_fact_op(uint16_t fact)
+{
+	return (unsigned)fact >> KOF_FACT_OP_SHIFT;
+}
+
+int         kof_diag_fact_op_ok(uint16_t fact);
+uint16_t    kof_diag_fact_canon(uint16_t fact);
+unsigned    kof_diag_fact_native_op(uint16_t base);
+int         kof_diag_fact_cmp(uint16_t fact, uint64_t have, uint64_t want);
+const char *kof_diag_op_name(unsigned op);
+
 #endif /* KOFENG_KOFDIAG_H */

@@ -89,6 +89,12 @@ struct kgenome_diag_in {
  * after the links are final (diag_scan.c, use_chain_settle); a viewer only reads it.
  */
 #define KGENOME_DIAG_IN_UNDRAWN 0x01u
+/*
+ * THIS LINK COMES ROUND A LOOP: the consumer runs before the producer on every path into the producer (the function's dominators; diag_scan.c,
+ * retreat_settle), so the value it holds is the one the producer made on an earlier turn. Decided once by the engine, from the graph and not
+ * from the addresses (LGC-9, lgfix1); a viewer draws it as a back edge and every other link forward.
+ */
+#define KGENOME_DIAG_IN_RETREAT 0x02u
 
 /* Bits in kgenome_diag_hit.bits. */
 /*
@@ -196,8 +202,27 @@ struct kgenome_diag_in {
  */
 #define KGENOME_DIAG_H_SYMREF (1u << 7)
 
+/*
+ * WHAT KIND OF INSTRUCTION A NODE'S SITE IS (kgenome_diag_hit.ikind). ONE SITE CONVENTION (lgfix1, 2026-11-26): `at` is ALWAYS the file
+ * offset of the FIRST BYTE of the instruction that makes the node - a call, a tail jump, a kernel entry, a branch through a register, a
+ * memory access - and `ilen` its length, set by kgenome_diag_hit_insn from the decoded instruction (diag_hit.c), the one place. The
+ * relocatable object's symbol route put its nodes at the call's END (the next instruction): a tail call's node then sat on the next
+ * function or a padding gap (8 of 36 nodes of a gcc -O2 .o), a call that ends its block sat in the successor block (a false use-chain
+ * link, an unchained commit_creds: LG-DIAM-2), and the lineage solve never found a .o's call (LGC-1, lgcause). I_NONE: a node of no
+ * instruction of the file (a script's token, a site a run produced at KGENOME_BROKEN) or a route that has no decoded instruction at
+ * hand; its `at` is still the first byte when it has one.
+ */
+enum kgenome_diag_ikind {
+	KGENOME_DIAG_I_NONE = 0,
+	KGENOME_DIAG_I_CALL,            /* a call */
+	KGENOME_DIAG_I_TAILJMP,         /* a direct jump out of the function: a tail call */
+	KGENOME_DIAG_I_KENTRY,          /* syscall, sysenter, int 0x80, svc */
+	KGENOME_DIAG_I_BRANCH,          /* a jump through a register or memory */
+	KGENOME_DIAG_I_MEM              /* any other instruction: a memory access the node is about */
+};
+
 struct kgenome_diag_hit {
-	uint64_t at;            /* where, as an offset into the object      */
+	uint64_t at;            /* where: the file offset of the FIRST BYTE of the instruction (enum kgenome_diag_ikind) */
 	/*
 	 * THE CONSTANT THAT NAMES WHICH PART OF AN OBJECT, and 0 when the
 	 * node is not about one.
@@ -249,7 +274,38 @@ struct kgenome_diag_hit {
 	 * second carrier of this fact with another meaning. Appended after the members above, so none of them moves (72 -> 80 bytes a node).
 	 */
 	uint16_t row;
+	/*
+	 * THE SPELLING OF THE CALL when `row` does not name it (row 0): a system call's name in the table its route read the number with
+	 * (kgenome_nucleo_sys_name, _abi). A string of the vocabulary's static tables (never the object's bytes, never a route's buffer),
+	 * NULL when the route had none (an opaque number, a memory access, a jump). LIMIT: a script's node has none - the text route spells its
+	 * callee in a buffer of its own and keeps it in the scan's name store (kgenome_diag_str); next: name it from that store. Decided by the route
+	 * that read it (the fold of two nodes at one site keeps the first node's: the sweep and the emulate route spell a number from the same
+	 * table, kgenome_nucleo_sys_name, so the two agree); read through kgenome_diag_hit_call, which answers the row's name first, so a node's name has one answer. Appended
+	 * (80 -> 88 bytes a node, 2026-11-26: the viewer's box names the original call, owner).
+	 */
+	const char *callee;
+	/* THE INSTRUCTION `at` IS THE FIRST BYTE OF: its kind (enum kgenome_diag_ikind) and length, 0 when the route had none (above). Appended
+	 * (lgfix1): every member above keeps its offset. */
+	uint8_t ikind, ilen;
 };
+
+struct kgenome_cell_insn;
+/* Place node `h` on an instruction: `at` its first byte, `op` its KGENOME_CELL_* class (`indirect`: through a register or memory), `len`
+ * its length - the one place a site's kind is decided. kgenome_diag_hit_insn is the same from a decoded instruction. */
+void kgenome_diag_hit_site(struct kgenome_diag_hit *h, uint64_t at, unsigned op, int indirect, unsigned len);
+void kgenome_diag_hit_insn(struct kgenome_diag_hit *h, const struct kgenome_cell_insn *in);
+
+/* The name of the call node `h` is: its row's spelling (kgenome_nucleo_name_of) when it has a row, else `callee`, else NULL (the engine has none). */
+const char *kgenome_diag_hit_call(const struct kgenome_diag_hit *h);
+/*
+ * WHICH PARAMETER of node `h`'s call an input of role `role` is: the argument index (0..7) from the shape the routes read the roles from
+ * (kgenome_nucleo_call_arg(h->cap, h->row, role)); KGENOME_DIAG_PARAM_NONE when the input is no argument (role NUMBER or CONTENT, or a node
+ * whose shape names no argument at all: a memory access, a jump through a register); KGENOME_DIAG_PARAM_UNKNOWN when the shape names
+ * arguments and none plays `role` (a route that read the role from another shape than the node's).
+ */
+#define KGENOME_DIAG_PARAM_NONE    0xfeu
+#define KGENOME_DIAG_PARAM_UNKNOWN 0xffu
+unsigned kgenome_diag_hit_param(const struct kgenome_diag_hit *h, uint8_t role);
 
 struct kgenome_diag_scan;
 
@@ -523,10 +579,6 @@ struct kgenome_diag_text_work {
 	uint64_t listed;        /* tokens the scope pass read for the names of `global` and `Dim` lists (each token of a list once: a list is not read again by the one after it) */
 };
 struct kgenome_diag_text_island_set;
-/* One island of a text the caller names for the obfuscation measure: its bytes [off, off + len) in the file. */
-struct kgenome_diag_text_place {
-	uint64_t off, len;
-};
 struct kgenome_diag_text_req {
 	const uint8_t                 *base;
 	uint64_t                       size;
@@ -569,69 +621,65 @@ struct kgenome_diag_text_req {
 	 * carries no file offset of its own.
 	 */
 	struct kgenome_diag_text_island_set *islands;
-	/* THE OBFUSCATION MEASURE, APPENDED (2026-11-13): one record per text the walk reads (the file, and each layer of code it computes), filled when a caller hands
-	 * a set over (kgenome_diag_text_obf). NULL: not measured, and the walk is what it was. See struct kgenome_diag_text_obf_rec. */
-	struct kgenome_diag_text_obf_set *obf;
-	/* THE ISLANDS OF THE FILE, for the measure (APPENDED 2026-11-14): the caller's own table of where code is in the file - the engine's is its parse's
-	 * (kof_script_info.island) - in file order, none overlapping. Each is one ISLAND record; an effect outside every one is the TEXT record's. NULL / 0:
-	 * the file is one TEXT record. A place out of order, overlapping the one before or reaching past the text is not taken, and the set's status says
-	 * KGENOME_TRUNCATED. Read only with `obf`; a layer is a record of its own whatever this holds. */
-	const struct kgenome_diag_text_place *obf_isl;
-	uint32_t                       n_obf_isl;
 };
 struct kgenome_diag_scan *kgenome_diag_scan_text(const struct kgenome_diag_text_req *rq);
 
 /*
- * HOW HIDDEN WHAT A SCRIPT DOES IS: an entropy-like number of a text, in bits per effect (EXPERIMENTAL, owner 2026-11-13; diag_text_obf.c).
+ * THE OBFUSCATION SCORES OF A SCRIPT, AS WRITTEN (owner 2026-11-22: "implement s1 + m1a, s5 + m3"; diag_text_obf*.c). Two numbers per unit of the text,
+ * each the measured method of the experiment that chose it, read on the TEXT route's own tokens of the text as written - nothing is evaluated, decoded
+ * or deobfuscated first ("tính toán sau norm cơ bản ... sau đó mới đến deobfuscate"), and no layer the program computes is scored:
+ *   `malewo`  MaLeWo: the 18 features of the unit, each mapped through the clean fit set's ECDF to a normal score, and the Mahalanobis distance of that
+ *             vector under a Ledoit-Wolf shrunk covariance of the transformed fit set. 0 and up; the same unit always gets the same number.
+ *   `jsd3`    3-g Jen-Shannon: the Jensen-Shannon divergence of the unit's character 3-grams from the clean fit set's, as its Mondrian conformal position
+ *             among the clean calibration files of its size bucket: -log10 p, 0 (as common as a clean file) up to log10 of the bucket's size plus one.
+ * The model of each language (php, javascript, python, shell) is constant tables in the lib, generated from the clean corpus by tools/obfmodel; any
+ * other language gets the record state NO_MODEL, never a zero.
  *
- * An EFFECT is a call site or a code run (eval, create_function: what runs is its code argument). Its IDENTITY is the name it calls, or the code it runs. k(e) is
- * the number of transforms the route's own constant evaluator applied to make that identity out of what the text writes - joins, appends, rows of the function
- * table (str_replace, strrev, chr, base64_decode, a method, a cast), an element picked out of an array literal - and the measure of the text is
- *
- *     O = (1 / |E|) * sum over E of log2(1 + k(e))
- *
- * A name written at the call is k = 0, and so is a variable that holds one literal (`$f = 'strlen'; $f()`: a callback). ONLY A CONSTANT IDENTITY COUNTS: a value
- * with any leaf the program reads at run time (a parameter, the request, `$m = 'get_' . $field`) is DYNAMIC dispatch, not hiding - k = 0, counted in `n_dynamic`.
- * A constant identity the evaluator could not finish (a row the hook refuses, gzinflate; a function of the program handed constants, a string-array decoder) is
- * counted with the steps it took plus one, a LOWER BOUND, in `n_refused`. Processing of DATA is never counted: `str_replace('a', 'b', $text)` is a call whose name
- * is written, whatever its arguments are.
+ * THE UNITS (owner: "nếu script chỉ có 1 island là cả file thì chỉ show điểm island đó. nếu nhiều hơn thì show điểm cả file và điểm từng island"): the
+ * FILE record first, always; then, when the caller names TWO OR MORE islands, one ISLAND record per island, in its order. An island is the tokens whose
+ * first byte lies in it, scored with the same model; its size bucket is its own length. An island that is empty, out of order, overlapping the one
+ * before or reaching past the text is not taken and the set's status says KGENOME_TRUNCATED. The 3-grams read the first 64 KiB of a unit's normalised
+ * text (the bound the model was measured under): a unit cut there carries KGENOME_DIAG_TEXT_OBF_F_JSD_CUT.
  */
-/* What a record covers (owner 2026-11-14: one row per island): an island of the file as the CALLER's table names it (kgenome_diag_text_req.obf_isl), code the
- * program computes (a layer), or the TEXT of the file that no island holds (the whole file when the caller names no island). */
-#define KGENOME_DIAG_TEXT_OBF_TEXT   0u
+#define KGENOME_DIAG_TEXT_OBF_FILE   0u
 #define KGENOME_DIAG_TEXT_OBF_ISLAND 1u
-#define KGENOME_DIAG_TEXT_OBF_LAYER  2u
+/* What a record's two numbers are. */
+enum kgenome_diag_text_obf_state {
+	KGENOME_DIAG_TEXT_OBF_SCORED = 0,       /* both numbers are the unit's */
+	KGENOME_DIAG_TEXT_OBF_NO_MODEL,         /* the language has no model */
+	KGENOME_DIAG_TEXT_OBF_NO_CODE,          /* the unit holds no code token (markup, comments, blanks): nothing to score */
+	KGENOME_DIAG_TEXT_OBF_LIMIT             /* the budget or memory refused the unit: the set's status says which */
+};
+#define KGENOME_DIAG_TEXT_OBF_F_JSD_CUT 0x1u    /* the 3-grams read the first 64 KiB of the unit's normalised text only */
 struct kgenome_diag_text_obf_rec {
-	uint64_t at;            /* ISLAND: its file offset, as the caller gave it; TEXT: 0; LAYER: the file offset of the call that ran it (the outermost call, for a nested layer) */
-	uint64_t len;           /* ISLAND: its length, as the caller gave it; TEXT: the text's length; LAYER: the length of the code the program computed */
-	uint8_t  kind;          /* KGENOME_DIAG_TEXT_OBF_* */
-	uint32_t layer;         /* 0 the file, 1.. code it computes */
-	uint32_t n_eff;         /* effects */
-	uint32_t n_built;       /* of them, identity a constant made by >= 1 transform */
-	uint32_t n_bound;       /* identity read through a variable or a subscript, no transform */
-	uint32_t n_refused;     /* constant identity the evaluator could not finish (lower bound counted) */
-	uint32_t n_dynamic;     /* identity with a run-time leaf: dispatch, not counted */
-	uint32_t k_max;         /* the most transforms one identity took */
-	uint64_t bits_milli;    /* sum of log2(1 + k), in thousandths of a bit */
-	/* THE CAPABILITIES IT USES: the distinct KGENOME_NUCLEO_* of the nodes the route made inside it, ascending - the same nodes the capability graph and the
-	 * diagnoses read, so this list and the route cannot differ. Heap, freed by kgenome_diag_text_obf_free. A list the measure could not grow is said by the
-	 * set's status (KGENOME_NOMEM), never cut silently. */
-	uint16_t *cap;
-	uint32_t  n_cap;
+	uint64_t at, len;       /* the unit's bytes: [0, size) for the FILE, the island as the caller named it */
+	uint8_t  kind;          /* KGENOME_DIAG_TEXT_OBF_FILE / _ISLAND */
+	uint8_t  state;         /* enum kgenome_diag_text_obf_state; the numbers are 0 unless SCORED */
+	uint8_t  flags;         /* KGENOME_DIAG_TEXT_OBF_F_* */
+	double   malewo;
+	double   jsd3;
 };
 struct kgenome_diag_text_obf_set {
 	struct kgenome_diag_text_obf_rec *v;
-	uint32_t n, cap;
-	enum kgenome_status status;     /* KGENOME_OK, or the limit that dropped a record (rule 4) */
+	uint32_t n;
+	enum kgenome_status status;     /* KGENOME_OK, or what cut the answer short (rule 4): an island not taken, a unit refused */
 };
-/* The measure of one record, thousandths of a bit per effect (0 for a text with no effect). */
-uint32_t kgenome_diag_text_obf_milli(const struct kgenome_diag_text_obf_rec *r);
-/* The measure of a script: the highest of its records (an island or a layer is one place of what it hides; a mean over them would let a big clean part drown a
- * small loader). The records come in this order: the file's (islands by offset, or its one TEXT record), then the layers in the order the walk reached them. */
-uint32_t kgenome_diag_text_obf_value(const struct kgenome_diag_text_obf_set *s);
-/* Scanner-free, like kgenome_diag_text_islands: the same walk, asked only for the measure: `rq->obf` is the set filled (zeroed first), the scan is made and
- * freed. A request with no `obf` does nothing. */
-void kgenome_diag_text_obf(const struct kgenome_diag_text_req *rq);
+/* One island of a text the caller names: its bytes [off, off + len) in the file. */
+struct kgenome_diag_text_place {
+	uint64_t off, len;
+};
+struct kgenome_diag_text_obf_req {
+	const uint8_t *in;
+	uint64_t       n;
+	uint32_t       lang;            /* enum kgenome_textual_lang_id */
+	uint32_t       flags;           /* KGENOME_TEXTUAL_FRAGMENT: the text is code from its first byte */
+	/* the caller's islands of the text, in file order (the engine hands its island table: kof_script_places) */
+	const struct kgenome_diag_text_place *isl;
+	uint32_t       n_isl;
+	const struct kgenome_budget *budget;    /* NULL: kgenome_budget_default over the text's size */
+};
+/* The scores of `rq`'s text into `out` (zeroed first). Scanner-free: one lex, no walk. kgenome_diag_text_obf_free gives back what `out` holds. */
+void kgenome_diag_text_obf(const struct kgenome_diag_text_obf_req *rq, struct kgenome_diag_text_obf_set *out);
 void kgenome_diag_text_obf_free(struct kgenome_diag_text_obf_set *s);
 
 /*

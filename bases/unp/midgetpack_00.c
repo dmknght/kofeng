@@ -6,7 +6,7 @@
  * than a limit of this engine: midgetpack derives its key from a password typed
  * at runtime, so the key is not in the file and no reader of the file can
  * produce it. What the module does instead is name the packer and record
- * KOF_UNP_ENCRYPTED, which is the value the ABI has for exactly this - content
+ * KOF_BROKEN_ENCRYPTED, which is the value the ABI has for exactly this - content
  * that is encrypted with no key available, a reason that "never closes" the way
  * an unsupported coding does.
  *
@@ -163,5 +163,5 @@ KOF_DEFINE_UNPACK
 	 * against noise and the object panel would carry an entry that can never
 	 * say anything - the same trap ezuri.c describes for a wrong tail offset.
 	 */
-	kunp_rcstruct_broken(KOF_UNP_ENCRYPTED);
+	kof_rebuild_broken(KOF_BROKEN_ENCRYPTED);
 }

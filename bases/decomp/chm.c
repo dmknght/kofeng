@@ -85,15 +85,15 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		done++;
 		/* The name the entry already carries, so the child is called
 		 * what the help file calls it rather than a number. */
-		kunp_rcstruct_name(e->name_off, e->name_len);
+		kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
 		/*
 		 * The window the file declared, which is not in the stream -
 		 * see lzx.h. out_hint carries how far past the restart the page
 		 * begins and how long it is.
 		 */
-		if (!kunp_static_entry(e->coding[0], e->index, e->out_hint))
+		if (!kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = e->coding[0], .index = e->index, .out_hint = e->out_hint }))
 			continue;
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			break;
 		opened++;
 	}
@@ -103,5 +103,5 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	/* Pages past the cap above: a bound on WORK, and so it says it bound - the object reads
 	 * LIMIT and not clean (what is lost: the decoded pages past the 256th). */
 	if (skipped)
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

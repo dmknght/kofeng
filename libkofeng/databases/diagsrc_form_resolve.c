@@ -12,6 +12,7 @@
 
 #include <celllysis/mutation_window.h>
 #include <celllysis/mutation.h>
+#include "../detectors/linkage/kofdiag.h"   /* kof_diag_form_leaves_valid: the loader's own check of a leaf */
 
 /* ---- resolving -------------------------------------------------------------- */
 
@@ -78,17 +79,12 @@ static void xp_ws(struct xp *x)
 
 static int xp_node(struct xp *x, uint8_t op, uint8_t a, uint8_t b)
 {
-	struct kof_form_node *n;
+	int k = kof_form_add_node(x->f, op, a, b);
 
-	if (x->f->n_node >= KOF_FORM_MAX_NODE) {
-		x->err = "the expression is over the bound on its parts";
-		return -1;
-	}
-	n = &x->f->node[x->f->n_node];
-	n->op = op;
-	n->a = a;
-	n->b = b;
-	return x->f->n_node++;
+	if (k < 0)
+		x->err = x->f->n_node >= KOF_FORM_MAX_NODE
+			 ? "the expression has more parts than its count's one byte holds (255)" : "out of memory";
+	return k;
 }
 
 static int xp_or(struct xp *x);
@@ -343,16 +339,39 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 		size_t n;
 		int ln = (int)it->line;
 
-		if (it->kind != KDS_FIND && it->kind != KDS_SIMILAR)
+		if (it->kind != KDS_FIND && it->kind != KDS_SIMILAR && it->kind != KDS_FACT_LEAF && it->kind != KDS_ANOMALY_LEAF &&
+		    it->kind != KDS_META_LEAF)
 			continue;
 		/* (radd holds the bound: the table of matchers is KOF_FORM_MAX_MATCH long and f->n_match never passes it.) */
 		if (!(e = radd(mat, it, "matcher", ln, &errs, r)))
 			continue;
 		e->v = f->n_match;
-		m = &f->match[f->n_match];
-		memset(m, 0, sizeof *m);
+		/* A metadata query: its bytes, read by the query's one decoder (the reader made them; the engine's check is below). */
+		if (it->kind == KDS_META_LEAF) {
+			const char *w = "a metadata leaf has no bytes";
+			struct kof_form_query *qq = it->t2 ? kof_form_query_read((const uint8_t *)it->t2, it->n2, &w) : NULL;
+
+			if (!qq || !kof_form_add_query(f, qq)) {
+				kof_form_query_free(qq);
+				RERR(ln, qq ? "out of memory" : w);
+				mat->n--;
+			}
+			continue;
+		}
+		/* Room for every name a matcher may list: the table grows with the form, and the names are counted below. */
+		m = kof_form_add_match(f, it->kind == KDS_FIND || it->kind == KDS_SIMILAR ? KOF_FORM_MAX_ARG : 0u);
+		if (!m) {
+			RERR(ln, "out of memory");
+			mat->n--;
+			continue;
+		}
 		p = it->t1 ? it->t1 : "";
-		if (it->kind == KDS_FIND) {
+		if (it->kind == KDS_FACT_LEAF || it->kind == KDS_ANOMALY_LEAF) {
+			/* A leaf that is no search: what it states is all it is (the reader checked it; the engine's check is below). */
+			m->kind = it->kind == KDS_FACT_LEAF ? KOF_FORM_M_FACT : KOF_FORM_M_ANOMALY;
+			m->fact = it->kind == KDS_FACT_LEAF ? it->a : 0u;
+			m->val = it->kind == KDS_FACT_LEAF ? it->v : ((uint64_t)it->a << 32) | it->b;
+		} else if (it->kind == KDS_FIND) {
 			int ok = 1;
 
 			m->kind = KOF_FORM_M_FIND;
@@ -362,6 +381,16 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 				m->at = (int64_t)it->v;
 				if (it->s2[0]) {
 					RERR(ln, "a KOF_FIND_AT matcher compares at one place and names no range");
+					ok = 0;
+				}
+			} else if (kof_form_rule_is_range(it->a)) {
+				/* The anchor and the threshold share b (KDS_FIND); the reader checked end >= start and the span. */
+				m->anchor = (uint8_t)(it->b & 0xffu);
+				m->thresh = (uint8_t)(it->b >> 8);
+				m->at = (int64_t)it->v;
+				m->span = (uint32_t)((uint64_t)it->v2 - it->v);
+				if (it->s2[0]) {
+					RERR(ln, "a KOF_FIND_IN_RANGE matcher searches its own range and names no KOF_TARGET_RANGE");
 					ok = 0;
 				}
 			} else {
@@ -393,7 +422,7 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 						break;
 					}
 				if (m->n >= KOF_FORM_MAX_ARG) {
-					RERR(ln, "a matcher lists from one to sixteen markers");
+					RERR(ln, "a matcher lists from one to 255 markers (its count is one byte)");
 					ok = 0;
 					break;
 				}
@@ -404,12 +433,14 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 				RERR(ln, "a KOF_FIND_AT matcher compares ONE marker at its place");
 				ok = 0;
 			}
-			if (ok && it->a == KOF_FORM_R_MULTI && (m->thresh < 1u || m->thresh > m->n)) {
+			if (ok && (it->a == KOF_FORM_R_MULTI || it->a == KOF_FORM_R_RANGE_MULTI) && (m->thresh < 1u || m->thresh > m->n)) {
 				RERR(ln, "KOF_FIND_MULTI(n) cannot ask for more markers than the matcher lists");
 				ok = 0;
 			}
 			if (!ok) {
 				mat->n--;           /* a matcher that did not resolve is not in the tree */
+				free(m->arg);
+				f->n_match--;
 				continue;
 			}
 		} else {
@@ -433,7 +464,7 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 						break;
 					}
 				if (m->n >= KOF_FORM_MAX_ARG) {
-					RERR(ln, "a matcher lists from one to sixteen blocks");
+					RERR(ln, "a matcher lists from one to 255 blocks (its count is one byte)");
 					ok = 0;
 					break;
 				}
@@ -442,11 +473,12 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 			}
 			if (!ok) {
 				mat->n--;
+				free(m->arg);
+				f->n_match--;
 				continue;
 			}
 			f->n_sim++;
 		}
-		f->n_match++;
 	}
 	/* Pass three: the expression. */
 	for (q = 0; q < d->n; q++)
@@ -457,7 +489,7 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 		}
 	if (!f->n_match) {
 		if (!errs)
-			RERR(last, "a form needs a matcher (KOF_DIAG_FIND or KOF_DIAG_SIMILAR)");
+			RERR(last, "a form needs a matcher (KOF_DIAG_FIND, KOF_DIAG_SIMILAR, KOF_DIAG_FACT, KOF_DIAG_ANOMALY or KOF_META)");
 	} else if (expr) {
 		struct xp x;
 		int root;
@@ -527,6 +559,8 @@ struct kof_form *kof_dsrc_form_resolve(const struct kof_dsrc *d, const struct ko
 	/* The one check the loader ends with, asked here: a source the builder accepts is a record the loader reads. */
 	if (!errs && (why = kof_form_check(f)) != NULL)
 		RERR(last, why);
+	if (!errs && !kof_diag_form_leaves_valid(f))
+		RERR(last, "a fact, anomaly or metadata leaf names what this engine does not publish");
 	if (!errs && !kof_form_wire_size(f))
 		RERR(last, "the form is over the size of a record");
 	free(rng);

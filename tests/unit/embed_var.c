@@ -51,13 +51,22 @@ struct seen {
 	uint64_t    limit_hits;
 };
 
+/* the host's own children (one "//" in the name) whose level is not EMBEDDED, over every scan: an object in a variable is
+ * found by looking, so the engine stamps it EMBEDDED (kof_result.level) - and how many were EMBEDDED, so the check is not empty */
+static unsigned level_wrong, level_embedded;
+
 static int on_object(const char *name, const void *bytes, uint64_t len, const struct kof_result *res, void *user)
 {
 	struct seen *s = user;
 
-	(void)name;
 	if (!s->n)
 		s->top_broken = res->broken;
+	if (s->n && name && strstr(name, "//") && !strstr(strstr(name, "//") + 2, "//")) {
+		if (res->level == KOF_LEVEL_EMBEDDED)
+			level_embedded++;
+		else if (res->level != KOF_LEVEL_NORMALIZE)    /* the host's own view is not a thing it holds */
+			level_wrong++;
+	}
 	if (s->n < s->cap) {
 		struct obj *o = &s->o[s->n];
 
@@ -930,6 +939,7 @@ int main(int argc, char **argv)
 	case_xor();
 	case_in_code();
 	case_hostile();
+	CK2(level_embedded > 0u && level_wrong == 0u);   /* every object in a variable is EMBEDDED, as the engine stamps it */
 	kscan_free(sc);
 	keng_close(eng);
 	printf("embed_var: %s (%u failures)\n", fails ? "FAILED" : "ok", fails);

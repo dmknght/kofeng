@@ -73,11 +73,11 @@ struct kofeditor_unit_out {
 
 
 /* ---- cond (used by group) ---- */
-void kofeditor_cnd_rewrite(struct cond *c, uint32_t id, uint32_t to, int verb);
+void kofeditor_cnd_rewrite(struct cond *c, uint8_t kind, uint32_t id, uint8_t to_kind, uint32_t to, int verb);
 
 /* ---- units ---- */
-const char *kofeditor_draft_unit_gap(const struct kof_editor *e, uint8_t utype, const char *tag);
-void kofeditor_tag_prefix(const struct kof_editor *e, uint8_t utype, const char *tag, char *out, size_t cap);
+const char *kofeditor_draft_unit_gap(const struct kof_editor *e, const struct draft_unit *u);
+void kofeditor_tag_prefix(uint8_t utype, const char *family, const char *tag, char *out, size_t cap);
 uint32_t kofeditor_unit_free_number(const char *dir, const char *prefix, const struct kofeditor_unit_out *u, uint32_t k);
 void kofeditor_unit_name_in(const struct kof_editor *e, const char *dir, const struct draft_unit *ul, uint32_t k, struct kofeditor_unit_out *u);
 

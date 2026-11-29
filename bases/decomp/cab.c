@@ -16,7 +16,7 @@
  * cabinet's small files and silently ignores its large ones, which is the worst
  * way round.
  *
- * NOTHING IS DECODED. KOF_UNP_STORED joins and emits; a folder this build
+ * NOTHING IS DECODED. KUNCOAT_METHOD_STORED joins and emits; a folder this build
  * cannot decode has no pieces to join and is not offered - the parse counts
  * those and says so in the view, and the file is not reported broken over them,
  * for the reason pdf.c records about codings an engine simply lacks.
@@ -69,14 +69,14 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 
 		/* The name the entry already carries, so the child is called
 		 * what the cabinet calls it rather than a number. */
-		kunp_rcstruct_name(e->name_off, e->name_len);
+		kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
 		if (e->coding[0]) {
 			/*
 			 * A CODED FOLDER, WHICH IS A DECODE OF ALL OF IT.
 			 *
 			 * The pieces are the folder's blocks and the file is
 			 * somewhere inside what they decode to, so out_hint
-			 * carries where - see KOF_UNP_MSZIP and KOF_UNP_LZX.
+			 * carries where - see KUNCOAT_METHOD_MSZIP and KUNCOAT_METHOD_LZX.
 			 * The parse only offers an entry for a coding the host
 			 * has, and names it in the entry, so this asks for what
 			 * the folder declared rather than deciding.
@@ -92,13 +92,13 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 				continue;
 			}
 			coded_done++;
-			if (!kunp_static_entry(e->coding[0], e->index,
-					      e->out_hint))
+			if (!kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = e->coding[0], .index = e->index, .out_hint =
+					      e->out_hint }))
 				continue;
-		} else if (!kunp_static_entry(KOF_UNP_STORED, e->index, e->len)) {
+		} else if (!kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_STORED, .index = e->index, .out_hint = e->len })) {
 			continue;
 		}
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			break;
 		opened++;
 	}
@@ -109,5 +109,5 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * LIMIT and not clean (what is lost: the decoded files past the sixteenth). */
 	kof_debug("Cab.skipped", skipped);
 	if (skipped)
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

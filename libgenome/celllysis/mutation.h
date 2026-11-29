@@ -214,6 +214,15 @@ enum kgenome_mutation_sig {
 /* Why a function unit has no signature: the one spelling the scan's notes, kofexaminer --blocks and the viewer's Blocks table print. */
 #define KGENOME_MUTATION_SIG_NONE_WHY "CFG signing disabled by the owner 2026-11-15"
 uint32_t kgenome_mutation_signature(const struct kgenome_func *first);
+/*
+ * A SIGNATURE'S KIND AS A WORD, and a block's hash as it is shown (owner, 2026-11-26: "trong bảng block cái hash nào thuộc dạng minhash
+ * thì để là M:<hash> còn CFG thì là C:<hash>"). kgenome_mutation_sig_word: "M" for a window sketch (MinHash), "C" for a CFG sketch,
+ * NULL for no signature or a value past the list. kgenome_mutation_sig_text: the ONE spelling of a block's hash wherever one is shown
+ * (the viewer's Blocks table and every row that names a block, kofexaminer --blocks): "M:1a2b3c4d", "C:1a2b3c4d", "-" for a unit with
+ * no signature; NUL terminated and cut at `cap`, the return is the length it wanted. The M here is the kind of a hash, not a leaf.
+ */
+const char *kgenome_mutation_sig_word(uint32_t sig);
+size_t      kgenome_mutation_sig_text(uint32_t sig, uint32_t id, char *out, size_t cap);
 
 /* kgenome_mutation_minhash for a unit that has a window sketch; 0 hashes (out untouched) for one that has none (a function unit, SIG_NONE), so a caller
  * cannot sketch a function unit by windows by accident. */

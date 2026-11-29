@@ -473,22 +473,6 @@ struct kgenome_dtx {
 	const struct kgenome_dtx_callsem *named_cs;
 	uint8_t        saw_decoder;     /* the evaluation just made called a decoder: the decode hook owns what a decoder makes, and is not told twice */
 	uint32_t       step_cap;        /* work the evaluator may spend on this text: it grows with the text, a fixed number would drop the late ones */
-	/*
-	 * THE STEPS A VALUE TOOK (the obfuscation measure, diag_text_obf.c): `obf_ops` counts every transform the evaluator applied - a join, an append (`.=`), a row of the
-	 * function table run (str_replace, chr, base64_decode, a method, an operator, a cast), an element picked out of an array literal, two literals side by side - and
-	 * `obf_refused` every row whose arguments were constants and that the hook would not run (gzinflate: the decode stage's). Read and zeroed by the measure around ONE
-	 * evaluation; nothing else reads them, so the evaluator answers exactly what it answered before they were counted.
-	 */
-	uint32_t       obf_ops, obf_refused;
-	uint8_t        obf_key;         /* the measure is evaluating the key of a called member: a function of the program handed constants is counted there */
-	struct kgenome_diag_text_obf_set *obf;  /* NULL unless a caller asked for the measure (kgenome_diag_text_req.obf); a layer inherits it */
-	/* The nodes this text made, where and of what capability, logged for the measure only (x->obf set): a record lists the capabilities of the nodes inside it.
-	 * Not charged to the scan: asking for the measure must change no answer of the route, and the nodes it mirrors are charged already. */
-	struct kgenome_dtx_obf_node { uint32_t off; uint16_t cap; } *obf_nd;
-	uint32_t       obf_nn, obf_ncap;
-	uint8_t        obf_nomem;       /* the log could not grow: the records' capability lists are incomplete, and the set says so */
-	const struct kgenome_diag_text_place *obf_isl;  /* the file's islands the measure gives a record each (kgenome_diag_text_req.obf_isl); read for the file only */
-	uint32_t       n_obf_isl;
 	uint32_t       layer;   /* 0 for the file, 1.. for code it computes */
 	uint64_t       layer_at; /* where a node of a layer is told to be: the call that ran the layer, in the file */
 };
@@ -518,12 +502,13 @@ void kgenome_dtx_cv_free(struct kgenome_dtx_cv *w);
 /* The constants of a command language (sh, batch, tcl): see diag_text_cmdval.c. */
 void kgenome_dtx_cmd_consts(struct kgenome_dtx *x);
 
-/* ---- the obfuscation measure (diag_text_obf.c): the walk is over, every assignment is known; one record of this text is appended to x->obf ---- */
-void kgenome_dtx_obf(struct kgenome_dtx *x);
-/* A node was made at token `tok` (kgenome_dtx_add_node): logged when the measure was asked for. */
-void kgenome_dtx_obf_node(struct kgenome_dtx *x, uint32_t tok, uint16_t cap);
-
 /* ---- the walk and what the route (diag_text_route.c) asks of it ---- */
+/* ONE TEXT LEXED INTO THE ROUTE'S TOKENS (x->t, x->nt), nothing walked: `x` is set up for language row `lang` and scan `s` (whose ledger the token table
+ * is charged to) and the lexer runs over `base`/`size` into kgenome_dtx_sink. 1 when there are tokens and no table was refused. The walk opens every text
+ * with it, and so do the obfuscation scores (diag_text_obf_tok.c), which read the tokens as written; kgenome_dtx_close gives back what it holds. */
+int kgenome_dtx_open(struct kgenome_dtx *x, const struct kgenome_dtx_lang *lang, struct kgenome_diag_scan *s, const uint8_t *base, uint64_t size,
+		     uint32_t flags);
+void kgenome_dtx_close(struct kgenome_dtx *x);
 int kgenome_dtx_sink(void *u, const struct kgenome_textual_span *sp);     /* the lexer's sink: spans into tokens */
 /* A string span at byte `off` of the text: one 'S' token, or - where the row says it runs a command or interpolates - the tokens of the code it holds (diag_text_interp.c). */
 int kgenome_dtx_sink_str(struct kgenome_dtx *x, const struct kgenome_textual_span *sp, uint32_t off);

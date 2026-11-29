@@ -302,6 +302,16 @@ const struct kgenome_func *kof_src_funcs_of(const struct kof_objsrc *, uint32_t 
 struct kof_range;
 int      kof_src_declare_fixed(struct kof_objsrc *, const struct kof_range *, uint32_t);
 const struct kof_range *kof_src_fixed_of(const struct kof_objsrc *, uint32_t *);
+/*
+ * THE RANGES OF THIS OBJECT THAT ARE STILL CIPHERTEXT, in its own offsets: the ONE carrier of "this
+ * object holds content the engine has not decrypted" (THM-10, owner 2026-11-23: "da giai ma duoc thi con
+ * ghi encrypt cai gi?"). Declared by the producer of the object - a module's KOF_SECF_CIPHERTEXT sections
+ * (oc_kid_push), or what an emulated run left unchanged of its parent's (oc_emu_gather). The object reads
+ * KOF_BROKEN_ENCRYPTED only when it carries ranges and none of their bytes went into a child decrypted
+ * (obj_encrypted); what a child still holds is that child's, said on it.
+ */
+int      kof_src_declare_cipher(struct kof_objsrc *, const struct kof_range *, uint32_t);
+const struct kof_range *kof_src_cipher_of(const struct kof_objsrc *, uint32_t *);
 
 
 uint32_t kof_src_regions_of(const struct kof_objsrc *,
@@ -352,18 +362,59 @@ void     kof_src_declare_kind(struct kof_objsrc *, uint32_t kind);
 uint32_t kof_src_kind_of(const struct kof_objsrc *);
 
 /*
- * AND WHETHER THIS OBJECT IS EVIDENCE RATHER THAN A SCAN TARGET OF ITS OWN
- * (owner, 2026-11-10: "không treat cái island này như 1 object riêng để
- * scan... vẫn được sử dụng làm bằng chứng scan giống như 1 region riêng" -
- * a code island is not an independent object to scan, it is evidence like a
- * region is). A child declared this way still gets FACTS and SCRIPT (it is
- * tokenized and normalised for display, same as any other object) but
- * DETECT, SIMILAR, ANALYSE and VERDICT skip it - see scan_pipeline.c's four
- * guards. Carried the same way `kind` is: a queue separates producing a
- * child from scanning it.
+ * (No "evidence only" mark: an island is an EMBEDDED child like a carved file and goes through
+ * the same pipeline - owner, 2026-11-23: "chỉ là biểu diễn dữ liệu". The mark that made
+ * DETECT, SIMILAR, ANALYSE and VERDICT skip one kind of embedded child was removed 2026-11-24.)
  */
-void     kof_src_declare_evidence_only(struct kof_objsrc *, int evidence_only);
-int      kof_src_evidence_only_of(const struct kof_objsrc *);
+
+/*
+ * AND WHETHER THIS OBJECT STANDS FOR ITS PARENT in a tree a person reads - see
+ * kof_result.stands_for_parent (owner, 2026-11-18): the normalised view of a
+ * payload the script route carved because it is executed. Display only: the
+ * parent is scanned and reported as before. Carried the way `kind` is.
+ */
+void     kof_src_declare_stands_for_parent(struct kof_objsrc *, int stands);
+int      kof_src_stands_for_parent_of(const struct kof_objsrc *);
+
+/*
+ * HOW THIS OBJECT CAME FROM ITS PARENT - the one carrier of its level (enum kof_child_level,
+ * kofentry.h; owner, 2026-11-23: no child without a declared level) - and WHAT THE STEP DID TO
+ * ITS BYTES (KOF_XF_*, and the method of the last decoder, enum kuncoat_method). Set once, by
+ * oc_kid_push, from the producer's declaration (a module's step, a host producer's level) and
+ * the sink's record; never by anything else. KOF_LEVEL_NONE for a root, which nothing produced.
+ */
+void     kof_src_declare_level(struct kof_objsrc *, uint32_t level, uint32_t xf, uint32_t xf_method);
+uint32_t kof_src_level_of(const struct kof_objsrc *);
+uint32_t kof_src_xf_of(const struct kof_objsrc *, uint32_t *method);
+/* And WHO produced the content this object holds: the producing module's declared content name
+ * (KOF_TARGET_CONTENT, a string of the loaded database that lives as long as the engine), NULL for
+ * the host's own producers and for a module that declared none. ONE field: when a later production
+ * replaces this one (the same-object rule) it is overwritten, never listed. */
+void        kof_src_declare_made_by(struct kof_objsrc *, const char *name);
+/*
+ * THE SAME OBJECT, NEW BYTES: `bytes` (heap, taken whatever the answer) become this source's content, its
+ * declarations all kept; what backed it before - a window's parent, a heap block, a map - is let go, and
+ * the produced bytes it held go back through on_free. For the same-object rule (oc_kid_push): a later
+ * production of a layer that already has its child is put INTO that child, never made a second one.
+ * 1 done; 0 refused (nothing changed, `bytes` freed).
+ */
+int         kof_src_rebytes(struct kof_objsrc *, uint8_t *bytes, uint64_t len);
+const char *kof_src_made_by(const struct kof_objsrc *);
+
+/*
+ * WHERE IN ITS TEXT PARENT THIS OBJECT WAS TAKEN FROM, when the producer said: `at` the parent's
+ * offset (for an eval island the call site: the provenance of a value that has no offset of its
+ * own, kgenome_diag_text_island.at) and its line and column as kof_script_line_col counts them
+ * (owner, 2026-11-23: the table shows L<line>-C<column>), worked out once by the parent, which
+ * holds the bytes. DATA, not a kind: what the object is is its level and format, and that a
+ * program computed it is its transform (KOF_XF_EVALUATED). kof_src_place_of answers 1 and the
+ * place when one was declared, 0 (and zeros) otherwise. NULL declares none.
+ */
+struct kof_src_place {
+	uint64_t at, line, col;
+};
+void     kof_src_declare_place(struct kof_objsrc *, const struct kof_src_place *at);
+int      kof_src_place_of(const struct kof_objsrc *, struct kof_src_place *out);
 
 struct kof_objsrc *kof_src_window(struct kof_objsrc *parent, uint64_t off,
 				  uint64_t len);

@@ -20,6 +20,7 @@
 struct e2e_obj {
 	char     name[96];
 	uint32_t entry_kind;
+	uint32_t level;              /* kof_result.level: how it came from its parent */
 	uint32_t n;                  /* notes the test modules made on it         */
 	uint32_t broken;             /* kof_result.broken                         */
 	uint32_t examined;
@@ -66,6 +67,7 @@ static inline int e2e_on_object(const char *name, const void *bytes, uint64_t le
 	memset(o, 0, sizeof *o);
 	snprintf(o->name, sizeof o->name, "%s", name ? name : "");
 	o->entry_kind = res->entry_kind;
+	o->level = res->level;
 	o->n = got.n;
 	o->broken = res->broken;
 	o->examined = res->examined;

@@ -197,21 +197,21 @@ static void t_probe(void)
 	CK(m.format == 0 && !m.has_symtab && !m.pe_x64_pdata);
 
 	/* a valid ELF info: every section type that matters, an ET_REL */
-	EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.sec_count = 4;
+	EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 4;
 	EI.sec[1].type = KGENOME_ELF_SHT_DYNSYM; EI.sec[1].file_size = 0;       /* empty .dynsym: not a symbol table */
 	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
 	CK(!m.has_dynsym);
 	EI.sec[1].file_size = 24;
 	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
 	CK(m.has_dynsym && !m.elf_rel && !m.has_unwind);
-	EI.e_type = KGENOME_ELF_REL;
+	EI.e_type = KGENOME_ELF_REL; EI.kind = KGENOME_ELF_K_REL;
 	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
 	CK(m.elf_rel && m.has_dynsym && !m.has_unwind);
 	/* an object file never has_unwind, whatever sections it has (a pcrel value is a relocation there) */
 	EI.sec[2].type = KGENOME_ELF_SHT_PROGBITS; EI.sec[2].flags = KGENOME_ELF_SHF_ALLOC; EI.sec[2].file_size = 40; strcpy(EI.sec[2].name, ".eh_frame");
 	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
 	CK(m.elf_rel && !m.has_unwind);
-	EI.e_type = KGENOME_ELF_EXEC;
+	EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC;
 	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
 	CK(m.has_unwind);
 	/* only the segment names it */
@@ -934,7 +934,7 @@ static void t_fde_header(void)
 		{
 			struct kgenome_elf_info e2 = ei;
 			struct kgenome_fntab_list lst;
-			e2.e_type = KGENOME_ELF_REL;
+			e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL;
 			fde_of(B, n, &e2, &r); CK(r.n == 0 && r.n_bad == 0);
 			e2 = ei; e2.valid = 0;
 			fde_of(B, n, &e2, &r); CK(r.n == 0);
@@ -1398,7 +1398,7 @@ static void t_symtab_oracle(void)
 		in.sym = sc.s; in.nsym = sc.n;
 		n = elf_build(&in, B);
 		if (!parse(B, n, &ei, &o)) { fails++; printf("  [sym] parse failed iter %u\n", iter); continue; }
-		if (rel) ei.e_type = KGENOME_ELF_REL;
+		if (rel) { ei.e_type = KGENOME_ELF_REL; ei.kind = KGENOME_ELF_K_REL; }
 		nx = sym_expect(&in, &sc, (int)rel, n, X);
 		memset(&l, 0, sizeof l);
 		kgenome_fntab_symtab(kof_buf_make(B, n), &ei, (int)dyn, &l);
@@ -2552,7 +2552,7 @@ static void t_probe_planted_beyond_count(void)
 	kof_buf some = kof_buf_make(one, 4);
 
 	memset(&EI, 0, sizeof EI);
-	EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.sec_count = 3; EI.seg_count = 3;
+	EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 3; EI.seg_count = 3;
 	{
 		unsigned at[2] = { 3, 9 }, k;
 		for (k = 0; k < 2; k++) {
@@ -2566,11 +2566,11 @@ static void t_probe_planted_beyond_count(void)
 	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
 	CK(!m.has_unwind && !m.has_dynsym);
 	/* a .dynsym AT the count (and nothing else past it) is not the object's */
-	memset(&EI, 0, sizeof EI); EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.sec_count = 3;
+	memset(&EI, 0, sizeof EI); EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 3;
 	EI.sec[3].type = KGENOME_ELF_SHT_DYNSYM; EI.sec[3].file_size = 24;
 	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m); CK(!m.has_dynsym);
 	EI.sec_count = 4; kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m); CK(m.has_dynsym);
-	memset(&EI, 0, sizeof EI); EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.sec_count = 3; EI.seg_count = 3;
+	memset(&EI, 0, sizeof EI); EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 3; EI.seg_count = 3;
 	strcpy(EI.sec[3].name, ".eh_frame"); EI.sec[3].type = KGENOME_ELF_SHT_PROGBITS; EI.sec[3].flags = KGENOME_ELF_SHF_ALLOC; EI.sec[3].file_size = 8;
 	EI.seg[3].type = 0x6474e550u; EI.seg[3].file_size = 100;
 	EI.sec[4].type = KGENOME_ELF_SHT_DYNSYM; EI.sec[4].file_size = 24;
@@ -2758,10 +2758,10 @@ static void t_symtab_round2(void)
 	for (k = 0; k < 3; k++) {
 		sy[0].value = n - 1u + k; sy[0].size = 0;                  /* n is the size of the file with this layout; the values do not change it */
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-		e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.sec[1].file_off = 0;
+		e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = 0;
 		sy[0].value = (uint64_t)n - 1u + k;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-		e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.sec[1].file_off = 0;
+		e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = 0;
 		memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
 		CK(l.n == (k < 2 ? 1u : 0u));                              /* value n-1: in the file; n: the end, size 0: kept; n+1: past it */
 		kgenome_fntab_list_free(&l);
@@ -2770,7 +2770,7 @@ static void t_symtab_round2(void)
 	/* ET_REL with value = file size exactly and size 0 (the row above, k = 1, is it) and a size 1 there: no byte */
 	sy[0].value = 0; sy[0].size = 1;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.sec[1].file_off = n;     /* the section starts at the end: one byte is not in the file */
+	e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = n;     /* the section starts at the end: one byte is not in the file */
 	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
 	sy[0].value = va; sy[0].size = 8;
 }

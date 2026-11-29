@@ -52,6 +52,10 @@ static void on_note(uint32_t fact, const char *what, uint64_t value, void *user)
 	 * First wins. A scan of a nested object emits notes from every layer,
 	 * and the outermost is the one the artefact IS.
 	 */
+	/* KNOWN DEFECT PN-2 (2026-11-23, R) [sev M]: the report's packer name and version come from the note channel, not from the engine's two values: on_note takes the
+	 * prefix of the FIRST note of ANY module ("Rar.entries" names "Rar" as a packer) and the numeric "version" fact (UPX's l_version, a format number, not a
+	 * release). Trigger: any traced artefact. Effect: kof_fp_verdict.packer / packer_version disagree with kof_result.opened_by / packer_build.
+	 * Reproducer: read. Fix: fill both from the first object's kof_result.opened_by and packer_build in on_object; packer_version becomes text (report schema: owner). */
 	if (!s->v->packer[0]) {
 		const char *dot = strrchr(what, '.');
 		size_t      n   = dot ? (size_t)(dot - what) : strlen(what);
@@ -93,7 +97,7 @@ static int on_object(const char *name, const void *bytes, uint64_t len,
 		s->v->asked    = 1;
 		s->v->examined = res->examined;
 		s->v->broken   = res->broken;
-		s->v->packed   = res->from_packer ? 1u : 0u;
+		s->v->packed   = res->level == KOF_LEVEL_UNPACK ? 1u : 0u;
 		if (bytes && len)
 			s->v->entropy8 = kentropy_eighths(bytes, len);
 		if (res->has_verdict)
@@ -102,9 +106,9 @@ static int on_object(const char *name, const void *bytes, uint64_t len,
 	} else {
 		s->v->children++;
 		/* A CHILD IS WHAT PROVES THE PARENT WAS PACKED, and the parent's
-		 * own record may not say so: from_packer is set on the object
-		 * an unpacker PRODUCED, not on the one it read. */
-		if (res->from_packer)
+		 * own record may not say so: level UNPACK is the object an
+		 * unpacker PRODUCED, not the one it read. */
+		if (res->level == KOF_LEVEL_UNPACK)
 			s->v->packed = 1;
 		/*
 		 * A VERDICT ON A CHILD IS THE VERDICT, when the parent had

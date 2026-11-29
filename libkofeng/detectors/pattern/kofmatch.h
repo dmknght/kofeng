@@ -328,4 +328,14 @@ uint64_t kof_match_where(struct kof_match_ctx *, uint64_t off, uint64_t len,
 			 const uint8_t *bytes, uint16_t plen, uint8_t kind,
 			 uint8_t flags);
 
+/*
+ * DOES A MATCH START IN [start, end], both ends included (owner, 2026-11-25: Find in range - a string counts when its
+ * match STARTS inside the range). One search of the window [start, end + the longest match + 1) and the earliest match
+ * in it: its start is <= end exactly when a match starts in the range, and the window holds every match that does. With
+ * start == end it is the compare at one place (kof_match_at). The window is the host's bound like kof_match_in's: past the
+ * object it is cut, and an end before start answers no.
+ */
+int kof_match_starts(struct kof_match_ctx *, uint64_t start, uint64_t end,
+		     const uint8_t *bytes, uint16_t plen, uint8_t kind, uint8_t flags);
+
 #endif /* KOFENG_KOFMATCH_H */

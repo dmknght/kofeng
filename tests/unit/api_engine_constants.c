@@ -387,10 +387,10 @@ static const struct kc g090[] = {
 static const struct kc g091[] = {
 };
 static const struct kc g092[] = {
-	K(KUNP_HDR_ELF32), K(KUNP_HDR_ELF64),
+	K(KOF_REBUILD_HDR_ELF32), K(KOF_REBUILD_HDR_ELF64),
 };
 static const struct kc g093[] = {
-	K(KUNP_PERM_R), K(KUNP_PERM_W), K(KUNP_PERM_X),
+	K(KOF_REBUILD_PERM_R), K(KOF_REBUILD_PERM_W), K(KOF_REBUILD_PERM_X),
 };
 static const struct kc g097[] = {
 	K(KOF_DIAG_STR_MAX),
@@ -447,9 +447,9 @@ static const struct kc g115[] = {
 	K(KOF_EMU_RGN_EXEC), K(KOF_EMU_RGN_IMAGE), K(KOF_EMU_RGN_WRITTEN),
 };
 static const struct kc g116[] = {
-	K(KUNP_REG_AX), K(KUNP_REG_BP), K(KUNP_REG_BX),
-	K(KUNP_REG_CX), K(KUNP_REG_DI), K(KUNP_REG_DX),
-	K(KUNP_REG_IP), K(KUNP_REG_SI), K(KUNP_REG_SP),
+	K(KGENOME_EMU_ASK_REG_AX), K(KGENOME_EMU_ASK_REG_BP), K(KGENOME_EMU_ASK_REG_BX),
+	K(KGENOME_EMU_ASK_REG_CX), K(KGENOME_EMU_ASK_REG_DI), K(KGENOME_EMU_ASK_REG_DX),
+	K(KGENOME_EMU_ASK_REG_IP), K(KGENOME_EMU_ASK_REG_SI), K(KGENOME_EMU_ASK_REG_SP),
 };
 static const struct kc g117[] = {
 	K(KOF_MUTATION_MAX_HASH),
@@ -777,8 +777,8 @@ static const struct group groups[] = {
 	{ "kofcore/kofmod/kofcap.h: KOF_NUCLEO_SVC", g089, 1, 2 },
 	{ "kofcore/kofmod/kofcap.h: KOF_NUCLEO_SYMBOL", g090, 1, 2 },
 	{ "kofcore/kofmod/kofcap.h: kof_flow_cap", g091, 1, 2 },
-	{ "kofcore/kofmod/kofchild.h: KUNP_HDR", g092, 2, 1 },
-	{ "kofcore/kofmod/kofchild.h: KUNP_PERM", g093, 3, 0 },
+	{ "kofcore/kofmod/kofchild.h: KOF_REBUILD_HDR", g092, 2, 1 },
+	{ "kofcore/kofmod/kofchild.h: KOF_REBUILD_PERM", g093, 3, 0 },
 	{ "kofcore/kofmod/kofdiagnose.h: KOF_DIAG_STR", g097, 1, 2 },
 	{ "kofcore/kofmod/kofdiagtree.h: KDIG_ATTR", g098, 2, 0 },
 	{ "kofcore/kofmod/kofdiagtree.h: KDIG_SEC", g099, 6, 1 },
@@ -796,7 +796,7 @@ static const struct group groups[] = {
 	{ "kofcore/kofmod/kofentry.h: KOF_ENT_F_CODED", g113, 1, 2 },
 	{ "kofcore/kofmod/kofentry.h: KOF_ENT_F", g114, 1, 2 },
 	{ "kofcore/kofmod/kofmodemu.h: KOF_EMU_RGN", g115, 3, 1 },
-	{ "kofcore/kofmod/kofmodemu.h: KUNP_REG", g116, 9, 1 },
+	{ "kofcore/kofmod/kofmodemu.h: KGENOME_EMU_ASK_REG", g116, 9, 1 },
 	{ "kofcore/kofmod/kofmutation.h: KOF_MUTATION_MAX", g117, 1, 2 },
 	{ "kofcore/kofmod/kofmutation.h: kof_mutation", g120, 1, 2 },
 	{ "kofcore/kofmod/kofname.h: KOF_NAME", g121, 1, 2 },
@@ -957,9 +957,9 @@ static const struct pin pins[] = {
 	{ "KOF_NUCLEO_SPAWN", (uint64_t)(KOF_NUCLEO_SPAWN), 1282ull }, { "KOF_NUCLEO_SVC_INSTALL", (uint64_t)(KOF_NUCLEO_SVC_INSTALL), 3585ull },
 	{ "KOF_NUCLEO_SYMBOL_GET", (uint64_t)(KOF_NUCLEO_SYMBOL_GET), 2314ull }, { "KOF_NUCLEO_THREAD", (uint64_t)(KOF_NUCLEO_THREAD), 1288ull },
 	{ "KOF_NUCLEO_TIMESTOMP", (uint64_t)(KOF_NUCLEO_TIMESTOMP), 519ull }, { "KOF_NUCLEO_WRITE", (uint64_t)(KOF_NUCLEO_WRITE), 515ull },
-	{ "KUNP_HDR_ELF32", (uint64_t)(KUNP_HDR_ELF32), 84ull }, { "KUNP_HDR_ELF64", (uint64_t)(KUNP_HDR_ELF64), 120ull },
-	{ "KUNP_PERM_R", (uint64_t)(KUNP_PERM_R), 4ull }, { "KUNP_PERM_W", (uint64_t)(KUNP_PERM_W), 2ull },
-	{ "KUNP_PERM_X", (uint64_t)(KUNP_PERM_X), 1ull },
+	{ "KOF_REBUILD_HDR_ELF32", (uint64_t)(KOF_REBUILD_HDR_ELF32), 84ull }, { "KOF_REBUILD_HDR_ELF64", (uint64_t)(KOF_REBUILD_HDR_ELF64), 120ull },
+	{ "KOF_REBUILD_PERM_R", (uint64_t)(KOF_REBUILD_PERM_R), 4ull }, { "KOF_REBUILD_PERM_W", (uint64_t)(KOF_REBUILD_PERM_W), 2ull },
+	{ "KOF_REBUILD_PERM_X", (uint64_t)(KOF_REBUILD_PERM_X), 1ull },
 	{ "KDIG_ATTR_SYM", (uint64_t)(KDIG_ATTR_SYM), 2ull }, { "KDIG_ATTR_VALUE", (uint64_t)(KDIG_ATTR_VALUE), 1ull },
 	{ "KDIG_SEC_DISEASE", (uint64_t)(KDIG_SEC_DISEASE), 8ull }, { "KDIG_SEC_NEEDS", (uint64_t)(KDIG_SEC_NEEDS), 6ull },
 	{ "KDIG_SEC_REFS", (uint64_t)(KDIG_SEC_REFS), 4ull }, { "KDIG_SEC_SEQUENCE", (uint64_t)(KDIG_SEC_SEQUENCE), 7ull },
@@ -977,11 +977,11 @@ static const struct pin pins[] = {
 	{ "KOF_GR_R_NIN", (uint64_t)(KOF_GR_R_NIN), 21ull }, { "KOF_ENT_F_CODED_UNKNOWN", (uint64_t)(KOF_ENT_F_CODED_UNKNOWN), 2ull },
 	{ "KOF_ENT_F_SCATTERED", (uint64_t)(KOF_ENT_F_SCATTERED), 1ull }, { "KOF_EMU_RGN_EXEC", (uint64_t)(KOF_EMU_RGN_EXEC), 1ull },
 	{ "KOF_EMU_RGN_IMAGE", (uint64_t)(KOF_EMU_RGN_IMAGE), 0ull }, { "KOF_EMU_RGN_WRITTEN", (uint64_t)(KOF_EMU_RGN_WRITTEN), 2ull },
-	{ "KUNP_REG_AX", (uint64_t)(KUNP_REG_AX), 0ull }, { "KUNP_REG_BP", (uint64_t)(KUNP_REG_BP), 5ull },
-	{ "KUNP_REG_BX", (uint64_t)(KUNP_REG_BX), 3ull }, { "KUNP_REG_CX", (uint64_t)(KUNP_REG_CX), 1ull },
-	{ "KUNP_REG_DI", (uint64_t)(KUNP_REG_DI), 7ull }, { "KUNP_REG_DX", (uint64_t)(KUNP_REG_DX), 2ull },
-	{ "KUNP_REG_IP", (uint64_t)(KUNP_REG_IP), 16ull }, { "KUNP_REG_SI", (uint64_t)(KUNP_REG_SI), 6ull },
-	{ "KUNP_REG_SP", (uint64_t)(KUNP_REG_SP), 4ull },
+	{ "KGENOME_EMU_ASK_REG_AX", (uint64_t)(KGENOME_EMU_ASK_REG_AX), 0ull }, { "KGENOME_EMU_ASK_REG_BP", (uint64_t)(KGENOME_EMU_ASK_REG_BP), 5ull },
+	{ "KGENOME_EMU_ASK_REG_BX", (uint64_t)(KGENOME_EMU_ASK_REG_BX), 3ull }, { "KGENOME_EMU_ASK_REG_CX", (uint64_t)(KGENOME_EMU_ASK_REG_CX), 1ull },
+	{ "KGENOME_EMU_ASK_REG_DI", (uint64_t)(KGENOME_EMU_ASK_REG_DI), 7ull }, { "KGENOME_EMU_ASK_REG_DX", (uint64_t)(KGENOME_EMU_ASK_REG_DX), 2ull },
+	{ "KGENOME_EMU_ASK_REG_IP", (uint64_t)(KGENOME_EMU_ASK_REG_IP), 16ull }, { "KGENOME_EMU_ASK_REG_SI", (uint64_t)(KGENOME_EMU_ASK_REG_SI), 6ull },
+	{ "KGENOME_EMU_ASK_REG_SP", (uint64_t)(KGENOME_EMU_ASK_REG_SP), 4ull },
 	{ "KOF_TARGET_FIRST_EVENT", (uint64_t)(KOF_TARGET_FIRST_EVENT), 19ull }, { "KOF_SCAN_ALL", (uint64_t)(KOF_SCAN_ALL), 1ull },
 	{ "KOF_SCAN_EMBEDDED", (uint64_t)(KOF_SCAN_EMBEDDED), 536870912ull }, { "KOF_SCAN_SYM", (uint64_t)(KOF_SCAN_SYM), 3221225472ull },
 	{ "KOF_SCAN_SYM_EXP", (uint64_t)(KOF_SCAN_SYM_EXP), 2147483648ull }, { "KOF_SCAN_SYM_IMP", (uint64_t)(KOF_SCAN_SYM_IMP), 1073741824ull },

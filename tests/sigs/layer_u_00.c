@@ -25,6 +25,6 @@ KOF_DEFINE_UNPACK
 	l2 = kof_u16(6u);
 	if (!l1 || !l2 || 8u + l1 + l2 > ctx->obj_size)
 		return;
-	(void)kunp_rcstruct_window(8u, l1);
-	(void)kunp_rcstruct_window(8u + l1, l2);
+	(void)kof_rebuild_window(8u, l1);
+	(void)kof_rebuild_window(8u + l1, l2);
 }

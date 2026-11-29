@@ -289,7 +289,7 @@ static inline const struct kof_cab_info *kof_cab(const struct kof_obj_ctx *ctx)
 
 /*
  * THE NEXT FILE OF THE CABINET, in the order the file table lists them: row `*cursor`, and the
- * cursor is advanced; NULL at the end. The row's index - what kunp_static_entry takes - is the
+ * cursor is advanced; NULL at the end. The row's index - what kuncoat_decompress_entry takes - is the
  * cursor minus one after the call. See kof_zip_next, which this is the same walk as.
  */
 static inline const struct kof_entry *kof_cab_next(const struct kof_obj_ctx *ctx,

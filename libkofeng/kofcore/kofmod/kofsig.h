@@ -29,7 +29,7 @@
  *   kofname.h      what a family name and a comment may hold
  *   kofregion.h    region masks, extent bound, measured region shape
  *   kofcontent.h   struct kof_content, the vtable behind ctx->content
- *   kofentry.h     decoder ids, entry kinds, struct kof_entry
+ *   kofentry.h     entry kinds, struct kof_entry (decoder ids: libuncoat's decompressors/method.h)
  *   kofctx.h       struct kof_obj_ctx, the context a module is handed
  *   kofdefine.h    kof_scan / kof_unpack and the macros defining them
  *   kofsearch.h    kof_find_str and its folds, offset forms, anchors
@@ -37,6 +37,7 @@
  *   kofdiagnose.h  kof_diag, diagnose ids, node sharing
  *   kofread.h      scalar reads, records, cross references, region measures
  *   kofchild.h     producing a child: declare, fill, decode, decrypt
+ *   kofbroken.h    why an object was not finished (shared with kofresult.h)
  *   kofmodemu.h    driving the interpreter, reading the machine and the code
  *   kofverdict.h   engine, verdict and malware type lists
  *   kofdeclare.h   declarations the build reads: targets, names, strings

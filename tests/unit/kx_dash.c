@@ -10,6 +10,7 @@
  *   KEYS     the filter field and the sideways pan act inside a symbol page; NO KEY CHANGES THE PAGE (owner decision: the strip is
  *            clicked) - Tab, Shift+Tab and the digits are tried on every page; the scroll is the page's
  *   STRIP    a click on a tab selects it and resets what belongs to the page it leaves; the page's scroll and pan are one function
+ *   NUCLEO   a script's second tab: the engine's records as rows, its status line, the two "none" cases, a view shows its parent's run
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -28,6 +29,25 @@
 #include "../../kofexamine/kv_dash_dialog.c"
 #include "../../kofexamine/kv_props_table.c"
 #include "../../kofexamine/kv_props_tab.c"
+
+/* What the rest of the viewer answers the Nucleo page and the strip: the object in hand, and the explanation run of an object (the real one is
+ * kv_collect.c's, a scan). The stub hands back the test's run and records which object it was asked about. */
+static struct object *g_cur;
+static const struct kdet_object *g_explain;
+static const struct object *g_asked;
+
+struct object *cur_obj(struct view *v)
+{
+	(void)v;
+	return g_cur;
+}
+
+const struct kdet_object *view_explain(struct view *v, const struct object *ob)
+{
+	(void)v;
+	g_asked = ob;
+	return g_explain;
+}
 
 /* ---- helpers ---------------------------------------------------------------------------------------------- */
 
@@ -116,6 +136,12 @@ static void block_render(void)
 	reset_page();
 	prop_block(&b);
 	CK(g_n_prop == 0);
+	/* ...unless its heading stands alone: a table drawn under it holds the rows (a script's obfuscation score, owner 2026-11-23) */
+	b.head_alone = 1;
+	reset_page();
+	prop_block(&b);
+	line_plain(0, t, sizeof t);
+	CK(g_n_prop == 1u && strcmp(t, "Empty") == 0);
 }
 
 /* The pages are drawn from the data: the layout page's tables and counts, the symbol page's filter line and table. */
@@ -546,6 +572,98 @@ static void lazy_once(void)
 	free(v);
 }
 
+/* THE NUCLEO PAGE (owner 2026-11-23): a script's strip is Overview and Nucleo and a click on the second shows the page; the rows are the run's
+ * records, offset and the engine's spelling; the engine's "cut" words are one line above the table; a normalised view asks for its parent's run. */
+static void nucleo_page_render(void)
+{
+	static struct kof_diag_lineage_rec rec[3];
+	static struct kdet_object K;
+	struct view *v = calloc(1, sizeof *v);
+	struct object *p, *c;
+	unsigned k;
+
+	if (!v)
+		return;
+	g_cols = 170;
+	g_rows = 50;
+	p = &v->obj[0];
+	c = &v->obj[1];
+	p->ctx.format = KOF_FMT_SCRIPT;
+	c->ctx.format = KOF_FMT_SCRIPT;
+	c->depth = 1;
+	c->level = KOF_LEVEL_NORMALIZE;
+	v->n_obj = 2;
+	g_cur = p;
+	memset(rec, 0, sizeof rec);
+	rec[0].at = 0x2d; rec[0].cap = KGENOME_NUCLEO_EXEC_IMAGE;
+	rec[1].at = 0x30; rec[1].cap = KGENOME_NUCLEO_REQUEST;
+	rec[2].at = 0x99; rec[2].cap = KGENOME_NUCLEO_EVAL;
+	memset(&K, 0, sizeof K);
+	K.res.lineage = rec;
+	K.res.n_lineage = 3;
+	g_explain = &K;
+
+	/* the strip: two labels, the second is the Nucleo page; back to the Overview */
+	v->prop_pg = PROP_PG_OVERVIEW;
+	memset(&v->prop_geo, 0, sizeof v->prop_geo);
+	v->prop_geo.ok = 1;
+	v->prop_geo.tab_y = 2;
+	v->prop_geo.n_tab = 2;
+	for (k = 0; k < 2; k++) {
+		v->prop_geo.tab_x0[k] = 10 + 14 * (int)k;
+		v->prop_geo.tab_x1[k] = 10 + 14 * (int)k + 9;
+	}
+	g_my = 2;
+	g_mx = 10 + 14 + 3;
+	CK(prop_click(v) == 1 && v->prop_pg == PROP_PG_NUCLEO);
+	CK(dash_page_tab(v, p) == 1);
+	g_mx = 12;
+	CK(prop_click(v) == 1 && v->prop_pg == PROP_PG_OVERVIEW);
+
+	/* the page */
+	v->prop_room_rows = 44;
+	v->prop_room_cols = 166;
+	v->prop_pg = PROP_PG_NUCLEO;
+	reset_page();
+	v->prop_n_tab = 0;
+	g_asked = NULL;
+	prop_page_table_build(v, p);
+	CK(g_asked == p);
+	CK(find_line("offset") == 0 && find_line("nucleo") == 0 && v->prop_fixed == 1u && v->prop_total == 3u && g_n_prop == 4u);
+	CK(find_line("0x2d") == 1 && find_line("proc-start") == 1 && find_line("0x30") == 2 && find_line("input-request") == 2 && find_line("0x99") == 3);
+	/* the normalised view asks for its parent's run, and shows the same rows */
+	reset_page();
+	v->prop_n_tab = 0;
+	g_asked = NULL;
+	prop_page_table_build(v, c);
+	CK(g_asked == p && find_line("proc-start") == 1 && v->prop_total == 3u);
+	/* the engine said it cut something: one line, its words, above the table */
+	K.res.broken = KOF_BROKEN_LIMIT;
+	K.res.nodes_refused = 7;
+	reset_page();
+	v->prop_n_tab = 0;
+	prop_page_table_build(v, p);
+	CK(find_line(kverdict_broken_name(KOF_BROKEN_LIMIT)) == 0 && find_line("nodes_refused 7") == 0 && find_line("offset") == 1 &&
+	   strstr(g_prop[0].text, A_WARN) != NULL && v->prop_total == 3u);
+	K.res.broken = 0;
+	K.res.nodes_refused = 0;
+	/* no record; no run */
+	K.res.n_lineage = 0;
+	reset_page();
+	v->prop_n_tab = 0;
+	v->prop_fixed = v->prop_total = 0;
+	prop_page_table_build(v, p);
+	CK(g_n_prop == 1u && find_line("reports no nucleo") == 0 && v->prop_total == 0u);
+	g_explain = NULL;
+	reset_page();
+	v->prop_n_tab = 0;
+	prop_page_table_build(v, p);
+	CK(g_n_prop == 1u && find_line("did not explain") == 0);
+	g_cur = NULL;
+	prop_tabs_free(v);
+	free(v);
+}
+
 int main(int argc, char **argv)
 {
 	hk_args(argc, argv);
@@ -554,6 +672,7 @@ int main(int argc, char **argv)
 	symbols_pan();
 	keys_and_strip();
 	lazy_once();
+	nucleo_page_render();
 	printf("kx_dash: %d failure(s)\n", hk_fails);
 	return hk_fails != 0;
 }

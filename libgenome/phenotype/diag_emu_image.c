@@ -243,11 +243,15 @@ void kgenome_diag_emu_pages_release(struct kgenome_diag_scan *s)
 	s->emu_charged = 0;
 }
 
-void kgenome_diag_emu_build_failed(struct kgenome_diag_scan *s, const char *refused)
+void kgenome_diag_emu_build_failed(struct kgenome_diag_scan *s, unsigned refused)
 {
 	kgenome_diag_emu_pages_release(s);
-	if (refused)
+	/* Only an entry past the file's bytes is bad input; an object with no start point (no entry, no constructor:
+	 * kgenome_elf_info.starts) has nothing to start, which this route does not support (DMG-1). */
+	if (refused == KGENOME_EMU_UNP_REFUSED_PAST_BYTES)
 		kgenome_diag_note(s, KGENOME_BAD_INPUT);
+	else if (refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY)
+		kgenome_diag_note(s, KGENOME_UNSUPPORTED);
 	else if (s->led.status == KGENOME_OK)
 		kgenome_diag_note(s, KGENOME_NOMEM);
 	/* else: the allowance refused it, and the ledger's own status (merged into the scan's) says so */
@@ -258,7 +262,7 @@ void kgenome_diag_emu_build_failed(struct kgenome_diag_scan *s, const char *refu
 static void rel_image_fail(struct kgenome_diag_scan *s, struct kgenome_emu *em)
 {
 	kgenome_emu_free(em);
-	kgenome_diag_emu_build_failed(s, NULL);
+	kgenome_diag_emu_build_failed(s, KGENOME_EMU_UNP_RAN);
 }
 
 /*
@@ -298,7 +302,7 @@ struct kgenome_emu *kgenome_diag_emu_build_rel_image(struct kgenome_diag_scan *s
 	cfg.bits = obj->arch == KGENOME_ARCH_X86_64 ? 64u : 32u;
 	em = kgenome_emu_new(&cfg);
 	if (!em) {
-		kgenome_diag_emu_build_failed(s, NULL);
+		kgenome_diag_emu_build_failed(s, KGENOME_EMU_UNP_RAN);
 		return 0;
 	}
 	if (s->bud.deadline_ms)

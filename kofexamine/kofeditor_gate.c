@@ -39,6 +39,41 @@ static void offer_put(struct kof_diag_when *out, uint32_t cap, uint32_t *n, uint
 	(*n)++;
 }
 
+/* A condition the draft states in the list `w` of `n` (the gate, or the anomaly leaves). */
+static int when_has(const struct kof_diag_when *w, uint32_t n, uint16_t fact, uint64_t val)
+{
+	uint32_t i;
+
+	for (i = 0; i < n; i++)
+		if (w[i].fact == fact && w[i].val == val)
+			return 1;
+	return 0;
+}
+
+/* THE ENGINE'S ANOMALIES OF AN OBJECT that `have` (n of them) does not state: a bit of the word, in bit order, that the engine
+ * can check (kof_diag_gate_valid: its parser names it). One walk for the gate's list and the anomaly leaves' list. */
+static uint32_t anomaly_offer(const struct kof_result *res, const struct kof_diag_when *have, uint32_t n_have,
+			      struct kof_diag_when *out, uint32_t cap)
+{
+	uint32_t n = 0, k;
+
+	for (k = 0; k < 64u; k++) {
+		uint64_t val = ((uint64_t)res->anomaly_fmt << 32) | k;
+
+		if (((res->anomalies >> k) & 1u) && !when_has(have, n_have, KOF_FACT_ANOMALY, val) &&
+		    kof_diag_gate_valid(KOF_FACT_ANOMALY, val))
+			offer_put(out, cap, &n, KOF_FACT_ANOMALY, val);
+	}
+	return n;
+}
+
+uint32_t draft_aleaf_offer(const struct kof_editor *e, const struct kof_result *res, struct kof_diag_when *out, uint32_t cap)
+{
+	if (!e || !res)
+		return 0;
+	return anomaly_offer(res, e->dr.aleaf, e->dr.n_aleaf < MAX_GROUP ? e->dr.n_aleaf : MAX_GROUP, out, cap);
+}
+
 uint32_t draft_gate_offer(const struct kof_editor *e, uint16_t fact, const struct kof_result *res, struct kof_diag_when *out,
 			  uint32_t cap)
 {
@@ -46,16 +81,8 @@ uint32_t draft_gate_offer(const struct kof_editor *e, uint16_t fact, const struc
 
 	if (!e || !res)
 		return 0;
-	if (fact == KOF_FACT_ANOMALY) {
-		/* A bit of the word, in bit order, that the engine can check (kof_diag_gate_valid: its parser names it). */
-		for (k = 0; k < 64u; k++) {
-			uint64_t val = ((uint64_t)res->anomaly_fmt << 32) | k;
-
-			if (((res->anomalies >> k) & 1u) && !gate_has(e, fact, val) && kof_diag_gate_valid(fact, val))
-				offer_put(out, cap, &n, fact, val);
-		}
-		return n;
-	}
+	if (fact == KOF_FACT_ANOMALY)
+		return anomaly_offer(res, e->dr.gate, e->dr.n_gate < KOF_DIAG_MAX_WHEN ? e->dr.n_gate : KOF_DIAG_MAX_WHEN, out, cap);
 	if (fact == KOF_FACT_NUCLEO) {
 		uint16_t *caps;
 
@@ -85,6 +112,33 @@ int draft_gate_add(struct kof_editor *e, uint16_t fact, uint64_t val)
 	return 1;
 }
 
+uint16_t draft_opt_fact(int k)
+{
+	switch (k) {
+	case OPT_SIZE:       return (uint16_t)KOF_FACT_SIZE_MIN;
+	case OPT_SECTIONS:   return (uint16_t)KOF_FACT_SECTIONS;
+	case OPT_SEGMENTS:   return (uint16_t)KOF_FACT_SEGMENTS;
+	case OPT_IMPORTS:    return (uint16_t)KOF_FACT_IMPORTS;
+	case OPT_EXPORTS:    return (uint16_t)KOF_FACT_EXPORTS;
+	case OPT_ENTRY:      return (uint16_t)KOF_FACT_ENTRY_POINT;
+	case OPT_ENTRY_PERM: return (uint16_t)KOF_FACT_ENTRY_PERM;
+	default:             return 0;
+	}
+}
+
+int draft_opt_value(const struct object *ob, int k, uint64_t *val)
+{
+	struct kof_diag_fact_req rq;
+	uint16_t fact = draft_opt_fact(k);
+
+	if (!ob || !fact)
+		return 0;
+	rq.ctx = &ob->ctx;
+	rq.sym = ob->sym;
+	rq.sym_n = ob->sym_n;
+	return kof_diag_fact_value(&rq, fact, val);
+}
+
 size_t draft_gate_text(const struct kof_diag_when *w, char *out, size_t cap)
 {
 	int n = 0;
@@ -94,7 +148,8 @@ size_t draft_gate_text(const struct kof_diag_when *w, char *out, size_t cap)
 	if (w->fact == KOF_FACT_ANOMALY) {
 		const struct kof_parser *p = kof_parser_of((uint8_t)(w->val >> 32));
 
-		n = snprintf(out, cap, "%s %s", kof_format_name((uint8_t)(w->val >> 32)), p->anomaly_name((unsigned)(w->val & 63u)));
+		/* The name alone (owner, 2026-11-25: no file type before it); the format stays in the condition. */
+		n = snprintf(out, cap, "%s", p->anomaly_name((unsigned)(w->val & 63u)));
 	} else if (w->fact == KOF_FACT_NUCLEO) {
 		n = snprintf(out, cap, "%s", kgenome_nucleo_cap_name((uint16_t)w->val));
 	}

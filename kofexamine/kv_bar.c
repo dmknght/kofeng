@@ -426,7 +426,6 @@ void bar_run(struct view *v, int i)
 		v->goto_open = 1;
 		v->find_open = 0;      /* they share the box - see draw_goto */
 		v->gotobuf[0] = 0;
-		v->num_fresh = 1;
 		v->edit = 520;
 		v->ed.dr.warn[0] = 0;
 		break;

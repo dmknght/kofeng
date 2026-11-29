@@ -187,14 +187,13 @@ static unsigned upx_ver_before(const struct kof_obj_ctx *ctx, uint64_t magic_at,
  */
 static void upx_say_build(const struct kof_obj_ctx *ctx, uint64_t magic_at)
 {
-	char b[7u + UPX_VER_MAX + 1u];
+	char b[UPX_VER_MAX + 1u];
 	uint64_t at;
 	unsigned k;
 
-	b[0] = 'P'; b[1] = 'E'; b[2] = ':';
-	b[3] = 'U'; b[4] = 'P'; b[5] = 'X'; b[6] = ' ';
-	if (upx_ver_before(ctx, magic_at, b + 7)) {
-		kunp_rcstruct_build(b);
+	/* The version alone: the name is KOF_TARGET_CONTENT, the format the object's. */
+	if (upx_ver_before(ctx, magic_at, b)) {
+		kof_rebuild_build(b);
 		return;
 	}
 	at = kof_find_str_where(0, ctx->obj_size, upx_id);
@@ -204,12 +203,12 @@ static void upx_say_build(const struct kof_obj_ctx *ctx, uint64_t magic_at)
 	for (k = 0; k < UPX_VER_MAX; k++) {
 		if (!kof_in_obj(at + k, 1u) || !upx_ver_byte(kof_u8(at + k)))
 			break;
-		b[7u + k] = (char)kof_u8(at + k);
+		b[k] = (char)kof_u8(at + k);
 	}
 	if (k < 3u)
 		return;
-	b[7u + k] = 0;
-	kunp_rcstruct_build(b);
+	b[k] = 0;
+	kof_rebuild_build(b);
 }
 
 
@@ -257,7 +256,7 @@ static void upx_say_build(const struct kof_obj_ctx *ctx, uint64_t magic_at)
  *
  *
  * READ BEFORE THE LAYOUT IS ASKED FOR, and that ordering is the whole trick.
- * kunp_rcstruct_layout_of_image cuts the child back to where the image ends,
+ * kof_rebuild_layout_of_image cuts the child back to where the image ends,
  * and the trailer lives PAST the last section - so asking for the layout first
  * throws the import list away. Measured: the child's last four bytes were
  * zero, not an offset.
@@ -301,7 +300,7 @@ static uint32_t ui_u32(const struct kof_obj_ctx *ctx, uint64_t at, int *ok)
 {
 	uint8_t b[4];
 
-	if (kunp_rcstruct_read(at, b, 4u) != 4u) {
+	if (kof_rebuild_read(at, b, 4u) != 4u) {
 		*ok = 0;
 		return 0;
 	}
@@ -318,7 +317,7 @@ static uint32_t ui_str(const struct kof_obj_ctx *ctx, uint64_t at, char *out,
 	while (n + 1u < cap) {
 		uint8_t c = 0;
 
-		if (kunp_rcstruct_read(at + n, &c, 1u) != 1u)
+		if (kof_rebuild_read(at + n, &c, 1u) != 1u)
 			return cap;
 		out[n] = (char)c;
 		if (!c)
@@ -389,7 +388,7 @@ static uint32_t upx_imports(const struct kof_obj_ctx *ctx,
 	{
 		uint8_t b[2];
 
-		if (kunp_rcstruct_read(tr + UI_NSEC, b, 2u) != 2u)
+		if (kof_rebuild_read(tr + UI_NSEC, b, 2u) != 2u)
 			return ui_no(ctx, 5);
 		nsec = (uint32_t)b[0] | ((uint32_t)b[1] << 8);
 	}
@@ -470,7 +469,7 @@ static uint32_t upx_imports(const struct kof_obj_ctx *ctx,
 			 */
 			uint64_t slot = base + iat + (uint64_t)k * step;
 
-			if (kunp_rcstruct_read(at, &tag, 1u) != 1u)
+			if (kof_rebuild_read(at, &tag, 1u) != 1u)
 				return ui_no(ctx, 18);
 			if (!tag)
 				break;
@@ -482,18 +481,18 @@ static uint32_t upx_imports(const struct kof_obj_ctx *ctx,
 
 				if (len >= UI_NAME || !len)
 					return ui_no(ctx, 20);
-				if (!kunp_rcstruct_import(dll, fn, 0, slot))
+				if (!kof_rebuild_import(&(struct kof_rebuild_import_req){ dll, fn, 0, slot }))
 					return ui_no(ctx, 21);
 				at += 1u + len + 1u;
 			} else if (tag == 0xffu) {
 				uint8_t o2[2] = { 0, 0 };
 
-				if (kunp_rcstruct_read(at + 1u, o2, 2u) != 2u)
+				if (kof_rebuild_read(at + 1u, o2, 2u) != 2u)
 					return ui_no(ctx, 22);
-				if (!kunp_rcstruct_import(dll, 0,
+				if (!kof_rebuild_import(&(struct kof_rebuild_import_req){ dll, 0,
 							  (uint32_t)o2[0] |
 							  ((uint32_t)o2[1] << 8),
-							  slot))
+							  slot }))
 					return ui_no(ctx, 23);
 				at += 3u;
 			} else {
@@ -521,9 +520,9 @@ static uint32_t upx_imports(const struct kof_obj_ctx *ctx,
 					return ui_no(ctx, 24);
 				val = kof_u32(imp_off + toff);
 				if (val & 0x80000000u) {
-					if (!kunp_rcstruct_import(dll, 0,
+					if (!kof_rebuild_import(&(struct kof_rebuild_import_req){ dll, 0,
 								  val & 0xffffu,
-								  slot))
+								  slot }))
 						return ui_no(ctx, 25);
 				} else {
 					/* RVA equals child offset here - see
@@ -534,8 +533,8 @@ static uint32_t upx_imports(const struct kof_obj_ctx *ctx,
 
 					if (len >= UI_NAME || !len)
 						return ui_no(ctx, 26);
-					if (!kunp_rcstruct_import(dll, fn, 0,
-								  slot))
+					if (!kof_rebuild_import(&(struct kof_rebuild_import_req){ dll, fn, 0,
+								  slot }))
 						return ui_no(ctx, 27);
 				}
 				at += 5u;
@@ -561,7 +560,7 @@ static uint32_t upx_imports(const struct kof_obj_ctx *ctx,
  * does for the ELF side and for the same reason.
  *
  * ONE ROW, AND THE ELSE IS WHAT EARNS IT ITS PLACE. A version or format outside
- * it is REPORTED - `UPX.PE.shape` and KOF_UNP_UNSUPPORTED - rather than walked,
+ * it is REPORTED - `UPX.PE.shape` and KOF_BROKEN_UNSUPPORTED - rather than walked,
  * so the first genuine variant turns up in a scan's statistics instead of
  * quietly producing something wrong. That is the signal that a second row is
  * needed; without it there is no way to know.
@@ -753,12 +752,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		kof_debug("UPX.PE.shape",
 			  ((uint32_t)kof_u8(ph + PH_VERSION) << 8) |
 			  kof_u8(ph + PH_FORMAT));
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 	}
 
 	if (u_len == 0 || c_len == 0 || !kof_in_obj(stream, c_len)) {
 		/* The header contradicts the file it is in. */
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 	}
 	if (decoder == 0) {
 		if (kof_u8(ph + PH_METHOD) != UPX_M_LZMA ||
@@ -766,12 +765,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			/* A coding this engine does not have. The file is packed,
 			 * the payload is in there, and nothing here can reach it -
 			 * a verdict of "not examined", never of "clean". */
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+			KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 		}
 		decoder = upx_lzma_method(kof_u8(stream));
 		if (decoder == 0) {
 			/* LZMA parameters outside what the format allows. */
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+			KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 		}
 		stream += UPX_LZMA_SKIP;
 		c_len  -= UPX_LZMA_SKIP;
@@ -800,14 +799,14 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * copied every section into it, so that the engine could parse the
 	 * result back and recover what the header had said all along.
 	 */
-	if (kunp_rcstruct_section("", PEI_PAGE, u_len, KUNP_PERM_R,
-			    KOF_SECF_DATA | KOF_SECF_REBUILT) < 0)
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
-	if (!kunp_rcstruct_image() || !kunp_rcstruct_at(PEI_PAGE))
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
-	got = kunp_static_decode(decoder, stream, c_len, u_len);
+	if (kof_rebuild_section(&(struct kof_rebuild_section_req){ "", PEI_PAGE, u_len, KOF_REBUILD_PERM_R,
+			    KOF_SECF_DATA | KOF_SECF_REBUILT }) < 0)
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
+	if (!kof_rebuild_image() || !kof_rebuild_at(PEI_PAGE))
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
+	got = kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = decoder, .off = stream, .len = c_len, .out_hint = u_len });
 	if (got == 0)
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 	/*
 	 * THE IMPORTS, BEFORE THE LAYOUT - see upx_imports for why the order is
 	 * not a preference. The trailer this reads lives past the last section,
@@ -823,9 +822,9 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * machine code that identifies as nothing, and every module that
 	 * targets PE is ruled out before it runs.
 	 */
-	img_end = kunp_rcstruct_layout_of_image();
+	img_end = kof_rebuild_layout_of_image();
 	if (!img_end)
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 
 	/*
 	 * AND THE TABLE THE ENGINE WILL WRITE FROM THEM, after the image
@@ -834,14 +833,14 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * arrangement bases/unp/mpress_pe.c uses, and for the same reason.
 	 */
 	if (n_imp) {
-		uint64_t need = kunp_rcstruct_import_bytes();
+		uint64_t need = kof_rebuild_import_bytes();
 
-		if (need && kunp_rcstruct_at(img_end) &&
-		    kunp_rcstruct_section(".kofimp", img_end, need,
-					  KUNP_PERM_R,
-					  KOF_SECF_DATA | KOF_SECF_SYNTHETIC)
+		if (need && kof_rebuild_at(img_end) &&
+		    kof_rebuild_section(&(struct kof_rebuild_section_req){ ".kofimp", img_end, need,
+					  KOF_REBUILD_PERM_R,
+					  KOF_SECF_DATA | KOF_SECF_SYNTHETIC })
 		    >= 0)
-			kunp_rcstruct_import_at(img_end);
+			kof_rebuild_import_at(img_end);
 	}
 
 	/*
@@ -854,12 +853,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * the object while having produced nothing, which is the one answer a
 	 * scan must never give about a packed sample.
 	 */
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 
 	/* Short of what the container declared: the stream did not hold what it
 	 * said it held. The host records its own reason when a limit was what
 	 * stopped it, and the first reason recorded is the one kept. */
 	if (got < u_len)
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 }

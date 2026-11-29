@@ -6,7 +6,7 @@
  */
 /*
  * kofresult.h - what a scan answers with: the verdict (a finding), the diagnose report,
- * kof_result, the verdictor's input and the statistics. *
+ * kof_result and the verdictor's input (the statistics are kofstats.h). *
  * A part of <koftypes.h>, which includes it: a host still includes koftypes.h (or
  * kofeng.h) and nothing else. Split from it by purpose; nothing was changed.
  */
@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include "kofobjname.h"
 #include <kofmod/infected.h>
+#include <kofmod/kofbroken.h>   /* enum kof_broken */
 
 struct kof_range;
 
@@ -208,18 +209,25 @@ enum kof_diag_state {
  *   find        n markers were searched in the regions `mask`; `found` of them were there
  *   similarity  n blocks were scored; `pct` is the lowest percentage seen (the first one short of `need`, when it failed),
  *               `need` the percentage the matcher demands
+ *   fact        a file metadata condition (the form's fact leaf, or a metadata query: KOF_META); `result` is whether the object
+ *               holds it; for a query `n` is the objects it asked (at most 255) and `found` 1 when the answer is yes, and `obj` the
+ *               object its ID was bound to (1-based; 0: no ID, or the form did not hold)
+ *   anomaly     one anomaly of the object's parse (the form's anomaly leaf); `result` is whether the parse raised it
  */
 #define KOF_DIAG_REPORT_MATCH 16u
 
-enum { KDET_M_FIND = 1, KDET_M_SIMILAR = 2 };
+enum { KDET_M_FIND = 1, KDET_M_SIMILAR = 2, KDET_M_FACT = 3, KDET_M_ANOMALY = 4 };
 enum { KDET_M_NO = 0, KDET_M_YES = 1, KDET_M_NOT_ASKED = 2 };
 
 struct kof_diag_match {
-	uint8_t  kind;        /* KDET_M_FIND or KDET_M_SIMILAR */
+	uint8_t  kind;        /* KDET_M_FIND, KDET_M_SIMILAR, or a leaf that is no search: KDET_M_FACT, KDET_M_ANOMALY */
 	uint8_t  result;      /* KDET_M_NO, KDET_M_YES, KDET_M_NOT_ASKED */
 	uint8_t  n, found;
 	uint16_t pct, need;
 	uint32_t mask;        /* the region mask a find searched */
+	/* A metadata query whose object ID was bound when the form held: 1 + the index of the object (in its group's order, kof_meta_count)
+	 * the ID was given - the lowest that made the expression true; 0 otherwise. */
+	uint32_t obj;
 };
 
 /*
@@ -305,7 +313,15 @@ struct kof_diag_lineage_in {
 			   * word is the mistake this field exists to prevent (CLAUDE.md, link-has-
 			   * two-kinds) */
 	uint8_t  flags;   /* KGENOME_DIAG_IN_* (KGENOME_DIAG_IN_UNDRAWN: a fact the drawing leaves to its use chain) */
+	/* WHICH PARAMETER of the consumer's call this input is (0-based, the call's own argument order: kgenome_nucleo_call_arg over the shape
+	 * the routes read the roles from), or KOF_LINEAGE_PARAM_NONE when the input is no argument of a call (a system call's NUMBER, the
+	 * CONTENT an exec runs, the base of a memory access, the operand of a jump: the node's shape names no argument), or
+	 * KOF_LINEAGE_PARAM_UNKNOWN when the shape names arguments and none of them plays this role. Appended 2026-11-26 (the members above keep
+	 * their offsets): the Lineage tab names a link by it (owner: "arg_<id>"). */
+	uint8_t  param;
 };
+#define KOF_LINEAGE_PARAM_NONE    0xfeu
+#define KOF_LINEAGE_PARAM_UNKNOWN 0xffu
 
 /* ONE NODE of the object's value-flow graph - see kof_result.lineage. Carries the same fields
  * kgenome_diag_hit does, borrowed for the callback's length like diag/n_diag: a viewer that drops
@@ -331,8 +347,89 @@ struct kof_diag_lineage_rec {
 	/* EVERY INPUT of the node: `in[]` above is its view (the first four of the roles a pack can name); all of them, the view's first, are
 	 * kof_result.lineage_in[in_first .. in_first + n_all) - a node has as many as the program gave it (a system call's NUMBER among them) */
 	uint32_t in_first, n_all;
+	/* THE ORIGINAL CALL the node is - the import, symbol or system call the engine translated into `cap` (kgenome_diag_hit_call): a string
+	 * of the vocabulary's static tables, valid for the life of the process; NULL when the engine has no name (a memory access, a jump, an
+	 * opaque number, a script's node). Appended 2026-11-26 (the members above keep their offsets): the Lineage tab's box shows it. */
+	const char *call;
 };
 
+/* THE OBFUSCATION SCORES OF A SCRIPT OBJECT, one record per unit (kof_result.obf): the lib's kgenome_diag_text_obf_rec at the API boundary, as
+ * kof_diag_lineage_rec is the lib's node; `state`/`flags` are the lib's values (scan_forms.c asserts it), `kind` is the unit in the tree's words. */
+#define KOF_OBF_FILE    0u      /* the object's own bytes, [0, size) */
+#define KOF_OBF_PLACE   1u      /* an island of the object's island table (a server tag's body): `at`/`len` its bytes in this object */
+#define KOF_OBF_ISLAND  2u      /* the object IS an island its parent's evaluator carved: its own bytes, `at` the call site in the parent */
+#define KOF_OBF_SCORED   0u     /* both numbers are the unit's */
+#define KOF_OBF_NO_MODEL 1u     /* the language has no model */
+#define KOF_OBF_NO_CODE  2u     /* the unit holds no code token */
+#define KOF_OBF_LIMIT    3u     /* the budget or memory refused the unit: kof_obf_set.status says which */
+#define KOF_OBF_F_JSD_CUT 0x1u  /* the 3-grams read the first 64 KiB of the unit's normalised text only */
+struct kof_obf_score {
+	uint64_t at, len;
+	uint64_t line, col;             /* `at` as L<line>-C<column>, 1-based, in the bytes `at` is in (kof_script_line_col: CR, LF, CRLF one break; bytes) */
+	uint8_t  kind, state, flags;    /* KOF_OBF_FILE..ISLAND; KOF_OBF_SCORED..LIMIT (numbers 0 unless SCORED); KOF_OBF_F_* */
+	double   malewo, jsd3;          /* MaLeWo; Jen-Shannon (JS divergence of character 3-grams, as a conformal position) */
+};
+struct kof_obf_set {
+	const struct kof_obf_score *v;  /* the object's own unit first (FILE, or ISLAND), then each PLACE; borrowed for the callback */
+	uint32_t n;                     /* 0: not a script object, or a normalised view (it stands for its parent) */
+	uint8_t  status;                /* the lib's enum kgenome_status: 0 complete, else what cut the set short */
+};
+
+/*
+ * HOW AN OBJECT CAME FROM ITS PARENT - the LEVEL of a child (owner, 2026-11-23: every child
+ * producer declares one, and no child is made without one).
+ *
+ *   CONTAINER   a member the parent's structure declared (archive, OLE, PDF), and a stream
+ *               of such an entry decompressed or decoded
+ *   EMBEDDED    found inside the parent by looking, not declared as a member (a PE overlay)
+ *   NORMALIZE   the parent itself written another way (`//0:norm`)
+ *   UNPACK      what a packer, a cipher or an encoder hid (static or emulated)
+ *
+ * A code island - the text an eval()/create_function() call runs - is EMBEDDED, like a carved
+ * PE (owner, 2026-11-23: "only the data representation differs"): what it is is its format,
+ * and that it was computed by the program is its transform (KOF_XF_EVALUATED), not a level.
+ *
+ * DERIVED FROM enum kof_analyze, NOT BESIDE IT: a module's level IS its declared step
+ * (kof_level_of_step, scanners/scan_types.h, the one mapping), so a module never states a
+ * level. The step enum cannot itself be the carrier: its zero is UNWRAP (there is no "none"
+ * for a root), UNPACK and DECRYPT are one level, RECOVER produces nothing, and the host's own
+ * producers (the view, the declared entries, the embedded objects) have no module step. KOF_LEVEL_NONE is a root - a file the host was given - and is never the level of
+ * a child: a child that has no level is refused and counted (oc_kid_push).
+ */
+enum kof_child_level {
+	KOF_LEVEL_NONE = 0,
+	KOF_LEVEL_CONTAINER,
+	KOF_LEVEL_EMBEDDED,
+	KOF_LEVEL_NORMALIZE,
+	KOF_LEVEL_UNPACK,
+	KOF_LEVEL_COUNT
+};
+
+static inline const char *kof_child_level_name(uint32_t level)
+{
+	switch (level) {
+	case KOF_LEVEL_NONE:      return "ROOT";
+	case KOF_LEVEL_CONTAINER: return "CONTAINER";
+	case KOF_LEVEL_EMBEDDED:  return "EMBEDDED";
+	case KOF_LEVEL_NORMALIZE: return "NORMALIZE";
+	case KOF_LEVEL_UNPACK:    return "UNPACK";
+	default:                  return "?";
+	}
+}
+
+/*
+ * WHAT THE PRODUCING STEP DID TO THE BYTES, as bits: recorded by the engine from the primitive
+ * the bytes came through (a module does not state it; the engine saw it). Zero is a window:
+ * the parent's own bytes, unchanged.
+ */
+#define KOF_XF_WRITTEN    (1u << 0)   /* bytes the producer wrote itself (emit) */
+#define KOF_XF_DECODED    (1u << 1)   /* a decompressor or decoder ran; the method is kof_result.xf_method */
+#define KOF_XF_DECRYPTED  (1u << 2)   /* a cipher was undone (decrypt) */
+#define KOF_XF_EMULATED   (1u << 3)   /* memory an emulated run left (emu_take) */
+#define KOF_XF_IMAGE      (1u << 4)   /* laid out from declared sections, header written by the engine */
+#define KOF_XF_DERIVED    (1u << 5)   /* a copy of the parent with ranges changed (derive) */
+#define KOF_XF_GATHERED   (1u << 6)   /* ranges of the parent joined (gather) */
+#define KOF_XF_EVALUATED  (1u << 7)   /* text the program computes and runs, resolved by the engine (an eval island) */
 
 struct kof_result {
 	/* And where it found the infection - see struct kof_infected. */
@@ -430,50 +527,40 @@ struct kof_result {
 	uint32_t entry_kind;
 
 	/*
-	 * WHICH MODULE OPENED THIS OBJECT, by the name it gives ITSELF -
-	 * "MPRESS.PE", "VMProtect.PE" - or NULL when nothing did.
+	 * THE PACKER OF THIS OBJECT, AS TWO VALUES. The engine composes no text from them:
+	 * kof_packer_label (verdictor/verdict.h) is the one place that does, for a screen.
 	 *
-	 * IT NAMES WHAT THE OBJECT IS, NOT WHERE IT CAME FROM, and getting
-	 * that backwards is worse than saying nothing. 111.exe IS an MPRESS
-	 * file; what MPRESS hands back is a VMProtect one; what VMProtect
-	 * hands back carries an encrypted string table. Written as "which
-	 * module produced this", every row said the layer ABOVE it - the file
-	 * was labelled with nothing and its child was labelled MPRESS, so a
-	 * reader saw MPRESS on the wrong object and counted a layer that is
-	 * not there.
+	 * `opened_by` is the NAME of the module that opened this object - the word it declared
+	 * with KOF_TARGET_CONTENT: "UPX", "MPRESS", "VMProtect"; for a container or a carve the
+	 * same declaration, "Deflate", "OVBA", "Overlay" (the step is opened_by_packer and
+	 * `level`, not a word in the name). NULL when nothing opened it, or when the module
+	 * that did declared no content. Every module of one packer declares the same word, so a
+	 * packer has one name whichever of its modules opened the file and whether or not it
+	 * could read a version.
 	 *
-	 * The name is the one in front of every debug note the module emits,
-	 * which is the only place a module says what it is called. A module
-	 * that emits no note is named by its source file instead, which nobody
-	 * says out loud but beats showing nothing.
+	 * IT NAMES WHAT THE OBJECT IS, NOT WHERE IT CAME FROM. 111.exe IS an MPRESS file; what
+	 * MPRESS hands back is a VMProtect one. Written as "which module produced this", every
+	 * row said the layer ABOVE it, so the name is on the object the module opened (the first
+	 * module to produce a child from it), not on the child.
 	 *
-	 * Valid for the duration of the callback, like everything else here.
+	 * Points into the loaded database: valid for as long as the engine is open.
 	 */
 	const char *opened_by;
 
 	/*
-	 * AND WHICH BUILD OF IT, when the module could tell - "MPRESS 2.12-2.19
-	 * LZMAT", "UPX 3.9x LZMA" - or NULL when it could not or did not look.
+	 * AND THE VERSION OF THAT PACKER, as the module READ IT FROM THE BINARY - "3.95",
+	 * "2.12-2.19 LZMA", "<= 3.8" - or NULL when it could not or did not look. The version
+	 * alone: no format and no name (the host refuses a module's build string that carries a
+	 * ':' or '?', a format word or the module's own name, and the object then has none).
 	 *
-	 * WHY THIS IS A FACT ABOUT THE OBJECT AND NOT A DEBUG NOTE. It decides
-	 * what the rest of the numbers mean. MPRESS writes no version anywhere
-	 * in the file, and the seven builds this engine knows put the packed
-	 * section's address, the fix stub's address and the coding at DIFFERENT
-	 * offsets from the entry point - so a module that reads them without
-	 * first knowing which build it has is reading whatever is there. The
-	 * same is true of every packer with more than one layout, and it is why
-	 * the version has to be settled BEFORE the unpacking and not reported
-	 * after it.
+	 * WHY A FACT ABOUT THE OBJECT AND NOT A DEBUG NOTE. It decides what the rest of the
+	 * numbers mean: MPRESS writes no version anywhere, and its seven known builds put the
+	 * packed section, the fix stub and the coding at different offsets from the entry, so a
+	 * module that reads them without settling the build is reading whatever is there. A note
+	 * is dropped unless somebody asked for notes.
 	 *
-	 * It travelled as a debug note until now, which is the wrong channel
-	 * twice over: a note is dropped unless somebody asked for notes, and
-	 * kofviewer had to guess which note belonged to which object by
-	 * remembering the last one anybody emitted.
-	 *
-	 * A RANGE IS AN HONEST ANSWER. "2.12-2.19" is what the evidence
-	 * supports when several builds share a stub layout, and narrowing it to
-	 * one would be inventing precision. RetDec's tables read the same way
-	 * and for the same reason - see THIRD-PARTY.md.
+	 * A RANGE IS AN HONEST ANSWER. "2.12-2.19" is what the evidence supports when several
+	 * builds share a stub layout. RetDec's tables read the same way - see THIRD-PARTY.md.
 	 *
 	 * Valid for the duration of the callback, like everything else here.
 	 */
@@ -481,17 +568,13 @@ struct kof_result {
 
 	/*
 	 * Was this object opened by a packer module (the file on disk that an
-	 * unpacker recognised), as opposed to produced by one - see from_packer.
-	 * Both are true of a packed sample and they are different objects: this
-	 * marks the file, from_packer marks what came out of it.
+	 * unpacker recognised), as opposed to produced by one - which is its
+	 * `level` (KOF_LEVEL_UNPACK, the one carrier; the field that said it a
+	 * second time is gone, 2026-11-24). Both are true of a packed sample and
+	 * they are different objects: this marks the file, the level marks what
+	 * came out of it.
 	 */
 	uint8_t  opened_by_packer;
-	/*
-	 * Was this object produced BY an executable packer, as opposed to having
-	 * been carried by a container. The viewer's own name-matching guess at
-	 * this is exactly what this field exists to retire.
-	 */
-	uint8_t  from_packer;
 	/*
 	 * THE EMULATOR RAN ON THIS OBJECT AND SOMETHING CAME OUT.
 	 *
@@ -669,16 +752,6 @@ struct kof_result {
 	 * struct kof_verdict_cat. All zero for a verdict made of diseases only and for an object with none. */
 	struct kof_verdict_cat cat;
 	/*
-	 * APPENDED (owner, 2026-11-10): this object is EVIDENCE for another object's
-	 * verdict, not a scan target of its own - see kof_src_declare_evidence_only
-	 * (objsrc.h) and scan_pipeline.c's DETECT/SIMILAR/ANALYSE/VERDICT guards, which
-	 * is why `has_verdict` is always 0 here. FACTS and SCRIPT still ran, so the
-	 * object is tokenized/normalised like any other - a host tells a reader so with
-	 * a different mark than a real child's, without reading anything the engine did
-	 * not already decide (kofeng/CLAUDE.md #11: a tool shows, it does not compute).
-	 */
-	uint8_t evidence_only;
-	/*
 	 * APPENDED (owner, 2026-11-17, the gate of a signature): WHAT THE PARSE SAID WAS WRONG WITH THIS OBJECT, as the engine
 	 * holds it - the anomaly word of the object's own view (kof_parser.anomalies over ctx->file_header; for a normalised view
 	 * that is the parent's description it inherits, never a parse of the view's bytes) and the format whose parser names its
@@ -688,48 +761,46 @@ struct kof_result {
 	 */
 	uint8_t  anomaly_fmt;
 	uint64_t anomalies;
+	/*
+	 * APPENDED (owner, 2026-11-18: "chỉ là cái đoạn string lấy được kiểu payload được thực thi"): THIS NORMALISED VIEW STANDS
+	 * FOR ITS PARENT in a tree a person reads. Set on one kind of object only: the view (KOF_LEVEL_NORMALIZE) of a payload the
+	 * script route carved because it is executed (an island: the resolved argument of eval/assert/create_function/..., kind
+	 * KOF_ENT_SCRIPT, level EMBEDDED, KOF_XF_EVALUATED; objctx_script.c decides it where the view is made). A host shows the view's row in place of
+	 * its parent's; the parent is still scanned and still reported (its `broken`, its verdict, its other children).
+	 * Zero for every other object: a file's own view, a PE or ELF view, a container entry, an island with no view.
+	 */
+	uint8_t  stands_for_parent;
+	/*
+	 * APPENDED (owner, 2026-11-18: a PE/ELF must never be shown as "not parsed"): THE IMAGE DESCRIPTION THE ENGINE HOLDS
+	 * for an ELF or PE object (ctx->file_header, a struct kgenome_elf_info or kgenome_pe_info of image_len bytes, the
+	 * format being image_fmt) and its entry's file offset (KGENOME_NA when it has none). For a normalised view it is the
+	 * parent's description moved through the view's own boundary table (kgenome_pe_info_remap / kgenome_elf_info_remap,
+	 * scan_norm.c), never a parse of the view's bytes, whose header still describes the parent. Valid for the duration of
+	 * the callback, as syms is: a host copies it. NULL, 0 and KOF_FMT_UNKNOWN for every other object, and for a view the
+	 * engine could not carry one for (the copy was refused by memory).
+	 */
+	const void *image;
+	uint32_t    image_len;
+	uint8_t     image_fmt;
+	uint64_t    image_entry_off;
+	/*
+	 * APPENDED (owner, 2026-11-23: "trích xuất island -> norm cơ bản -> tính obf score -> norm -> scan ... trích xuất island nên là một nhánh
+	 * trong loop đệ quy"): THE OBFUSCATION SCORES OF A SCRIPT OBJECT, made once by the SCORE stage of its own pipeline (scan_forms.c,
+	 * sx_script_score), after its parse and before its normalised view and its detection. The ONE carrier of the scores: an island the
+	 * evaluator carved is a child of the tree and carries its own (kind KOF_OBF_ISLAND), so a host lists a file's islands by reading its
+	 * children's results, never by asking for a second scoring. Borrowed for the callback, like `lineage`.
+	 */
+	struct kof_obf_set obf;
+	/* APPENDED 2026-11-23: how this object came from its parent (enum kof_child_level, stamped once by oc_kid_push: NONE for a root;
+	 * a module's is its KOF_ANALYZE_STEP), what the step did to its bytes (KOF_XF_*, 0 a window; the bits of both when two productions
+	 * met, kof_stats.child_reused), the last decoder's method (enum kuncoat_method) and who made the content that survived (the module's
+	 * KOF_TARGET_CONTENT, NULL for the host; valid while the engine is open). One carrier: an object a packer produced is level UNPACK. */
+	uint8_t  level;
+	uint32_t xf, xf_method;
+	const char *made_by;
 };
 
-/*
- * Why an object was not finished. Ordered by how specific the reason is, which is
- * also the order they take precedence in: the first reason recorded is kept, since
- * whatever stopped things first is what explains the rest.
- */
-enum kof_broken {
-	KOF_BROKEN_NONE = 0,
-	/* A budget, a memory ceiling or a child count ran out. The caller set
-	 * these and can set them higher. */
-	KOF_BROKEN_LIMIT,
-	/* A compression method, packer version or format this build does not
-	 * implement. The object is fine; the engine is short of something. */
-	KOF_BROKEN_UNSUPPORTED,
-	/* The object's own structure does not hold together - a stream that does
-	 * not decode, a header that contradicts itself. */
-	KOF_BROKEN_DAMAGED,
-	/*
-	 * The content is encrypted and no key was supplied.
-	 *
-	 * Its own reason rather than a kind of UNSUPPORTED, because the two lead
-	 * somewhere different. UNSUPPORTED is a gap in this build that a later one can
-	 * close; this cannot be closed by any amount of work on the engine, and an
-	 * operator reading it needs to know that the file will keep coming back the
-	 * same way. Every container format that carries encryption reports it with this
-	 * value, so a scan says the same thing whether the archive was a zip, a
-	 * document, a RAR or a 7z.
-	 */
-	KOF_BROKEN_ENCRYPTED,
-
-	/*
-	 * One past the last, so a caller can size a table of reasons.
-	 *
-	 * Here because the alternative was a literal, and the literal was wrong the
-	 * moment a reason was added: the scanner counted reasons below 4 and printed
-	 * reasons below 4, so the first new one was tallied into the total and then
-	 * left out of the breakdown - 81 objects broken, 53 accounted for. A count
-	 * that does not add up is worse than no count.
-	 */
-	KOF_BROKEN_COUNT
-};
+/* enum kof_broken, why an object was not finished: <kofmod/kofbroken.h>, the one vocabulary the host and a module share. */
 
 /*
  * WHAT THE VERDICTOR IS GIVEN to name an object: the diseases it has, resolved to
@@ -754,205 +825,6 @@ struct kof_verdict_in {
 	uint32_t n_diag;
 	uint8_t fmt;            /* enum kof_format of the object */
 	uint8_t arch;           /* enum kgenome_arch */
-};
-
-/*
- * What a scan cost. Exposed because the design rests on a module being cheap for the
- * objects it does not detect, and a number nobody can read is a number nobody keeps
- * honest.
- *
- * `ran` against `considered` is how much the preconditions removed; `bytes_searched`
- * against `object_bytes` is how many times over the content was read.
- */
-struct kof_stats {
-	uint64_t objects, object_bytes;
-
-	/* Objects the walk reached but could not read. Counted, because the walk is the
-	 * engine's now: without this the caller has no way to learn that a file was
-	 * skipped, and a scan that silently omits what it could not open reads as a
-	 * scan that found nothing there. */
-	uint64_t unreadable;
-
-	/*
-	 * Files the walk did not open because the caller said it already had an
-	 * answer - see cache_seen. Counted for the same reason `unreadable` is:
-	 * a scan that quietly visits a tenth of what it was pointed at reads as
-	 * a scan of a tree that has nothing in it.
-	 */
-	uint64_t cached;
-
-	uint64_t considered, ran;
-	uint64_t by_target, by_size, by_arch, by_subtype, by_region;
-
-	uint64_t gram_bytes;             /* cost of building presence sets */
-	uint64_t gram_answers;           /* searches answered without scanning */
-
-	/*
-	 * WHAT THE BATCHED SWEEP DID, AND WHAT IT COST.
-	 *
-	 * `multi_bytes` against `bytes_searched` is the whole claim this engine
-	 * makes about its own scaling: the first is what a region cost read once
-	 * for all of its markers, the second is what was left to read one marker
-	 * at a time. A build where the second grows with the database and the
-	 * first does not is a build where the sweep stopped working, and there is
-	 * no other way to see that from outside.
-	 *
-	 * `multi_degraded` is the sweeps that could NOT finish: the object reached its read bound
-	 * (a hostile file makes every position a candidate), a read of the pack failed or came
-	 * back short (a truncated pack), a slice of the table failed its checksum, or the table of
-	 * what was found was full. Each is reported here and the region is then answered by the
-	 * per-marker path, which is exact - so a nonzero count is time lost, never a detection.
-	 * `multi_reads` is the reads of the pack those sweeps made: the table's records and the
-	 * markers' bytes, which stay in the pack and are read as a candidate needs them.
-	 */
-	uint64_t multi_passes;           /* regions read once for all their markers */
-	uint64_t multi_degraded;         /* sweeps that did not finish (see above) */
-	uint64_t multi_reads;            /* reads of the pack made by sweeps */
-	uint64_t multi_bytes;            /* bytes those passes walked */
-	uint64_t multi_answers;            /* answers written without a search */
-
-	uint64_t searches, bytes_searched;
-
-	/*
-	 * The most produced data alive at once, over the whole scan.
-	 *
-	 * The one number that says whether the memory ceiling actually held. Peak
-	 * rather than current, because the interesting question about a bomb is not
-	 * where it ended up but how high it got, and reported rather than merely
-	 * enforced: a limit nothing can observe is a limit nobody can show works.
-	 */
-	uint64_t peak_resident;
-
-	/*
-	 * HOW A BUFFERED DECODE GOT ITS OUTPUT BUFFER.
-	 *
-	 * A coding whose whole output must stay addressable while it decodes -
-	 * LZMA, NRV2, aPLib, ASPack - needs a flat buffer the size of what it
-	 * produces. When the caller is filling a DECLARED IMAGE the sink
-	 * already is one, and the decode writes straight into it;
-	 * `decode_inplace` counts those. Otherwise a scratch buffer is taken
-	 * and copied across afterwards, and `decode_scratch` counts those.
-	 *
-	 * Published because the difference is a whole extra copy of the output
-	 * and it is invisible from outside: measured on a VMProtect-under-
-	 * MPRESS sample, the scratch path peaked at 15.31 MB where the objects
-	 * alone are 10.21. A caller watching these can see which path its
-	 * workload takes without reading the engine.
-	 */
-	uint64_t decode_inplace;
-	uint64_t decode_scratch;
-
-	/*
-	 * How many times an ask for the emulator was honoured.
-	 *
-	 * Reported because it is a cost a FILE's contents can choose - a diagnose
-	 * asks on what it finds, and interpreting is the most expensive thing
-	 * this engine does. There is a ceiling on it; this is how a reader sees
-	 * how close a scan came to it. See KOF_ENG_USE_EMU in kofmod/kofmodemu.h.
-	 */
-	uint64_t heur_emu;
-
-	/*
-	 * HOW MANY OBJECTS A BOUND CUT, AND SAID SO.
-	 *
-	 * A bound that exists to stop a hostile object (a table of a parser, the
-	 * rounds of a decode, a pending list) may cut a real one short. It never does
-	 * so quietly: the object it cut is marked KOF_BROKEN_LIMIT (unless an earlier
-	 * reason is there) and this counts the object, so a scan of a tree can tell a
-	 * clean answer from one that was bounded. Zero is the normal value.
-	 */
-	uint64_t limit_hits;
-
-	/*
-	 * THE SIMILARITY MATCHER'S WORK, and whether its bound cut any.
-	 * `mutation_visits` is the entries of shared block lists this scanner walked,
-	 * `mutation_trunc_objects` the objects on which the per-object visit budget
-	 * refused a walk (their block counts are lower bounds; zero is normal).
-	 */
-	uint64_t mutation_visits;
-	uint64_t mutation_trunc_objects;
-	/*
-	 * APPENDED FIELDS (memory work; struct kof_stats is read through a pointer
-	 * the engine owns, so a host built against the older header never reads
-	 * past the old end).
-	 *
-	 * `trace_capped`: objects whose decode trace was refused room - by the cap that
-	 * follows the caller's allowance (a quarter of max_resident_bytes, at most
-	 * 32 MiB) or by the ledger. The trace is a cache; the code is decoded again and
-	 * the answer is the same, so this is a cost report and never an incompleteness.
-	 * `peak_norm`: the most the normaliser's working buffers held at once.
-	 * `scan_trims`: calls of kscan_trim that found something to give back.
-	 */
-	uint64_t trace_capped;
-	uint64_t peak_norm;
-	uint64_t scan_trims;
-	/*
-	 * A produced object that could not be spilled to a file, said by reason. Each counts an
-	 * event where the engine fell back to memory under the ceiling (or refused the object):
-	 * `spill_unavailable` no directory a file can be made in, `spill_small` too little
-	 * free space, `spill_full` a write failed mid-object (the object is dropped, not
-	 * cut), `spill_ram` the default directory is a RAM filesystem so the object stayed in
-	 * heap, `spill_ceiling` the memory ceiling was reached while the file was not an option
-	 * (the object is refused and marked KOF_BROKEN_LIMIT, limit_hits moves).
-	 */
-	uint64_t spill_unavailable, spill_small, spill_full, spill_ram, spill_ceiling;
-	/* Assembled images the emulator run handed to the child instead of copying into it. */
-	uint64_t emu_adopted;
-	/* APPENDED: container members whose NAME was longer than the container's format
-	 * allows (see oc_name_limit in scanners/objctx_child.c for the limit of each and its
-	 * standard). Such a member is opened without a name, its object is reported
-	 * KOF_BROKEN_DAMAGED and this counts it; zero is the normal value. */
-	uint64_t names_invalid;
-	/*
-	 * APPENDED (similarity index in the pack): `mutation_io_objects` is the objects on
-	 * which the matcher could not read all it needed from the pack's index file - the
-	 * object's read allowance ran out (KOF_MTN_S_IO_BUDGET), a read failed because the
-	 * file is shorter than it was (KOF_MTN_S_IO_ERROR), or a 64 KiB slice did not match its
-	 * checksum (KOF_MTN_S_SLICE_CRC). Their block counts are lower bounds; zero is normal.
-	 * `mutation_io_bytes` is what this scanner has read from that file.
-	 */
-	uint64_t mutation_io_objects;
-	uint64_t mutation_io_bytes;
-	/*
-	 * APPENDED (tree-wide interpreter allowance, kof_scan_option.max_emu_insn):
-	 * `emu_insn` is the instructions the interpreter executed for the trees this scanner
-	 * has scanned (unpack runs, heuristic runs, the diagnose scan's emulations);
-	 * `emu_budget_denied` is the objects whose run or emulating route was refused or cut
-	 * because their tree had spent its allowance. Those objects read KOF_BROKEN_LIMIT and
-	 * are in limit_hits as well. Zero is the normal value of the second.
-	 */
-	uint64_t emu_insn;
-	uint64_t emu_budget_denied;
-	/* APPENDED: objects whose own analysis was cut by its budget while a child they
-	 * opened into carries the evidence - not broken, counted here and in
-	 * kof_result.analysis_moot (scanners/scan_verdict.c, sx_verdict_make). */
-	uint64_t analysis_moot;
-	/* APPENDED: the engine's check, per top-level file, of a host that registered
-	 * on_event_detected: `verdicts_counted` files had a verdict (a roll-up counts
-	 * them), `verdicts_delivered` of those were given a verdict event, and
-	 * `verdict_lost` is the difference. Zero is the only correct value; a nonzero
-	 * one is a defect of the engine and kofscanner prints it as an error. */
-	uint64_t verdicts_counted, verdicts_delivered, verdict_lost;
-	/*
-	 * APPENDED (audit_mem, work-once counters; they exist in every build, the [mem]/[work] traces only in DEBUG=1). Each counts how many times this scanner
-	 * BUILT a product, so a test divides by `objects`: the similarity feed of an object (`work_feeds`, at most one an object), a diagnose form's expression
-	 * (`work_form_asks`, at most one a form and object), a matcher of a form (`work_form_matchers`, at most one a matcher, form and object), the verdict's
-	 * diseases and diagnoses (`work_verdicts`, one an object that reaches the verdict stage) and the catalog verdict (`work_catalogs`, at most one an object).
-	 */
-	uint64_t work_feeds, work_form_asks, work_form_matchers, work_verdicts, work_catalogs;
-	/*
-	 * APPENDED (prototype 2026-10-30; again since 2026-11-15, CFG signing disabled by the owner, function units carry no similarity signature -
-	 * kgenome_mutation_signature): the objects on which the feed
-	 * met at least one function unit and did not sketch it (KOF_MTN_S_FUNC_UNSIGNED). A block cut from a function scores 0 there; the objects are
-	 * counted, not lost. Zero means the objects had no function unit or no pack had a block. Not an error.
-	 */
-	uint64_t mutation_unsigned_objects;
-	/*
-	 * APPENDED (phase A3a, FP-18): the objects on which the cut of a function region did not offer a function of the table as a unit - it lies outside the code region, or the
-	 * library's span touches it (KOF_MTN_S_FUNC_DROPPED). The units that are signed do not change; this says that some function was not looked at, and the object carries
-	 * the library's code. Zero: every function of the table was offered (or the object had no function region).
-	 */
-	uint64_t mutation_dropped_objects;
 };
 
 #endif /* KOFRESULT_H */

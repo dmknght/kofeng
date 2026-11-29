@@ -276,13 +276,17 @@ static void t_sites(void)
 	L.site_at = at;
 	L.site_node = node;
 	L.n_site = 3;
-	/* the instruction's first byte, a byte inside it, and nothing outside it */
+	/* the instruction's first byte, and nothing else: a site is the first byte of its instruction for every route (LGC-1c, lgfix1; a byte
+	 * inside it - a relocation's field - was accepted for a relocatable object whose route never put its node there) */
 	in.at = 0x10;
 	in.len = 1;
 	CK(kgenome_lineage_site_in(&L, &in, &n) && n == 5);
 	in.at = 0x30;
 	in.len = 4;
-	CK(kgenome_lineage_site_in(&L, &in, &n) && n == 7);            /* a relocation's field, inside it */
+	CK(!kgenome_lineage_site_in(&L, &in, &n));                     /* a site inside it is no site of it */
+	in.at = 0x31;
+	CK(kgenome_lineage_site_in(&L, &in, &n) && n == 7);
+	in.at = 0x30;
 	in.len = 1;
 	CK(!kgenome_lineage_site_in(&L, &in, &n));                     /* ends before it */
 	in.at = 0x11;

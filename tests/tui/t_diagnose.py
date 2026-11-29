@@ -63,19 +63,19 @@ def shared_header_is_the_same_on_every_tab():
             r = v.row(head_row(v))
             check('Family [ Mirai ]' in r and 'Variant [ ? ]' in r and 'Type [' not in r, '%s: %r' % (name, r[:60]))
             t = txt(v)
-            check('Format' in t and 'Option' in t and '[+ Options]' in t,
+            check('Format' in t and 'File metadata' in t and '[+ Metadata]' in t,
                   'shared rows missing on %s' % name)
             # the region list is no header row: it sits under the table of the Patterns and Blocks tabs
             if name != 'Blocks':          # (on Blocks it is below the block table, off the screen)
                 check(('Region' in t) == (name == 'Patterns'), 'region row on %s' % name)
             # and they are above the bar, which is where "shared" is drawn
-            check(prow(v, '[+ Options]')[1] < tab_row(v), 'options are not above the title bar on %s' % name)
+            check(prow(v, '[+ Metadata]')[1] < tab_row(v), 'options are not above the title bar on %s' % name)
 
 
 @case(A)
 def option_row_is_the_shared_options_control():
     with ko() as v:
-        click_in_panel(v, '[+ Options]')
+        click_in_panel(v, '[+ Metadata]')
         check(v.has('Architecture') or v.has('arch') or v.has('Subtype') or v.has('Size'),
               'options menu not shown: %r' % [v.row(y)[:50] for y in panel(v)][:8])
         v.esc()
@@ -93,40 +93,48 @@ def patterns_tab_has_intron_matchers_and_conditions():
 
 
 @case(A)
-def blocks_tab_has_mutation_blocks_and_matchers_and_no_conditions():
+def blocks_tab_has_mutation_blocks_matchers_and_the_conditions():
+    """RENAMED and FLIPPED 2026-11-26 (owner: "Condition giờ phải là global panel"): it was ..._and_no_conditions; the conditions are every
+    tab's now, so the Blocks tab draws the Conditions section (and no condition until one is made)."""
     with ko() as v:
         open_tab(v, 'Blocks')
         fold_mutation(v)            # the table is hundreds of rows; the rest is below it
         t = txt(v)
         check('Mutation blocks' in t and ' Matchers' in t, t[:300])
-        check(' Conditions' not in t and '[+ Condition]' not in t and 'Matchers:' not in t, 'the Blocks tab has conditions: %r' % t[-300:])
+        check(' Conditions' in t and '[+ Condition]' in t and 'Matchers:' not in t, 'the Blocks tab conditions: %r' % t[-300:])
         check('Intron' not in t and 'Diagnoses' not in t, 'another tab leaked into Blocks')
         check('[+ Matcher]' not in t, 'a block matcher is made by ticking, not by a button')
         check('[+ String]' not in t)
 
 
 @case(A)
-def graphs_tab_draws_nothing_to_build_and_no_diagnose_table():
+def graphs_tab_draws_the_conditions_and_no_diagnose_table():
+    """RENAMED and FLIPPED 2026-11-26 (owner: the conditions are a global panel): it was graphs_tab_draws_nothing_to_build_...; the Graphs tab
+    draws the Conditions section and nothing of the other tabs."""
     with ko() as v:
         open_tab(v, 'Graphs')
         t = txt(v)
         check('Diagnoses' not in t and 'Lineage' not in t, 'the Graphs tab shows the old diagnose table: ' + t[:300])
-        check('Conditions' not in t, 'the Graphs tab has a Conditions heading')
-        check('[+ Condition]' not in t and '[+ Matcher]' not in t and 'Intron' not in t and
-              'Mutation blocks' not in t, 'graphs tab offers something to build: %r' % t[:300])
+        check(' Conditions' in t and '[+ Condition]' in t, 'the Graphs tab has no Conditions section: %r' % t[-300:])
+        check('[+ Matcher]' not in t and 'Intron' not in t and
+              'Mutation blocks' not in t, 'graphs tab offers another tab\'s table: %r' % t[:300])
         check(v.alive())
 
 
 # ---------------------------------------------------------- string matcher kinds
 @case(A)
 def string_matcher_menu_offers_only_find_str_and_find_at():
+    """No kind menu (owner 2026-11-25): [+ Matcher] adds a string matcher; its mode menu is the three modes, in words."""
     with ko() as v:
         add_string(v, 'GCC')
         p = prow(v, '[+ Matcher]')
         v.click(*p)
-        check(v.has('find_str', rows=(p[1], v.rows)) and v.has('find_at (offset)', rows=(p[1], v.rows)))
+        y = matcher_rows(v)[-1][1] + 1
+        v.click(v.row(y).index('Find any') + 2, y)
+        for w in ('Find any', 'Find all', 'Find at least'):
+            check(v.has(w, rows=(y, v.rows)), 'mode %r not offered' % w)
         check(not v.has('find_similar') and not v.has('find_sim') and not v.has('find_all') and
-              not v.has('find_any') and not v.has('find_multi'), 'another kind is offered')
+              not v.has('find_any') and not v.has('find_multi') and not v.has('find_at'), 'an identifier is drawn')
         v.esc()
 
 
@@ -139,7 +147,7 @@ def condition_matcher_menu_uses_the_same_two_words():
         click_in_panel(v, '[+ Condition]')
         y = [y for y in panel(v) if 'Matchers: None' in v.row(y)][0]
         v.click(v.row(y).index('[+ Matcher]') + 3, y)
-        check(v.has('1  find_str', rows=(y, y + 6)) and v.has('2  find_at', rows=(y, y + 6)),
+        check(v.has('M1  find_str', rows=(y, y + 6)) and v.has('M2  find_str', rows=(y, y + 6)),     # leaf names (2026-11-26)
               [v.row(yy)[:60] for yy in range(y, y + 6)])
         check(not v.has('find_all') and not v.has('find_multi'))
         v.esc()
@@ -156,11 +164,11 @@ def ticking_a_block_adds_a_find_sim_matcher_and_unticking_drops_it():
         eq([r[1] for r in rows], [h1, h2], 'matchers by hash after two ticks')
         eq([r[2] for r in rows], [70, 70], 'default thresholds')
         # untick the first one, by its row in the (folded) table
-        y = [y for y in panel(v) if re.match(r'\s+\[x\]\s+0x[0-9a-f]{8}\s+%s' % h1, v.row(y))][0]
+        y = [y for y in panel(v) if re.match(r'\s+\[x\]\s+0x[0-9a-f]{8}\s+M:%s' % h1, v.row(y))][0]
         v.click(v.row(y).index('[x]') + 2, y)
         rows = sim_rows(v)
         eq([(r[0], r[1]) for r in rows], [(1, h2)], 'the first matcher is dropped and the next one renumbered')
-        y = [y for y in panel(v) if re.match(r'\s+\[x\]\s+0x[0-9a-f]{8}\s+%s' % h2, v.row(y))][0]
+        y = [y for y in panel(v) if re.match(r'\s+\[x\]\s+0x[0-9a-f]{8}\s+M:%s' % h2, v.row(y))][0]
         v.click(v.row(y).index('[x]') + 2, y)
         eq(sim_rows(v), [], 'no matcher left after the last block is unticked')
 
@@ -173,7 +181,7 @@ def block_matcher_is_two_rows_hash_threshold_and_unit_cells_and_no_kind_to_choos
         fold_mutation(v)
         y = [y for y in panel(v) if re.match(SIM_ROW, v.row(y))][0]
         r = v.row(y)
-        check(re.search(r'1\.\s+(?:\S+: )?%s\s+Threshold: >= \[\s*70\]%%' % h, r), r[:90])
+        check(re.search(r'H1\s+(?:\S+: )?M:%s\s+Threshold: >= \[\s*70\]%%' % h, r), r[:90])     # H1 and M: since 2026-11-26
         check('find_sim' not in r, 'the word find_sim is printed: %r' % r)
         check('[comment...]' in r and '[x]' not in r, 'row: %r' % r)
         x = r.index(h) + 2
@@ -215,7 +223,7 @@ def conditions_have_a_tag_and_neither_variant_nor_verdict():
         check('Tag: none' in t and 'choose one' not in t, t[-300:])
         check('Type: ?' in t, 'no Type cell beside the Tag cell: %r' % t[-300:])
         check('Verdict' not in t, 'old columns still drawn: %r' % t[-300:])
-        check('Matchers: 1' in t)
+        check('Matchers: M1' in t)                    # the leaf name (2026-11-26), was `1`
 
 
 @case(A)
@@ -246,24 +254,26 @@ def tag_is_chosen_from_the_syndromes_catalog_and_never_typed():
 
 
 @case(A)
-def a_condition_names_only_string_matchers_and_the_blocks_tab_has_none():
+def a_condition_names_every_leaf_kind_on_every_tab():
+    """RENAMED and FLIPPED 2026-11-26 (owner: one condition panel over every leaf kind): it was
+    a_condition_names_only_string_matchers_and_the_blocks_tab_has_none. The condition made on Patterns is drawn on the Blocks tab too, once,
+    and a new condition's [+ Matcher] offers the string matcher M1 AND the block matcher H1."""
     with ko(grow=18) as v:
-        str_condition(v)                       # a Patterns condition over a find_str
+        str_condition(v)                       # a condition over a find_str
         open_tab(v, 'Blocks')
         tick_blocks(v, 1)
         fold_mutation(v)
         t = txt(v)
-        check('Matchers: 1' not in t and '[+ Condition]' not in t and ' Conditions' not in t,
-              'the Blocks tab draws a condition: %r' % t[-300:])
+        check(len(re.findall(r'Matchers: M1\b', t)) == 1 and t.count('[+ Condition]') == 1 and ' Conditions' in t,
+              'the Blocks tab does not draw the condition: %r' % t[-300:])
         open_tab(v, 'Patterns')
         t = txt(v)
-        check(len(re.findall(r'Matchers: 1\b', t)) == 1 and t.count('[+ Condition]') == 1, t[-300:])
-        y = [y for y in panel(v) if 'Matchers: 1' in v.row(y)][0]
+        check(len(re.findall(r'Matchers: M1\b', t)) == 1 and t.count('[+ Condition]') == 1, t[-300:])
         click_in_panel(v, '[+ Condition]')
         y = [y for y in panel(v) if 'Matchers: None' in v.row(y)][0]
         v.click(v.row(y).index('[+ Matcher]') + 3, y)
-        check(v.has('find_str', rows=(y, y + 4)) and not v.has('find_sim', rows=(y, y + 4)),
-              'condition menu: %r' % [v.row(yy)[:60] for yy in range(y, y + 4)])
+        check(v.has('M1  find_str', rows=(y - 6, y + 6)) and v.has('H1  find_sim', rows=(y - 6, y + 6)),
+              'condition menu: %r' % [v.row(yy)[:60] for yy in range(y - 6, y + 6)])
         v.esc()
 
 
@@ -395,7 +405,7 @@ def output_lists_each_block_matcher_as_its_own_unit_with_hash_and_threshold():
         check(src.startswith('KOF_DIAG_NAME(trojan_zeus_execute-memory_01);\nKOF_TARGET_FORMAT(KOF_FMT_ELF);\n'
                              'KOF_DIAG_FAMILY("Zeus");\nKOF_DIAG_VARIANT("A");\nKOF_DIAG_TYPE(KOF_MALTYPE_TROJAN);\n'
                              'KOF_DIAG_TAG("execute-memory");\nKOF_MUTATION_BLOCK(b0, KOF_SCAN_ELF_DATA, '), src[:400])
-        check(src.endswith(');\nKOF_DIAG_SIMILAR(m1, 70, b0);\n'), src[-120:])
+        check(src.endswith(');\nKOF_DIAG_SIMILAR(H1, 70, b0);\n'), src[-120:])        # the leaf name H1 (2026-11-26), was m1
 
 
 @case(A)

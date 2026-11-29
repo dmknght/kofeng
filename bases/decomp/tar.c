@@ -58,13 +58,13 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			continue;
 
 		/* What this entry is called, for the report. */
-		kunp_rcstruct_name(e->name_off, e->name_len);
+		kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
 
 		/* A refused window is this entry's and not the table's end: the entries after it
 		 * are as readable as before, and when the host has really stopped (the tree's
 		 * quota or window allowance) the next ask is answered at once and the report is
 		 * the host's - the same as zip.c. */
-		if (kunp_rcstruct_window(e->data_off, e->size))
+		if (kof_rebuild_window(e->data_off, e->size))
 			opened++;
 	}
 
@@ -79,7 +79,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * than refuses.
 	 */
 	if (t->anomalies & (KOF_TAR_ANOM_TRUNCATED | KOF_TAR_ANOM_BAD_SIZE))
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 	/* A table of the parse that could not grow is the engine's to report: it reads
 	 * KOF_TAR_ANOM_ENTRIES_FULL and _EXTENTS_FULL after the parse (kof_parser_cut_bits). */
 }

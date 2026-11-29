@@ -16,7 +16,15 @@
 #include <string.h>
 
 
-/* The module that RUNS the object and harvests the run: see the ONLY test in sx_unp_eligible. */
+/*
+ * The module that RUNS the object and harvests the run: see the ONLY test in sx_unp_eligible.
+ *
+ * STILL A NAME COMPARE, the one left (check-rules "packer name and version" (d) names it in EXEMPT). The
+ * engine resolves no other identity for this module: its record carries step UNPACK like every packer,
+ * no flag, and the module pointer is known only once it runs, which is after this gate. Either
+ * replacement is new module data. TODO(owner): a declared step of its own (KOF_ANALYZE_* appended, no
+ * record layout move, an ABI vocabulary word) or a declared flag; default until then: the content word.
+ */
 static int sx_unp_is_interpreter(const struct kof_scanner *sc, const struct kof_module *m)
 {
 	const char *c = kof_db_content(sc->eng, m);
@@ -115,21 +123,18 @@ static void unpack_turn(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 			  (unsigned)(sc->child.n - k0));
 		/* A module that has not read a table the object has - see sx_walk_check. */
 		sx_walk_check(sc, ctx, m);
-		/* What a carve produced does not make its host
-		 * a wrapper - see KOF_ANALYZE_CARVE. */
-		if (m->step == KOF_ANALYZE_CARVE &&
-		    sc->child.n > k0)
-			sc->child.n_carved += sc->child.n - k0;
 	}
 	sc->mod.cur = NULL;
+	/* ROUTINE V2: what a forced run handed over to, an executable built in memory, goes out as the host's EMBEDDED child, now that the
+	 * module's turn has ended (objctx_emu_rebuild.c) */
+	kof_scan_emu_files_out(ctx, sc);
 	/* What it marked goes out; nothing it did names the object. */
 	if (res)
 		sx_mod_end(sc, res);
-	/* A build claimed by a module that opened nothing is
+	/* A version said by a module that opened nothing is
 	 * a guess about somebody else's file - see
 	 * kof_scanner.obj.open.pend_build. */
 	sc->obj.open.pend_build[0] = 0;
-	sc->obj.open.pend_build_of = NULL;
 	/* The machine, if this module asked for one. Its
 	 * regions point into the machine's own memory and the
 	 * module has returned, so nothing may read them
@@ -268,7 +273,7 @@ static int open_gate(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * view and every rule searches them, which is what the view is for; it
 	 * is the structure that is not recovered.
 	 */
-	if (kof_src_kind_of(sc->cur.src) == KOF_ENT_NORMALIZED) {
+	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE) {
 		KOF_TRACE("[unpack] gate closed: a normalised view is matched, not opened\n");
 		return 0;
 	}
@@ -303,7 +308,7 @@ static int open_family(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 {
 	uint32_t i;
 	uint32_t kids0 = sc->child.n;
-	uint32_t carved0 = sc->child.n_carved;
+	uint32_t carved0 = sc->child.n_lvl[KOF_LEVEL_EMBEDDED];
 
 	KOF_TRACE("[unpack] family pass: predict=%s, %u module(s) in the database\n", predict, (unsigned)sc->eng->n_unp);
 	for (i = 0; i < sc->eng->n_unp && !sc->obj.open.broken; i++) {
@@ -330,10 +335,10 @@ static int open_family(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 */
 
 	{
-		int opened = sc->child.n - kids0 > sc->child.n_carved - carved0;
+		int opened = sc->child.n - kids0 > sc->child.n_lvl[KOF_LEVEL_EMBEDDED] - carved0;
 
 		KOF_TRACE("[unpack] family pass done: opened=%d (%u child(ren), %u carved)\n", opened,
-			  (unsigned)(sc->child.n - kids0), (unsigned)(sc->child.n_carved - carved0));
+			  (unsigned)(sc->child.n - kids0), (unsigned)(sc->child.n_lvl[KOF_LEVEL_EMBEDDED] - carved0));
 		return opened;
 	}
 }
@@ -357,7 +362,7 @@ static int open_family(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * them unreadable by construction.
 	 *
 	 * Ordering is the whole fix, because the carve module cannot tell: it
-	 * asks kunp_opened_already, and running first it is always the answer
+	 * asks kof_rebuild_opened, and running first it is always the answer
 	 * "no". Deciding by kind rather than by database order also keeps it out
 	 * of the hands of whoever adds the next module.
 	 *
@@ -408,7 +413,14 @@ static int open_pass(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		 * The budget is the one thing that genuinely stops the tree,
 		 * and it is the only thing this now stops for.
 		 */
-		if (sc->obj.open.broken == KOF_BROKEN_LIMIT) {
+		/*
+		 * THE TREE'S STOP, NOT ANY LIMIT (rule 4). `broken` reads LIMIT also when ONE entry
+		 * met its own bound (oc_scan_capped: a run's region table, the import declaration
+		 * table, a ratio clamp), and that says nothing about the next module. Measured on four
+		 * Themida runs: the harvest's region cap set it and the pass ended here although no
+		 * tree budget was spent. `open.stop` is set only by the sticky stop.
+		 */
+		if (sc->obj.open.stop) {
 			KOF_TRACE("[unpack] general pass stopped early: the tree's budget is gone (module %u not tried)\n",
 				  (unsigned)i);
 			return 0;       /* nothing left to spend on this tree */
@@ -531,7 +543,7 @@ uint32_t sx_open_end(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * It used to be - a chain of three gates (a rule's ask, a producer's ask and
 	 * the entropy gate) ended in a branch that did nothing but count, because the
 	 * run itself had moved into the unpack modules: a module asks with
-	 * kunp_emu_run and the host answers in oc_emu_run, from emu_stance above, in
+	 * kgenome_emu_ask_run and the host answers in oc_emu_run, from emu_stance above, in
 	 * ONE place. The chain was left behind with its comments and one live side
 	 * effect, `heur_emu++`, which counted every ask and then counted the run again
 	 * - so a scan spent its whole-scan ceiling at half the runs it was meant to

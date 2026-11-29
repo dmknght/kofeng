@@ -148,6 +148,72 @@ static LA_UNUSED int lg_scan(struct lg_scan *sc, const struct lg_img *g, int tar
 	return sc->s != NULL;
 }
 
+/*
+ * THE USE CHAIN (diag_scan.c use_chain_settle, owner 2026-11-17): a later consumer of a value is also drawn from the earlier consumer that dominates
+ * it, by a link of kind SHARED and the same role, and its direct link from the producer stays (KGENOME_DIAG_IN_UNDRAWN). The oracle has the producer's
+ * links only, so a chain link is not compared as a link: it is held to what it claims - the two consumers take the value of ONE producer through a proven
+ * produced link of the same class (a descriptor; a region), and those two links are the oracle's to judge. A chain link that claims more stays in the set
+ * and fails as a link the oracle does not have. LIMIT: which consumer dominates which is the engine's frame; the oracle does not check the choice.
+ * The class is spelled here on its own (an oracle that called the engine's would agree with it by construction).
+ */
+static LA_UNUSED unsigned lg_value_class(uint8_t role)
+{
+	if (role == KGENOME_DIAG_ROLE_FD)
+		return 1u;
+	if (role == KGENOME_DIAG_ROLE_BUFFER || role == KGENOME_DIAG_ROLE_SOURCE || role == KGENOME_DIAG_ROLE_TARGET)
+		return 2u;
+	return 0u;
+}
+
+/* The producer of node `node`'s value of class `cls` through a proven produced link (of role `role` when it is not 0), or `n` when there is none. */
+static LA_UNUSED uint32_t lg_value_from(const struct kgenome_diag_scan *s, uint32_t n, uint32_t node, unsigned cls, uint8_t role, uint32_t want)
+{
+	const struct kgenome_diag_hit *h = kgenome_diag_scan_at(s, node);
+	uint32_t k;
+
+	for (k = 0; h && k < h->n_in; k++)
+		if (h->in[k].from < n && h->in[k].kind == KGENOME_DIAG_KIND_PRODUCED && h->in[k].how == KGENOME_DIAG_LINK_PROVEN &&
+		    lg_value_class(h->in[k].role) == cls && (!role || h->in[k].role == role) && (want == n || h->in[k].from == want))
+			return h->in[k].from;
+	return n;
+}
+
+/* 1 when input k of node i is a use chain link that holds (see above). */
+static LA_UNUSED int lg_chain_holds(const struct kgenome_diag_scan *s, uint32_t n, uint32_t i, const struct kgenome_diag_in *x)
+{
+	const unsigned cls = lg_value_class(x->role);
+	const struct kgenome_diag_hit *e = kgenome_diag_scan_at(s, x->from);
+	uint32_t k;
+
+	if (x->kind != KGENOME_DIAG_KIND_SHARED || !cls || x->from >= n || x->from == i || !e)
+		return 0;
+	/* some producer P feeds the earlier consumer a value of the class, and feeds this one the same value in this role */
+	for (k = 0; k < e->n_in; k++)
+		if (e->in[k].from < n && e->in[k].kind == KGENOME_DIAG_KIND_PRODUCED && e->in[k].how == KGENOME_DIAG_LINK_PROVEN &&
+		    lg_value_class(e->in[k].role) == cls && lg_value_from(s, n, i, cls, x->role, e->in[k].from) != n)
+			return 1;
+	return 0;
+}
+
+/*
+ * THE MODEL'S PROGRAMS HAVE CALL SITES, and the oracle states links between them. The lineage stage also makes a node of every store through a
+ * pointer one producer made (mem-action-write, lgfix1 D4; diag_lineage_solve.c store_node), which the model does not declare: those are
+ * checked by the ground truth (tests/lineage_truth C1, C12) and are not counted here - neither their links nor the nodes.
+ */
+static LA_UNUSED int lg_is_store(const struct kgenome_diag_hit *h)
+{
+	return h && h->cap == KGENOME_NUCLEO_ACTION_WRITE;
+}
+
+static LA_UNUSED uint32_t lg_call_nodes(const struct kgenome_diag_scan *s)
+{
+	uint32_t i, n = 0;
+
+	for (i = 0; i < kgenome_diag_scan_count(s); i++)
+		n += !lg_is_store(kgenome_diag_scan_at(s, i));
+	return n;
+}
+
 static LA_UNUSED void lg_actual(struct lg_links *out, const struct lg_scan *sc)
 {
 	uint32_t i, k, n = kgenome_diag_scan_count(sc->s);
@@ -156,8 +222,12 @@ static LA_UNUSED void lg_actual(struct lg_links *out, const struct lg_scan *sc)
 	for (i = 0; i < n; i++) {
 		const struct kgenome_diag_hit *h = kgenome_diag_scan_at(sc->s, i);
 
+		if (lg_is_store(h))
+			continue;
 		for (k = 0; k < h->n_in && out->n < LG_MAXLINK; k++) {
 			if (h->in[k].from >= n)
+				continue;
+			if (lg_chain_holds(sc->s, n, i, &h->in[k]))
 				continue;
 			out->v[out->n].child = (uint32_t)h->at;
 			out->v[out->n].parent = (uint32_t)kgenome_diag_scan_at(sc->s, h->in[k].from)->at;
@@ -514,8 +584,8 @@ static int lg_camp_one(void *user, const struct lg_prog *p, const struct lg_cg *
 			fails++;
 		fails += lg_check_oblig(o, p, c, g, target, &sc, what);
 	}
-	if (kgenome_diag_scan_count(sc.s) != (uint32_t)p->nsite) {
-		printf("  %s: %u nodes, the program has %d call sites\n", what, kgenome_diag_scan_count(sc.s), p->nsite);
+	if (lg_call_nodes(sc.s) != (uint32_t)p->nsite) {
+		printf("  %s: %u nodes, the program has %d call sites\n", what, lg_call_nodes(sc.s), p->nsite);
 		fails++;
 	}
 	if (!strip)

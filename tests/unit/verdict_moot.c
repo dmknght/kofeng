@@ -40,9 +40,12 @@ static void run(kof_scanner *sc, uint32_t kids, uint32_t views, uint32_t carved,
 {
 	memset(&res, 0, sizeof res);
 	res.broken = broken;
+	/* the children by level, as oc_kid_push counts them: views NORMALIZE, carves EMBEDDED, the rest UNPACK */
+	memset(sc->child.n_lvl, 0, sizeof sc->child.n_lvl);
 	sc->child.n = kids;
-	sc->child.n_views = views;
-	sc->child.n_carved = carved;
+	sc->child.n_lvl[KOF_LEVEL_NORMALIZE] = views;
+	sc->child.n_lvl[KOF_LEVEL_EMBEDDED] = carved;
+	sc->child.n_lvl[KOF_LEVEL_UNPACK] = kids - views - carved;
 	sx_verdict_gap(sc, NULL, &res, 1);    /* the analysis was cut, nothing matched */
 }
 
@@ -78,7 +81,8 @@ int main(int argc, char **argv)
 	ok("an earlier reason is kept", res.broken == KOF_BROKEN_DAMAGED && !res.analysis_moot);
 
 	/* the fake children are not a list the scanner owns */
-	sc->child.n = sc->child.n_views = sc->child.n_carved = 0;
+	sc->child.n = 0;
+	memset(sc->child.n_lvl, 0, sizeof sc->child.n_lvl);
 	kscan_free(sc);
 	keng_close(e);
 	printf("verdict moot: %s\n", fails ? "FAILED" : "ok");

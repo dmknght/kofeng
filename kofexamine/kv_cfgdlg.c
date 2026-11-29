@@ -192,7 +192,8 @@ void draw_cfgd(struct out *o, struct view *v)
 		body.user = &u->dis;
 	} else if (u->tab == KV_CFG_TAB_LINEAGE) {
 		/* the room is the body's rows of the last frame: the box keeps its size from tab to tab (below), so it is this frame's too */
-		kv_lineagebody_size(&u->lin, u->m.geo.body_rows > 0 ? (uint32_t)u->m.geo.body_rows : 0u, &body.n_row, &body.n_col);
+		kv_lineagebody_size(&u->lin, u->m.geo.body_rows > 0 ? (uint32_t)u->m.geo.body_rows : 0u,
+				    u->m.geo.body_cols > 0 ? (uint32_t)u->m.geo.body_cols : 0u, &body.n_row, &body.n_col);
 		body.row = kv_lineagebody_row;
 		body.user = &u->lin;
 	} else if (u->tab == KV_CFG_TAB_OVERVIEW) {
@@ -216,18 +217,21 @@ void draw_cfgd(struct out *o, struct view *v)
 	in.n_tab = KV_CFG_TABS;
 	in.tab_sel = (int)u->tab;
 	{
-		/* and the Lineage tab's two panes whole: the drawing and what it left out, the rule, a link row with its tick box (a screen too small for them
-		 * gets the box the screen has, and each pane scrolls) */
-		uint32_t i, lw = u->lin.g.width, lh = u->lin.g.height + u->lin.n_xl + 1u + u->lin.gv.n_note;
+		/* and the Lineage tab's two panes whole: the drawing and what it left out, the rule, the table's heading and its rows at their natural width
+		 * (a screen too small for them gets the box the screen has, and each pane scrolls both ways) */
+		uint32_t lw = u->lin.g.width, lh = u->lin.g.height + u->lin.n_xl + 2u + u->lin.gv.n_note;
 
-		for (i = 0; i < u->lin.gv.n_note; i++)
-			if (strlen(u->lin.gv.note[i].text) + 4u > lw)
-				lw = (uint32_t)strlen(u->lin.gv.note[i].text) + 4u;
+		if (u->lin.t_nat > lw)
+			lw = u->lin.t_nat;
 		if (lw > ov_c)
 			ov_c = lw;
 		if (lh > ov_r)
 			ov_r = lh;
 	}
+	/* KNOWN DEFECT KV-CFG-W1 (2026-11-26, M) [sev L]: draw_cfgd sizes the box from the Overview, Graph and Lineage tabs and never the Disasm tab (its rows are made on
+	 * its first press, the box must keep its size from tab to tab), so a Disasm row wider than the others is cut at the box and read by scrolling sideways. It was
+	 * hidden until lgdraw2: the Lineage table's one-line rows (about 95 columns) made every box that wide. Trigger: cv_small of the cfg_view scene, a compare's note.
+	 * Reproducer: tests/tui/t_cfg_view.py disasm_tab_lists_... (scrolls to the note). Fix: measure the Disasm rows' width at open without making the rows. */
 	in.want_w = (int)(ov_c > gr_c ? ov_c : gr_c) + 5;     /* the frame, the margin column of the body and the widest row: the longest line was the calls title, which hid that the margin was not counted */
 	in.want_h = (int)(ov_r > gr_r ? ov_r : gr_r) + 2;
 	kv_cover_begin(&u->cv);

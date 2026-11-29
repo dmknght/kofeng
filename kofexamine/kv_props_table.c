@@ -34,6 +34,9 @@ const char *prop_tone_sgr(enum dash_tone t)
 	case DT_BIND: return A_S_BIND;
 	case DT_REFS: return A_D_REG;
 	case DT_ENT:  return A_D_OFF;
+	case DT_LOW:  return "\033[32m";       /* green */
+	case DT_MID:  return "\033[33m";       /* yellow */
+	case DT_HIGH: return "\033[31m";       /* red */
 	default:      return "";
 	}
 }
@@ -175,7 +178,7 @@ void prop_block(const struct dash_block *b)
 	uint32_t i, k;
 
 	/* A block's heading is bold and takes no blank line above it: the blocks of a page follow one another. */
-	if (b->head[0] && (b->n || b->not_shown))
+	if (b->head[0] && (b->n || b->not_shown || b->head_alone))
 		prop_add(A_BOLD "%s" A_OFF, b->head);
 	for (i = 0; i < b->n; i++) {
 		const struct dash_row *r = &b->row[i];

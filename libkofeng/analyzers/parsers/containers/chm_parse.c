@@ -508,7 +508,7 @@ static void chm_place_coded(kof_buf f, struct chw *w)
 		start = frame - frame % c->lzx_reset_interval;
 		skip = uoff - start * c->lzx_frame;
 		/* out_hint packs both into one word, so both have to fit in
-		 * one half of it - see KOF_UNP_LZX. */
+		 * one half of it - see KUNCOAT_METHOD_LZX. */
 		if (start >= (uint64_t)n || skip > 0xffffffffu ||
 		    e->len > 0xffffffffu) {
 			c->n_unreachable++;
@@ -568,7 +568,7 @@ static void chm_place_coded(kof_buf f, struct chw *w)
 		e->out_hint = (skip << 32) | e->len;
 		/* Named only now: the window comes from ControlData, which the
 		 * walk had not seen yet when the entry was recorded. */
-		e->coding[0] = (uint16_t)KOF_UNP_LZX_RESET(c->lzx_window_bits);
+		e->coding[0] = (uint16_t)KUNCOAT_METHOD_LZX_RESET(c->lzx_window_bits);
 	}
 }
 

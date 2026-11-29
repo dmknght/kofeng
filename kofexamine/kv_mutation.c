@@ -149,17 +149,17 @@ static int mtn_mark(struct view *v, const struct object *o,
 	/*
 	 * A FUNCTION UNIT IS A ROW WITH A CFG SIGNATURE, or the reason it has none. The engine signs it (kof_cfgsign_function: the same function
 	 * the scanner's feed calls, with the same floor), and this only keeps what it answered: the keys as the row's hashes, the fold as its id.
-	 * A unit below the floor (or undecodable, or of an architecture with no rules) stays listed and unsigned: `nosig`, no hashes, no id, and
+	 * A unit below the floor (or undecodable, or of an architecture with no rules) stays listed and unsigned: `sig` NONE, no hashes, no id, and
 	 * `why` says which state the engine reported. It is never a duplicate of another row and cannot be ticked into a rule.
 	 */
 	if (first) {
 		b->fn_off = first->off;
 		b->fn_len = first->len;
 	}
-	/* A FUNCTION UNIT HAS NO SIGNATURE (kgenome_mutation_signature: KGENOME_MUTATION_SIG_NONE, CFG signing disabled by the owner 2026-11-15): `nosig`, no hashes,
+	/* A FUNCTION UNIT HAS NO SIGNATURE (kgenome_mutation_signature: KGENOME_MUTATION_SIG_NONE, CFG signing disabled by the owner 2026-11-15): `sig` NONE, no hashes,
 	 * no id - its hash cell is a dash and nothing is computed for it. It stays listed (its name opens the function's dialog, whose content is the lineage). */
-	if (kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_NONE) {
-		b->nosig = 1;
+	b->sig = (uint8_t)kgenome_mutation_signature(first);
+	if (b->sig == KGENOME_MUTATION_SIG_NONE) {
 		b->colour = (uint8_t)(v->ed.dr.n_blk % MTN_COLOURS);
 		v->ed.dr.n_blk++;
 		return 1;
@@ -187,7 +187,7 @@ static int mtn_mark(struct view *v, const struct object *o,
 			b->n_hash = cs.sign.n_key;
 			b->id = kof_mutation_fold(b->hash, b->n_hash);
 		} else {
-			b->nosig = 1;
+			b->sig = KGENOME_MUTATION_SIG_NONE;
 		}
 		b->colour = (uint8_t)(v->ed.dr.n_blk % MTN_COLOURS);
 		v->ed.dr.n_blk++;
@@ -395,31 +395,15 @@ static int mtn_take_cb(void *user, uint32_t mask, uint64_t off, uint64_t len,
 	rn = (c->fp && c->fp->region_name && mask != KOF_SCAN_ALL)
 	   ? c->fp->region_name(mask) : NULL;
 	lbl = rn ? kof_region_label(rn) : "ALL";
-	/*
-	 * A function is named by the engine: its symbol, a script's own declared name, or
-	 * `fcn_<offset>` for one nothing names (kof_func_name). A piece that is not a function has
-	 * no name - EXCEPT a script's own remainder unit (owner, 2026-11-06: "for the script case,
-	 * name a block with no function as block_<line_number>"): `first` is NULL here because
-	 * by_function already emitted the real functions and this piece is what mutation_units.c's
-	 * script_remainder() cuts from what is left between them, never an entry of the object's own
-	 * function table. A throwaway KGENOME_FN_SCRIPT entry is built HERE, for naming only, from
-	 * the unit's own (off, len) - and is never passed to mtn_mark below, which still reads the
-	 * real `first` (NULL), so fn_off/fn_len and the CFG-dialog press (kv_decl_blocks.c's
-	 * `fn_row = b->fn_len != 0`) stay exactly as they are today: this names the row, it does not
-	 * turn it into a function row or make its name clickable.
-	 */
-	if (first)
-		(void)kof_func_name(first, c->o->sym, c->o->sym_n, c->o->buf.p, c->o->buf.n, sym, sizeof sym);
-	else if (c->o->ctx.format == KOF_FMT_SCRIPT) {
-		struct kgenome_func blk;
+	/* The row's name is the engine's one decision (kof_unit_name, funcs.h): a function's name, a script piece's block_<line>,
+	 * or the function that holds a piece of code - the hashed piece, which had none (MTN-NAME-1). It does not make the row a
+	 * function row: `first` is passed on as it came. */
+	{
+		const struct kof_unit_name_req nq = { mtn_funcs(c->v, c->o), first, off, len, c->o->ctx.format, c->o->sym, c->o->sym_n,
+						      c->o->buf.p, c->o->buf.n };
 
-		memset(&blk, 0, sizeof blk);
-		blk.off = off;
-		blk.len = len;
-		blk.kind = KGENOME_FN_SCRIPT;
-		(void)kof_func_name(&blk, NULL, 0, c->o->buf.p, c->o->buf.n, sym, sizeof sym);
-	} else
-		sym[0] = 0;
+		(void)kof_unit_name(&nq, sym, sizeof sym);
+	}
 	mtn_mark(c->v, c->o, off, off + len, mask, lbl, rn,
 		 (uint8_t)side, sym, first);
 	return 0;
@@ -703,7 +687,7 @@ void mtn_rescore(struct view *v)
 		const struct kof_scan_cut basis = { .funcs = mtn_funcs(v, o), .lib = o->n_rgn ? NULL : &slib,
 						    .fixed = o->fixed, .n_fixed = o->n_fixed };
 
-		kof_scan_mutation_feed(&ctx, &o->ctx, o->buf, ~0u, 0, &basis, &eb);
+		kof_scan_mutation_feed(&ctx, &o->ctx, o->buf, ~0u, o->level, &basis, &eb);
 	}
 	for (i = 0, nb = 0; i < v->ed.dr.n_blk; i++) {
 		if (v->ed.dr.blk[i].n_hash < kgenome_mutation_block_min(v->ed.dr.blk[i].mask))
@@ -848,7 +832,7 @@ colour:
  */
 /*
  * ON ARRIVAL AT AN OBJECT THE ENGINE SAYS MATCHED: its blocks that decided a matched form are ticked, the way a reader would tick them (so
- * they become matchers), and the header's Family and Variant take the catalog's names of the diagnose (only while the header holds none).
+ * they become matchers), and each such matcher takes the catalog's family, variant and tag of the diagnose that decided its block.
  * What matched is the engine's report (decided_diags); nothing is worked out here.
  */
 static void mtn_from_match(struct view *v)
@@ -856,7 +840,6 @@ static void mtn_from_match(struct view *v)
 	struct object *ob = cur_obj(v);
 	uint32_t n = 0, i;
 	const struct kof_diag_report *dd = decided_diags(v, ob, &n);
-	const struct kof_diag_report *first = NULL;
 
 	struct { uint32_t g; uint32_t id; char name[KDET_TEXT_MAX]; } made[MAX_GROUP];
 	uint32_t n_made = 0;
@@ -873,16 +856,25 @@ static void mtn_from_match(struct view *v)
 			struct kdet_diag kd = { 0 };
 			uint32_t g;
 
-			if (!first)
-				first = d;
 			blk_set_picked(&v->ed, i, 1);
 			/* The matcher that ticking made takes the catalog's tag of the diagnose that decided the block. */
 			g = grp_of_block(&v->ed, i);
 			if (g < MAX_GROUP && kdet_diag_of(v->eng, d->id, &kd) && kd.has_catalog) {
+				int created;
+				struct kv_fam_ui *u = fam_ensure(v, &created);
+
 				snprintf(v->ed.dr.grp[g].tag, sizeof v->ed.dr.grp[g].tag, "%.*s", KOF_NAME_MAX, kd.tag);
-				/* And its type, which the diagnose declares: a unit that is to be recognised as that diagnose has to say the same. */
-				if (kd.type >= 0)
-					v->ed.dr.grp[g].utype = (uint8_t)(kd.type + 1);
+				/* And its family and variant, the catalog's names of the diagnose's ids (the engine's text of a variant, "Mirai.A",
+				 * is not the catalog's name, "Mirai_A"); its type is then the variant's (kof_famcat_variant_type). */
+				if (u) {
+					int32_t f = kv_fam_find_family_id(&u->cat, kdb_diagnose_family(v->eng, d->id));
+					int32_t w = kv_fam_find_variant_id(&u->cat, kdb_diagnose_variant(v->eng, d->id));
+
+					if (f >= 0)
+						unit_pick_family(v, CH_UNIT_GRP | g, (uint32_t)f);
+					if (f >= 0 && w >= 0)
+						unit_pick_variant(v, CH_UNIT_GRP | g, (uint32_t)w);
+				}
 			}
 			/* The link is the diagnose's id value; the name is what the engine turns that id into (the file stem). */
 			if (g < MAX_GROUP && n_made < MAX_GROUP && d->id && kd.name) {
@@ -893,25 +885,6 @@ static void mtn_from_match(struct view *v)
 			/* And the threshold the diagnose demands of that block, not the editor's default. */
 			if (g < MAX_GROUP && kdet_part_need(d, part))
 				v->ed.dr.grp[g].pct = (uint8_t)kdet_part_need(d, part);
-		}
-	}
-	if (first && !v->ed.dr.family[0]) {
-		struct kdet_diag kd;
-		int created;
-		struct kv_fam_ui *u = fam_ensure(v, &created);
-		int32_t f;
-
-		if (u && kdet_diag_of(v->eng, first->id, &kd) && kd.has_catalog) {
-			/* By the ids the diagnose carries: the engine's text of a variant ("Mirai.A") is not the catalog's name ("Mirai_A"). */
-			f = kv_fam_find_family_id(&u->cat, kdb_diagnose_family(v->eng, first->id));
-			if (f >= 0) {
-				int32_t w;
-
-				decl_pick_family(v, (uint32_t)f);
-				w = kv_fam_find_variant_id(&u->cat, kdb_diagnose_variant(v->eng, first->id));
-				if (w >= 0)
-					decl_pick_variant(v, (uint32_t)w);
-			}
 		}
 	}
 	/*
@@ -935,7 +908,7 @@ void mtn_sync(struct view *v)
 		/*
 		 * WHAT THE ENGINE OFFERS ON ARRIVAL IS NOT THE READER'S EDIT (DR-2).
 		 *
-		 * mtn_from_match writes the header's family, variant and note, ticks blocks and sets their tag and
+		 * mtn_from_match ticks blocks and sets each matcher's family, variant, tag and
 		 * threshold, all of which the draft hash mixes, so an untouched draft read as edited at once and
 		 * every guard that asks draft_edited (next/previous file, unpack, dump, rebuild) refused with
 		 * "Finish or undo the draft first". A draft that was not edited BEFORE the arrival takes the

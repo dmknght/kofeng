@@ -12,7 +12,7 @@
  * DEFLATE, bzip2, xz or LZMA1 at any of lc 0-8 x pb 0-4 over the same range.
  *
  * So the codec is a gap in this engine, and the module used to stop at saying
- * so - KOF_UNP_UNSUPPORTED, and nothing produced.
+ * so - KOF_BROKEN_UNSUPPORTED, and nothing produced.
  *
  *
  * IT DRIVES THE INTERPRETER ITSELF NOW, and that is what an unpack module is
@@ -104,7 +104,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * and it is enough for the thing a build is FOR - the layout this
 	 * module reads the object with is 2.x's.
 	 */
-	kunp_rcstruct_build("PE:PECompact 2.x");
+	kof_rebuild_build("2.x");
 
 	kof_debug("PECompact.PE.raw", (uint32_t)(e->file_size >> 10));
 	kof_debug("PECompact.PE.virt", (uint32_t)(e->mem_size >> 10));
@@ -142,12 +142,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * auto-snapshot caught.
 	 */
 	{
-		uint32_t made = eh_fold(ctx, kunp_emu_run(PEC_VOUCH_LEVEL));
+		uint32_t made = eh_fold(ctx, kgenome_emu_ask_run(PEC_VOUCH_LEVEL));
 
 		kof_debug("PECompact.PE.emu", made);
 		if (made)
 			return;
 	}
 
-	KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+	KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 }

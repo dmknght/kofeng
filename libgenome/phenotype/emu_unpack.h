@@ -34,6 +34,19 @@
  * Why this object is worth emulating - and the answer is never "because it
  * might be". Each of these is a positive statement about the file.
  */
+/* Why a run was not attempted (kgenome_emu_unp_report.refused); kgenome_emu_unp_refused_name spells it. */
+enum kgenome_emu_unp_refusal {
+	KGENOME_EMU_UNP_RAN = 0,
+	/* The declared entry lies past the bytes the file holds: the code that would have run is not in the file. A fact
+	 * about the file - a truncated sample looks exactly like this. */
+	KGENOME_EMU_UNP_REFUSED_PAST_BYTES,
+	/* Nothing the loader would start: the object's start points (kgenome_elf_info.starts, kgenome_pe_info.starts) are
+	 * empty - a resource DLL, an IL-only image, a library with no constructor and no entry. Not damage. The name is the
+	 * ABI's; it was "no entry point" until the start points replaced the e_entry test (2026-11-23). */
+	KGENOME_EMU_UNP_REFUSED_NO_ENTRY
+};
+const char *kgenome_emu_unp_refused_name(unsigned refused);
+
 enum kgenome_emu_unp_why {
 	KGENOME_EMU_UNP_NO = 0,
 
@@ -176,15 +189,20 @@ struct kgenome_emu_unp_report {
 	 * kgenome_emu_unmodelled_calls. A run with many of them is not a run of the real environment. */
 	uint32_t             unmodelled;
 	const char          *detail;     /* the emulator's own last word */
+	/* Where the image was loaded (the ELF bias or flat base, the PE base): a forced run's region base. */
+	uint64_t             base;
 	/*
-	 * Why no run was attempted at all, or NULL if one was.
+	 * Why no run was attempted at all (enum kgenome_emu_unp_refusal), 0 if one was.
 	 *
 	 * Distinct from a run that stopped early, and the distinction matters
 	 * to whoever is reading: "the emulator could not unpack this" and "this
 	 * file does not contain the code that would have unpacked it" are
-	 * different findings, and only the second one is about the file.
+	 * different findings, and only the second one is about the file. And of
+	 * the refusals only PAST_BYTES says the file is short: NO_ENTRY is what a
+	 * valid library declares (DMG-1, 2026-11-23: libcrypto.so.3 read "Damaged
+	 * object" because the two were one string to the engine).
 	 */
-	const char          *refused;
+	uint8_t              refused;
 	/*
 	 * 1 when this run CARRIED ON the machine another reader of the object had started from the same
 	 * entry (kgenome_emu_unp_pe_req.resume) instead of building one: `insn` then counts from the
@@ -214,9 +232,11 @@ struct kgenome_emu_unp_kept {
  * Cheap enough to ask about every ELF object: one pass over the executable
  * segments, and only when the object is x86-64 to begin with.
  */
+/* `refused` (may be NULL) is set to KGENOME_EMU_UNP_REFUSED_NO_ENTRY when the shape fired and the object has no start point
+ * (the answer is then NO: the route does not apply, and the caller says so), else to KGENOME_EMU_UNP_RAN. */
 enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_obj *obj,
 				      const struct kgenome_elf_info *info,
-				      const uint8_t *file, uint64_t n);
+				      const uint8_t *file, uint64_t n, unsigned *refused);
 
 /*
  * Build a process image and run it. Returns the emulator on success - the
@@ -244,6 +264,13 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 				  const struct kgenome_elf_info *info,
 				  const struct kgenome_budget *bud,
 				  struct kgenome_emu_unp_report *rep);
+
+/*
+ * The run half of kgenome_emu_unp_run, on a machine kgenome_emu_unp_build made and the caller set up (the engine
+ * turns a forced run's events on: kgenome_emu_set_events). Runs it and fills `rep` as kgenome_emu_unp_run does;
+ * answers the machine, NULL for NULL.
+ */
+struct kgenome_emu *kgenome_emu_unp_go(struct kgenome_emu *e, struct kgenome_emu_unp_report *rep);
 
 /*
  * ---- THE SAME TWO JOBS, FOR A PE -----------------------------------------
@@ -299,7 +326,7 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
  */
 enum kgenome_emu_unp_why kgenome_emu_unp_gate_pe(const struct kgenome_obj *obj,
 					 const struct kgenome_pe_info *info,
-					 const uint8_t *file, uint64_t n);
+					 const uint8_t *file, uint64_t n, unsigned *refused);
 
 /*
  * `oep` and `n_oep` are ranges, as RVAs, where the object's program will be
@@ -309,6 +336,23 @@ enum kgenome_emu_unp_why kgenome_emu_unp_gate_pe(const struct kgenome_obj *obj,
  * the moment the memory is worth harvesting. NULL and 0 are normal.
  */
 struct kgenome_emu_oep { uint64_t rva, len; };
+
+/*
+ * AND WHAT THE RANGES WERE DECLARED ON: the protected file's own section facts, read off ITS header, which a run
+ * of the object a module made from it no longer has. A module that rebuilds a protected file into an image writes
+ * every SizeOfRawData as the VirtualSize, so the run's own section 0 always reads "not compressed" and the
+ * compressed variant (the text-base access watch and TMFinderCheck, emu_libcmp.c) never armed on a real file
+ * (THM6-D1, measured: telvm section 0 0x2aef/0x1e00, its //0 child 0x2aef/0x2aef). The same holds for the v2
+ * layout test, which reads the last two sections' file sizes. `kgenome_emu_unp_pe_oep_file` is the one reading of
+ * a header into these; the engine calls it on the object a range is declared on and carries the answer with the
+ * ranges to the run (`oep_file`); a request without it reads the header of the object run.
+ */
+struct kgenome_emu_oep_file {
+	uint64_t sec0_mem, sec0_raw;    /* section 0: VirtualSize, SizeOfRawData */
+	int      v2_by_sections;        /* last section 0x1000 in memory and on file, the one before 0x1000 in memory */
+};
+
+void kgenome_emu_unp_pe_oep_file(const struct kgenome_pe_info *info, struct kgenome_emu_oep_file *out);
 
 /*
  * ---- PUTTING A RUN'S SECTIONS BACK INTO A FILE ----------------------------
@@ -461,10 +505,15 @@ struct kgenome_emu_unp_pe_req {
 	/* WHAT A MODULE DECLARED: instructions to pause on, and the rest. */
 	const struct kgenome_emu_oep   *oep;
 	unsigned                        n_oep;
+	/* the file the ranges were declared on (see struct kgenome_emu_oep_file); NULL: the object run is that file */
+	const struct kgenome_emu_oep_file *oep_file;
 	const struct kgenome_emu_decl  *decl;
 
 	/* THE RESULT: filled when non-NULL, zeroed first. */
 	struct kgenome_emu_unp_report  *rep;
+	/* A forced run's regions and events (kgenome_emu_set_events), the base filled in here: the engine sets it for
+	 * KOF_EMU_ONLY and for nothing else. NULL: an ordinary run. */
+	const struct kgenome_emu_events *events;
 	/*
 	 * THE OBJECT'S MACHINE, ALREADY STARTED FROM THE ENTRY, or NULL (EA8). Taken over (`resume->em` is
 	 * NULL after the call, whatever it answers) and carried on to this request's ceiling when it was

@@ -323,6 +323,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 {
 	const struct kof_pe_info *pe = kof_pe(ctx);
 	uint32_t want[VMP_MAX_BLK], n_want = 0, i;
+	int code_hollow = 0;
 	struct vmp_tab tab;
 	uint64_t image_end;
 	uint32_t k;
@@ -354,7 +355,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * supports: the presence of the pair separates the two eras and
 		 * says nothing finer.
 		 */
-		kunp_rcstruct_build("PE:VMProtect <= 3.8");
+		kof_rebuild_build("<= 3.8");
 	} else {
 		/*
 		 * NOT YET A CLAIM. Having no props pair is what 3.9 looks like
@@ -371,15 +372,28 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 				continue;
 			if (s->characteristics & 0x00000080u)  /* UNINIT */
 				continue;
+			if (s->characteristics & 0x20000020u)  /* CODE or EXECUTE */
+				code_hollow = 1;
 			if (n_want < VMP_MAX_BLK)
 				want[n_want++] = (uint32_t)s->mem_rva;
 		}
+		/*
+		 * NO FILE BYTES IS NOT A PACKER. A linker writes data sections that
+		 * way without the UNINIT bit: Delphi's .bss and .tls (0xC0000000)
+		 * are two, which met VMP_MIN_BLK, and every Delphi program was
+		 * reported Unsupported (PESEC-D2). What this packer leaves that a
+		 * linker never does is the program's CODE with no bytes in the file:
+		 * 411 of 411 files of this shape in a 7909-PE corpus have one, the
+		 * 67 Delphi files none. Without it this is not the shape.
+		 */
+		if (!code_hollow)
+			return;
 		if (n_want)
-			kunp_rcstruct_build("PE:VMProtect 3.9+");
+			kof_rebuild_build("3.9+");
 		if (n_want < VMP_MIN_BLK)
 			return;                          /* not this shape */
 		if (!vmp_find_table(ctx, pe, want, n_want, &tab))
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+			KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 	}
 
 	kof_debug("VMProtect.PE.blocks", tab.n);
@@ -418,13 +432,13 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	for (i = 0; i < pe->sec_count && i < KOF_PE_MAX_SECTIONS; i++) {
 		const struct kof_pe_sec *s = &pe->sec[i];
 
-		if (kunp_rcstruct_section(s->name, s->mem_rva, pei_span(s),
-				    s->perm, KOF_SECF_DATA | KOF_SECF_READ) < 0)
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ s->name, s->mem_rva, pei_span(s),
+				    s->perm, KOF_SECF_DATA | KOF_SECF_READ }) < 0)
+			KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 	}
-	if (!kunp_rcstruct_image())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
-	kunp_rcstruct_entry(pe->entry_rva);
+	if (!kof_rebuild_image())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
+	kof_rebuild_entry_point(pe->entry_rva);
 
 	/* What the parent already holds, where it holds it. */
 	for (i = 0; i < pe->sec_count && i < KOF_PE_MAX_SECTIONS; i++) {
@@ -435,10 +449,10 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			continue;
 		if (have > span)
 			have = span;
-		if (!kunp_rcstruct_at(s->mem_rva))
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		if (!kof_rebuild_at(s->mem_rva))
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		if (!pei_copy(ctx, s->file_off, have))
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	}
 
 	/*
@@ -457,12 +471,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 
 		if (!src || !room)
 			continue;
-		if (!kunp_rcstruct_at(tab.dst[k]))
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
-		wrote = kunp_static_decode(KOF_UNP_LZMA + tab.props, src,
-					   ctx->obj_size - src, room);
+		if (!kof_rebuild_at(tab.dst[k]))
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
+		wrote = kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_LZMA + tab.props, .off = src, .len =
+					   ctx->obj_size - src, .out_hint = room });
 		if (!wrote)
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+			KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 	}
 
 	/*
@@ -496,7 +510,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			}
 		if (filled) {
 			f = KOF_SECF_DATA | KOF_SECF_REBUILT;
-			if (kunp_rcstruct_read(s->mem_rva, h, 4u) == 4u &&
+			if (kof_rebuild_read(s->mem_rva, h, 4u) == 4u &&
 			    ((h[0] == 0x55u && h[1] == 0x8bu && h[2] == 0xecu) ||
 			     (h[0] == 0x55u && h[1] == 0x89u && h[2] == 0xe5u) ||
 			     (h[0] == 0x48u && h[1] == 0x89u && h[2] == 0x5cu) ||
@@ -512,19 +526,19 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 						       : KOF_SECF_DATA) |
 			    KOF_SECF_READ;
 		}
-		if (kunp_rcstruct_section(s->name, s->mem_rva, pei_span(s),
-				    perm, f) < 0)
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ s->name, s->mem_rva, pei_span(s),
+				    perm, f }) < 0)
+			KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 	}
 
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 
 	/*
 	 * AND NOT ENCRYPTED, WHICH IS WHAT THIS USED TO SAY.
 	 *
 	 * Whatever was virtualised inside the program is still virtualised -
-	 * that is true, and it is a fact about the CHILD. `kunp_rcstruct_broken`
+	 * that is true, and it is a fact about the CHILD. `kof_rebuild_broken`
 	 * marks the object the module was WORKING ON, so saying it here put
 	 * "not finished: Encrypted content" on the parent: on 111.exe that is
 	 * the MPRESS image, whose every VMProtect block this module had just

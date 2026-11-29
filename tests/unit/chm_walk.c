@@ -254,7 +254,7 @@ int main(void)
 			 */
 			e = &c->entry[1];
 			ok_((e->flags & KOF_ENT_F_SCATTERED) != 0 &&
-			    e->coding[0] == KOF_UNP_LZX_RESET(15u),
+			    e->coding[0] == KUNCOAT_METHOD_LZX_RESET(15u),
 			    "the compressed entry is not a range of the file, "
 			    "and it names the coding and the window");
 			ok_(e->len == HIDDEN_LEN &&

@@ -175,11 +175,13 @@ static void prop_event(struct view *v)
 			 v->evt_wide ? " (utf-16)" : "");
 }
 
-/* What the islands table's cell callback walks: the data function and the row (kv_dashdata.c's dash_islands_cell). */
+/* What the obfuscation score table's cell callback walks: the data function and the row (kv_dashdata.c's dash_islands_cell), and the colour of each cell of
+ * the row it last produced (the scores' ranges are the interface's). */
 struct prop_isltab {
-	struct object *ob;
-	char row[DASH_ISL_COLS - 1u][DASH_CELL];
-	char caps[400];
+	const struct view *v;
+	const struct object *ob;
+	char row[DASH_ISL_COLS][DASH_CELL];
+	enum dash_tone tone[DASH_ISL_COLS];
 };
 
 static void isl_cell(void *user, uint32_t row, const char **out)
@@ -187,13 +189,21 @@ static void isl_cell(void *user, uint32_t row, const char **out)
 	struct prop_isltab *T = user;
 	uint32_t k;
 
-	dash_islands_cell(T->ob, row, T->row, T->caps, sizeof T->caps);
+	dash_islands_cell(T->v, T->ob, row, T->row, T->tone);
 	for (k = 0; k < KV_TAB_COLS; k++)
-		out[k] = k < DASH_ISL_COLS - 1u ? T->row[k] : k == DASH_ISL_COLS - 1u ? T->caps : "";
+		out[k] = k < DASH_ISL_COLS ? T->row[k] : "";
 }
 
-/* A script's islands as a table of the page: measured widths, the offset sticky, the nucleo column takes the room the dialog leaves; the rows are page
- * lines, so the page's own scroll moves them down and its sideways offset across, like every table on it. */
+static const char *isl_cellattr(void *user, uint32_t row, uint32_t col)
+{
+	struct prop_isltab *T = user;
+
+	(void)row;
+	return col < DASH_ISL_COLS ? prop_tone_sgr(T->tone[col]) : NULL;
+}
+
+/* A script's obfuscation score (the file, its places, then its island children, all the engine's records) as a table of the page: measured widths, the offset sticky; the rows are page lines, so the page's own scroll moves them down
+ * and its sideways offset across, like every table on it. */
 static void islands_table(struct view *v, struct object *ob)
 {
 	static struct prop_isltab T;
@@ -202,10 +212,11 @@ static void islands_table(struct view *v, struct object *ob)
 	struct dash_table d;
 	uint32_t k;
 
-	dash_islands_table(ob, &d);
+	dash_islands_table(v, ob, &d);
 	if (!d.n_col)
 		return;
 	memset(&T, 0, sizeof T);
+	T.v = v;
 	T.ob = ob;
 	for (k = 0; k < d.n_col; k++) {
 		col[k].name = d.head[k];
@@ -213,7 +224,8 @@ static void islands_table(struct view *v, struct object *ob)
 		col[k].right = 0;
 		col[k].attr = prop_tone_sgr(d.tone[k]);
 	}
-	prop_spec(&t, col, d.n_col, d.n_row, d.lead, (int)d.n_col - 1, isl_cell, &T);
+	prop_spec(&t, col, d.n_col, d.n_row, d.lead, -1, isl_cell, &T);
+	t.cellattr = isl_cellattr;
 	kv_tab_measure(&t);
 	prop_table(v, &t);
 }
@@ -341,7 +353,7 @@ void prop_build(struct view *v)
 	 * draws them. Not for a normalised view: its headers describe the file before the padding came out, so
 	 * every offset in them is stale wherever something collapsed ahead of it - dash_header answers an empty block.
 	 */
-	if (ob->fmt && ob->info && ob->entry_kind != KOF_ENT_NORMALIZED && ob->ctx.format == KOF_FMT_PDF)
+	if (ob->fmt && ob->info && ob->level != KOF_LEVEL_NORMALIZE && ob->ctx.format == KOF_FMT_PDF)
 		prop_pdf(ob);
 	{
 		static struct dash_block blk;
@@ -349,10 +361,13 @@ void prop_build(struct view *v)
 		dash_header(ob, &blk);
 		prop_block(&blk);
 		if (dash_is_script(ob)) {
-			/* a script: its islands in place of the regions, and no anomalies (none is defined for a script yet) */
-			dash_islands(ob, &blk);
+			/* a script: its obfuscation score in place of the regions (the heading, then ONE table: the file, then each island), and no
+			 * anomalies (none is defined for a script yet); a normalised view shows its parent's scores (dash_scored) */
+			struct object *so = dash_scored(v, ob);
+
+			dash_islands(v, so, &blk);
 			prop_block(&blk);
-			islands_table(v, ob);
+			islands_table(v, so);
 		} else {
 			dash_regions(v, ob, &blk);
 			prop_block(&blk);
@@ -371,34 +386,37 @@ void prop_build(struct view *v)
 	/*
 	 * EVERY MODULE THE CHAIN WENT THROUGH, NOT ONLY THE LAST.
 	 *
-	 * `packer` is one object's own opener or producer, so a payload under
+	 * `packer` is the module that opened ONE object, so a payload under
 	 * MPRESS, then VMProtect, then a string decryptor said the last of them
 	 * and nothing of the two that had to come off first. The enclosing
 	 * objects are the same list the chain above is drawn from (obj_ancestors),
-	 * outermost first; a name is dropped when the line before it said it
-	 * already, because the file's "opened by" and its child's "unpacked by"
-	 * are the two ends of one edge (see the note at prop_object_rows).
+	 * outermost first. One row per OBJECT that a module opened: the engine
+	 * names only the object a module opened (kof_result.opened_by), never the
+	 * child it produced, so one opening is one row and two rows with the same
+	 * name are two layers - a file packed twice by one packer says it twice.
+	 * The text of a row is the engine's (kof_packer_label).
 	 */
 	const struct object *up[MAX_OBJ];
-	const char *step[MAX_OBJ + 1u];
+	const struct object *step[MAX_OBJ + 1u];
 	uint32_t n_up = obj_ancestors(v, ob, up, MAX_OBJ), n_step = 0, ks;
 
 	for (ks = 0; ks <= n_up; ks++) {
-		const char *name = ks < n_up ? up[ks]->packer : ob->packer;
+		const struct object *so = ks < n_up ? up[ks] : ob;
 
-		if (name[0] && !(n_step && strcmp(step[n_step - 1u], name) == 0))
-			step[n_step++] = name;
+		if (so->packer[0])
+			step[n_step++] = so;
 	}
 	if (n_step) {
 		prop_head("Packer");
 		for (ks = 0; ks < n_step; ks++) {
-			char lab[16];
+			char lab[16], pk[96];
 
 			if (n_step > 1u)
 				snprintf(lab, sizeof lab, "module %u", ks + 1u);
 			else
 				snprintf(lab, sizeof lab, "module");
-			prop_add("  %-11s " A_BAD "%s" A_OFF, lab, step[ks]);
+			kof_packer_label(step[ks]->packer, step[ks]->packer_ver, pk, sizeof pk);
+			prop_add("  %-11s " A_BAD "%s" A_OFF, lab, pk);
 		}
 	}
 }

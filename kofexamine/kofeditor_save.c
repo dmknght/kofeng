@@ -196,15 +196,21 @@ int draft_generate_fs(struct kof_editor *e, const char *dir, char *msg, size_t c
 	for (k = 0; k < n; k++) {
 		kofeditor_unit_name_in(e, dir, ul, k, u);
 		if (!ul[k].is_grp) {
-			const struct cond *c = &e->dr.cnd[ul[k].idx];
+			uint32_t ci;
+			char lab[16];
 
-			snprintf(u[k].label, sizeof u[k].label, "condition %u", ul[k].idx + 1u);
-			why = kofeditor_draft_unit_gap(e, ul[k].utype, ul[k].tag);
-			if (!why && cnd_foreign(e, c))
-				why = "it names a matcher that is not on this tab";
+			/* The condition as the panel numbers it ("1."): its sub conditions are in its unit and are asked too. */
+			cnd_label(e, ul[k].idx, lab, sizeof lab);
+			if (lab[0] && lab[strlen(lab) - 1u] == '.')
+				lab[strlen(lab) - 1u] = 0;
+			snprintf(u[k].label, sizeof u[k].label, "condition %s", lab);
+			why = kofeditor_draft_unit_gap(e, &ul[k]);
+			for (ci = ul[k].idx; !why && ci < e->dr.n_cnd && (ci == ul[k].idx || e->dr.cnd[ci].parent); ci++)
+				if (cnd_foreign(e, &e->dr.cnd[ci]))
+					why = "it names a leaf the draft does not have";
 		} else {
 			snprintf(u[k].label, sizeof u[k].label, "block matcher %u", ul[k].idx + 1u);
-			why = kofeditor_draft_unit_gap(e, ul[k].utype, ul[k].tag);
+			why = kofeditor_draft_unit_gap(e, &ul[k]);
 		}
 		if (why) {
 			snprintf(msg, cap, "Not written: %s %s", u[k].label, why);

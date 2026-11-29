@@ -28,8 +28,8 @@
 
 /* ---- the route ------------------------------------------------------------ */
 
-static int kgenome_dtx_open(struct kgenome_dtx *x, const struct kgenome_dtx_lang *lang, struct kgenome_diag_scan *s, const uint8_t *base,
-			    uint64_t size, uint32_t flags)
+int kgenome_dtx_open(struct kgenome_dtx *x, const struct kgenome_dtx_lang *lang, struct kgenome_diag_scan *s, const uint8_t *base, uint64_t size,
+		     uint32_t flags)
 {
 	struct kgenome_textual_lex_req q = { base, (uint32_t)size, lang->id, flags, kgenome_dtx_sink, x };
 	struct kgenome_textual_lex_res lr;
@@ -94,7 +94,7 @@ static int kgenome_dtx_pair(struct kgenome_dtx *x)
 	return 1;
 }
 
-static void kgenome_dtx_close(struct kgenome_dtx *x)
+void kgenome_dtx_close(struct kgenome_dtx *x)
 {
 	if (x->lay) {
 		x->lay->work.probes += x->probes;
@@ -115,7 +115,6 @@ static void kgenome_dtx_close(struct kgenome_dtx *x)
 	kgenome_dtx_sum_free(x);
 	kgenome_dtx_ident_free(x);
 	kgenome_dtx_cv_free(x->cv);
-	free(x->obf_nd);
 }
 
 /* Does right side `a` come before `b`: by where it begins, the longest first where two begin together. */
@@ -231,14 +230,11 @@ void kgenome_dtx_run_one(struct kgenome_diag_scan *s, const uint8_t *base, uint6
 	x.on_head = hooks->on_head;
 	x.const_user = hooks->const_user;
 	x.islands = hooks->islands;    /* NULL for every existing caller (unchanged behaviour); a nested layer inherits it from `hooks`, which is the parent's own x */
-	x.obf = hooks->obf;            /* the same: NULL unless the measure was asked for */
 	x.step_cap = 200000u + 16u * x.nt;      /* the work the evaluator may spend grows with the text it reads */
 	x.extract_src = -1;
 	x.named_node = -1;
 	x.layer = layer;
 	x.layer_at = layer_at;
-	x.obf_isl = hooks->obf_isl;
-	x.n_obf_isl = hooks->n_obf_isl;
 	if (!kgenome_dtx_charge(&x, (uint64_t)x.nt * sizeof *x.site))
 		goto out;
 	x.site = malloc((size_t)x.nt * sizeof *x.site);
@@ -258,8 +254,6 @@ void kgenome_dtx_run_one(struct kgenome_diag_scan *s, const uint8_t *base, uint6
 		}
 		if (x.on_head && x.lang->string_call && !x.layer)
 			report_heads(&x);
-		if (x.obf)
-			kgenome_dtx_obf(&x);
 	}
 out:
 	kgenome_dtx_close(&x);
@@ -281,9 +275,9 @@ void kgenome_diag_run_text(struct kgenome_diag_scan *s, const struct kgenome_dia
 	h.on_head = rq->on_head;
 	h.const_user = rq->const_user;
 	h.islands = rq->islands;
-	h.obf = rq->obf;
-	h.obf_isl = rq->obf_isl;
-	h.n_obf_isl = rq->n_obf_isl;
+	/* KNOWN DEFECT NT-1 (2026-11-23, M) [sev M]: kgenome_diag_run_text lexes every text with flags 0; kgenome_diag_text_req has no flag for "code from byte 0".
+	 * Trigger: an island child an eval() ran (php `eval($a . $b)` -> child `system("id");`, kof_script_from_code 1). Effect: lexed as markup, no node, its own lineage empty.
+	 * Reproducer: tests/unit/script_nucleo_rows.c (row pinned NT-1). Fix: a `flags` member on the request, set by oc_diag_scan_text from kof_script_from_code(ctx), passed here. */
 	kgenome_dtx_run_one(s, rq->base, rq->size, 0, &h, &lay, 0, 0);
 	if (rq->work)
 		*rq->work = lay.work;

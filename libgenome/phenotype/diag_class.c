@@ -10,7 +10,6 @@
 #include <genotype/image/pe_types.h>
 #include <celllysis/arch.h>
 
-#define KGENOME_PT_INTERP 3u
 
 unsigned kgenome_diag_class_of(const struct kgenome_obj *obj)
 {
@@ -36,14 +35,12 @@ unsigned kgenome_diag_class_of(const struct kgenome_obj *obj)
 		c |= KGENOME_CLASS_ELF;
 		if (!e->sec_count)
 			c |= KGENOME_CLASS_NOSECT;
-		if (e->e_type == KGENOME_ELF_REL)
+		/* What the object is: its kind (elf_kind.c, the one decision): an object file or a module, and "this needs a
+		 * dynamic linker" (it asks for an interpreter) - the same answer the diagnose gate reads. */
+		if (kgenome_elf_kind_relocatable(e->kind))
 			c |= KGENOME_CLASS_REL;
-		/* The loader's own test for "this needs a dynamic linker" - the one the diagnose gate uses. */
-		for (i = 0; i < e->seg_count && i < KGENOME_ELF_MAX_SEGMENTS; i++)
-			if (e->seg[i].type == KGENOME_PT_INTERP) {
-				c |= KGENOME_CLASS_DYNAMIC;
-				break;
-			}
+		if (kgenome_elf_kind_interp(e->kind))
+			c |= KGENOME_CLASS_DYNAMIC;
 		for (i = 0; i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++)
 			if (e->sec[i].type == KGENOME_ELF_SHT_SYMTAB) {
 				c |= KGENOME_CLASS_SYMBOLS;
@@ -57,7 +54,8 @@ unsigned kgenome_diag_class_of(const struct kgenome_obj *obj)
 		c |= KGENOME_CLASS_PE;
 		if (p->dir[KGENOME_PE_DIR_DEBUG].rva && p->dir[KGENOME_PE_DIR_DEBUG].size)
 			c |= KGENOME_CLASS_SYMBOLS;
-		if (p->clr_off)
+		/* IL only (pe_kind.c): a mixed-mode image holds native code to follow, as the function table already said */
+		if (kgenome_pe_kind_managed(p->kind))
 			c |= KGENOME_CLASS_MANAGED;
 	}
 	return c;
@@ -88,10 +86,17 @@ unsigned kgenome_diag_class_of(const struct kgenome_obj *obj)
  * What the rows leave out and why: SEED in dynamic ELF with symbols (+0 of 1071 links - the partition is the symbol table's and
  * leaves no code unreached); SEED in
  * PE (+2 links of 89, 2.2%, for 3% more time); SUMM and SEED in an ELF with no sections (+19 and +9 links for x3.2 and x0.4 more
- * time: 1.5 and 4.5 links a second, a tenth of the others). A RELOCATABLE ELF has a row of no stages: 100 kernel modules
- * (the REL cell, .ko) went through every stage (the node of a call is the field its relocation patches; the stages match it
- * inside the instruction) and added 0 links to the 21 the route made, in x10 the time (35 ms -> 352 ms for the 100): what a module
- * passes to the kernel is a pointer or a constant, not a producer's result. Managed PEs have no native code.
+ * time: 1.5 and 4.5 links a second, a tenth of the others). Managed PEs have no native code.
+ *
+ * A RELOCATABLE ELF (.o, .ko) RUNS FLOW LOCS SUMM, MEASURED AGAINST THE GROUND TRUTH (tests/lineage_truth, lgfix1 2026-11-26), not
+ * against the engine. The row said "no stages" because 100 kernel modules gained 0 links from them - but no call of a .o was ever a site
+ * of the stages then (the symbol route put the node on the call's END, the stages looked inside the instruction: 37 of 37 inputs of
+ * the truth's objects "unreached", LGC-1c), and a .o's own calls are relocation holes, so it had no call graph. With the one site
+ * convention and the relocations' targets (codemap.c), the truth's checks on the four .o (gcc/clang -O0/-O2) PASS, of 30:
+ *   no stages 20 16 20 17 | FLOW 20 17 20 18 | FLOW LOCS 20 17 20 18 | FLOW LOCS SUMM 22 19 22 20 | + SEED 22 19 22 20
+ * (SUMM: C9, a descriptor through a helper's parameter and a tail call; FLOW: C8's buffer PROVEN in a loop). SEED adds nothing: off.
+ * diamorphine.ko: links 29 -> 30, MAY 1 -> 0, 16 inputs now judged (4 unresolved, said) where none were; 3.3 ms -> 9.8 ms the scan
+ * (the symbol, emulate and lineage routes, best of 8, agent-reported).
  *
  * LOCS IN PE IS ON BY THE RULE'S SECOND ARM (under 3% of the time, and it adds links). While the stages read roles by capability it
  * added +0 links (the PE code the cells hold kept no descriptor in a global or a field); once they read the node's ROW (kgenome_diag_hit.row,
@@ -116,7 +121,7 @@ struct lineage_row {
 #define C(x)   KGENOME_CLASS_##x
 
 static const struct lineage_row lineage_plan[] = {
-	{ C(REL),                                   C(REL),                                   0 },
+	{ C(REL),                                   C(REL),                                   S_FLOW | S_LOCS | S_SUMM },
 	{ C(MANAGED),                               C(MANAGED),                               0 },
 	{ C(ELF) | C(NOSECT),                       C(ELF) | C(NOSECT),                       S_FLOW | S_LOCS },
 	{ C(ELF) | C(DYNAMIC) | C(SYMBOLS),         C(ELF) | C(DYNAMIC) | C(SYMBOLS),         S_FLOW | S_LOCS | S_SUMM },

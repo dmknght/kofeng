@@ -14,6 +14,14 @@
 #include "../../kofexamine/kv_graph_route.c"
 #include "../../kofexamine/kv_graph_paint.c"
 #include "../../kofexamine/kv_graph.c"
+#include "../../kofexamine/kv_table.c"
+#include "../../kofexamine/kv_lineagebody.c"
+
+/* the Lineage tab's palette is the Graph tab's (kv_cfgbody.c, not linked here): the default style stands for it */
+struct kv_graph_style kv_cfgbody_style(void)
+{
+	return kv_graph_style_default();
+}
 
 #define BASE_OFF 0x40u
 
@@ -25,7 +33,7 @@ struct scene {
 	struct kgenome_func_set fs;
 };
 
-static const char *box_text(void *user, uint32_t node, uint32_t i)
+static const char *chain_box_text(void *user, uint32_t node, uint32_t i)
 {
 	static char buf[64];
 
@@ -75,7 +83,7 @@ static void lineage_drawn(void)
 		in.n_node = gv.n_node;
 		in.n_edge = gv.n_edge;
 		in.edge = e;
-		in.text = box_text;
+		in.text = chain_box_text;
 		in.user = &gv;
 		in.sources_first = (uint8_t)k;
 		CK(kv_graph_layout(&in, &kg) == KV_GS_OK && kg.n_box == 5u && kg.n_wire == 3u);
@@ -97,6 +105,151 @@ static void lineage_drawn(void)
 	}
 	free(e);
 	kgenome_gv_free(&gv, NULL);
+}
+
+/*
+ * THE LINEAGE TAB'S TABLE AND BOXES (kv_lineagebody.c; lgdraw, then lgdraw2 2026-11-26: "bảng chưa support scroll ngang dọc à? dme mày lại tự
+ * viết bảng thay vì dùng lại API à"). The table is the viewer's one table (kv_table: kv_tab_render, kv_tab_hit). Every branch present and
+ * absent: the drawing carries the engine's id on each box's top border (box_id: an id, and a node with none); under it ONE long border row;
+ * then the table's heading (the engine's column names after the tick column), held when the rows scroll; then a row per link, a tick box on a
+ * drawn link and " - " on a link with no edge. Rows wider and taller than the pane: the wheel scrolls them down and sideways, the tick column
+ * stays (sticky), and a press on a tick box after scrolling ticks THAT row's link and lights its edge. A press on the heading, on another
+ * column, on a row with no edge or past the rows does nothing. Why the lgdraw tests missed the missing scroll: (b) every table they drew fit
+ * its pane, and the sideways press was refused outright (t_hoff != 0).
+ */
+static uint32_t lt_find(const struct kv_lineage_body *u, const char *s)
+{
+	uint32_t r;
+
+	for (r = 0; r < u->n_tl; r++)
+		if (strstr(u->tl[r], s))
+			return r;
+	return 0xffffffffu;
+}
+
+static void lineage_table(void)
+{
+	static const char *const nm[10] = { "socket", "connect_with_a_name_long_enough_to_make_the_table_wider_than_its_pane", "c2", "c3", "c4", "c5",
+					    "c6", "c7", "c8", "c9" };
+	struct kof_diag_lineage_rec lin[10];
+	struct kof_lineageview_req rq;
+	struct kv_lineage_body u;
+	uint32_t r, i, nr, nc, top, found_id = 0, plain = 0, pane;
+	char row[1024];
+
+	memset(lin, 0, sizeof lin);
+	for (i = 0; i < 10u; i++) {
+		lin[i].at = 0x100u + 0x10u * i;
+		lin[i].cap = (uint16_t)(51u + i);
+		lin[i].call = nm[i];
+	}
+	lin[1].in[0].from = 0; lin[1].in[0].role = KGENOME_DIAG_ROLE_FD; lin[1].in[0].how = KGENOME_DIAG_LINK_PROVEN; lin[1].in[0].param = 0;
+	lin[1].in[1].from = KGENOME_DIAG_FROM_STACK; lin[1].in[1].role = KGENOME_DIAG_ROLE_BUFFER; lin[1].in[1].how = KGENOME_DIAG_LINK_MAY;
+	lin[1].in[1].param = 1;
+	lin[1].n_in = 2;
+	for (i = 2; i < 10u; i++) {
+		lin[i].in[0].from = 0; lin[i].in[0].role = KGENOME_DIAG_ROLE_FD; lin[i].in[0].how = KGENOME_DIAG_LINK_PROVEN; lin[i].in[0].param = 0;
+		lin[i].n_in = 1;
+	}
+	lin[9].call = NULL;                     /* a node with no call: its To cell is "L9 (fd_0)" */
+	memset(&rq, 0, sizeof rq);
+	rq.lin = lin;
+	rq.n_lin = 10;
+	rq.off = 0x100;
+	rq.len = 0x100;
+	kv_lineagebody_make(&u, &rq);
+	CK(u.gv.n_note == 10 && u.gv.n_edge == 9 && u.spec.n_col == 3u && u.spec.n_sticky == 1u);
+	CK(box_id(&u, 0) && !strcmp(box_id(&u, 0), "L0") && box_id(&u, 10) == NULL);
+	u.gv.node[2].id[0] = 0;                 /* an empty id is a plain border */
+	CK(box_id(&u, 2) == NULL);
+	CK(u.t_nat > 70u);                      /* the long name makes the table wider than the pane below */
+	{
+		/* the natural width: every column as wide as its widest cell or heading, one blank after each (the dialog's width asks it) */
+		size_t wf = strlen("From"), wt = strlen("To");
+
+		for (i = 0; i < u.gv.n_note; i++) {
+			wf = strlen(u.gv.note[i].cell[0]) > wf ? strlen(u.gv.note[i].cell[0]) : wf;
+			wt = strlen(u.gv.note[i].cell[1]) > wt ? strlen(u.gv.note[i].cell[1]) : wt;
+		}
+		CK(u.t_nat == 3u + 1u + (uint32_t)wf + 1u + (uint32_t)wt + 1u);
+	}
+
+	/* A ROOM THAT HOLDS IT ALL (200 x 200): heading and ten rows, no pan */
+	kv_lineagebody_size(&u, 200, 200, &nr, &nc);
+	top = u.top;
+	CK(nr == 200 && top == u.g.height + u.n_xl && u.n_tl == 11u && u.tg.hmax == 0u && u.tg.has_head);
+	for (r = 0; r < top; r++) {
+		kv_lineagebody_row(&u, r, 0, 200, row, sizeof row);
+		found_id += strstr(row, "L0") != NULL && strstr(row, "L1") == NULL;
+		plain += strstr(row, "0x100 socket") != NULL;
+	}
+	CK(found_id >= 1u && plain == 1u);
+	kv_lineagebody_row(&u, top, 0, 80, row, sizeof row);
+	CK(row[0] == ' ' && strlen(row) == 80u && strspn(row + 1, "-") == 79u);         /* the rule: one border, nothing written in it */
+	kv_lineagebody_row(&u, top + 1u, 0, 200, row, sizeof row);
+	CK(row[0] == ' ' && strstr(row, "From") && strstr(row, "To") && !strstr(row, "Certainty") && !strstr(row, "Kind") && !strstr(row, "Parameter"));
+	kv_lineagebody_row(&u, top + 2u, 0, 200, row, sizeof row);
+	CK(!strncmp(row, " [ ] L0 socket", 14) && strstr(row, " L1 connect_with_") && strstr(row, "~(fd_0)") && !strstr(row, "proven"));
+	kv_lineagebody_row(&u, top + 3u, 0, 200, row, sizeof row);
+	CK(!strncmp(row, "  -  the stack", 14) && strstr(row, "(buffer_1)") && !strstr(row, "may"));
+	CK(lt_find(&u, "L9 (fd_0)") != 0xffffffffu);
+	kv_lineagebody_row(&u, top + 13u, 0, 200, row, sizeof row);
+	CK(!strcmp(row, " "));                  /* past the rows */
+	/* presses: the rule, the heading, a To cell, a row with no edge, past the rows: nothing; a tick box: ticks it, again: out */
+	CK(kv_lineagebody_press(&u, top, 1 + u.tg.cx[0]) == 0);
+	CK(kv_lineagebody_press(&u, top + 1u, 1 + u.tg.cx[0]) == 0);
+	CK(kv_lineagebody_press(&u, top + 2u, 1 + u.tg.cx[2] + 1) == 0);
+	CK(kv_lineagebody_press(&u, top + 3u, 1 + u.tg.cx[0]) == 0);
+	CK(kv_lineagebody_press(&u, top + 20u, 1 + u.tg.cx[0]) == 0);
+	CK(kv_lineagebody_press(&u, top + 2u, 0) == 0);      /* the margin */
+	CK(kv_lineagebody_press(&u, top + 2u, 1 + u.tg.cx[0]) == 1 && u.tick[0] == 1 && u.lit[u.gv.note[0].link - 1u] == 1);
+	kv_lineagebody_size(&u, 200, 200, &nr, &nc);
+	kv_lineagebody_row(&u, top + 2u, 0, 200, row, sizeof row);
+	CK(!strncmp(row, " [x] ", 5));
+	CK(kv_lineagebody_press(&u, top + 2u, 1 + u.tg.cx[0]) == 1 && u.tick[0] == 0 && u.lit[u.gv.note[0].link - 1u] == 0);
+
+	/* A ROOM SMALLER BOTH WAYS (10 rows x 40 columns): the table pans and scrolls under a heading that stays, the tick column stays */
+	CK(u.g.height >= 6u);
+	kv_lineagebody_size(&u, 10, 40, &nr, &nc);
+	pane = 10u - 1u - u.top;               /* the table's lines: the heading and pane - 1 rows */
+	CK(pane >= 3u && pane < 11u && u.n_tl == pane && u.tg.hmax > 0u && u.t_off == 0u);
+	kv_lineagebody_wheel(&u, u.top + 2u, 0, 0);       /* down */
+	kv_lineagebody_wheel(&u, u.top + 2u, 0, 1);       /* sideways */
+	kv_lineagebody_size(&u, 10, 40, &nr, &nc);
+	CK(u.t_off == 3u && u.t_hoff == 8u && u.tg.row0 == 3u);
+	kv_lineagebody_row(&u, u.top + 1u, 0, 40, row, sizeof row);
+	CK(strstr(row, "rom") != NULL || strstr(row, "To") != NULL);         /* the heading, held (slid with its columns) */
+	kv_lineagebody_row(&u, u.top + 2u, 0, 40, row, sizeof row);
+	CK(!strncmp(row, " [ ] ", 5) && !strstr(row, "L0 socket") && strlen(row) == 40u);   /* the margin and the pane's 39 columns, no more */            /* the tick column stays; "L0 socket" slid 8 columns out */
+	/* the first row shown is link 3 (L3 c3's input); its box ticks link 3, not link 0 */
+	CK(kv_lineagebody_press(&u, u.top + 2u, 1 + u.tg.cx[0]) == 1 && u.tick[3] == 1 && u.tick[0] == 0 &&
+	   u.lit[u.gv.note[3].link - 1u] == 1);
+	/* sideways to the end: clamped by the renderer at hmax, the tick column still there */
+	for (i = 0; i < 40u; i++)
+		kv_lineagebody_wheel(&u, u.top + 2u, 0, 1);
+	kv_lineagebody_size(&u, 10, 40, &nr, &nc);
+	CK(u.t_hoff == u.tg.hmax);
+	kv_lineagebody_row(&u, u.top + 2u, 0, 40, row, sizeof row);
+	CK(!strncmp(row, " [x] ", 5));
+	/* down to the end: the last row shown is link 9, its To cell L9 (fd_0) */
+	for (i = 0; i < 10u; i++)
+		kv_lineagebody_wheel(&u, u.top + 2u, 0, 0);
+	for (i = 0; i < 40u; i++)
+		kv_lineagebody_wheel(&u, u.top + 2u, 1, 1);
+	kv_lineagebody_size(&u, 10, 40, &nr, &nc);
+	CK(u.t_off == 10u - (pane - 1u) && u.t_hoff == 0u);
+	kv_lineagebody_row(&u, u.top + pane, 0, 40, row, sizeof row);
+	CK(strstr(row, "L9 (fd_0)") != NULL);
+	CK(kv_lineagebody_press(&u, u.top + pane, 1 + u.tg.cx[0]) == 1 && u.tick[9] == 1);
+	kv_lineagebody_wheel(&u, u.top, 0, 0);             /* the rule: nothing scrolls */
+	kv_lineagebody_wheel(&u, 0, 1, 0);                 /* the drawing up from its top: stays at 0 */
+	CK(u.g_off == 0u);
+	/* a pane too narrow for any column (cols 1) and no room: no lines, no press */
+	kv_lineagebody_size(&u, 10, 1, &nr, &nc);
+	CK(u.n_tl == 0u && kv_lineagebody_press(&u, u.top + 2u, 1) == 0);
+	kv_lineagebody_size(&u, 0, 40, &nr, &nc);
+	CK(u.n_tl == 0u);
+	kv_lineagebody_free(&u);
 }
 
 int main(void)
@@ -160,7 +313,7 @@ int main(void)
 	in.n_node = v.gv.n_node;
 	in.n_edge = v.gv.n_edge;
 	in.edge = e;
-	in.text = box_text;
+	in.text = chain_box_text;
 	in.user = &v.gv;
 	CK(kv_graph_layout(&in, &kg) == KV_GS_OK && kg.n_box == 5 && kg.n_wire == 7);
 	st.ascii = 1;
@@ -187,6 +340,7 @@ int main(void)
 	blob_free(&x);
 	prog_free(&p);
 	lineage_drawn();
+	lineage_table();
 	if (fails) {
 		printf("kx_graph_chain: %d failure(s)\n", fails);
 		return 1;

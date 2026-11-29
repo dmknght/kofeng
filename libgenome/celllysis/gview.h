@@ -39,6 +39,9 @@
 #define KGENOME_GV_HEAD_MAX 20u
 #define KGENOME_GV_HEAD_COLS 112u
 #define KGENOME_GV_LABEL 12u            /* an edge's label: 11 characters and a terminator */
+#define KGENOME_GV_ID 12u               /* a node's id on its box's border: 11 characters and a terminator */
+#define KGENOME_GV_COLS 4u              /* the cells a note can be given as a table row (kgenome_gv_note.cell) */
+#define KGENOME_GV_CELL 64u             /* one cell: 63 characters and a terminator */
 #define KGENOME_GV_BOX_X 4u             /* extra lines of a box that kgenome_gv_box_line gives before it says how many it left out */
 
 /*
@@ -77,6 +80,8 @@ struct kgenome_gv_node {
 	uint8_t  flags;                 /* KGENOME_GV_NF_* */
 	uint32_t xtotal;                /* the extra lines the filler has for it IN ALL (for the CFG: its calls); the array `xline` holds some of them */
 	char     line[2][KGENOME_GV_LINE];      /* the first two rows of its box, composed by the filler */
+	/* the node's id as the TOP BORDER of its box carries it (a lineage: "L1", owner 2026-11-26); empty: a plain border (the CFG). Appended. */
+	char     id[KGENOME_GV_ID];
 };
 
 struct kgenome_gv_edge {
@@ -98,6 +103,9 @@ struct kgenome_gv_note {
 	uint32_t node;
 	char     text[KGENOME_GV_NOTE];
 	uint32_t link;                  /* 1 + the index in edge[] of the edge this note is the row of (a lineage's link), 0: none (appended: a zeroed note names none) */
+	/* THE NOTE AS A TABLE ROW, when the filler gives its notes as a table (kgenome_gv.n_note_col > 0, a lineage's links): one cell per column the
+	 * graph names, and `text` stays empty (one carrier); a filler with no columns (the CFG's calls) gives `text` and no cell. Appended. */
+	char     cell[KGENOME_GV_COLS][KGENOME_GV_CELL];
 };
 
 struct kgenome_gv_aside {
@@ -130,6 +138,9 @@ struct kgenome_gv {
 	/* 1: the nodes are listed in the order they stand top to bottom (a lineage: by the address of the site, program order) and an edge to a node
 	 * listed at or before its source goes back (its loop is RETREAT); 0: a CFG, ranked from its entry. Appended: a zeroed graph is a CFG. */
 	uint8_t  ordered;
+	/* THE NOTES' COLUMNS when they are a table (a lineage: "From", "To"): their headings, n_note_col of them; 0: the notes are lines of `text`. Appended. */
+	uint32_t n_note_col;
+	char     note_col[KGENOME_GV_COLS][KGENOME_GV_LABEL];
 	size_t   bytes_;                /* private: what kgenome_gv_free gives back */
 };
 

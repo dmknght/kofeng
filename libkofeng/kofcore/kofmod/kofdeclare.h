@@ -51,8 +51,9 @@
  * Expands to nothing, like KOF_TARGET_FORMAT - ksigbuilder reads it out of the
  * source into the module's record (family_off, maltype). Nothing composes it into a
  * report any more: a module names no object, the diseases do. What reads it is the
- * label the tools show for the module, and an unpack module's family, which routes
- * the child it makes to that family's decoder first.
+ * label the diagnose trace shows for the module that asked (asked-by), and an unpack
+ * module's family, which routes the child it makes to that family's decoder first. It
+ * is a ROUTING key and never a packer's name: that is KOF_TARGET_CONTENT.
  *
  * The family string is free text for now - no character restrictions enforced yet.
  * That is a gap, not a decision: enforcing ASCII-only, no spaces, no separators is
@@ -120,11 +121,13 @@
  *     KOF_TARGET_FORMAT(KOF_FMT_GZIP);
  *     KOF_TARGET_CONTENT("Deflate");
  *
- * Optional, and for a module that unwraps or carves. The engine names such a
- * module from values it already holds - its step, and the format of the object
- * it ran on - and this adds the one thing neither says: what it took out of it.
- * "Unwrap:Gzip/Deflate", "Unwrap:Raw/Zlib", "Carve:PE/Overlay". A module with
- * nothing to add leaves it out and is named "Unwrap:Tar".
+ * The module's NAME, and the only one: what an object the module opened is
+ * reported as opened by (kof_result.opened_by) - "UPX", "MPRESS", "Deflate",
+ * "Overlay". Every module of one packer declares the same word, so the packer
+ * has one name. The engine composes nothing around it: the step and the format
+ * are values of their own, and the version is the module's kof_rebuild_build.
+ * Required of every module under bases/unp, bases/decomp and bases/decoders
+ * (make check-rules); a module without one opens objects with no name.
  *
  * A DECLARATION AND NOT A CALL, because it is a property of the module and not of
  * one run of it: a call has to be reached to say anything, and a name a module

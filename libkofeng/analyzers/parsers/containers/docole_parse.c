@@ -45,7 +45,7 @@
  *
  *   - A macro stream is fragmented at 64 byte granularity. Consecutive pieces are
  *     joined as they are recorded, so an unfragmented one is still a single extent,
- *     but the joins are the reason kunp_static_gather_all() exists: a pattern lying across one
+ *     but the joins are the reason kof_rebuild_gather_all() exists: a pattern lying across one
  *     is in neither piece.
  *
  *

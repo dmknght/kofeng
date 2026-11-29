@@ -182,8 +182,13 @@ FORBIDDEN = {
     # the Graphs tab is for the lineage design: it does not list the diagnoses of the object (the old design did)
     'run1_norm_panel_graphs': ['Diagnoses', 'botnet_mirai_mirai-flood'],
     'run1_panel_graphs': ['Diagnoses'],
-    'run1_dash_overview': ['Detection', 'family      ', 'variant     ', 'basis       '],
+    'run1_dash_overview': ['Detection', 'family      ', 'variant     ', 'basis       ', 'layout      ', ' \u00b7 '],
+    # owner, 2026-11-19: the PE Overview drops stub / summary / overlay, the ELF one its layout row; one fact per line (no joined facts)
+    'pe_dash_overview': ['stub        ', 'summary     ', 'overlay     ', ' \u00b7 '],
+    'clean_dash_overview': ['layout      ', ' \u00b7 '],
     'run1_norm_dash_overview': ['Detection'],
+    # owner, 2026-11-18: a PE/ELF (a normalised view of one included) is never shown as not parsed (PESEC-D1)
+    'run1_norm_dash_sections': ['not a parsed ELF or PE', 'no segments or sections'],
 }
 
 # SUSPENDED (owner 2026-10-30, still true after CFG step 2c): the 12 diagnoses whose blocks are WINDOW hashes of functions stay disabled

@@ -125,6 +125,9 @@ static struct kgenome_diag_wrapper_val emit_call_node(struct kgenome_diag_wrappe
 	h = kgenome_diag_hit_add(s, in->at, cap, fl);
 	if (!h)
 		return kgenome_diag_wrapper_unk;
+	kgenome_diag_hit_site(h, in->at, in->op, (in->flags & KGENOME_CELL_F_INDIRECT) != 0, in->len);
+	/* the system call's name; an i386 socketcall's is the multiplexer's own (its operation is the capability): the call the program made */
+	h->callee = nm ? nm : kgenome_nucleo_sys_name_all((unsigned)bits, (uint32_t)nr);
 	if ((cap == KGENOME_NUCLEO_ALLOC && !(have & (1u << 2))) ||
 	    (cap == KGENOME_NUCLEO_NET_OPEN && (have & 3u) != 3u))
 		h->bits |= KGENOME_DIAG_H_ARG_UNKNOWN;
@@ -360,6 +363,15 @@ struct wrapper_piece {
 	int cur;                /* the call target the function starts at (its index in the walk's targets), or -1 */
 };
 
+/* Is the function holding `at` a wrapper itself (it has a summary: its tail call passes its own parameters on)? Its callers have the nodes then,
+ * as for any wrapper, and its own tail call makes none (one node per call the program makes). */
+static int tail_is_wrapper(struct kgenome_diag_wrapper_ctx *c, const struct kgenome_func_set *fs, uint64_t at)
+{
+	const uint32_t f = kgenome_funcs_at(fs, at);
+
+	return f != KGENOME_FUNCS_NONE && kgenome_diag_wrapper_summary_of(c, fs->v[f].off) != NULL;
+}
+
 static void piece_of(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_func_set *fs, uint64_t at,
 		     struct wrapper_piece *p)
 {
@@ -442,6 +454,33 @@ void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, unsigned se
 			if (!c->fret[pc.cur] && c->fmiss && c->fmiss[pc.cur])
 				c->need_round2 = 1;     /* a caller above asked too early */
 			c->fret[pc.cur] = (uint32_t)f.reg[KGENOME_CELL_REG_AX].node + 1u;
+		}
+		/*
+		 * A TAIL CALL OF A WRAPPER IS A CALL OF IT (LGC-7b, lgfix1): `jmp connect` at the end of a function - every tail call gcc -O2 makes
+		 * of a static libc's wrapper - made no node, so the ground truth's static build lost the second connect of C2, the connects of C5 and
+		 * C6, the write of C9. A direct jump to a wrapper's entry in ANOTHER function: the node, the arguments as the caller holds them, and
+		 * the wrapper's result is what this function hands back. Nothing of this function follows the jump.
+		 */
+		if (in.op == KGENOME_CELL_JMP && !(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN && fs &&
+		    kgenome_funcs_at(fs, in.at) != kgenome_funcs_at(fs, in.target) &&
+		    !tail_is_wrapper(c, fs, in.at) &&
+		    (ws = kgenome_diag_wrapper_summary_of(c, in.target)) != NULL) {
+			uint32_t v, base = kgenome_diag_wrapper_summary_pos(c, in.target);
+			struct kgenome_diag_wrapper_val ret = kgenome_diag_wrapper_unk;
+
+			for (v = base; v < c->n_ws && kgenome_diag_wrapper_summary_at(c, v)->entry == in.target; v++) {
+				struct kgenome_diag_wrapper_val r = emit_call_node(c, &f, kgenome_diag_wrapper_summary_at(c, v), &in, pc.in_fn);
+
+				if (r.t != KGENOME_DIAG_WRAPPER_V_UNK && ret.t == KGENOME_DIAG_WRAPPER_V_UNK)
+					ret = r;
+			}
+			if (ret.t == KGENOME_DIAG_WRAPPER_V_NODE && pc.cur >= 0 && c->fret) {
+				if (!c->fret[pc.cur] && c->fmiss && c->fmiss[pc.cur])
+					c->need_round2 = 1;
+				c->fret[pc.cur] = (uint32_t)ret.node + 1u;
+			}
+			kgenome_diag_wrapper_frame_reset(&f);
+			continue;
 		}
 		if (in.op == KGENOME_CELL_CALL) {
 			ws = (!(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN)

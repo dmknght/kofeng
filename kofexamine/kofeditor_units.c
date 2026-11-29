@@ -9,6 +9,8 @@
  */
 
 #include "kofeditor_private.h"
+#include "../libkofeng/detectors/linkage/kofdiag.h"   /* kof_diag_fact_canon, KOF_FACT_OP_WORD */
+#include "../libkofeng/verdictor/famcat.h"            /* kof_famcat_variant_index, kof_famcat_variant_type */
 
 
 
@@ -26,12 +28,10 @@ static size_t name_word(char *out, size_t cap, size_t n, const char *w)
 
 /* `<type>_<family>_<tag>` of one diagnose unit: what a running id is counted
  * within, and the one place the output's name is composed. The type is the
- * UNIT's own (struct cond.utype), the family the header's and the tag the
- * unit's. A type or tag not chosen yet is written `<type>` / `<tag>` so the gap
- * shows; no family is left out (a generic diagnose), so no underscore is
- * doubled. */
-void kofeditor_tag_prefix(const struct kof_editor *e, uint8_t utype,
-		       const char *tag, char *out, size_t cap)
+ * unit's (its variant's, draft_units), the family and the tag the unit's own. A
+ * type or tag not chosen yet is written `<type>` / `<tag>` so the gap shows; no
+ * family is left out (a generic diagnose), so no underscore is doubled. */
+void kofeditor_tag_prefix(uint8_t utype, const char *family, const char *tag, char *out, size_t cap)
 {
 	size_t n = 0;
 
@@ -39,10 +39,10 @@ void kofeditor_tag_prefix(const struct kof_editor *e, uint8_t utype,
 		n = name_word(out, cap, n, kof_maltype_name((uint32_t)utype - 1u));
 	else
 		n = (size_t)snprintf(out, cap, "<type>");
-	if (e->dr.family[0]) {
+	if (family[0]) {
 		if (n && n + 1u < cap)
 			out[n++] = '_';
-		n = name_word(out, cap, n, e->dr.family);
+		n = name_word(out, cap, n, family);
 	}
 	if (n && n + 1u < cap)
 		out[n++] = '_';
@@ -53,10 +53,20 @@ void kofeditor_tag_prefix(const struct kof_editor *e, uint8_t utype,
 	out[n < cap ? n : cap - 1u] = 0;
 }
 
+/* THE TYPE A UNIT OF `variant` IS WRITTEN WITH, kof_maltype plus one, 0 when there is none: the catalog's answer
+ * (kof_famcat_variant_type), asked here for every unit and nowhere else. */
+static uint8_t unit_type(const struct kof_editor *e, const char *variant)
+{
+	int32_t i = variant[0] ? kof_famcat_variant_index(e->cat, variant) : -1;
+	uint32_t t;
+
+	return i >= 0 && kof_famcat_variant_type(e->cat, (uint32_t)i, &t) && t < 255u ? (uint8_t)(t + 1u) : 0u;
+}
+
 /*
- * THE DIAGNOSE UNITS, the one list, and the rule is two lines: a PATTERNS CONDITION is a unit, and a
- * BLOCKS MATCHER is a unit; nothing else is (a string matcher is part of the conditions that name it,
- * the Graphs tab writes nothing). The draw, the hit zones of the Type and Tag cells,
+ * THE DIAGNOSE UNITS, the one list, and the rule is two lines: a CONDITION is a unit, and a BLOCKS MATCHER
+ * that no condition names is a unit; nothing else is (a string matcher, a fact and an anomaly are leaves of
+ * the conditions that name them, the Graphs tab writes nothing). The draw, the hit zones of the Type and Tag cells,
  * the file names, the preview and the writer all ask this list, so they cannot disagree about which
  * units exist. Order = the output's: the conditions first, then the block matchers.
  */
@@ -69,20 +79,38 @@ uint32_t draft_units(const struct kof_editor *e, struct draft_unit *out, uint32_
 	for (i = 0; i < e->dr.n_cnd && n < cap; i++) {
 		const struct cond *c = &e->dr.cnd[i];
 
+		/* A sub condition is part of its top-level condition's unit (one file): TODO(owner) at cnd_add_sub. */
+		if (c->parent)
+			continue;
 		out[n].is_grp = 0;
 		out[n].idx = i;
-		out[n].utype = c->utype;
+		out[n].utype = unit_type(e, c->variant);
+		out[n].family = c->family;
+		out[n].variant = c->variant;
 		out[n].tag = c->tag;
 		n++;
 	}
 	for (i = 0; i < e->dr.n_grp && n < cap; i++) {
 		const struct group *q = &e->dr.grp[i];
+		uint32_t c;
 
 		if (q->kind != GRP_KIND_SIM)
 			continue;
+		/*
+		 * TODO(owner): a block matcher a condition names (H1, owner 2026-11-26: one condition over every leaf kind). Default
+		 * implemented: it is a leaf of that condition and NOT also a unit of its own - two units would be two diagnoses saying
+		 * the block matched, one with the condition around it and one without. A block matcher no condition names stays the
+		 * unit it was (its tick writes it). Alternative: every ticked block is a unit and a condition only adds to it.
+		 */
+		for (c = 0; c < e->dr.n_cnd && !cnd_uses(e, &e->dr.cnd[c], i); c++)
+			;
+		if (c < e->dr.n_cnd)
+			continue;
 		out[n].is_grp = 1;
 		out[n].idx = i;
-		out[n].utype = q->utype;
+		out[n].utype = unit_type(e, q->variant);
+		out[n].family = q->family;
+		out[n].variant = q->variant;
 		out[n].tag = q->tag;
 		n++;
 	}
@@ -156,7 +184,7 @@ void kofeditor_unit_name_in(const struct kof_editor *e, const char *dir, const s
 		snprintf(u[k].fn, sizeof u[k].fn, "%.*s.c", (int)DRAFT_LINK_MAX - 1, e->dr.loaded[li].name);
 		return;
 	}
-	kofeditor_tag_prefix(e, ul[k].utype, ul[k].tag, prefix, sizeof prefix);
+	kofeditor_tag_prefix(ul[k].utype, ul[k].family, ul[k].tag, prefix, sizeof prefix);
 	nn = kofeditor_unit_free_number(dir, prefix, u, k);
 	if (nn)
 		snprintf(u[k].fn, sizeof u[k].fn, "%s_%02u.c", prefix, nn);
@@ -207,30 +235,40 @@ void grp_file_name(const struct kof_editor *e, uint32_t g, char *out, size_t cap
 
 /* ---- THE GENERATOR'S OUTPUT: one diagnose source per unit ---------------------- */
 
-/* The variant's LETTERS out of the header's catalog name "<family>_<letters>" ("Mirai_A" -> "A"), or NULL
+/* The variant's LETTERS out of the unit's catalog name "<family>_<letters>" ("Mirai_A" -> "A"), or NULL
  * when the name does not start with the family: the source names the family once, so only letters follow. */
-static const char *variant_letters(const struct kof_editor *e)
+static const char *variant_letters(const struct draft_unit *u)
 {
-	size_t n = strlen(e->dr.family);
+	size_t n = strlen(u->family);
 
-	if (!n || strncmp(e->dr.variant, e->dr.family, n) || e->dr.variant[n] != '_')
+	if (!n || strncmp(u->variant, u->family, n) || u->variant[n] != '_')
 		return NULL;
-	return e->dr.variant + n + 1u;
+	return u->variant + n + 1u;
 }
 
 /*
  * THE DECLARATIONS OF ONE UNIT, as diagsrc items: its name (the file's stem), the header's format
  * and subtype options (the declarations the panel has always had that a diagnose source can say),
- * and the four catalog lines - family and variant from the header, type and tag from the unit.
+ * and the four catalog lines, the unit's: its family, variant and tag, and the type its variant gives (draft_units).
  * ONE function builds the list, for the file that is written and for the preview that lists it, and
  * the text of every line is the shared printer's (kof_dsrc_print): this file has no string code of
  * its own for a declaration.
  *
  * A gap (no family, no variant, no type, no tag) is simply not in the list; the caller that writes
  * refuses before it gets here (kofeditor_draft_unit_gap), the preview shows what is missing.
+ *
+ * DESIGN (owner 2026-11-25), not built yet: the draft generates signatures as flexibly as possible (YARA-like / engine query):
+ * (1) the GLOBAL DECLARE (the panel's top rows, renamed from File metadata/Anomalies), written as before; (2) a CONDITION,
+ * if/else and AND/OR, that can itself add file metadata, attributes and anomalies as well as pattern, CFG and lineage, read
+ * through the module ABI's query macros. The generation of hash-type signatures is redesigned with it. True or false only.
+ * The result is a variant (plain logic) or a tag (the tag verdict). See the DESIGN note above kof_verdict_make_cat (verdict.c).
+ * The C-like condition tree, the metadata schema and the metadata-region alternative: the DESIGN note at the head of
+ * libkofeng/scanners/objctx_diag_form.c (2026-11-27).
+ * BUILT 2026-11-26 for (2) as the form's expression, not as query macros (design_sig_generate.md section 2): a condition's leaves are
+ * string matchers M, block matchers H, file metadata and the file format F, anomalies A (kofeditor_leaf.c; KOF_DIAG_FACT,
+ * KOF_DIAG_ANOMALY), written by draft_unit_form; the lineage leaf L, if/else and the Result row are open.
  */
-void draft_unit_items(const struct kof_editor *e, const char *stem, uint8_t utype,
-		      const char *tag, struct kof_dsrc *d)
+void draft_unit_items(const struct kof_editor *e, const char *stem, const struct draft_unit *u, struct kof_dsrc *d)
 {
 	struct kof_dsrc_item *it;
 	uint32_t f;
@@ -282,19 +320,26 @@ void draft_unit_items(const struct kof_editor *e, const char *stem, uint8_t utyp
 				break;
 			}
 	}
-	/* The two options a signature declared as targets (KOF_TARGET_SIZE_MIN, KOF_TARGET_ARCH) are conditions of the diagnose: the
-	 * engine's facts for them (KOF_FACT_SIZE_MIN, KOF_FACT_ARCH_SET), written as KOF_DIAG_HAS_ATTRB lines. */
-	if (e->dr.opt_on[OPT_SIZE_MIN]) {
-		it = &d->item[d->n++];
-		it->kind = KDS_ATTRB;
-		it->a = (uint16_t)KOF_FACT_SIZE_MIN;
-		it->v = e->dr.opt_val[OPT_SIZE_MIN];
-	}
+	/* The architecture a signature declared as a target (KOF_TARGET_ARCH) is a condition of the diagnose: the engine's fact
+	 * for it (KOF_FACT_ARCH_SET), written as a KOF_DIAG_HAS_ATTRB line. The size is one of the options below. */
 	if (e->dr.opt_on[OPT_ARCH] && e->dr.opt_val[OPT_ARCH] < 64u) {
 		it = &d->item[d->n++];
 		it->kind = KDS_ATTRB;
 		it->a = (uint16_t)KOF_FACT_ARCH_SET;
 		it->v = (uint64_t)1 << e->dr.opt_val[OPT_ARCH];
+	}
+	/* The size and the file's metadata the header states (OPT_SIZE, OPT_SECTIONS..OPT_ENTRY_PERM), each the engine's fact of
+	 * the same name (draft_opt_fact) with the row's comparison (kof_draft.opt_op, in the engine's one form: kof_diag_fact_canon)
+	 * and the value the row holds, a KOF_DIAG_HAS_ATTRB line each, in the order of the options. */
+	for (f = 0; f < (uint32_t)OPT_COUNT; f++) {
+		uint16_t fact = draft_opt_fact((int)f);
+
+		if (!fact || !e->dr.opt_on[f])
+			continue;
+		it = &d->item[d->n++];
+		it->kind = KDS_ATTRB;
+		it->a = kof_diag_fact_canon((uint16_t)(fact | KOF_FACT_OP_WORD(e->dr.opt_op[f])));
+		it->v = e->dr.opt_val[f];
 	}
 	/* The gate of the signature (kof_draft.gate), a line a condition, in the order they were added: KOF_DIAG_HAS_ANOMALY carries
 	 * the format and the bit, KOF_DIAG_HAS_NUCLEO the capability (the shared printer spells both by the engine's names). */
@@ -311,47 +356,46 @@ void draft_unit_items(const struct kof_editor *e, const char *stem, uint8_t utyp
 			it->a = (uint16_t)w->val;
 		}
 	}
-	if (e->dr.family[0]) {
+	if (u->family[0]) {
 		it = &d->item[d->n++];
 		it->kind = KDS_FAMILY;
-		snprintf(it->s1, sizeof it->s1, "%s", e->dr.family);
+		snprintf(it->s1, sizeof it->s1, "%s", u->family);
 	}
-	if (e->dr.variant[0]) {
+	if (u->variant[0]) {
 		it = &d->item[d->n++];
 		it->kind = KDS_VARIANT;
-		snprintf(it->s1, sizeof it->s1, "%s", variant_letters(e) ? variant_letters(e) : e->dr.variant);
+		snprintf(it->s1, sizeof it->s1, "%s", variant_letters(u) ? variant_letters(u) : u->variant);
 	}
-	if (utype) {
+	if (u->utype) {
 		it = &d->item[d->n++];
 		it->kind = KDS_TYPE;
-		it->a = (uint16_t)(utype - 1u);
+		it->a = (uint16_t)(u->utype - 1u);
 	}
-	if (tag[0]) {
+	if (u->tag[0]) {
 		it = &d->item[d->n++];
 		it->kind = KDS_TAG;
-		snprintf(it->s1, sizeof it->s1, "%s", tag);
+		snprintf(it->s1, sizeof it->s1, "%s", u->tag);
 	}
 }
 
 /* Why a unit cannot be written, or NULL: the header and the unit must both say what the file is about. */
-const char *kofeditor_draft_unit_gap(const struct kof_editor *e, uint8_t utype, const char *tag)
+const char *kofeditor_draft_unit_gap(const struct kof_editor *e, const struct draft_unit *u)
 {
 	/* What a diagnose has no condition for is refused, not dropped: the file would say less than the panel does. */
-	if (e->dr.opt_on[OPT_SIZE_MAX])
-		return "the header sets a maximum size, which a diagnose has no condition for (the engine has none by design)";
 	if (e->dr.opt_on[OPT_ARCH] && e->dr.opt_val[OPT_ARCH] >= 64u)
 		return "the header names an architecture past the 64 a set of them holds";
-	if (!e->dr.family[0])
-		return "the header has no family";
-	if (!e->dr.variant[0])
-		return "the header has no variant";
-	if (!utype)
-		return "it has no type";
-	if (!tag[0])
+	if (!u->family[0])
+		return "it has no family";
+	if (!u->variant[0])
+		return "it has no variant";
+	/* No type: the variant is not in the catalog any more, or declares no type (kof_famcat_variant_type). */
+	if (!u->utype)
+		return "its variant gives no type (the Pathogens catalog has no type for it)";
+	if (!u->tag[0])
 		return "it has no tag";
-	if (!variant_letters(e) || !kof_dsrc_variant_word_ok(variant_letters(e)))
+	if (!variant_letters(u) || !kof_dsrc_variant_word_ok(variant_letters(u)))
 		return "the variant's name is not \"<family>_<letters>\"";
-	if (!kof_dsrc_catalog_word_ok(e->dr.family) || !kof_dsrc_catalog_word_ok(tag))
+	if (!kof_dsrc_catalog_word_ok(u->family) || !kof_dsrc_catalog_word_ok(u->tag))
 		return "a name has a character a diagnose source cannot hold";
 	return NULL;
 }

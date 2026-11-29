@@ -310,7 +310,7 @@ KOF_DEFINE_UNPACK
 			n += have;
 			at += have;
 		}
-		if (!kunp_rcstruct_write(buf, n))
+		if (!kof_rebuild_write(buf, n))
 			return;         /* the host has stopped taking bytes */
 	}
 	/*
@@ -332,11 +332,11 @@ KOF_DEFINE_UNPACK
 	 * bytes of key and 340004 of ciphertext, and it was reported as a
 	 * recovered object in its own right beside the ELF it decrypts to.
 	 *
-	 * See kunp_rcstruct_supersedes. The object is still scanned; it is no
+	 * See kof_rebuild_supersedes. The object is still scanned; it is no
 	 * longer counted as a thing recovered, because the thing recovered is
 	 * the child.
 	 */
-	kunp_rcstruct_supersedes();
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	kof_rebuild_supersedes();
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

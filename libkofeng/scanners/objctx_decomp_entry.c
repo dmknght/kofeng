@@ -37,9 +37,13 @@ uint64_t oc_unpack_entry(const struct kof_obj_ctx *ctx, uint32_t method,
 	if (!oc_can_produce(sc))
 		return 0;
 	oc_entry_begin(sc);
+	if (method == KUNCOAT_METHOD_STORED)
+		oc_rebuild_mark(sc, KOF_XF_GATHERED, 0, NULL);  /* a join of the entry's pieces, not a decode */
+	else
+		oc_rebuild_mark(sc, KOF_XF_DECODED, method, NULL);
 	KOF_TRACE("[decomp] entry %u method=%u out_hint=%llu\n", (unsigned)index, (unsigned)method,
 		  (unsigned long long)out_hint);
-	if (method == KOF_UNP_BCJ2)
+	if (method == KUNCOAT_METHOD_BCJ2)
 		return oc_unpack_bcj2(sc, ctx, index);
 	if (!ctx->resolve_entry)
 		return 0;
@@ -55,19 +59,19 @@ uint64_t oc_unpack_entry(const struct kof_obj_ctx *ctx, uint32_t method,
 	 * over 32KB is scattered. Without this those files are the one thing a
 	 * scan cannot reach in an archive it otherwise reads completely.
 	 */
-	if (method == KOF_UNP_MSZIP)
+	if (method == KUNCOAT_METHOD_MSZIP)
 		return oc_unpack_mszip(sc, ctx, index, out_hint);
-	if (method > KOF_UNP_LZX_RESET_BASE &&
-	    method <= KOF_UNP_LZX_RESET_BASE + KUNCOAT_LZX_MAX_BITS)
+	if (method > KUNCOAT_METHOD_LZX_RESET_BASE &&
+	    method <= KUNCOAT_METHOD_LZX_RESET_BASE + KUNCOAT_LZX_MAX_BITS)
 		return oc_unpack_lzx_reset(sc, ctx, index,
 					method -
-						(uint32_t)KOF_UNP_LZX_RESET_BASE,
+						(uint32_t)KUNCOAT_METHOD_LZX_RESET_BASE,
 					out_hint);
-	if (method > KOF_UNP_LZX_BASE &&
-	    method <= KOF_UNP_LZX_BASE + KUNCOAT_LZX_MAX_BITS)
+	if (method > KUNCOAT_METHOD_LZX_BASE &&
+	    method <= KUNCOAT_METHOD_LZX_BASE + KUNCOAT_LZX_MAX_BITS)
 		return oc_unpack_lzx(sc, ctx, index,
-				  method - (uint32_t)KOF_UNP_LZX_BASE, out_hint);
-	if (method != KOF_UNP_OVBA && method != KOF_UNP_STORED)
+				  method - (uint32_t)KUNCOAT_METHOD_LZX_BASE, out_hint);
+	if (method != KUNCOAT_METHOD_OVBA && method != KUNCOAT_METHOD_STORED)
 		return 0;              /* the only codings entries are decoded with */
 
 	b = kof_src_buf(sc->cur.src);
@@ -77,10 +81,10 @@ uint64_t oc_unpack_entry(const struct kof_obj_ctx *ctx, uint32_t method,
 	if (!in)
 		return 0;
 
-	if (method == KOF_UNP_STORED) {
+	if (method == KUNCOAT_METHOD_STORED) {
 		/* The joined bytes ARE the object. */
 		st = KUNCOAT_OK;
-		produced = oc_emit_all(ctx, in, total);
+		produced = oc_rebuild_write_all(ctx, in, total);
 	} else {
 		struct sink_carry carry = { ctx };
 
@@ -102,8 +106,8 @@ uint64_t oc_unpack_entry(const struct kof_obj_ctx *ctx, uint32_t method,
  * anywhere but last has nowhere to put its output and the chain is refused. */
 static int bounded_by_input(uint32_t method)
 {
-	return method == KOF_UNP_ASCII85 || method == KOF_UNP_ASCIIHEX ||
-	       method == KOF_UNP_HEXTEXT;
+	return method == KUNCOAT_METHOD_ASCII85 || method == KUNCOAT_METHOD_ASCIIHEX ||
+	       method == KUNCOAT_METHOD_HEXTEXT;
 }
 
 /* The entry with this format index, or NULL. Linear because a table is tens of
@@ -160,7 +164,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 	 */
 	if (e->flags & KOF_ENT_F_CODED_UNKNOWN) {
 		KOF_TRACE("[decomp] chain entry %u refused: a coding this build cannot express\n", (unsigned)index);
-		oc_incomplete(ctx, KOF_BROKEN_UNSUPPORTED);
+		oc_rebuild_broken(ctx, KOF_BROKEN_UNSUPPORTED);
 		return 0;
 	}
 	if (e->flags & KOF_ENT_F_SCATTERED)
@@ -175,6 +179,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 
 	off = e->off;
 	len = e->len;
+	oc_rebuild_mark(sc, KOF_XF_DECODED, e->coding[last], &off);
 	/*
 	 * THE INTERMEDIATE IS CHARGED, SO EVERY WAY OUT HAS TO UNCHARGE IT.
 	 *
@@ -194,7 +199,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 		uint64_t got, room;
 
 		if (!bounded_by_input(e->coding[i])) {
-			oc_incomplete(ctx, KOF_BROKEN_UNSUPPORTED);
+			oc_rebuild_broken(ctx, KOF_BROKEN_UNSUPPORTED);
 			free(mid);
 			oc_scan_release(sc, mid_cap);
 			return 0;
@@ -229,7 +234,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 
 				p = b.p + off;
 			}
-			st = e->coding[i] == KOF_UNP_ASCII85
+			st = e->coding[i] == KUNCOAT_METHOD_ASCII85
 			   ? kuncoat_a85_decode(p, len, next, len, &got)
 			   : kuncoat_ahx_decode(p, len, next, len, &got);
 			/*
@@ -252,7 +257,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 		if (!got) {
 			free(next);
 			oc_scan_release(sc, len);
-			oc_incomplete(ctx, KOF_BROKEN_DAMAGED);
+			oc_rebuild_broken(ctx, KOF_BROKEN_DAMAGED);
 			return 0;
 		}
 		mid = next;
@@ -265,7 +270,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 	 * The last step, streamed. With an intermediate in hand it reads from
 	 * that; with none it reads the object, which is the ordinary
 	 * single-coding case and is why this also replaces a bare
-	 * kof_unpack_at for a container that has entries.
+	 * kuncoat_decompress for a container that has entries.
 	 */
 	if (!mid) {
 		KOF_TRACE("[decomp] chain entry %u: single coding, straight into oc_unpack\n", (unsigned)index);
@@ -286,11 +291,11 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 	 * fix after DF-9, 2026-11-12: two copies of this had drifted apart
 	 * before, see zlib_hdr_len's own "ONE COPY" note).
 	 */
-	if (e->coding[last] != KOF_UNP_ZLIB &&
-	    e->coding[last] != KOF_UNP_DEFLATE) {
+	if (e->coding[last] != KUNCOAT_METHOD_ZLIB &&
+	    e->coding[last] != KUNCOAT_METHOD_DEFLATE) {
 		KOF_TRACE("[decomp] chain entry %u refused: last coding %u over an intermediate is not zlib/deflate\n",
 			  (unsigned)index, (unsigned)e->coding[last]);
-		oc_incomplete(ctx, KOF_BROKEN_UNSUPPORTED);
+		oc_rebuild_broken(ctx, KOF_BROKEN_UNSUPPORTED);
 		free(mid);
 		oc_scan_release(sc, mid_cap);
 		return 0;
@@ -301,7 +306,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 		const uint8_t *p = mid;
 		uint64_t n = len;
 
-		if (e->coding[last] == KOF_UNP_ZLIB) {
+		if (e->coding[last] == KUNCOAT_METHOD_ZLIB) {
 			uint64_t h = zlib_hdr_len(p, n);
 
 			p += h;

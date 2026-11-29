@@ -43,21 +43,34 @@ void kof_verdict_name(struct kof_finding *f, const char *family,
 		      const char *reason);
 
 /*
- * WHAT TO CALL AN OBJECT, from the state the engine holds about it.
+ * WHAT TO CALL AN OBJECT, from the state the engine holds about it, when no module
+ * opened it (a module that did is named by kof_packer_label):
  *
- * One answer, crafted here, so a tool shows it and does not compose it:
- *
- *   "Unwrap:Gzip?Deflate"  the module that opened it, when one did - what the
- *                          engine said in kof_result.packer_build
  *   "Norm"                 a normalised view of another object
  *   "PHP"                  a script, by its language
  *   "PE", "ELF"            anything else, by the name of its format
  *
- * `packer` may be NULL or empty. `subtype` is the format's own vocabulary and
- * is read only for a script. Cut at `cap`, never past it.
+ * `subtype` is the format's own vocabulary and is read only for a script. Cut at
+ * `cap`, never past it.
  */
-void kof_object_label(uint32_t entry_kind, const char *packer, uint8_t format,
-		      uint8_t subtype, char *out, size_t cap);
+void kof_object_label(uint32_t level, uint8_t format, uint8_t subtype,
+		      char *out, size_t cap);
+
+/*
+ * THE TEXT A SCREEN SHOWS FOR A PACKER, from the two values the engine reports and
+ * nothing else: kof_result.opened_by (`name`) and kof_result.packer_build (`version`).
+ *
+ *   "UPX 3.95"   a name and a version
+ *   "UPX"        a name and no version (NULL or "")
+ *   ""           no name (NULL or ""): a version names nothing on its own
+ *
+ * The ONE composer of that text: a tool calls this and does not join the two itself,
+ * and nothing stores the result (the object carries the two values). Writes at most
+ * `cap` bytes, NUL terminated when cap > 0, and returns the length of the whole text,
+ * snprintf style: a return of `cap` or more says it was cut.
+ * TODO(owner): the shape of the text ("<name> <version>") is the default, not decided.
+ */
+int kof_packer_label(const char *name, const char *version, char *out, size_t cap);
 
 /*
  * The target word a finding is scoped to: "ELF-x64", or "ELF" when the object

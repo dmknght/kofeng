@@ -36,7 +36,7 @@
  * refused by the loader (kof_diag_gate_valid, the one check of both).
  *
  * THE OTHER CONDITIONS a diagnose states (format, subtype, size, architecture, permissions...) are the engine's facts
- * (fact_holds, moved here from objctx_diag.c with oc_diag_when_met: this unit is the conditions of a diagnose, objctx_diag.c
+ * (oc_diag_fact_holds, moved here from objctx_diag.c with oc_diag_when_met: this unit is the conditions of a diagnose, objctx_diag.c
  * the analysis). Their YES / NO answers did not change.
  *
  * WHAT A STATE COUNTS AS and HOW THE CONDITIONS COMBINE are the two owner decisions; each is written once, below, where it
@@ -52,6 +52,28 @@
 #include <string.h>
 
 _Static_assert(KOF_DIAG_REPORT_GATE == KOF_DIAG_MAX_WHEN, "a report holds every condition a record may state");
+
+/*
+ * A FACT'S VALUE FOR THIS OBJECT, asked of the one carrier (kof_diag_fact_value) with the scanner's symbol block, which is
+ * built once per object (oc_syms) and only when a condition on the imports or the exports is asked: no other fact reads it.
+ * A context no scanner holds (a tool's) has no block here; the tool asks kof_diag_fact_value with its own copy.
+ */
+const uint8_t *oc_fact_syms(const struct kof_obj_ctx *ctx, uint32_t *n)
+{
+	*n = 0;
+	if (!ctx || !kof_scan_of(ctx) || (ctx->format != KOF_FMT_ELF && ctx->format != KOF_FMT_PE))
+		return NULL;
+	return oc_syms(ctx, n);
+}
+
+static int fact_value(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t *v)
+{
+	struct kof_diag_fact_req rq = { ctx, NULL, 0 };
+
+	if (fact == KOF_FACT_IMPORTS || fact == KOF_FACT_EXPORTS)
+		rq.sym = oc_fact_syms(ctx, &rq.sym_n);
+	return kof_diag_fact_value(&rq, fact, v);
+}
 
 /*
  * ---- THE FACTS THE ENGINE PUBLISHES ABOUT AN OBJECT ---------------------
@@ -73,11 +95,13 @@ _Static_assert(KOF_DIAG_REPORT_GATE == KOF_DIAG_MAX_WHEN, "a report holds every 
  * ends of the database disagree, and the safe answer to "should the
  * expensive analysis run" is no.
  */
-static int fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact,
-		      uint64_t want)
+/* TODO (owner 2026-11-25): one test case per case: every anomaly bit of every format, and every metadata fact (file size, section, segment,
+ * import, export count with each operator ==, >, <, >=, <=; entry point; entry point attribute), each present and absent, from constructed bytes. */
+int oc_diag_fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t want)
 {
 	const struct kgenome_elf_info *ei = NULL;
 	const struct kgenome_pe_info *pi = NULL;
+	uint64_t v = 0;
 	uint32_t i;
 
 	if (!ctx)
@@ -92,19 +116,12 @@ static int fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact,
 			return 0;
 	}
 
-	switch (fact) {
+	/* A numeric fact carries its comparison in the fact word (kof_diag_fact_op): the switch is on the fact without it. */
+	switch (kof_diag_fact_base(fact)) {
 	case KOF_FACT_ENTRY_PERM:
-		/*
-		 * EACH FORMAT'S OWN WORD FOR IT. The two permission enums
-		 * happen to agree bit for bit and that is not something to
-		 * rely on - KGENOME_PERM_X and KGENOME_PE_PERM_X are declared apart
-		 * on purpose.
-		 */
-		if (ei)
-			return ((uint64_t)ei->entry_perm & want) == want;
-		if (pi)
-			return ((uint64_t)pi->entry_perm & want) == want;
-		return 0;               /* no answer is not a yes */
+		/* The value is kof_diag_fact_value's, the carrier the viewer seeds a draft from; every bit named must be there. No
+		 * answer is not a yes. */
+		return fact_value(ctx, fact, &v) && (v & want) == want;
 	case KOF_FACT_MAP_PERM:
 		if (ei) {
 			for (i = 0; i < ei->seg_count &&
@@ -124,11 +141,16 @@ static int fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact,
 		}
 		return 0;
 	case KOF_FACT_SECTIONS:
-		if (ei)
-			return (uint64_t)ei->shnum == want;
-		if (pi)
-			return (uint64_t)pi->sec_count == want;
-		return 0;
+	case KOF_FACT_SEGMENTS:
+	case KOF_FACT_IMPORTS:
+	case KOF_FACT_EXPORTS:
+	case KOF_FACT_SIZE_MIN:
+		/* The one carrier's value (kof_diag_fact_value) against the condition's comparison (kof_diag_fact_cmp: ==, >, <, >=, <=,
+		 * or the fact's own - SIZE_MIN >=, a count ==); an object with no answer does not hold it. */
+		return fact_value(ctx, kof_diag_fact_base(fact), &v) && kof_diag_fact_cmp(fact, v, want);
+	case KOF_FACT_ENTRY_POINT:
+		/* Equality with the one carrier's value (kof_diag_fact_value); an object with no answer does not hold it. */
+		return fact_value(ctx, fact, &v) && v == want;
 	case KOF_FACT_OBJ_KIND:
 		if (ei)
 			return (uint64_t)ei->e_type == want;
@@ -137,8 +159,6 @@ static int fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact,
 		return 0;
 	case KOF_FACT_FORMAT:
 		return (uint64_t)ctx->format == want;
-	case KOF_FACT_SIZE_MIN:
-		return ctx->obj_size >= want;
 	case KOF_FACT_ARCH_SET:
 		return ctx->arch < 64u && ((want >> ctx->arch) & 1u) != 0;
 	case KOF_FACT_FORMAT_SET:
@@ -168,7 +188,7 @@ int oc_diag_when_met(const struct kof_obj_ctx *ctx,
 				return 0;
 			continue;
 		}
-		if (!fact_holds(ctx, f, d->when[i].val))
+		if (!oc_diag_fact_holds(ctx, f, d->when[i].val))
 			return 0;
 	}
 	return 1;
@@ -331,6 +351,6 @@ void oc_diag_gate_report(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, 
 		else if (f == KOF_FACT_NUCLEO)
 			out->gate[k] = asked ? nucleo_state(sc, ctx, (uint16_t)d->when[k].val) : (uint8_t)KOF_GATE_NOT_ASKED;
 		else
-			out->gate[k] = fact_holds(ctx, f, d->when[k].val) ? (uint8_t)KOF_GATE_YES : (uint8_t)KOF_GATE_NO;
+			out->gate[k] = oc_diag_fact_holds(ctx, f, d->when[k].val) ? (uint8_t)KOF_GATE_YES : (uint8_t)KOF_GATE_NO;
 	}
 }

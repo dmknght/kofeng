@@ -9,6 +9,8 @@
 
 #include "../kofcore/kofdebug.h"
 #include "objctx_int.h"
+#include "../databases/pack/dbcrc.h"
+#include "../kofcore/kofmod/zip.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,11 +49,21 @@ void oc_pend_clear(struct kof_scanner *sc)
 	sc->pend.label_len = 0;
 	sc->pend.name_bad = 0;
 	sc->pend.kind = 0;
-	sc->pend.evidence_only = 0;
+	sc->pend.stands_for_parent = 0;
+	sc->pend.place_set = 0;
+	sc->pend.place_at = sc->pend.place_line = sc->pend.place_col = 0;
+	sc->pend.level = 0;
+	sc->pend.state = sc->pend.reason = 0;
+	sc->pend.patch = 0;
+	sc->pend.patch_at = 0;
+	sc->pend.xf = sc->pend.xf_method = 0;
+	sc->pend.cipher_emu = 0;
+	sc->pend.from = 0;
+	sc->pend.from_set = 0;
 	sc->pend.entry = KOF_ENTRY_NONE;
 	sc->pend.want = 0;
 	sc->pend.want_level = 0;
-	sc->pend.n_xw = 0;
+	memset(&sc->pend.xw, 0, sizeof sc->pend.xw);
 	sc->pend.fmt = 0;
 	sc->pend.lang = 0;
 	sc->pend.subtype = sc->pend.subfam = 0;
@@ -79,6 +91,7 @@ void oc_pend_clear(struct kof_scanner *sc)
 	memset(&sc->pend.decl, 0, sizeof sc->pend.decl);
 	sc->pend.imp_at = 0;
 	sc->pend.imp_set = 0;
+	sc->pend.crc_set = 0;
 }
 
 /*
@@ -87,7 +100,7 @@ void oc_pend_clear(struct kof_scanner *sc)
  * ONE MASK PER SECTION, COALESCED WHERE NEIGHBOURS AGREE. A split image easily declares
  * many sections - mp_split draws up to twelve and a real PE may have ninety-six - and runs
  * of the same kind are joined: one region is one extent, and what a rule scoped to CODE
- * reads is fewer, longer ranges. They are adjacent by construction: oc_section refuses a
+ * reads is fewer, longer ranges. They are adjacent by construction: oc_rebuild_section refuses a
  * section that starts before the previous one ends.
  *
  * PAD AND HOLLOW BECOME UNCLAIMED, which is the whole point of having them.
@@ -168,8 +181,8 @@ static void decl_sec_to_regions(struct kof_scanner *sc, uint8_t fmt)
 
 		/*
 		 * A PARTITION, whatever the table says. The sections a module declares one by one are ordered
-		 * and disjoint (oc_section refuses anything else), but the ones recovered from a decoded
-		 * payload's own header (oc_layout_of_produced) are the payload's claim, sorted, and may
+		 * and disjoint (oc_rebuild_section refuses anything else), but the ones recovered from a decoded
+		 * payload's own header (oc_rebuild_layout_of_image) are the payload's claim, sorted, and may
 		 * overlap: declared as they stood, two regions held the same bytes and a rule scoped to CODE
 		 * and one scoped to DATA both read them (engine_defect2 E6). The earlier claimant keeps the
 		 * bytes, as everywhere else the engine settles ownership (kof_rl_settle); a section with nothing
@@ -203,7 +216,7 @@ static void decl_sec_to_regions(struct kof_scanner *sc, uint8_t fmt)
  * HOW WIDE THE CHILD IS, which decides the size of a lookup entry and of a
  * thunk - see kgenome_pe_write_imports.
  *
- * What the module said with kunp_rcstruct_as beats what the parent is, for the
+ * What the module said with kof_rebuild_as beats what the parent is, for the
  * reason the header writer gives: a 64-bit payload is routinely carried by a
  * 32-bit container, and nothing else in the child would say so.
  */
@@ -220,51 +233,6 @@ int oc_child_is64(const struct kof_obj_ctx *ctx)
 	}
 	tmpl = (const struct kgenome_pe_info *)ctx->file_header;
 	return tmpl && tmpl->valid && tmpl->pe32_plus;
-}
-
-/*
- * THE NAME OF A MODULE THAT TAKES A WRAPPER OFF OR CARVES SOMETHING OUT: the
- * step it is, the format of what it ran on, and what it took out -
- * "Unwrap:Gzip?Deflate", "Unwrap:DocZip", "Unwrap:Raw?Zlib", "Carve:PE?Overlay".
- *
- * Every part is a value the engine already holds. The step is the one the module
- * declared (KOF_ANALYZE_STEP). The format is the NAME OF THE FORMAT of the object
- * it is running on - which tells a .docx from a .zip where the module's own
- * target list, Zip and DocZip, cannot, and which is "Raw" for an object with no
- * format of its own. The content is what the module declared with
- * KOF_TARGET_CONTENT, when it has something to add.
- *
- * UNPACK and DECRYPT modules are named this way too once they declare their
- * content - "Decrypt:ELF?XOR", "Unpack:PE?Themida" - unless they name a build
- * themselves, which carries a version this cannot know.
- */
-static int unwrap_name(const struct kof_scanner *sc,
-		       const struct kof_obj_ctx *ctx, char *out, size_t cap)
-{
-	const struct kof_module *m = sc->mod.cur;
-	const char *step, *content;
-	int n;
-
-	if (!m)
-		return 0;
-	content = kof_db_content(sc->eng, m);
-	/*
-	 * A module that unwraps or carves is always named this way. One that
-	 * unpacks or decrypts is named this way when it declared what it takes out
-	 * and did not name a build of its own: a packer that reads its version
-	 * out of the file says "PE:UPX 3.95", which this cannot, and keeps saying
-	 * it.
-	 */
-	if (m->step != (uint32_t)KOF_ANALYZE_UNWRAP &&
-	    m->step != (uint32_t)KOF_ANALYZE_CARVE &&
-	    (!content || (sc->obj.open.pend_build[0] && sc->obj.open.pend_build_of == m)))
-		return 0;
-	step = kof_analyze_word(m->step);
-	n = snprintf(out, cap, "%s:%s", step, kof_format_name(ctx->format));
-	/* Cut at the buffer, never past it. */
-	if (content && n > 0 && (size_t)n + 1u < cap)
-		snprintf(out + n, cap - (size_t)n, "?%s", content);
-	return 1;
 }
 
 /*
@@ -295,18 +263,18 @@ static int kid_grow(struct kof_scanner *sc)
 	 */
 	uint32_t nc = sc->child.cap ? sc->child.cap * 2 : 8;
 	struct kof_objsrc **nv = realloc(sc->child.list, nc * sizeof *nv);
-	uint8_t *np = NULL;
+	uint64_t *np = NULL;
 	const char **nf = NULL;
-	uint32_t *nw = NULL, *nl = NULL, *nx = NULL;
-	uint64_t *nr = NULL;
+	uint32_t *nw = NULL, *nl = NULL;
+	struct kof_scan_xw *nr = NULL;
 	const struct kof_module **nd = NULL;
 
 	if (nv)
 		sc->child.list = nv;
 	if (nv)
-		np = realloc(sc->child.packer, nc * sizeof *np);
+		np = realloc(sc->child.key, nc * sizeof *np);
 	if (np)
-		sc->child.packer = np;
+		sc->child.key = np;
 	if (np)
 		nf = realloc(sc->child.family, nc * sizeof *nf);
 	if (nf)
@@ -327,17 +295,13 @@ static int kid_grow(struct kof_scanner *sc)
 	 * `kid_want_level` still holding a block realloc had already freed. */
 	if (nl) {
 		sc->child.want_level = nl;
-		nx = realloc(sc->child.n_xw, nc * sizeof *nx);
+		nr = realloc(sc->child.xw, nc * sizeof *nr);
 	}
-	if (nx)
-		sc->child.n_xw = nx;
-	if (nx)
-		nr = realloc(sc->child.xw,
-			     (size_t)nc * KGENOME_EMU_EXEC_WATCH * 2u *
-			     sizeof *nr);
 	if (nr)
 		sc->child.xw = nr;
-	if (!nl || !nx || !nr)
+	if (!nl || !nr)
+		return 0;
+	if (!oc_kid_index_grow(sc, nc))
 		return 0;
 	sc->child.cap = nc;
 	return 1;
@@ -348,6 +312,62 @@ static int kid_grow(struct kof_scanner *sc)
  * label, kind, entry, language, format, regions, symbols, functions and description.
  * Each is cleared as it is attached, refusal or not - see the notes below.
  */
+/*
+ * WHAT OF THE CHILD IS STILL CIPHERTEXT (THM-10), on the child's own object (kof_src_declare_cipher) and
+ * nowhere else: the comment on kof_rebuild_state said a KOF_SECF_CIPHERTEXT section was "kept on the
+ * child's region table as such", and it was dropped here - the region masks have no word for it, the
+ * module said it on the PARENT instead (kof_rebuild_broken), and the root read "Encrypted content" after
+ * the engine had decrypted it (fis, vdr). Two producers, one carrier:
+ *
+ *   - a declared image (pend.image, the same rule as its regions): every section marked
+ *     KOF_SECF_CIPHERTEXT, at its declared place, which IS the child's offset in an image the engine laid
+ *     out (oc_rebuild_image puts a section at its RVA);
+ *   - the image an emulated run assembled (pend.cipher_emu): what the run left the same bytes
+ *     (sc->emu.cipher, the image's offsets), and what it changed is counted on THIS object as decrypted
+ *     into a child (sc->obj.emu.cipher_decrypted), which is what keeps it from reading Encrypted.
+ *
+ * A table that could not be allocated is said (oc_scan_limit), never dropped.
+ */
+static void kid_declare_cipher(struct kof_scanner *sc, struct kof_objsrc *kid)
+{
+	const uint64_t n = kof_src_buf(kid).n;
+
+	if (sc->pend.cipher_emu) {
+		if (sc->emu.n_cipher && !kof_src_declare_cipher(kid, sc->emu.cipher, sc->emu.n_cipher))
+			oc_scan_limit(sc);
+		sc->obj.emu.cipher_decrypted += sc->emu.cipher_done;
+		sc->pend.cipher_emu = 0;
+		return;
+	}
+	if (sc->pend.image && sc->pend.n_sec) {
+		uint32_t i, k = 0;
+		struct kof_range *v;
+
+		for (i = 0; i < sc->pend.n_sec; i++)
+			if ((sc->pend.sec[i].flags & KGENOME_SECF_CIPHERTEXT) && sc->pend.sec[i].rva < n)
+				k++;
+		if (!k)
+			return;
+		v = malloc((size_t)k * sizeof *v);
+		if (!v) {
+			oc_scan_limit(sc);
+			return;
+		}
+		for (i = 0, k = 0; i < sc->pend.n_sec; i++) {
+			const struct kgenome_sec_decl *d = &sc->pend.sec[i];
+
+			if (!(d->flags & KGENOME_SECF_CIPHERTEXT) || d->rva >= n)
+				continue;
+			v[k].off = d->rva;
+			v[k].len = d->vsize < n - d->rva ? d->vsize : n - d->rva;
+			k++;
+		}
+		if (!kof_src_declare_cipher(kid, v, k))
+			oc_scan_limit(sc);
+		free(v);
+	}
+}
+
 static void kid_spend_claims(struct kof_scanner *sc, struct kof_objsrc *kid)
 {
 /*
@@ -424,10 +444,15 @@ if (sc->pend.name_bad) {
  */
 kof_src_declare_kind(kid, sc->pend.kind);
 sc->pend.kind = 0;
-/* And whether it is evidence rather than a scan target of its own, spent and
- * cleared the same way, beside it. */
-kof_src_declare_evidence_only(kid, sc->pend.evidence_only);
-sc->pend.evidence_only = 0;
+kof_src_declare_stands_for_parent(kid, sc->pend.stands_for_parent);
+sc->pend.stands_for_parent = 0;
+{
+	const struct kof_src_place pos = { sc->pend.place_at, sc->pend.place_line, sc->pend.place_col };
+
+	kof_src_declare_place(kid, sc->pend.place_set ? &pos : NULL);
+}
+sc->pend.place_set = 0;
+sc->pend.place_at = sc->pend.place_line = sc->pend.place_col = 0;
 /* Spent whatever happened to the child, and reset to the sentinel
  * rather than to zero - zero is entry 0 and is a real answer. */
 kof_src_declare_entry(kid, sc->pend.entry);
@@ -481,6 +506,7 @@ if (sc->pend.n_rgn) {
 	sc->pend.n_rgn = 0;
 	sc->pend.rgn_fmt = 0;
 }
+kid_declare_cipher(sc, kid);
 if (sc->pend.n_syms) {
 	if (!kof_src_declare_syms(kid, sc->pend.syms, sc->pend.n_syms))
 		oc_scan_limit(sc);      /* the child carries no symbols: said, not dropped (engine_defect2 E2) */
@@ -501,13 +527,62 @@ if (sc->pend.desc_set) {
 		oc_scan_limit(sc);      /* the child carries no image description, and is raw: said */
 	sc->pend.desc_set = 0;
 }
+/*
+ * THE CHECKSUM THE CONTAINER STATED, against the bytes the child holds (oc_pend_crc). A
+ * mismatch is evidence about the member and stops nothing: the child is scanned as it is
+ * and its own object reads DAMAGED. Compared only when the child is whole: a child that met
+ * its own bound carries LIMIT already, and one shorter than the stated size is a prefix
+ * whose cause was said where it happened (a tree bound at oc_rebuild_write, a cut or corrupt stream
+ * at oc_stream_note), so a checksum over it says nothing more.
+ */
+if (sc->pend.crc_set) {
+	kof_buf b = kof_src_buf(kid);
+
+	if (!kof_src_cut(kid) && b.n >= sc->pend.crc_len &&
+	    kof_crc32_fast_cont(0, b.p, b.n) != sc->pend.crc) {
+		KOF_TRACE("[child] crc: stated %08x, the %llu byte(s) held disagree: damaged\n",
+			  (unsigned)sc->pend.crc, (unsigned long long)b.n);
+		kof_src_mark_cut(kid, KOF_BROKEN_DAMAGED);
+	}
+	sc->pend.crc_set = 0;
+}
+}
+
+/*
+ * WHAT A ZIP STATES ABOUT THE CHILD A MODULE IS ABOUT TO MAKE: the CRC-32 of the member's
+ * bytes and their size, from the central record of the entry the module's walk is on
+ * (kof_zip_next hands it out, oc_view_next keeps it). The module asks for a range and a
+ * coding and names no entry; the pair (the row its walk is on, that row's data_off and
+ * csize) is what says "this child is that member", as (format, data_off) says it for a
+ * gzip's first stream (oc_is_gzip_first). Called by every producer that opens a range of
+ * the object - oc_rebuild_window (`coded` 0) and oc_unpack (1) - and always sets or clears: a
+ * range that is not exactly the walked member's data, a coding that is not the member's,
+ * an encrypted member, or a sink that already holds bytes (the child would be more than
+ * this member) states nothing. A module that walks no table states nothing either.
+ */
+void oc_pend_crc(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len, int coded)
+{
+	struct kof_scanner *sc = kof_scan_of(ctx);
+	const struct kof_zip_info *z = (const struct kof_zip_info *)ctx->file_header;
+	const struct kof_zip_entry *e = (const struct kof_zip_entry *)sc->obj.open.view_row;
+
+	sc->pend.crc_set = 0;
+	if ((ctx->format != KOF_FMT_ZIP && ctx->format != KOF_FMT_DOCZIP) || !z || !z->valid || !e ||
+	    !z->entry || e < z->entry || e >= z->entry + z->n_entries)
+		return;
+	if (e->data_off != off || e->csize != len || (e->method != KOF_ZIP_M_STORE) != !!coded ||
+	    (e->suspicious & KOF_ZIP_ENT_ENCRYPTED) || sc->sink.len + sc->sink.spilled)
+		return;
+	sc->pend.crc = e->crc32;
+	sc->pend.crc_len = e->usize;
+	sc->pend.crc_set = 1;
 }
 
 /*
  * WHAT THE PRODUCING MODULE SAID ABOUT THE CHILD, recorded as it is made: the ask
  * (want, the watch), whether a packer made it, and the family it decodes.
  */
-static void kid_note_producer(struct kof_scanner *sc)
+static void kid_note_producer(struct kof_scanner *sc, uint32_t at)
 {
 /*
  * Which sort of module made this child, recorded as it is made.
@@ -521,24 +596,11 @@ static void kid_note_producer(struct kof_scanner *sc)
  * the same way every other pending claim is - see oc_pend_clear on why a
  * claim may not outlive the one child it was about.
  */
-sc->child.want[sc->child.n] = sc->pend.want;
-sc->child.want_level[sc->child.n] = sc->pend.want_level;
-if (sc->child.n_xw && sc->child.xw) {
-	uint32_t q;
-
-	sc->child.n_xw[sc->child.n] = sc->pend.n_xw;
-	for (q = 0; q < sc->pend.n_xw; q++) {
-		uint64_t *d = sc->child.xw +
-			      (size_t)sc->child.n * KGENOME_EMU_EXEC_WATCH *
-			      2u + (size_t)q * 2u;
-
-		d[0] = sc->pend.xw[q].rva;
-		d[1] = sc->pend.xw[q].len;
-	}
-}
-sc->child.packer[sc->child.n] =
-	(uint8_t)(sc->mod.cur && kof_step_hides_program(sc->mod.cur->step));
-if (sc->child.packer[sc->child.n])
+sc->child.want[at] = sc->pend.want;
+sc->child.want_level[at] = sc->pend.want_level;
+if (sc->child.xw)
+	sc->child.xw[at] = sc->pend.xw;
+if (kof_src_level_of(sc->child.list[at]) == KOF_LEVEL_UNPACK)
 	sc->obj.open.packed_here = 1;
 /*
  * The family the producer decodes, so the child can be routed to that
@@ -551,79 +613,29 @@ if (sc->child.packer[sc->child.n])
 	const char *fam = sc->mod.cur
 			  ? kof_db_family(sc->eng, sc->mod.cur) : NULL;
 
-	sc->child.family[sc->child.n] = (fam && fam[0]) ? fam : NULL;
+	sc->child.family[at] = (fam && fam[0]) ? fam : NULL;
 }
 }
 
 /*
- * WHICH MODULE OPENED THE OBJECT THE CHILD CAME OUT OF, and which build of the
- * packer it is: the answers a reader of the result is shown (opened_by and
- * packer_build), settled where the engine knows both at once.
- */
-static void kid_note_opened_by(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
-{
-/*
- * AND WHICH MODULE OPENED THE OBJECT THIS CAME OUT OF.
+ * WHICH MODULE OPENED THE OBJECT THE CHILD CAME OUT OF, and the version of the packer it
+ * read: the two values a reader of the result is given (kof_result.opened_by, the module's
+ * declared content name, and kof_result.packer_build), settled where the engine knows both at
+ * once. Producing a child is what "opened it" means, so the first module to produce one is
+ * the opener; `sc->mod.cur` is that module and the object it runs ON is the one being scanned
+ * (see kof_result.opened_by for why the parent carries the name and not the child).
  *
- * Recorded here because producing a child is what "opened it" means,
- * and here is the only place the engine knows both at once: `cur_mod`
- * is the module running, and the object it is running ON is the one
- * being scanned. See kof_result.opened_by for why it is the parent
- * that carries the name and not the child.
+ * NO TEXT IS COMPOSED HERE. The name is the module's own declaration, read through the module;
+ * the version is what the module read from the file, or nothing. Words for a screen are
+ * kof_packer_label's (verdictor/verdict.h), in the tool that shows them.
  */
-if (sc->mod.cur && !sc->obj.open.opened_by[0] &&
-    unwrap_name(sc, ctx, sc->obj.open.opened_by, sizeof sc->obj.open.opened_by)) {
-	/* One answer and not two - see below: what is shown is the same
-	 * name the object was opened by. */
-	snprintf(sc->obj.open.packer_build, sizeof sc->obj.open.packer_build, "%s",
-		 sc->obj.open.opened_by);
-} else if (sc->mod.cur && !sc->obj.open.opened_by[0]) {
-	if (sc->obj.open.mod_tag_of == sc->mod.cur && sc->obj.open.mod_tag[0]) {
-		size_t q = strlen(sc->obj.open.mod_tag);
-
-		if (q >= KOF_MOD_TAG)
-			q = KOF_MOD_TAG - 1u;
-		memcpy(sc->obj.open.opened_by, sc->obj.open.mod_tag, q);
-		sc->obj.open.opened_by[q] = 0;
-	}
-	/*
-	 * NO NAME FROM THE FILE'S NAME. A module that produces a child says
-	 * what it is - kunp_rcstruct_build, or the prefix of its first
-	 * kof_debug note - and one that does not is not named after the
-	 * directory layout of this project, which is what its source path
-	 * used to be turned into. `make check-rules` refuses a module that
-	 * produces a child and says neither.
-	 */
-	/*
-	 * AND THE BUILD, WHICH IS ONE ANSWER AND NOT TWO.
-	 *
-	 * `packer_build` is what a reader is shown, so it is filled
-	 * whenever anything opened the object: the module's own claim
-	 * when it made one - "PE:MPRESS 2.12-2.19 LZMA", which already
-	 * carries the format and the name - and the module's name when
-	 * it did not.
-	 *
-	 * ONE FIELD BECAUSE TWO WERE SHOWN TOGETHER. A tool given both
-	 * printed both, and "MPRESS.PE PE:MPRESS 2.12-2.19 LZMA" says
-	 * MPRESS twice and PE twice. Whoever consumes this should not
-	 * have to decide which of two engine answers to believe.
-	 */
-	if (sc->obj.open.pend_build[0] && sc->obj.open.pend_build_of == sc->mod.cur) {
-		size_t q = strlen(sc->obj.open.pend_build);
-
-		if (q >= sizeof sc->obj.open.packer_build)
-			q = sizeof sc->obj.open.packer_build - 1u;
-		memcpy(sc->obj.open.packer_build, sc->obj.open.pend_build, q);
-		sc->obj.open.packer_build[q] = 0;
-	} else if (sc->obj.open.opened_by[0]) {
-		size_t q = strlen(sc->obj.open.opened_by);
-
-		if (q >= sizeof sc->obj.open.packer_build)
-			q = sizeof sc->obj.open.packer_build - 1u;
-		memcpy(sc->obj.open.packer_build, sc->obj.open.opened_by, q);
-		sc->obj.open.packer_build[q] = 0;
-	}
-}
+static void kid_note_opened_by(struct kof_scanner *sc)
+{
+	if (!sc->mod.cur || sc->obj.open.opened_by)
+		return;
+	sc->obj.open.opened_by = sc->mod.cur;
+	/* Both buffers are the same size and pend_build is always terminated (oc_rebuild_build). */
+	memcpy(sc->obj.open.packer_build, sc->obj.open.pend_build, sizeof sc->obj.open.packer_build);
 }
 
 /*
@@ -701,8 +713,8 @@ static uint64_t kid_row_bytes(void)
 {
 	const struct kof_scan_child *c = NULL;
 
-	return sizeof *c->list + sizeof *c->packer + sizeof *c->want + sizeof *c->want_level +
-	       sizeof *c->n_xw + (uint64_t)KGENOME_EMU_EXEC_WATCH * 2u * sizeof *c->xw +
+	return sizeof *c->list + sizeof *c->key + 2u * sizeof *c->hix + sizeof *c->want + sizeof *c->want_level +
+	       sizeof *c->xw +
 	       sizeof *c->family + sizeof *c->derived_by;
 }
 
@@ -725,9 +737,11 @@ static int kid_charge(struct kof_scanner *sc, struct kof_objsrc *kid)
 	return 1;
 }
 
-int oc_kid_push(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
-		    struct kof_objsrc *kid)
+int oc_kid_push(struct kof_scanner *sc, struct kof_objsrc *kid)
 {
+	uint32_t level, xf, at;
+	uint64_t key;
+
 	if (!kid) {
 		/*
 		 * NO CHILD, AND THE CLAIMS STILL HAVE TO GO.
@@ -744,14 +758,32 @@ int oc_kid_push(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		 * allocation that failed and from kof_src_window refusing a
 		 * range the object does not contain, and the second is an
 		 * ordinary answer. Whoever can tell the two apart reports;
-		 * see oc_child, which can.
+		 * see oc_rebuild_done, which can.
 		 */
 		KOF_TRACE("[child] push: no child (a window refused the range, or an allocation failed)\n");
 		oc_pend_clear(sc);
 		return 0;
 	}
+	level = oc_kid_level(sc);
+	if (level == KOF_LEVEL_NONE) {
+		/* NO LEVEL WAS DECLARED: refused, counted and traced - an engine defect, never a silent child. */
+		KOF_TRACE("[child] push: refused, no level declared (module step %d, host level %u)\n",
+			  sc->mod.cur ? (int)sc->mod.cur->step : -1, (unsigned)sc->pend.level);
+		sc->st.child_undeclared++;
+		oc_pend_clear(sc);
+		kof_src_unref(kid);
+		return 0;
+	}
+	key = oc_kid_key(sc, level);
+	xf = sc->pend.xf;
+	kof_src_declare_level(kid, level, xf, sc->pend.xf_method);
+	kof_src_declare_made_by(kid, sc->mod.cur ? kof_db_content(sc->eng, sc->mod.cur) : NULL);
+	/* AND WHETHER IT IS WHOLE, on the child's own object (kof_rebuild_state): a child that met its own bound already says so. */
+	if (sc->pend.state == KOF_REBUILD_PARTIAL && !kof_src_cut(kid))
+		kof_src_mark_cut(kid, sc->pend.reason ? sc->pend.reason : (uint32_t)KOF_BROKEN_LIMIT);
 	kid_spend_claims(sc, kid);
-	if (sc->ledger.kids_left == 0) {
+	at = oc_kid_same(sc, level, key);
+	if (at == sc->child.n && sc->ledger.kids_left == 0) {
 		/* Refused, and recorded: a container that yields more children than
 		 * the caller allows has not been fully examined, and saying so is
 		 * the difference between "nothing else here" and "stopped looking". */
@@ -766,19 +798,46 @@ int oc_kid_push(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		kof_src_unref(kid);
 		return 0;
 	}
-	if (sc->child.n == sc->child.cap && !kid_grow(sc)) {
+	if (at == sc->child.n && sc->child.n == sc->child.cap && !kid_grow(sc)) {
 		KOF_TRACE("[child] push: refused, the child list could not grow past %u\n", (unsigned)sc->child.cap);
 		oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 		kof_src_unref(kid);
 		return 0;
 	}
-	kid_note_producer(sc);
-	kid_note_opened_by(sc, ctx);
+	if (at < sc->child.n) {
+		/*
+		 * REUSED, NOT A SECOND OBJECT: the later production goes INTO the layer's child (oc_kid_merge),
+		 * or - the earlier one partial, the later whole - takes its place, with the bits of both.
+		 */
+		struct kof_objsrc *old = sc->child.list[at];
+		uint32_t m0 = 0;
+		uint32_t x0 = kof_src_xf_of(old, &m0);
+
+		if (oc_kid_merge(sc, at, kid, level, xf) == OC_MERGE_INTO) {
+			oc_pend_clear(sc);
+			kof_src_unref(kid);
+			return 1;
+		}
+		kof_src_declare_level(kid, level, xf | x0, sc->pend.xf_method ? sc->pend.xf_method : m0);
+		KOF_TRACE("[child] push: child %u replaced (level %s), the same %s: the earlier was partial, this is whole\n",
+			  (unsigned)at, kof_child_level_name(level),
+			  (key >> 62) == 3u ? "layer" : (key >> 62) == 1u ? "entry" : "place");
+		kof_src_unref(old);
+	}
+	sc->child.list[at] = kid;
+	sc->child.key[at] = key;
+	kid_note_producer(sc, at);
+	kid_note_opened_by(sc);
 	kid_note_run(sc);
 	if (sc->child.derived_by)
-		sc->child.derived_by[sc->child.n] = sc->pend.derived_by;
-	sc->child.list[sc->child.n++] = kid;
-	sc->ledger.kids_left--;
+		sc->child.derived_by[at] = sc->pend.derived_by;
+	if (at == sc->child.n) {
+		if (key)
+			oc_kid_index_put(sc, at);
+		sc->child.n_lvl[level]++;
+		sc->child.n++;
+		sc->ledger.kids_left--;
+	}
 	/*
 	 * EVERYTHING DECLARED FOR THIS CHILD IS SPENT WITH IT. The label, kind,
 	 * entry, language, format, regions and symbols were cleared one by one
@@ -794,8 +853,8 @@ int oc_kid_push(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 	if (sc->pend.superseded)
 		sc->obj.open.superseded = 1;
 	oc_pend_clear(sc);
-	KOF_TRACE("[child] push: child %u accepted, %u left in the tree's quota\n", (unsigned)(sc->child.n - 1u),
-		  (unsigned)sc->ledger.kids_left);
+	KOF_TRACE("[child] push: child %u accepted (level %s, xf %x), %u left in the tree's quota\n", (unsigned)at,
+		  kof_child_level_name(level), (unsigned)xf, (unsigned)sc->ledger.kids_left);
 	return 1;
 }
 
@@ -870,23 +929,67 @@ void oc_scan_charge_(struct kof_scanner *sc, uint64_t n)
 		sc->st.peak_resident = sc->ledger.resident;
 }
 
-/* Which build of the packer - see `packer_build` in kofsig.h. */
-void oc_packer_build(const struct kof_obj_ctx *ctx, const char *build)
+/*
+ * WHETHER A MODULE'S BUILD STRING IS A VERSION AND NOTHING ELSE.
+ *
+ * The packer's NAME is the module's declared content (kof_db_content) and the format is the
+ * object's, so a build that carries either one is a second carrier of a fact that already has
+ * its own: "ELF:UPX 3.95" was one, and it is how one packer came to have two names ("UPX.ELF"
+ * and "Unpack:ELF?UPX"). Refused, whole, when it holds ':' or '?' (the separators of a composed
+ * name), a word that is a format's name (kof_format_name over KOF_TARGET_LIST) or the module's
+ * own content word. Words are runs between spaces. An empty string is a version of nothing: the
+ * object carries none, as it does when the module says nothing.
+ */
+static int build_is_version(const char *b, const char *content)
+{
+	const char *w = b;
+
+	if (strpbrk(b, ":?"))
+		return 0;
+	while (*w) {
+		size_t n;
+
+		while (*w == ' ')
+			w++;
+		n = strcspn(w, " ");
+		if (content && strlen(content) == n && !memcmp(w, content, n))
+			return 0;
+#define BUILD_FMT_WORD(name, val, word, grp) \
+		if (sizeof(word) - 1u == n && !memcmp(w, word, n)) \
+			return 0;
+		KOF_TARGET_LIST(BUILD_FMT_WORD)
+#undef BUILD_FMT_WORD
+		w += n;
+	}
+	return 1;
+}
+
+/*
+ * THE VERSION OF THE PACKER, read from the binary by the module that recognised it - see
+ * `packer_build` in kofcontent.h. Held until this module produces something (pend_build), and
+ * refused when it is not a version alone (build_is_version): the refusal is traced and the
+ * object then carries no version, which is what a module with no version says too.
+ */
+void oc_rebuild_build(const struct kof_obj_ctx *ctx, const char *build)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	size_t i;
 
 	if (!sc || !build)
 		return;
-	/* Held until this module produces something - see pend_build. */
+	if (!build_is_version(build, kof_db_content(sc->eng, sc->mod.cur))) {
+		KOF_TRACE("[child] build \"%.48s\": refused, a build is the version alone (no ':', '?', format word or the module's name)\n",
+			  build);
+		sc->obj.open.pend_build[0] = 0;
+		return;
+	}
 	for (i = 0; i + 1u < sizeof sc->obj.open.pend_build && build[i]; i++)
 		sc->obj.open.pend_build[i] = build[i];
 	sc->obj.open.pend_build[i] = 0;
-	sc->obj.open.pend_build_of = sc->mod.cur;
 }
 
 /* What the declared image becomes - see `as_format` in kofsig.h. */
-void oc_as_format(const struct kof_obj_ctx *ctx, uint8_t fmt,
+void oc_rebuild_as(const struct kof_obj_ctx *ctx, uint8_t fmt,
 			uint8_t arch, uint64_t base)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -898,7 +1001,7 @@ void oc_as_format(const struct kof_obj_ctx *ctx, uint8_t fmt,
 	sc->pend.as_base = base;
 }
 
-void oc_supersede(const struct kof_obj_ctx *ctx)
+void oc_rebuild_supersedes(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
@@ -906,7 +1009,7 @@ void oc_supersede(const struct kof_obj_ctx *ctx)
 		sc->pend.superseded = 1;        /* committed by oc_kid_push */
 }
 
-void oc_child_want(const struct kof_obj_ctx *ctx, uint32_t want,
+void oc_rebuild_want(const struct kof_obj_ctx *ctx, uint32_t want,
 			 uint32_t level)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -917,7 +1020,7 @@ void oc_child_want(const struct kof_obj_ctx *ctx, uint32_t want,
 	sc->pend.want_level = level;
 }
 
-int oc_window(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len)
+int oc_rebuild_window(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
@@ -940,6 +1043,10 @@ int oc_window(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len)
 		oc_pend_clear(sc);
 		return 0;
 	}
+	oc_pend_crc(ctx, off, len, 0);
+	sc->pend.xf = sc->pend.xf_method = 0;   /* a window is the parent's own bytes */
+	sc->pend.from = off;
+	sc->pend.from_set = 1;
 	kid = kof_src_window(sc->cur.src, off, len);
 	/*
 	 * A NULL FOR A RANGE THE OBJECT HOLDS IS THE ALLOCATOR REFUSING, and it is a limit.
@@ -956,7 +1063,7 @@ int oc_window(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len)
 		oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 	if (kid)
 		sc->ledger.window_left -= span;
-	return oc_kid_push(sc, ctx, kid);
+	return oc_kid_push(sc, kid);
 }
 
 /* Move whatever is in memory out to the descriptor, and keep writing there. A failed
@@ -1054,7 +1161,7 @@ void oc_entry_begin(struct kof_scanner *sc)
  * The normaliser's view is already one flat buffer of the right size, and emitting it was a copy
  * of it into the sink: the view twice for as long as the copy took, and the memcpy besides.
  * When the object will stay in memory (a file is not an option, or it is small) and the same
- * ceilings oc_emit applies allow it, the sink takes the buffer itself. 1 when taken - the caller
+ * ceilings oc_rebuild_write applies allow it, the sink takes the buffer itself. 1 when taken - the caller
  * no longer owns `mem` and must not free it, and what it had charged for it is its to give back;
  * 0 when not, and then nothing has changed: the caller emits as before.
  */
@@ -1087,7 +1194,24 @@ int oc_sink_adopt(struct kof_scanner *sc, uint8_t *mem, size_t cap, size_t n)
  * produce output without spending budget - the same reason the bounds check on
  * find_str_at lives in the host.
  */
-int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
+void oc_rebuild_mark(struct kof_scanner *sc, uint32_t xf, uint32_t method, const uint64_t *from)
+{
+	sc->sink.xf |= xf;
+	if (method)
+		sc->sink.xf_method = method;
+	if (from && !sc->sink.from_set) {
+		sc->sink.from = *from;
+		sc->sink.from_set = 1;
+	}
+}
+
+int oc_rebuild_write_slot(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
+{
+	oc_rebuild_mark(kof_scan_of(ctx), KOF_XF_WRITTEN, 0, NULL);
+	return oc_rebuild_write(ctx, bytes, n);
+}
+
+int oc_rebuild_write(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
@@ -1104,8 +1228,8 @@ int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
 	 * and not a reallocation.
 	 *
 	 * This is what lets a decompressor write into a section. oc_unpack and
-	 * every decoder behind it hand their output to oc_emit; moving the
-	 * cursor with kunp_rcstruct_at is the whole of "decompress to this address",
+	 * every decoder behind it hand their output to oc_rebuild_write; moving the
+	 * cursor with kof_rebuild_at is the whole of "decompress to this address",
 	 * and no decoder has to know it happened.
 	 */
 	if (sc->sink.fixed) {
@@ -1145,7 +1269,7 @@ int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
 	if (n > sc->ledger.budget) {
 		KOF_TRACE("[child] emit: cut, %u byte(s) over the tree's produced-bytes budget (%llu left)\n",
 			  (unsigned)n, (unsigned long long)sc->ledger.budget);
-		oc_child(ctx);
+		oc_rebuild_done(ctx);
 		oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 		return 0;
 	}
@@ -1175,7 +1299,7 @@ int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
 	 * Telling it matters: a decompressor that gets a zero stops working on this
 	 * entry and moves to the next one, which is what should happen. A module
 	 * that ignores the answer and emits again simply gets another zero - the
-	 * sink is empty by then, and oc_child makes no child out of nothing.
+	 * sink is empty by then, and oc_rebuild_done makes no child out of nothing.
 	 */
 	/*
 	 * BY SUBTRACTION, because `n` crosses the module ABI.
@@ -1214,7 +1338,7 @@ int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
 			 */
 			if (over_res) {
 				KOF_TRACE("[child] emit: cut, over the tree's resident ceiling - the walk stops\n");
-				oc_child(ctx);
+				oc_rebuild_done(ctx);
 				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 			} else {
 				KOF_TRACE("[child] emit: cut, over this entry's object cap - the rest of this entry is refused\n");
@@ -1271,7 +1395,7 @@ int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
 }
 
 /*
- * A whole buffer through oc_emit, which takes a uint32 and refuses more than
+ * A whole buffer through oc_rebuild_write, which takes a uint32 and refuses more than
  * EMIT_MAX at a time.
  *
  * This loop was written out five times - after a buffered decode, after a text
@@ -1285,7 +1409,7 @@ int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n)
  * answer here - the budget, the object cap and the resident ceiling all arrive
  * as one.
  */
-uint64_t oc_emit_all(const struct kof_obj_ctx *ctx, const uint8_t *p,
+uint64_t oc_rebuild_write_all(const struct kof_obj_ctx *ctx, const uint8_t *p,
 			 uint64_t n)
 {
 	uint64_t at = 0;
@@ -1295,7 +1419,7 @@ uint64_t oc_emit_all(const struct kof_obj_ctx *ctx, const uint8_t *p,
 
 		if (chunk > EMIT_MAX)
 			chunk = EMIT_MAX;
-		if (!oc_emit(ctx, p + at, (uint32_t)chunk))
+		if (!oc_rebuild_write(ctx, p + at, (uint32_t)chunk))
 			break;
 		at += chunk;
 	}

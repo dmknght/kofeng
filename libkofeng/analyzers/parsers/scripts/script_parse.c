@@ -710,6 +710,10 @@ static int js_shape(kof_buf f, uint64_t look)
 	return shape && mark;
 }
 
+/* KNOWN DEFECT SNIFF-2 (2026-11-22, M) [sev H]: find_tag (kof_svr_find_tag, before this function: "<%") and kof_txt_tags_seen, psh_cmdlet, js_shape read words ANYWHERE in the window, including inside another language's strings and comments, so the first foreign word decides.
+ * Trigger: a Python file that holds "function "/"var "/"=>", "Set-ExecutionPolicy", "<%" or "<script>" in a string (14 of 676 .py: 7 typed JS, 3 PowerShell, 2 VBScript, 2 server-page, 1 markup JS). Effect: the wrong lexer and rules.
+ * Reproducer: kofexaminer on samples/py/03735_27ae1a47dcf83b27f2dca1500cfa6f17.py (PowerShell) and samples/py/02472_17215609e2452686318e2a3c68714dd6.py (server-page), same directory as SNIFF-1.
+ * Fix: score each candidate language by the share of the window its own lexer reads as code (the way kof_script_is_code_at asks) and keep the best, instead of the first word match. */
 static uint8_t tagless_kind(kof_buf f, uint64_t look)
 {
 	int psh;
@@ -731,6 +735,10 @@ static uint8_t tagless_kind(kof_buf f, uint64_t look)
 	/* LAST of all: only a text no other rule claimed (js_shape says why and what it reads) */
 	if (js_shape(f, look))
 		return KOF_SCRIPT_JS;
+	/* KNOWN DEFECT SNIFF-1 (2026-11-22, M) [sev H]: a script with no shebang and no tag is typed only as PowerShell, JS or VBScript here; there is no Python or shell row, so it is "unrecognised".
+	 * Trigger: a .py with no "#!" (640 of 676 sampled clean and malicious .py), or a .sh with no "#!" (13 of 48). Effect: no script lexer, no islands, no script rule and no obfuscation score for the file.
+	 * Reproducer: kofexaminer on /mnt/games/normtest/sniff_repro_samples/py/00005_1d4963853eea6f10868af512468f60be.py (a Mirai payload builder): "format unrecognised".
+	 * Fix: add Python and shell rows to the tagless inference, read through the language's own lexer (kgenome_textual_lex) for code tokens, not by words anywhere in the text. */
 	return KOF_SCRIPT_ANY;
 }
 
@@ -913,6 +921,19 @@ static int shebang_line(kof_buf f, uint64_t look, uint64_t *line_end,
 	return lead == 2u || *kind != KOF_SCRIPT_ANY;
 }
 
+/*
+ * TODO(owner) 2026-11-22, THE SNIFF IS A PER-FILE ANSWER AND SHOULD BE PER-REGION (owner, design to do later; see SNIFF-1/SNIFF-2 at tagless_kind).
+ *   Rejected, with the owner's reasons: (a) the file extension - a web server runs a file by its configuration, not by the interpreter's rule, the list of
+ *   accepted extensions is open and undocumented (.php5, .phtml...), and one name cannot say what is embedded; (b) libmagic-style patterns (regex is slow,
+ *   "import" has two forms and may sit anywhere, every python-ish syntax matches); (c) trying lexers in order and keeping the first that reads the text (it
+ *   answers the order, not the content).
+ *   Direction (coordinator's proposal, not measured): ask "which region is code of which language", not "which language is the file". Every candidate lexer
+ *   reads the window with ONE measure (contradictions it finds itself: unterminated string or comment, unbalanced blocks, bytes outside the language), the
+ *   decision uses CODE tokens only (a payload inside a string is one string token of the host), a close score answers "uncertain" with the candidates, and
+ *   the answer is the same in any candidate order. A script embedded without a tag (a long string, a heredoc) becomes a candidate ISLAND sniffed on its own,
+ *   cut and named only - never decoded here (scoring and deobfuscation come later, owner's order). Code appended with no syntactic border has no method yet.
+ *   Gate: confusion matrix on the sniff_repro_samples set and real droppers with embedded payloads; cost per file.
+ */
 /*
  * THE SNIFF, AND WHAT IT FOUND KEPT FOR THE PARSE.
  *

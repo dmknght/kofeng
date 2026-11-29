@@ -174,28 +174,45 @@ void kverdict_target(char *out, size_t cap, uint8_t format, uint8_t arch)
 }
 
 /*
- * WHAT TO CALL AN OBJECT - see kof_object_label in kofeng.h.
+ * WHAT TO CALL AN OBJECT NO MODULE OPENED - see kof_object_label in verdict.h.
  *
- * The order is the order of how much each answer says: the module that opened
- * the object says the most, a normalised view says what it is a view of, a
- * script says its language, and the format's name is what is left.
+ * The order is the order of how much each answer says: a normalised view says what
+ * it is a view of, a script says its language, and the format's name is what is
+ * left. A module that opened the object is named by kof_packer_label, which the
+ * caller asks instead.
  */
-void kof_object_label(uint32_t entry_kind, const char *packer, uint8_t format,
-		      uint8_t subtype, char *out, size_t cap)
+void kof_object_label(uint32_t level, uint8_t format, uint8_t subtype,
+		      char *out, size_t cap)
 {
 	const char *w;
 
 	if (!out || !cap)
 		return;
-	if (packer && packer[0])
-		w = packer;
-	else if (entry_kind == KOF_ENT_NORMALIZED)
+	if (level == KOF_LEVEL_NORMALIZE)
 		w = "Norm";
 	else if (format == KOF_FMT_SCRIPT && subtype != KOF_SCRIPT_ANY)
 		w = kof_script_type_name(subtype);
 	else
 		w = kof_format_name(format);
 	snprintf(out, cap, "%s", w);
+}
+
+/* THE PACKER'S TEXT - see kof_packer_label in verdict.h. The one composer. */
+int kof_packer_label(const char *name, const char *version, char *out, size_t cap)
+{
+	char dummy[1];
+
+	if (!out || !cap) {
+		out = dummy;
+		cap = sizeof dummy;
+	}
+	if (!name || !name[0]) {
+		out[0] = 0;
+		return 0;
+	}
+	if (version && version[0])
+		return snprintf(out, cap, "%s %s", name, version);
+	return snprintf(out, cap, "%s", name);
 }
 
 /* ---- the verdict of an object, from its diseases ------------------------------ */
@@ -318,6 +335,18 @@ void kverdict_catalog_word(char *out, size_t cap, uint64_t id)
 	snprintf(out, cap, "%08x", (unsigned)(id >> 32));
 }
 
+/*
+ * DESIGN (owner 2026-11-25), not built yet: signature generation is as FLEXIBLE as possible - a condition reads like a YARA
+ * condition or a query the engine runs. Two parts:
+ *   1. GLOBAL DECLARE: declared as before (KOF_DIAG_HAS_*: metadata, anomalies), checked by the host before the rest
+ *      (oc_diag_when_met). The panel's top rows are renamed "Global declare". A pattern as a global is the hard part.
+ *   2. CONDITION: plain if (x) else (y) / AND / OR over several kinds - file metadata, attributes, anomalies, pattern, CFG,
+ *      lineage - each read through query macros of the module ABI (see the DESIGN note in kofmod/kofread.h), which is how the
+ *      condition joins the engine's filter. The hash-type signatures (mutation/CFG blocks) are generated anew for this.
+ * A condition is true or false: no hash, no lineage = false. An engine that could not compute one is an engine defect, reported
+ * as such, never a third logical value. The result names EITHER a variant (the condition holds -> that variant, ordinary logic)
+ * OR a tag (the tag verdict below, kof_vmatch/kof_vdecide, as implemented). See struct kof_famcat_var for a variant's tags.
+ */
 /*
  * THE VERDICT OF AN OBJECT WHOSE MATCHED DIAGNOSES CARRY CATALOG FACTS (family, variant, tag, one type each), decided by
  * kof_vdecide over kof_vmatch's numbers. The name keeps the form of kof_verdict_make and changes what the family slot holds:

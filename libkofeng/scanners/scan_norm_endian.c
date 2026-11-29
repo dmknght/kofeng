@@ -143,7 +143,7 @@ void sx_endian_finish(struct kof_scanner *sc, struct kof_obj_ctx *ctx, kof_buf b
 	 */
 	if (produced || !en->eligible)
 		return;
-	if (buf.n < NORM_MIN_OBJ || kof_src_kind_of(sc->cur.src) == KOF_ENT_NORMALIZED)
+	if (buf.n < NORM_MIN_OBJ || kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE)
 		return;
 	if (ctx->content && ctx->content->region_entropy &&
 	    ctx->content->region_entropy(ctx, NORM_CODE_MASK) >= NORM_DENSE_EIGHTHS)

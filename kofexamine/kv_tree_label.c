@@ -57,7 +57,7 @@ void region_row(struct view *v, const struct object *o, uint32_t i,
 		return;
 	/* kof_region_label and not the last underscore - see the note on it in
 	 * kofinspect.h for what that cost. */
-	tree_add(v, o->depth + 1u, i, bit, total, kof_region_label(rn));
+	tree_add(v, obj_row_depth(o) + 1u, i, bit, total, kof_region_label(rn));
 }
 
 /*
@@ -85,6 +85,23 @@ void obj_label(const struct object *o, char *out, size_t cap)
 {
 	const char *leaf = kobj_leaf(o->name);
 	char what[24];
+
+	/*
+	 * A VIEW THAT STANDS FOR ITS PARENT (kof_result.stands_for_parent) is named from the parent's leaf on:
+	 * its row is drawn in the parent's place, and the parent's leaf is what says which payload it is - the
+	 * variable and the line it was executed from - so "~1:$U@L11//0 Script-PHP" keeps on the row what the
+	 * hidden row said, and the "//0" says this is its view.
+	 */
+	if (o->heur.stands_for_parent) {
+		const char *p, *prev = NULL, *last = NULL;
+
+		for (p = strstr(o->name, KOF_OBJ_SEP); p; p = strstr(p + KOF_OBJ_SEP_LEN, KOF_OBJ_SEP)) {
+			prev = last;
+			last = p;
+		}
+		if (prev)
+			leaf = prev + KOF_OBJ_SEP_LEN;
+	}
 
 	/* An object that already knows what its row says - see
 	 * struct object.label. */
@@ -191,18 +208,12 @@ void obj_label(const struct object *o, char *out, size_t cap)
 		 * the presence of the word is the fact, rather than the word
 		 * "Raw" being one.
 		 */
-		snprintf(out, cap, "%s%.24s%s", o->evidence_only ? "~" : "//", leaf,
+		snprintf(out, cap, "//%.24s%s", leaf,
 			 o->too_big ? "  (not kept)" : "");
 	} else {
-		/*
-		 * "~" INSTEAD OF "//" FOR EVIDENCE (owner, 2026-11-10): the row's
-		 * real name (o->name) still carries the engine's own "//<n>" - tests,
-		 * dumps and the examiner's path all read that, unchanged; this is
-		 * display only, so a reader does not take the row for a piece of the
-		 * file's own structure the way a container entry or an unpacked image
-		 * is. See struct object.evidence_only.
-		 */
-		snprintf(out, cap, "%s%.24s %.18s%s", o->evidence_only ? "~" : "//", leaf, what,
+		/* (An island's row read "~" here until 2026-11-24, from the engine's "evidence only" mark; an island is
+		 * an embedded child like any other now, and its row reads "//" as theirs do.) */
+		snprintf(out, cap, "//%.24s %.18s%s", leaf, what,
 			 /* Scanned, but not kept: there is nothing to show and
 			  * the row should not pretend there is. */
 			 o->too_big ? "  (not kept)" : "");
@@ -268,7 +279,7 @@ const char *ent_label(const struct object *o, const struct kof_entry *e,
 
 		ch[0] = 0;
 		for (j = 0; j < 4u && e->coding[j]; j++) {
-			const char *w = kof_unp_method_name(e->coding[j]);
+			const char *w = kuncoat_method_name(e->coding[j]);
 			int put = snprintf(ch + c, sizeof ch - c, "%s%s",
 					   c ? "+" : "", w);
 

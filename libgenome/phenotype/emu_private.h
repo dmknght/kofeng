@@ -83,6 +83,7 @@ struct kgenome_emu_insn {
  * fired it, in pages. A megabyte each side is past any one function. */
 #define KGENOME_EMU_WEX_SPAN_PAGES 256u
 
+
 /* ---- memory ---------------------------------------------------------------
  *
  * Sparse, because a packer maps a few megabytes inside a 47 bit address space
@@ -90,7 +91,66 @@ struct kgenome_emu_insn {
  * the table is sized from the page budget at construction so it never has to
  * grow while an emulation is in flight.
  */
-#define KGENOME_EMU_ICACHE 2048u
+/*
+ * THE INSTRUCTION CACHE (struct kgenome_emu_icache): decoded instructions kept in the ORDER THEY WERE
+ * FIRST EXECUTED, so that a run of code is a run of memory the hardware prefetcher streams.
+ *
+ * MEASURED on a Themida loader (telvm //0, warm, one core): its VM's mutated handlers are 74,727
+ * distinct addresses in 3 M instructions, straight runs of 98 between taken branches. The old cache,
+ * 2048 direct-mapped slots of 488 bytes, missed 92.3%: a decode (~480 host instructions) each, 1.62 s
+ * a 20 M slice. Bigger hashed slots were SLOWER (131,072 four-way: 2% decodes, 2.05 s - every hit a
+ * random access into tens of megabytes); the same decodes appended in execution order, found by
+ * position (`pred`) or a small index: 0.86 s.
+ *
+ * A RECORD (struct kgenome_emu_icache_rec) is one instruction inside one page with at most
+ * KGENOME_EMU_ICACHE_OPS operands (all but 0.04% of that stream; the rest are decoded each time). A hit
+ * COPIES it into the scratch (`x`): h, n, the n operands, and zero over the operands the previous one
+ * had past them - byte for byte what a decode leaves (x86_decode clears every operand past its own).
+ *
+ * IT GROWS by doubling from KGENOME_EMU_ICACHE to KGENOME_EMU_ICACHE_MAX records (24 MiB) as the code
+ * the run executes fills it, each doubling asked of cfg.account; full and refused, it is emptied and
+ * filled again: decodes, no KGENOME_EMU_HIT_MEM, the same run. AND IT GIVES WAY: memory the ANSWER
+ * needs refused (kgenome_emu_acct), it goes back to its first size and grows no more - what it took
+ * is never what evidence was refused. `decodes` is the work-once measure (kgenome_emu_decodes).
+ */
+#define KGENOME_EMU_ICACHE      2048u
+#define KGENOME_EMU_ICACHE_MAX  (1u << 17)
+#define KGENOME_EMU_ICACHE_OPS  3u
+
+struct kgenome_emu_page;
+/* One record of the instruction cache (struct kgenome_emu_icache). */
+struct kgenome_emu_icache_rec {
+	uint64_t va;                  /* where it is; 0 once the record is void          */
+	const struct kgenome_emu_page *pg;
+	/*
+	 * THE BYTES IT WAS DECODED FROM are h.code[0..len), and comparing them with the page is what
+	 * makes it valid - not a page counter: a decryption loop writes into the page it runs from, and
+	 * a counter capped the hit rate at 90.5% on a 361-instruction loop. Code overwritten with the
+	 * same bytes decodes the same; code that was not is caught whatever else on the page moved.
+	 */
+	uint8_t len;
+	uint8_t inert;                /* decided once, at decode - see nop_insn         */
+	uint8_t n;                    /* operands built (struct kgenome_emu_insn.n)    */
+	struct kgenome_x86_insn h;
+	struct kgenome_x86_op   op[KGENOME_EMU_ICACHE_OPS];
+};
+
+/*
+ * THE CACHE ITSELF. `rec` holds `used` of `cap` records (NULL when the cache is off); `idx` is an
+ * open-addressed index from an address to its record (record number + 1, 0 empty), twice `cap`
+ * entries; `pred` is the record after the last one used, the first candidate for the next fetch.
+ * `x` is the scratch instruction every fetch leaves the instruction in, cache on or off: its
+ * operands past `n` are zero at all times.
+ */
+struct kgenome_emu_icache {
+	struct kgenome_emu_icache_rec *rec;
+	uint32_t *idx;
+	uint32_t  used, cap, idx_mask, pred;
+	int       no_grow;      /* evidence was refused memory once: the cache stays at its size */
+	uint32_t  gen;          /* counts the arenas freed: a record pointer taken before is void */
+	uint64_t  decodes;
+	struct kgenome_emu_insn x;
+};
 
 struct kgenome_emu_page {
 	uint64_t va;                  /* page aligned; 0 means the slot is free */
@@ -307,6 +367,44 @@ struct kgenome_emu_x86 {
 
 struct kgenome_emu_arch;
 
+/*
+ * THE LOADER'S LIBRARY-BASE COMPARE (emu_libcmp.c): where the run is in the dumper's sequence of breakpoints, the
+ * one address it waits for (`bp`, compared with rip before the fetch), the protector's section the patterns were
+ * found in, the magic jumps, the IAT jumper, the patched sites, and what was done (patches written, flags forced).
+ * KGENOME_EMU_LIBCMP_SECS is a bound on the arming request (the image's sections outside the program), not on the
+ * file; one past it is refused and said (KGENOME_EMU_HIT_DECL).
+ */
+#define KGENOME_EMU_LIBCMP_SECS 16u
+
+struct kgenome_emu_libcmp {
+	uint8_t  phase, compressed, newver, oldsite, cleared, miss, n_efl, n_sec;
+	/* the compressed variant (THM6): the last two sections are the v2 layout (the dumper's FThemidaV2BySections),
+	 * the run was taken for v3 at the third access of the text base, the selected section is named "Themida "
+	 * (AncientVer), and the accesses of the text base seen */
+	uint8_t  v2sec, v3, ancient, tb_n;
+	uint32_t allocs, patched, forced;
+	uint32_t anc;           /* bit i: protector section i is named "Themida " */
+	uint64_t bp, img_lo, img_hi, lo, hi, ij;
+	/* the text base watched for an access (0: none), the end the copy loop runs to (TMFinderCheck), and the
+	 * instruction that wrote it when the check held (the dumper's RepEIP) */
+	uint64_t tb, tb_end, tb_ip;
+	uint64_t mj[4], efl[3];
+	uint64_t sec[KGENOME_EMU_LIBCMP_SECS][2];
+};
+
+/* The image, whether section 0 is compressed (VirtualSize != SizeOfRawData), and the sections that are not the
+ * program's, as VAs, half open, with their names (8 bytes each, as the header holds them; NULL: none). `base1`
+ * is section 0's VirtualSize and `v2_by_sections` the dumper's v2 layout test, both read off the header. */
+struct kgenome_emu_libcmp_req {
+	uint64_t img_lo, img_hi;
+	int      compressed;
+	const uint64_t (*sec)[2];
+	const uint8_t (*name)[8];
+	unsigned n_sec;
+	uint64_t base1;
+	int      v2_by_sections;
+};
+
 struct kgenome_emu {
 	/* The entry of the dispatch table this machine runs: see struct kgenome_emu_arch. */
 	const struct kgenome_emu_arch *arch;
@@ -363,51 +461,26 @@ struct kgenome_emu {
 	/*
 	 * ---- THE DECODED INSTRUCTION CACHE ---------------------------------
 	 *
-	 * WHY IT IS WORTH 245 KILOBYTES. Every instruction used to cost a
-	 * sixteen-byte fetch - sixteen page lookups, one per byte - and a full
-	 * NdDecodeEx, and a decryption loop runs the SAME twenty instructions
-	 * millions of times. Measured on a Sality sample: 186 million
-	 * instructions executed, and the loop that produced them fits in a
+	 * Every instruction used to cost a sixteen-byte fetch and a full decode
+	 * (the decode and the operand build are ~525 host instructions, measured
+	 * with callgrind on a Themida loader), and a decryption loop runs the SAME
+	 * twenty instructions millions of times. Measured on a Sality sample: 186
+	 * million instructions executed, and the loop that produced them fits in a
 	 * cache line's worth of addresses.
 	 *
-	 * Direct mapped on the address, and an entry is good only while the
-	 * PAGE it came from has not been written since - which is the whole
-	 * difficulty, because the code a packer runs is code it just wrote.
-	 * The page's `wgen` answers that in one comparison.
+	 * An entry is good only while the bytes it was decoded from are still the
+	 * bytes at its address - which is the whole difficulty, because the code a
+	 * packer runs is code it just wrote. See `pg` and kgenome_emu_run_fetch.
 	 *
 	 * AN INSTRUCTION THAT CROSSES A PAGE BOUNDARY IS NOT CACHED. Its bytes
-	 * depend on two pages and this checks one; the case is rare and
-	 * refusing it is cheaper than tracking both.
+	 * depend on two pages and this checks one; the case is rare and refusing
+	 * it is cheaper than tracking both.
+	 *
+	 * SET ASSOCIATIVE, AND IT GROWS WHEN IT THRASHES: see struct
+	 * kgenome_emu_icache. The size changes the hit rate and nothing else: every
+	 * hit is validated against the bytes in memory.
 	 */
-	struct icache_ent {
-		uint64_t          va;
-		const struct kgenome_emu_page *pg;
-		/*
-		 * THE BYTES IT WAS DECODED FROM, and comparing them is what
-		 * makes the entry valid - not a generation counter on the page.
-		 *
-		 * A PAGE COUNTER WAS TRIED FIRST AND IS WRONG FOR THIS JOB. A
-		 * decryption loop writes into the very page it runs from, so
-		 * every store threw away the decoding of every instruction on
-		 * it; measured, that capped the hit rate at 90.5% on a loop of
-		 * 361 instructions that should never miss twice.
-		 *
-		 * Comparing the bytes is also EXACTLY right where a counter is
-		 * only conservative: code that was overwritten with the same
-		 * bytes decodes the same, and code that was not is caught
-		 * whether or not anything else on the page moved.
-		 */
-		uint8_t           bytes[16];
-		uint8_t           len;
-		uint8_t           valid;
-		/*
-		 * DECIDED ONCE, AT DECODE, AND NEVER AGAIN - see nop_insn.
-		 * An instruction that cannot change anything observable is
-		 * stepped over without entering the execute switch at all.
-		 */
-		uint8_t           inert;
-		struct kgenome_emu_insn   ix;
-	}       *ic;
+	struct kgenome_emu_icache ic;
 
 	uint64_t trace[KGENOME_EMU_TRACE];
 	/* The instruction trace - see kgenome_emu_itrace. NULL unless asked for. */
@@ -430,7 +503,7 @@ struct kgenome_emu {
 	 * becomes real one page at a time, when something actually reads or
 	 * writes it - which is what the kernel does too.
 	 */
-	struct vma { uint64_t base, len, off; unsigned prot; int backed; } *vma;
+	struct vma { uint64_t base, len, off; unsigned prot; int backed; int dead; } *vma;   /* dead: unmapped (a forced run's labels) */
 	uint32_t n_vma, max_vma;
 
 	/*
@@ -518,13 +591,18 @@ struct kgenome_emu {
 	uint32_t win_loaded;   /* bit per module past KGENOME_EMU_WIN_MOD_RESIDENT that a LoadLibrary brought in */
 	/*
 	 * The size of every block HeapAlloc/RtlAllocateHeap/HeapReAlloc handed out, for HeapSize and for the copy
-	 * HeapReAlloc owes. The arena only grows, so blocks are appended in address order and found by binary
-	 * search; a freed block keeps its entry with `size` = KGENOME_EMU_HBLK_FREED. One entry (16 bytes) per
-	 * block, and a block is at least a page of guest memory that the run is already charged for, so the table
-	 * follows the guest's allocations and needs no cap of its own.
+	 * HeapReAlloc owes. Kept in address order (a block of the heap's region sorts below a block of fresh pages
+	 * made before it) and found by binary search; a freed block keeps its entry with `size` =
+	 * KGENOME_EMU_HBLK_FREED. One entry (16 bytes) per block: a block of the region is at least two granules of
+	 * a region of KGENOME_EMU_WIN_HEAP_SPAN, any other is at least a page of guest memory the run is charged
+	 * for, so the table follows the guest's allocations and needs no cap of its own.
 	 */
 	struct kgenome_emu_hblk { uint64_t va, size; } *hblk;
 	uint32_t hblk_n, hblk_cap;
+	/* The process heap's region (kgenome_emu_win_heap_make): blocks are carved at `next` below `end`, each after its
+	 * entry header; `last` is the header of the block before, for PreviousSize. All zero: no region, and every block
+	 * is fresh pages. */
+	struct { uint64_t next, end, last; } wheap;
 	uint64_t cmdline[2];   /* [0] ANSI, [1] UTF-16; 0 until asked for */
 	uint64_t hop_last_rip;
 	uint32_t hop_count;
@@ -556,6 +634,10 @@ struct kgenome_emu {
 	uint64_t win_mod_base[KGENOME_EMU_WIN_MOD_COUNT];
 	uint64_t mmap32_next, winmap_next;
 	uint32_t win_last_error;
+	/* The current directory SetCurrentDirectoryW made ("" until then: the program's), and the next process a
+	 * snapshot walk answers (emu_win_query.c). */
+	char     win_cwd[288];
+	uint32_t win_snap_at;
 
 	/*
 	 * EXCEPTION DISPATCH, which is a state machine because a handler is
@@ -675,8 +757,9 @@ struct kgenome_emu {
 	uint64_t       self_n, self_pos;
 
 	/* Payload images caught at the mprotect that made them executable. */
+	/* `lay`: a forced run's regions and events, NULL when off (emu_layer.c). */
 	struct snap { uint64_t va, len; uint8_t *bytes; } *snap;
-	uint32_t n_snap, max_snap;
+	uint32_t n_snap, max_snap; struct kgenome_emu_lay *lay;
 
 	uint64_t watch_va;
 	int      watch_on;
@@ -697,6 +780,24 @@ struct kgenome_emu {
 	struct kgenome_emu_runbuf { uint64_t va; uint32_t npg; uint8_t *buf; } *runs;
 	uint32_t  n_runs, max_runs;
 	uint64_t  runs_bytes;
+	/* The loader's library-base compare, answered as a dumper answers it - see emu_libcmp.c. Inline and
+	 * pointer-free, so a fork copies it with the rest; phase 0 is "not armed" and costs one compare in the
+	 * gate, the pushf handler and the API dispatch. */
+	struct kgenome_emu_libcmp lc;
+	/* The program's code range and the last two data accesses the protector's code (above the range, inside the
+	 * image) made into it - a dumper's guard over the code section, its FGuardAddrs. Armed by the PE run for a
+	 * program a module declared; read by the image rebuild (THM OEP, the virtualised and stolen x64 start).
+	 * With `list` (i386, THM7) every such access is kept too, in the order made, from the moment the i386 dumper
+	 * installs its guard (the library-base compare is answered or given up: lc.phase LC_SITES / LC_DONE): `site`
+	 * holds them, one entry for a run of accesses within six bytes of the last (one call site written), grown
+	 * on the caller's allowance (KGENOME_EMU_HIT_MEM when refused, and nothing is kept after). The rebuild reads
+	 * them as the dumper does: FixupAPICallSites and DetermineIATAddress's ScanData. */
+	struct kgenome_emu_guard {
+		uint8_t on, list;
+		uint64_t lo, hi, img_hi, last, prev, n;
+		uint64_t *site;
+		uint32_t n_site, cap_site;
+	} gd;
 };
 
 
@@ -709,6 +810,17 @@ int kgenome_emu_page_own(struct kgenome_emu *e, struct kgenome_emu_page *p);
 struct kgenome_emu_page *kgenome_emu_page_find(struct kgenome_emu *e, uint64_t va);
 struct kgenome_emu_page *kgenome_emu_page_add(struct kgenome_emu *e, uint64_t base, unsigned prot);
 int kgenome_emu_acct(struct kgenome_emu *e, uint64_t bytes);
+/* emu_libcmp.c: armed by the PE run (1 when armed), and the three places the interpreter tells it what ran. */
+int  kgenome_emu_libcmp_arm(struct kgenome_emu *e, const struct kgenome_emu_libcmp_req *rq);
+void kgenome_emu_libcmp_bp(struct kgenome_emu *e);
+void kgenome_emu_libcmp_api(struct kgenome_emu *e, unsigned id);
+void kgenome_emu_libcmp_pushf(struct kgenome_emu *e, uint64_t next);
+int  kgenome_emu_libcmp_found(const struct kgenome_emu *e);
+/* the i386 dumper has installed its guard over the code section (the compare answered or given up) */
+int  kgenome_emu_libcmp_guarded(const struct kgenome_emu *e);
+/* the text base was accessed (the compressed variant's trigger); 1 when the selected section is "Themida " */
+void kgenome_emu_libcmp_mem(struct kgenome_emu *e, uint64_t va, unsigned n, int wr);
+int  kgenome_emu_libcmp_ancient(const struct kgenome_emu *e);
 struct kgenome_emu_page *kgenome_emu_page_add_borrow(struct kgenome_emu *e, uint64_t base,
 				  unsigned prot, const uint8_t *src);
 struct kgenome_emu_page *kgenome_emu_page_add_zero(struct kgenome_emu *e, uint64_t base,
@@ -720,7 +832,13 @@ int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n
 int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n);
 uint64_t kgenome_emu_now_ms(void);
 void kgenome_emu_hop_bounds(struct kgenome_emu *e);
-void kgenome_emu_snap_take(struct kgenome_emu *e, uint64_t va, uint64_t len);
+void kgenome_emu_snap_take(struct kgenome_emu *e, uint64_t va, uint64_t len);   /* lay_*: emu_layer.c */
+void kgenome_emu_written_span(struct kgenome_emu *e, uint64_t va, int skip_snapped, uint64_t *lo, uint64_t *hi);
+void kgenome_emu_lay_wr(struct kgenome_emu *e, uint64_t va);
+int  kgenome_emu_lay_fetch(struct kgenome_emu *e);
+void kgenome_emu_lay_end(struct kgenome_emu *e);
+void kgenome_emu_lay_vma(struct kgenome_emu *e); void kgenome_emu_lay_unmap(struct kgenome_emu *e, uint64_t va, uint64_t len); uint32_t kgenome_emu_lay_export(struct kgenome_emu *e, uint64_t va, uint64_t len, uint64_t from); void kgenome_emu_lay_run_end(struct kgenome_emu *e, uint32_t stop); int kgenome_emu_lay_captured(const struct kgenome_emu *e);
+void kgenome_emu_lay_free(struct kgenome_emu *e);
 unsigned kgenome_emu_written_run_pages(struct kgenome_emu *e, uint64_t va, unsigned cap);
 uint64_t kgenome_emu_tsc_read(struct kgenome_emu *e);
 uint64_t kgenome_emu_do_syscall(struct kgenome_emu *e, int *stop_out);
@@ -788,7 +906,8 @@ struct kgenome_emu_arch {
 	const char *name;
 	enum kgenome_emu_stop (*run)(struct kgenome_emu *e);
 	/* Decode the instruction at e->rip from `code` (`n` bytes, zero-padded past what is mapped) into
-	 * *ix: 1 when it decoded, 0 when the bytes are no instruction. */
+	 * *ix: 1 when it decoded, 0 when the bytes are no instruction. *ix is the run's scratch
+	 * (struct kgenome_emu_icache.x): its operands past ix->n must be zero after. */
 	int      (*decode)(struct kgenome_emu *e, const uint8_t *code, unsigned n, struct kgenome_emu_insn *ix);
 	unsigned (*len)(const struct kgenome_emu_insn *ix);
 	/* 1 when the instruction provably changes nothing: decided once, when the cache keeps it. */
@@ -844,6 +963,23 @@ static inline uint64_t kgenome_emu_sys_arg(const struct kgenome_emu *e, unsigned
  * the first instruction (see emu_unpack_elf.c for why it is the entry and not zero). */
 void kgenome_emu_arch_seed(struct kgenome_emu *e, uint64_t entry);
 
+
+/* The instruction cache is full: make it larger when the account allows, else empty it (emu_api.c,
+ * struct kgenome_emu_icache). */
+void kgenome_emu_icache_full(struct kgenome_emu *e);
+/* Memory the answer needs was refused: give back what the instruction cache grew into, and grow it no
+ * more. 1 when something was given back (emu_api.c, struct kgenome_emu_icache). */
+int kgenome_emu_icache_shrink(struct kgenome_emu *e);
+
+/* Index record `r` under `va` (struct kgenome_emu_icache.idx; the index is never more than half full). */
+static inline void kgenome_emu_icache_index(struct kgenome_emu_icache *c, uint64_t va, uint32_t r)
+{
+	uint32_t h = (uint32_t)((va * 0x9e3779b97f4a7c15ull) >> 32) & c->idx_mask;
+
+	while (c->idx[h])
+		h = (h + 1u) & c->idx_mask;
+	c->idx[h] = r + 1u;
+}
 
 static inline struct kgenome_emu_page *kgenome_emu_page_lookup(struct kgenome_emu *e, uint64_t va)
 {

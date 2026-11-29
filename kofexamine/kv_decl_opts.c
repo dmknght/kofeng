@@ -1,16 +1,36 @@
 #define _GNU_SOURCE
 #include "kv_decl_private.h"
+#include "../libkofeng/detectors/linkage/kofmeta.h"
 
-/* The draft panel's format, option and range rows and the hit callbacks of those rows. */
+/* The draft panel's format, file metadata, anomaly and range rows and the hit callbacks of those rows. */
 
 /* Defined below; a row registers its own callback before the callback is written. */
 static void hit_row_opt(struct view *v, uint32_t i);
 static void hit_row_fmts(struct view *v, uint32_t arg);
 static void hit_row_ranges(struct view *v, uint32_t arg);
 static void hit_optbtn(struct view *v, uint32_t arg);
+static void hit_anombtn(struct view *v, uint32_t arg);
 static uint8_t draft_sub_fmt(struct view *v);
 static void opt_text(struct view *v, uint32_t i, char *val, size_t cap);
 
+
+/*
+ * draw_decl_gatebar - THE BAR OVER THE ROWS EVERY UNIT OF THE DRAFT STATES (the format, the file metadata, the anomalies): the
+ * module's gate, always ANDed with what a condition says (owner, 2026-11-26: "Global thì lại không rõ nghĩa lắm. Cơ bản nó đang
+ * là gate của module"). Drawn as the Matchers and Conditions bars are (sec_bar); a heading, nothing on it to press.
+ *
+ * TODO(owner): the word. The owner said the wording is not settled ("Nói chung chưa có wording") and that the documents must
+ * later say how this declaration differs from a condition's leaves. Default implemented: "Gate", the owner's own word for what
+ * the rows are.
+ */
+int draw_decl_gatebar(struct out *o, struct view *v, int r)
+{
+	if (PR_VIS(r)) {
+		sec_bar(o, v, PR(r), " Gate");
+		hit_add(v, PR(r), 0, g_cols - 1, hit_row_none, 0);
+	}
+	return r + 1;
+}
 
 /*
  * draw_decl_fmts - what object formats the rule applies to.
@@ -56,7 +76,7 @@ int draw_decl_fmts(struct out *o, struct view *v, int r)
 
 		out_str(o, "  ");
 		c = o->col_base + (int)o->col_hint;
-		/* A_ID, the same as [+ Options], [+ Matcher], [+ String] and
+		/* A_ID, the same as [+ Metadata], [+ Matcher], [+ String] and
 		 * [+ Condition]. It used to wear the menu bar's grey, which
 		 * made two of the five add-buttons look like a different kind
 		 * of control from the other three. */
@@ -90,6 +110,9 @@ static void hit_row_opt(struct view *v, uint32_t i)
 {
 	if (g_mx >= g_cols - 4) {
 		v->ed.dr.opt_on[i] = 0;
+	} else if (v->ed.dr.opt_op[i] && g_mx >= v->opo_c0[i] && g_mx <= v->opo_c1[i]) {
+		/* The operator: its menu (owner, 2026-11-25: "toán tử thì click vào hiển thị lên cái menu"). */
+		ch_open(v, CH_OP, CH_PAIR(CH_OP_OPTION, i), g_my, g_mx);
 	} else if (g_mx >= v->opt_c0[i] && g_mx <= v->opt_c1[i]) {
 		if (i == OPT_ARCH)
 			ch_open(v, CH_ARCH, 0, g_my, g_mx);
@@ -104,8 +127,7 @@ static void hit_row_opt(struct view *v, uint32_t i)
 			 * digit replaces rather than extends, which is what
 			 * clicking a number and typing one means everywhere
 			 * else. */
-			v->num_fresh = 1;
-			v->edit = 200 + (int)i;
+			field_open_selected(v, 200 + (int)i, v->num);
 		}
 	}
 }
@@ -149,7 +171,7 @@ static void hit_row_ranges(struct view *v, uint32_t arg)
 		ch_open(v, CH_RANGE_ADD, 0, g_my, g_mx);
 }
 
-/* [+ Options] - the only control on its row. */
+/* [+ Metadata] - the only control on its row. */
 static void hit_optbtn(struct view *v, uint32_t arg)
 {
 	(void)arg;
@@ -162,9 +184,9 @@ int draw_decl_optbtn(struct out *o, struct view *v, int r)
 		int c;
 
 		row_start(o, PR(r), 1);
-		out_fmt(o, A_DIM " Option " A_OFF);
+		out_fmt(o, A_DIM " File metadata " A_OFF);
 		c = o->col_base + (int)o->col_hint;
-		out_fmt(o, " " A_ID "[+ Options]" A_OFF);
+		out_fmt(o, " " A_ID "[+ Metadata]" A_OFF);
 		/*
 		 * ONE SPAN, ON THIS ROW, AND NOWHERE ELSE.
 		 *
@@ -240,6 +262,13 @@ int draw_decl_opts(struct out *o, struct view *v, int r)
 		opt_text(v, i, val, sizeof val);
 		row_start(o, y, 1);
 		out_fmt(o, "   %s%-20s" A_OFF " ", A_DIM, opt_word[i]);
+		/* A numeric option's two controls: the operator (a menu) and the number (typed). */
+		if (v->ed.dr.opt_op[i]) {
+			v->opo_c0[i] = 1 + (int)o->col_hint;
+			out_fmt(o, "%s%s" A_OFF, A_ID, kof_meta_op_name(kof_meta_op_of_fact(v->ed.dr.opt_op[i])));
+			v->opo_c1[i] = (int)o->col_hint;
+			out_str(o, " ");
+		}
 		v->opt_c0[i] = 1 + (int)o->col_hint;
 		if (v->edit == 200 + (int)i) {
 			out_str(o, A_SEL);
@@ -255,13 +284,16 @@ int draw_decl_opts(struct out *o, struct view *v, int r)
 	}
 	/*
 	 * THE GATE OF THE SIGNATURE (kof_draft.gate, owner 2026-11-17): a row a condition, in the order they were added, below the
-	 * options because they are declarations of the same kind - what every unit the draft generates states. Read only: the
-	 * owner named adding them (the [+ Options] rows "Anomaly" and "Nucleo") and nothing else, so a row has no control.
+	 * options because they are declarations of the same kind - what every unit the draft generates states. Read only, and
+	 * the panel adds none for now (owner, 2026-11-25: "Tạm thời không cho thêm nucleo"): a nucleo condition here is one a
+	 * loaded draft states. The anomaly conditions are drawn under their own row, [+ Anomalies] (draw_decl_anoms).
 	 */
 	for (i = 0; i < v->ed.dr.n_gate && i < KOF_DIAG_MAX_WHEN; i++) {
 		char t[96];
 		int y;
 
+		if (v->ed.dr.gate[i].fact == KOF_FACT_ANOMALY)
+			continue;
 		if (!PR_VIS(r)) {
 			r++;
 			continue;
@@ -287,6 +319,55 @@ int draw_decl_opts(struct out *o, struct view *v, int r)
 	return r;
 }
 
+/* [+ Anomalies] - the only control on its row: the engine's anomalies of the object the draft does not state yet. */
+static void hit_anombtn(struct view *v, uint32_t arg)
+{
+	(void)arg;
+	ch_open(v, CH_GATE_ANOM, 0, g_my, g_mx);
+}
+
+/*
+ * draw_decl_anoms - the anomalies the draft states (owner, 2026-11-25: "Thêm một row nữa là Anomalies [+Anomalies] để thêm
+ * các anomalies mà file đang có"). A row with the button, under the file metadata, then a row a KOF_FACT_ANOMALY condition
+ * of the gate, in the order they were added. The list the button opens is the engine's (ch_gate_offers, draft_gate_offer);
+ * the rows are read only, like the gate rows above.
+ */
+int draw_decl_anoms(struct out *o, struct view *v, int r)
+{
+	uint32_t i;
+
+	if (PR_VIS(r)) {
+		int c;
+
+		row_start(o, PR(r), 1);
+		out_fmt(o, A_DIM " Anomalies " A_OFF);
+		c = o->col_base + (int)o->col_hint;
+		out_fmt(o, " " A_ID "[+ Anomalies]" A_OFF);
+		hit_add(v, PR(r), c, o->col_base + (int)o->col_hint - 1,
+			hit_anombtn, 0);
+	}
+	r++;                            /* the anomalies button row, always */
+	for (i = 0; i < v->ed.dr.n_gate && i < KOF_DIAG_MAX_WHEN; i++) {
+		char t[96];
+		int y;
+
+		if (v->ed.dr.gate[i].fact != KOF_FACT_ANOMALY)
+			continue;
+		if (!PR_VIS(r)) {
+			r++;
+			continue;
+		}
+		y = PR(r);
+		r++;
+		if (!draft_gate_text(&v->ed.dr.gate[i], t, sizeof t))
+			t[0] = 0;
+		row_start(o, y, 1);
+		out_fmt(o, "   %s%-20s" A_OFF " ", A_DIM, gate_word(v->ed.dr.gate[i].fact));
+		out_fmt(o, "%s%s" A_OFF, A_ID, t);
+	}
+	return r;
+}
+
 /*
  * draw_decl_ranges - the scan ranges the draft declares.
  *
@@ -295,6 +376,8 @@ int draw_decl_opts(struct out *o, struct view *v, int r)
  * scope and could reach each other's locals; `r` is the panel's running row
  * number and it is now passed in and handed back rather than shared.
  */
+/* DESIGN UNDER DISCUSSION (owner 2026-11-29): this row is to be retired; its menu moves to the matcher's Region cell (see the
+ * note above draw_str_matcher, kv_decl_match.c). */
 int draw_decl_ranges(struct out *o, struct view *v, int r)
 {
 	if (PR_VIS(r)) {

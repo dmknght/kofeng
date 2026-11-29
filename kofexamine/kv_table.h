@@ -36,6 +36,8 @@ struct kv_tab_spec {
 	void      (*cell)(void *user, uint32_t row, const char **out);
 	/* SGR that replaces the column colour for a whole row (NULL = none). */
 	const char *(*rowattr)(void *user, uint32_t row);
+	/* SGR of one cell of the row `cell` last produced, over the column's (NULL, or an answer of NULL or "": the column's); a row's colour wins. */
+	const char *(*cellattr)(void *user, uint32_t row, uint32_t col);
 	void       *user;
 };
 

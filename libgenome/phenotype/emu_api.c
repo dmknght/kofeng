@@ -17,6 +17,121 @@ static uint32_t pow2_at_least(uint32_t n)
 	return v;
 }
 
+/*
+ * THE INSTRUCTION CACHE'S MEMORY (struct kgenome_emu_icache): what `cap` records cost with their
+ * index, made empty, and given back. The bytes are the caller's to charge; these only allocate.
+ */
+static uint64_t icache_bytes(uint32_t cap)
+{
+	return (uint64_t)cap * (sizeof(struct kgenome_emu_icache_rec) + 2u * sizeof(uint32_t));
+}
+
+/* Arena and index for `cap` records (a power of two), empty. 0, with `c` unchanged, when either
+ * is not given. */
+static int icache_alloc(struct kgenome_emu_icache *c, uint32_t cap)
+{
+	struct kgenome_emu_icache_rec *r = malloc((size_t)cap * sizeof *r);
+	uint32_t *x = calloc((size_t)cap * 2u, sizeof *x);
+
+	if (!r || !x) {
+		free(r);
+		free(x);
+		return 0;
+	}
+	c->rec = r;
+	c->idx = x;
+	c->cap = cap;
+	c->idx_mask = cap * 2u - 1u;
+	c->used = 0;
+	c->pred = 0;
+	return 1;
+}
+
+static void icache_free(struct kgenome_emu_icache *c)
+{
+	free(c->rec);
+	free(c->idx);
+	c->rec = NULL;
+	c->idx = NULL;
+	c->cap = c->used = c->pred = c->idx_mask = 0;
+	c->gen++;
+}
+
+/* What the cache now holds, in bytes (0 when it is off): the charge it carries. */
+static uint64_t icache_held(const struct kgenome_emu *e)
+{
+	return e->ic.rec ? icache_bytes(e->ic.cap) : 0u;
+}
+
+/*
+ * THE CACHE IS FULL (see struct kgenome_emu_icache): double it, keeping every record and indexing
+ * them again, when the account allows and the bound is not reached; else empty it. Asked of the
+ * caller's account quietly: a refusal is a cost the run does not pay, not evidence it loses, so it
+ * sets no KGENOME_EMU_HIT_MEM.
+ */
+void kgenome_emu_icache_full(struct kgenome_emu *e)
+{
+	struct kgenome_emu_icache *c = &e->ic;
+	const uint32_t cap = c->cap * 2u;
+	const uint64_t more = icache_bytes(cap) - icache_bytes(c->cap);
+	struct kgenome_emu_icache_rec *r;
+	uint32_t *x, i;
+
+	if (c->cap >= KGENOME_EMU_ICACHE_MAX || c->no_grow ||
+	    (e->account && !e->account(e->account_user, (int64_t)more)))
+		goto flush;
+	r = realloc(c->rec, (size_t)cap * sizeof *r);
+	if (r)
+		c->rec = r;
+	x = r ? calloc((size_t)cap * 2u, sizeof *x) : NULL;
+	if (!x) {
+		if (e->account)
+			e->account(e->account_user, -(int64_t)more);
+		goto flush;
+	}
+	if (e->account)
+		e->acct += more;
+	free(c->idx);
+	c->idx = x;
+	c->cap = cap;
+	c->idx_mask = cap * 2u - 1u;
+	for (i = 0; i < c->used; i++)
+		if (c->rec[i].va)
+			kgenome_emu_icache_index(c, c->rec[i].va, i);
+	return;
+flush:
+	memset(c->idx, 0, ((size_t)c->idx_mask + 1u) * sizeof *c->idx);
+	c->used = 0;
+	c->pred = 0;
+}
+
+int kgenome_emu_icache_shrink(struct kgenome_emu *e)
+{
+	struct kgenome_emu_icache *c = &e->ic;
+	uint64_t back;
+
+	c->no_grow = 1;
+	if (!c->rec || c->cap <= KGENOME_EMU_ICACHE)
+		return 0;
+	back = icache_bytes(c->cap) - icache_bytes(KGENOME_EMU_ICACHE);
+	icache_free(c);
+	/* The first size is made again from the bytes just given back; when even that fails the cache
+	 * is off, which changes no result. */
+	(void)icache_alloc(c, KGENOME_EMU_ICACHE);
+	if (!c->rec)
+		back += icache_bytes(KGENOME_EMU_ICACHE);
+	if (e->account) {
+		e->account(e->account_user, -(int64_t)back);
+		e->acct -= back;
+	}
+	return 1;
+}
+
+uint64_t kgenome_emu_decodes(const struct kgenome_emu *e)
+{
+	return e ? e->ic.decodes : 0u;
+}
+
 struct kgenome_emu *kgenome_emu_new(const struct kgenome_emu_cfg *cfg)
 {
 	struct kgenome_emu *e = calloc(1, sizeof *e);
@@ -30,13 +145,13 @@ struct kgenome_emu *kgenome_emu_new(const struct kgenome_emu_cfg *cfg)
 	/* Lazily sized once, here, so the run loop never allocates. A failure
 	 * is not fatal: the cache is an optimisation and the loop checks for
 	 * it - see `ic`. */
-	e->ic = calloc(KGENOME_EMU_ICACHE, sizeof *e->ic);
+	(void)icache_alloc(&e->ic, KGENOME_EMU_ICACHE);
 	/* Twice the budget, so the table never passes half full and the probe
 	 * chains stay short whatever the addresses look like. */
 	e->tab_mask = pow2_at_least((uint32_t)pages * 2u) - 1u;
 	e->tab = calloc((size_t)e->tab_mask + 1u, sizeof *e->tab);
 	if (!e->tab) {
-		free(e->ic);
+		icache_free(&e->ic);
 		free(e);
 		return NULL;
 	}
@@ -49,10 +164,9 @@ struct kgenome_emu *kgenome_emu_new(const struct kgenome_emu_cfg *cfg)
 	if (cfg && cfg->account) {
 		e->account = cfg->account;
 		e->account_user = cfg->account_user;
-		if (!kgenome_emu_acct(e, ((uint64_t)e->tab_mask + 1u) * sizeof *e->tab +
-				    (e->ic ? KGENOME_EMU_ICACHE * sizeof *e->ic : 0u))) {
+		if (!kgenome_emu_acct(e, ((uint64_t)e->tab_mask + 1u) * sizeof *e->tab + icache_held(e))) {
 			free(e->tab);
-			free(e->ic);
+			icache_free(&e->ic);
 			free(e);
 			return NULL;
 		}
@@ -90,8 +204,13 @@ void kgenome_emu_set_icache(struct kgenome_emu *e, int on)
 {
 	if (!e)
 		return;
-	free(e->ic);
-	e->ic = on ? calloc(KGENOME_EMU_ICACHE, sizeof *e->ic) : NULL;
+	/* Dropped and made again at the first size: what the account was charged for it at creation
+	 * stays charged (and is given back with the rest when the machine is freed). */
+	{
+		icache_free(&e->ic);
+		if (on)
+			(void)icache_alloc(&e->ic, KGENOME_EMU_ICACHE);
+	}
 }
 
 void kgenome_emu_free(struct kgenome_emu *e)
@@ -108,7 +227,7 @@ void kgenome_emu_free(struct kgenome_emu *e)
 	free(e->wev);
 	free(e->wev_tab);
 	free(e->hblk);
-	free(e->ic);
+	icache_free(&e->ic);
 	for (i = 0; i <= e->tab_mask; i++)
 		if (!e->tab[i].shared)
 			free(e->tab[i].data);
@@ -117,6 +236,7 @@ void kgenome_emu_free(struct kgenome_emu *e)
 	free(e->xwatch);
 	free(e->wwatch);
 	free(e->hop);
+	free(e->gd.site);
 	free(e->sorted);
 	for (i = 0; i < e->n_runs; i++)
 		free(e->runs[i].buf);
@@ -125,6 +245,7 @@ void kgenome_emu_free(struct kgenome_emu *e)
 	for (i = 0; i < e->n_snap; i++)
 		free(e->snap[i].bytes);
 	free(e->snap);
+	kgenome_emu_lay_free(e);
 	/* Everything the caller was asked for comes back in one answer. */
 	if (e->account && e->acct)
 		e->account(e->account_user, -(int64_t)e->acct);
@@ -166,7 +287,7 @@ struct kgenome_emu *kgenome_emu_fork(const struct kgenome_emu *t)
 	uint32_t i;
 
 	if (!t || t->insn || t->itr || t->wev || t->runs ||
-	    t->snap || t->n_snap)
+	    t->snap || t->n_snap || t->lay)
 		return NULL;
 	e = malloc(sizeof *e);
 	if (!e)
@@ -184,17 +305,21 @@ struct kgenome_emu *kgenome_emu_fork(const struct kgenome_emu *t)
 	e->xwatch = NULL; e->cap_xwatch = 0;
 	e->wwatch = NULL; e->cap_wwatch = 0;
 	e->hop = NULL; e->cap_hop = 0;
+	e->gd.site = NULL; e->gd.n_site = e->gd.cap_site = 0;   /* a template has not run: no access was made */
 	if (!dup_table((void **)&e->iw, &e->cap_iw, t->iw, t->n_iw, sizeof *t->iw) ||
 	    !dup_table((void **)&e->xwatch, &e->cap_xwatch, t->xwatch, t->n_xwatch, sizeof *t->xwatch) ||
 	    !dup_table((void **)&e->wwatch, &e->cap_wwatch, t->wwatch, t->n_wwatch, sizeof *t->wwatch) ||
 	    !dup_table((void **)&e->hop, &e->cap_hop, t->hop, t->n_hop, sizeof *t->hop))
 		goto bad;
-	e->ic = t->ic ? calloc(KGENOME_EMU_ICACHE, sizeof *e->ic) : NULL;
+	e->ic.rec = NULL;
+	e->ic.idx = NULL;
+	e->ic.cap = e->ic.used = e->ic.pred = e->ic.idx_mask = 0;
+	if (t->ic.rec)
+		(void)icache_alloc(&e->ic, KGENOME_EMU_ICACHE);
 	e->tab = calloc((size_t)t->tab_mask + 1u, sizeof *e->tab);
 	if (!e->tab)
 		goto bad;
-	if (!kgenome_emu_acct(e, ((uint64_t)t->tab_mask + 1u) * sizeof *e->tab +
-			    (e->ic ? KGENOME_EMU_ICACHE * sizeof *e->ic : 0u))) {
+	if (!kgenome_emu_acct(e, ((uint64_t)t->tab_mask + 1u) * sizeof *e->tab + icache_held(e))) {
 		free(e->tab);
 		e->tab = NULL;
 		goto bad;
@@ -218,7 +343,7 @@ bad:
 	if (e->account && e->acct)
 		e->account(e->account_user, -(int64_t)e->acct);
 	free(e->tab);
-	free(e->ic);
+	icache_free(&e->ic);
 	free(e->vma);
 	free(e->iw);
 	free(e->xwatch);
@@ -476,6 +601,19 @@ enum kgenome_emu_stop kgenome_emu_step(struct kgenome_emu *e)
 void kgenome_emu_set_max_insn(struct kgenome_emu *e, uint64_t n)
 {
 	if (e && n > e->max_insn)
+		e->max_insn = n;
+}
+
+/* The instruction ceiling as it stands, and setting it exactly - lower as well as higher. The image rebuild's
+ * import tracing (emu_unpack_pe_dump.c) runs each slot under a bound of its own inside what the host granted. */
+uint64_t kgenome_emu_max_insn(const struct kgenome_emu *e)
+{
+	return e ? e->max_insn : 0u;
+}
+
+void kgenome_emu_limit_insn(struct kgenome_emu *e, uint64_t n)
+{
+	if (e)
 		e->max_insn = n;
 }
 
@@ -770,11 +908,50 @@ int kgenome_emu_watch_exec(struct kgenome_emu *e, uint64_t lo, uint64_t hi)
 	return 0;
 }
 
+/* The i-th range watched for execution, half open; 0 past the last. */
+int kgenome_emu_watch_exec_at(const struct kgenome_emu *e, uint32_t i, uint64_t *lo, uint64_t *hi)
+{
+	if (!e || i >= e->n_xwatch)
+		return 0;
+	*lo = e->xwatch[i].lo;
+	*hi = e->xwatch[i].hi;
+	return 1;
+}
+
+/*
+ * THE ENVIRONMENT'S OWN LIBRARY IMAGES ARE NOT THE PROGRAM'S MEMORY.
+ *
+ * kernel32, ntdll and the other modelled libraries are pages this machine made for the guest to call
+ * into (kgenome_emu_win_set_module). A protector's loader patches their exports - Themida hooks the first
+ * bytes of 217 (vdr) to 405 (update_v101) of them, each followed by VirtualProtect(stub page, 5, RWX) - and
+ * those pages are then "written" and "made executable" exactly as a payload is. They are what the guest
+ * did to the environment, not what it unpacked: taken as snapshots they came out as 212 of vdr's 222
+ * snapshots and, folded into the child, as junk regions and a Limit report. One test, read by both the
+ * snapshot taker and the written-memory walk, so the two harvests cannot disagree about it.
+ */
+static int emu_env_page(const struct kgenome_emu *e, uint64_t va)
+{
+	unsigned i;
+
+	for (i = 0; i < KGENOME_EMU_WIN_MOD_COUNT; i++) {
+		uint64_t mb = e->win_mod_base[i];
+
+		if (mb && va >= mb && va - mb < KGENOME_EMU_WIN_MOD_SPAN)
+			return 1;
+	}
+	return 0;
+}
+
 /*
  * Keep a copy of [va, va+len) if the run wrote any of it. Pages it never
  * touched are the file's own bytes and are already scannable from the file, so
  * a mapping with nothing written under it is not a payload and is skipped.
  */
+/* KNOWN DEFECT EMUUNI-D3 (2026-11-25, M) [sev M]: a copy is the whole page-rounded range, not the bytes written.
+ * Trigger: any snapshot (mprotect X, write-then-execute, layer, DATA) once one page of the range was written.
+ * Effect: unwritten pages and the file header are copied too; shikata_ga_nai 439 B gives 4096 B per copy, header
+ * repeated in every copy. Reproducer: /mnt/games/normtest/fix_emuuni/msf/shikata_ga_nai. Fix: copy the written byte
+ * extent only (the per-byte write marks of emu_layer.c), no page rounding. */
 void kgenome_emu_snap_take(struct kgenome_emu *e, uint64_t va, uint64_t len)
 {
 	uint64_t base = va & ~(uint64_t)(KGENOME_EMU_PAGE - 1u), off, n;
@@ -788,13 +965,13 @@ void kgenome_emu_snap_take(struct kgenome_emu *e, uint64_t va, uint64_t len)
 		return;
 	for (off = 0; off < n; off += KGENOME_EMU_PAGE) {
 		p = kgenome_emu_page_find(e, base + off);
-		if (p && p->written) {
+		if (p && p->written && !emu_env_page(e, base + off)) {
 			any = 1;
 			break;
 		}
 	}
 	if (!any)
-		return;
+		return;       /* nothing the program wrote: the file's bytes, or the environment's */
 	/*
 	 * Snapshots are copies, so they are the one thing here that can cost
 	 * the host more memory than the guest was ever given: mprotect(PROT_EXEC)
@@ -864,6 +1041,35 @@ unsigned kgenome_emu_written_run_pages(struct kgenome_emu *e, uint64_t va, unsig
 		run++;
 	}
 	return run;
+}
+
+/*
+ * THE WRITTEN RUN AROUND AN ADDRESS, as one range: contiguous pages the run wrote, at most
+ * KGENOME_EMU_WEX_SPAN_PAGES each way, and (skip_snapped) not past a page already taken. The write-then-execute
+ * snapshot (emu_run_private.h) and a forced run's layer (emu_layer.c) copy this range; one walk for both.
+ */
+void kgenome_emu_written_span(struct kgenome_emu *e, uint64_t va, int skip_snapped, uint64_t *lo, uint64_t *hi)
+{
+	uint64_t l = va & ~(uint64_t)(KGENOME_EMU_PAGE - 1u), h = l + KGENOME_EMU_PAGE;
+	struct kgenome_emu_page *q;
+	unsigned k;
+
+	for (k = 0; k < KGENOME_EMU_WEX_SPAN_PAGES; k++) {
+		if (l < KGENOME_EMU_PAGE)
+			break;
+		q = kgenome_emu_page_lookup(e, l - KGENOME_EMU_PAGE);
+		if (!q || !q->written || (skip_snapped && q->snapped))
+			break;
+		l -= KGENOME_EMU_PAGE;
+	}
+	for (k = 0; k < KGENOME_EMU_WEX_SPAN_PAGES; k++) {
+		q = kgenome_emu_page_lookup(e, h);
+		if (!q || !q->written || (skip_snapped && q->snapped))
+			break;
+		h += KGENOME_EMU_PAGE;
+	}
+	*lo = l;
+	*hi = h;
 }
 
 void kgenome_emu_snap_written(struct kgenome_emu *e)
@@ -990,7 +1196,7 @@ int kgenome_emu_next_written(struct kgenome_emu *e, uint32_t *it, uint64_t *va,
 			return 0;
 		}
 		for (i = 0; i <= e->tab_mask; i++)
-			if (e->tab[i].va && e->tab[i].written)
+			if (e->tab[i].va && e->tab[i].written && !emu_env_page(e, e->tab[i].va))
 				e->sorted[n++] = e->tab[i].va;
 		qsort(e->sorted, n, sizeof *e->sorted, kof_cmp_u64);
 		e->n_sorted = n;

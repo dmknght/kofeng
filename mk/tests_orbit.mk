@@ -11,9 +11,10 @@ ORBIT_TESTS := orbit_plist orbit_pmem orbit_events orbit_evt orbit_store orbit_c
 
 ORBIT_SRC := $(ANTARC_SRC) libkoforbit/antarc/awalk.c $(KOFEVT_SRC) $(KOFRIDGE_SRC) $(KOFREPORT_SRC) $(KOFPROC_SRC) \
              libkoforbit/chan/chan_posix.c libkoforbit/grille/wevt_ring.c libkoforbit/grille/wfilter.c \
-             libkoforbit/grille/wtext.c
+             libkoforbit/grille/wtext.c $(CA_FUZZ_SRC)
 ORBIT_INC := -Ilibkoforbit/antarc -Ilibkoforbit/evt -Ilibkoforbit/mon -Ilibkoforbit/walk -Ilibkoforbit/proc \
-             -Ilibkoforbit/fridge -Ilibkoforbit/report -Ilibkoforbit/chan -Ilibkoforbit/grille -Ilibkofeng
+             -Ilibkoforbit/fridge -Ilibkoforbit/report -Ilibkoforbit/chan -Ilibkoforbit/grille -Ilibkofeng \
+             -Ilibkoforbit/ca
 ORBIT_WRAP := -Wl,--wrap=open -Wl,--wrap=fopen -Wl,--wrap=opendir -Wl,--wrap=readlink -Wl,--wrap=access -Wl,--wrap=stat \
               -Wl,--wrap=lstat -Wl,--wrap=pread -Wl,--wrap=process_vm_readv -Wl,--wrap=socket -Wl,--wrap=bind \
               -Wl,--wrap=recv -Wl,--wrap=poll -Wl,--wrap=mkdir -Wl,--wrap=rename -Wl,--wrap=fanotify_init \

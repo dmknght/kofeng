@@ -5,7 +5,7 @@ from dl import *
 
 A = 'mutation'
 # A function unit is signed by the shape of its function (CFG step 2c): its hash cell is the unit id, or a dash when the engine did not sign it (below the floor).
-BLK = re.compile(r'^\s+\[( |x)\]\s+0x([0-9a-f]{8})\s+([0-9a-f]{8}|-)\s+(\S.*?)?\s+(\d+)\s+(\S+)(?:\s+(\d+)%)?')
+BLK = re.compile(r'^\s+\[( |x)\]\s+0x([0-9a-f]{8})\s+((?:M:|C:)[0-9a-f]{8}|-)\s+(\S.*?)?\s+(\d+)\s+(\S+)(?:\s+(\d+)%)?')
 
 
 def blk_rows(v):
@@ -56,7 +56,7 @@ def table_columns_header_and_rows():
             check(b > a, 'rows not sorted by offset')
         # FLIPPED 2026-11-15 (owner: CFG signing DISABLED): a function row has no signature, its hash cell is a dash; a data unit keeps its hash
         check([b for b in r if b[3] == 'CODE' and b[4] == '-'], 'no function row shows a dash in the hash column')
-        check([b for b in r if b[3] == 'DATA' and re.match(r'[0-9a-f]{8}$', b[4])], 'no data row with a hash')
+        check([b for b in r if b[3] == 'DATA' and re.match(r'M:[0-9a-f]{8}$', b[4])], 'no data row with a hash')   # M: a window sketch (2026-11-26)
 
 
 @case(A)
@@ -93,7 +93,7 @@ def tick_makes_a_find_sim_matcher_and_the_folded_view_lists_the_row():
         fold_mutation(v)
         t = '\n'.join(v.row(yy) for yy in panel(v))
         check('1 ticked' in t, 'summary does not count the tick')
-        check(re.search(r'1\.\s+(?:\S+: )?%s\b' % h, t), 'the tick made no matcher: %r' % t[-300:])
+        check(re.search(r'H1\s+(?:\S+: )?%s\b' % h, t), 'the tick made no matcher: %r' % t[-300:])     # H1 (2026-11-26), was `1.`
         check(re.search(r'\[x\]\s+0x%08x' % off, t), 'ticked row not listed in the folded view')
 
 
@@ -447,6 +447,42 @@ def data_inside_the_code_region_is_offered_as_blocks():
             open_table(v)
             rows = unnamed_code_rows(v)
             check([r for r in rows if r[1] >= 500], 'norm child has no data block in CODE: %r' % rows[:8])
+
+
+def php_shell_with_functions():
+    """A php file of a dozen functions (constructed here, no sample): big enough that its islands are units with a sketch, so the
+    draft's block table has rows and the viewer rescores them on every redraw (mtn_rescore -> kof_scan_mutation_feed)."""
+    d = os.path.join(VT, 'fixtures')
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, 'php_funcs.php')
+    body = ['<?php\n']
+    for i in range(12):
+        body.append('function f%d($a, $b) {\n\t$k = base64_decode($a . "%d");\n\tif (isset($_POST[$b])) {\n'
+                    '\t\t$r = str_rot13($k) . md5($b . %d);\n\t\treturn strrev($r);\n\t}\n\treturn $a ^ $b;\n}\n'
+                    % (i, i * 7919, i * 104729))
+    body.append("echo f3($_GET['q'], 'x');\n?>\n")
+    if os.path.exists(p):
+        os.chmod(p, 0o644)
+    with open(p, 'w') as f:
+        f.write(''.join(body))
+    os.chmod(p, 0o444)
+    return p
+
+
+@case(A)
+def a_php_file_with_block_rows_opens_and_its_blocks_table_is_shown():
+    # PHP-CRASH-1 (2026-11-17): the viewer's rescore fed the engine a php object with no live scan, and the feed's script branch asked the
+    # scan's function table unguarded: SIGSEGV in funcs_of on opening every php file whose draft had a block row (samples/php_shells).
+    v = Viewer(php_shell_with_functions(), rows=60, cols=200)
+    try:
+        v.pump_quiet(0.5, maxt=20)
+        check(v.alive(), 'the viewer died opening a php file: %s' % v.exit_desc())
+        open_tab(v, 'Blocks')
+        v.pump_quiet(0.5, maxt=20)
+        check(v.alive(), 'the viewer died on the Blocks tab of a php file: %s' % v.exit_desc())
+        check(blk_rows(v), 'no block row for a php file of twelve functions:\n%s' % v.show())
+    finally:
+        v.close()
 
 
 if __name__ == '__main__':

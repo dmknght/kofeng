@@ -21,8 +21,18 @@ struct kof_form *kof_form_new(void)
 
 void kof_form_free(struct kof_form *f)
 {
+	uint16_t i;
+
 	if (!f)
 		return;
+	for (i = 0; i < f->n_match; i++) {
+		free(f->match[i].arg);
+		kof_form_query_free(f->match[i].query);
+	}
+	free(f->str);
+	free(f->match);
+	free(f->block);
+	free(f->node);
 	free(f->pool);
 	free(f->hash);
 	free(f);
@@ -48,6 +58,93 @@ static int grow(void **p, uint32_t *cap, uint32_t need, size_t unit)
 	return 1;
 }
 
+/* ROOM FOR ONE MORE ROW of a table of `unit`-sized rows: doubled from 4, never past `max` (the field width that numbers the rows). */
+static int row_room(void **p, uint16_t *cap, uint16_t n, uint32_t max, size_t unit)
+{
+	uint32_t nc;
+	void *g;
+
+	if (n < *cap)
+		return 1;
+	if (n >= max)
+		return 0;
+	nc = *cap ? 2u * (uint32_t)*cap : 4u;
+	if (nc > max)
+		nc = max;
+	g = realloc(*p, (size_t)nc * unit);
+	if (!g)
+		return 0;
+	*p = g;
+	*cap = (uint16_t)nc;
+	return 1;
+}
+
+struct kof_form_match *kof_form_add_match(struct kof_form *f, uint32_t nargs)
+{
+	struct kof_form_match *m;
+
+	if (!f || nargs > KOF_FORM_MAX_ARG ||
+	    !row_room((void **)&f->match, &f->cap_match, f->n_match, KOF_FORM_MAX_MATCH, sizeof *f->match))
+		return NULL;
+	m = &f->match[f->n_match];
+	memset(m, 0, sizeof *m);
+	if (nargs) {
+		m->arg = calloc(nargs, 1);
+		if (!m->arg)
+			return NULL;
+		m->n_cap = (uint8_t)nargs;
+	}
+	f->n_match++;
+	return m;
+}
+
+struct kof_form_query *kof_form_query_new(uint32_t n_val)
+{
+	struct kof_form_query *q;
+
+	if (n_val > 255u || !(q = calloc(1, sizeof *q)))
+		return NULL;
+	q->val = n_val ? calloc(n_val, sizeof *q->val) : NULL;
+	if (n_val && !q->val) {
+		free(q);
+		return NULL;
+	}
+	q->n_val = (uint8_t)n_val;
+	return q;
+}
+
+void kof_form_query_free(struct kof_form_query *q)
+{
+	if (!q)
+		return;
+	free(q->val);
+	free(q);
+}
+
+struct kof_form_match *kof_form_add_query(struct kof_form *f, struct kof_form_query *q)
+{
+	struct kof_form_match *x;
+
+	if (!q || !(x = kof_form_add_match(f, 0)))
+		return NULL;
+	x->kind = KOF_FORM_M_QUERY;
+	x->query = q;
+	return x;
+}
+
+int kof_form_add_node(struct kof_form *f, uint8_t op, uint8_t a, uint8_t b)
+{
+	struct kof_form_node *x;
+
+	if (!f || !row_room((void **)&f->node, &f->cap_node, f->n_node, KOF_FORM_MAX_NODE, sizeof *f->node))
+		return -1;
+	x = &f->node[f->n_node];
+	x->op = op;
+	x->a = a;
+	x->b = b;
+	return f->n_node++;
+}
+
 int kof_form_add_str(struct kof_form *f, uint8_t kind, uint8_t flags, const uint8_t *p, uint32_t n)
 {
 	struct kof_form_str *s;
@@ -61,7 +158,8 @@ int kof_form_add_str(struct kof_form *f, uint8_t kind, uint8_t flags, const uint
 	at = kind == KOF_STR_HEX
 	   ? (f->pool_n + (KOF_HEX_PROG_ALIGN - 1u)) / KOF_HEX_PROG_ALIGN * KOF_HEX_PROG_ALIGN
 	   : f->pool_n;
-	if (at + n > KOF_FORM_MAX_WIRE || !grow((void **)&f->pool, &f->pool_cap, at + n, 1u))
+	if (at + n > KOF_FORM_MAX_WIRE || !grow((void **)&f->pool, &f->pool_cap, at + n, 1u) ||
+	    !row_room((void **)&f->str, &f->cap_str, f->n_str, KOF_FORM_MAX_STR, sizeof *f->str))
 		return -1;
 	/* The gap an aligned program leaves is zero, not whatever the allocator held. */
 	if (at > f->pool_n)
@@ -82,8 +180,9 @@ int kof_form_add_block(struct kof_form *f, uint32_t mask, uint8_t side, const ui
 
 	if (!f || !h || !n || n > KOF_FORM_HASH_MAX || f->n_block >= KOF_FORM_MAX_BLOCK)
 		return -1;
-	/* 32 blocks of 128 hashes are 4096 values: the bound on the table is the bounds on its parts, nothing more to ask. */
-	if (!grow((void **)&f->hash, &f->hash_cap, f->n_hash + n, sizeof *f->hash))
+	/* 256 blocks of 128 hashes are 32768 values: the bound on the table is the bounds on its parts (and a record is the stream's). */
+	if (!grow((void **)&f->hash, &f->hash_cap, f->n_hash + n, sizeof *f->hash) ||
+	    !row_room((void **)&f->block, &f->cap_block, f->n_block, KOF_FORM_MAX_BLOCK, sizeof *f->block))
 		return -1;
 	memcpy(f->hash + f->n_hash, h, (size_t)n * sizeof *h);
 	b = &f->block[f->n_block];
@@ -97,15 +196,105 @@ int kof_form_add_block(struct kof_form *f, uint32_t mask, uint8_t side, const ui
 
 /* ---- the checks ------------------------------------------------------------ */
 
+/*
+ * THE EXPRESSION IS A TREE: children before the parent, the root last, every other node used exactly once, so its evaluation is linear in
+ * its size however a hostile record spells it.
+ */
+static const char *form_tree_check(const struct kof_form_node *node, uint32_t n_node, uint32_t n_leaf)
+{
+	uint8_t used[KOF_FORM_MAX_NODE];
+	uint32_t i;
+
+	if (n_node > KOF_FORM_MAX_NODE)
+		return "an expression has more parts than its count's byte";
+	memset(used, 0, sizeof used);
+	for (i = 0; i < n_node; i++) {
+		const struct kof_form_node *n = &node[i];
+
+		switch (n->op) {
+		case KOF_FORM_OP_LEAF:
+			if (n->a >= n_leaf || n->b)
+				return "an expression leaf names no matcher";
+			break;
+		case KOF_FORM_OP_NOT:
+			if (n->a >= i || n->b || used[n->a]++)
+				return "an expression is not a tree";
+			break;
+		case KOF_FORM_OP_AND:
+		case KOF_FORM_OP_OR:
+			if (n->a >= i || n->b >= i || used[n->a]++ || used[n->b]++)
+				return "an expression is not a tree";
+			break;
+		default:
+			return "an expression has an operator this build does not know";
+		}
+	}
+	for (i = 0; i + 1u < n_node; i++)
+		if (!used[i])
+			return "an expression has a part nothing uses";
+	return NULL;
+}
+
+/* The length of a text that holds no NUL in its first n bytes and one at n. */
+static int text_ok(const char *t, uint32_t n)
+{
+	return memchr(t, 0, n) == NULL && t[n] == 0;
+}
+
+/* The bytes of a query after the rule byte, without a check: 18 fixed, then 2 a value and its bytes. */
+#define QUERY_FIXED 18u
+static size_t query_bytes(const struct kof_form_query *q)
+{
+	size_t n = QUERY_FIXED;
+	uint32_t k;
+
+	for (k = 0; k < q->n_val; k++)
+		n += 2u + (q->val[k].tag == 0u ? 8u : q->val[k].text_n);
+	return n;
+}
+
+/*
+ * A QUERY IS WHOLE: every value of the list is a tag this build knows, its number or its name in the one place its tag keeps it, a name
+ * that is text; a Field... names no list; and the whole fits one item (a rule byte and the query within the u16 length: 255 names of 255
+ * bytes would not, and such a query is refused, never cut). What the numbers NAME is kof_meta_query_why's.
+ */
+const char *kof_form_query_check(const struct kof_form_query *q)
+{
+	uint32_t k;
+
+	if (!q)
+		return "no metadata query";
+	if (q->n_val && !q->val)
+		return "a metadata query has no room for its list";
+	if (q->field_on ? q->n_val != 0 : q->arith || q->field)
+		return "a metadata query compares with a field or with a list, not both";
+	for (k = 0; k < q->n_val; k++) {
+		const struct kof_form_qval *v = &q->val[k];
+
+		if (v->tag > 4u)
+			return "a metadata query has a value this build does not know";
+		if (v->tag == 1u ? v->num != 0 || !text_ok(v->text, v->text_n) : v->text_n != 0 || v->text[0] || (v->tag != 0u && v->num))
+			return "a value of a metadata query is a number, a name or a word, in its own place";
+	}
+	if (1u + query_bytes(q) > 0xffffu)
+		return "a metadata query is over the length of one item";
+	return NULL;
+}
+
+size_t kof_form_query_size(const struct kof_form_query *q)
+{
+	return kof_form_query_check(q) ? 0u : query_bytes(q);
+}
+
 const char *kof_form_check(const struct kof_form *f)
 {
 	uint32_t i, k;
-	uint8_t used[KOF_FORM_MAX_NODE];
 
 	if (!f)
 		return "no form";
 	if (f->n_str > KOF_FORM_MAX_STR || f->n_match > KOF_FORM_MAX_MATCH ||
-	    f->n_block > KOF_FORM_MAX_BLOCK || f->n_node > KOF_FORM_MAX_NODE)
+	    f->n_block > KOF_FORM_MAX_BLOCK || f->n_node > KOF_FORM_MAX_NODE ||
+	    f->n_str > f->cap_str || f->n_match > f->cap_match || f->n_block > f->cap_block || f->n_node > f->cap_node)
 		return "a table of the form is over its bound";
 	if (!f->n_node)
 		return "a form with no expression";
@@ -147,19 +336,47 @@ const char *kof_form_check(const struct kof_form *f)
 	for (i = 0; i < f->n_match; i++) {
 		const struct kof_form_match *m = &f->match[i];
 
-		if (!m->n || m->n > KOF_FORM_MAX_ARG)
+		if (m->query && m->kind != KOF_FORM_M_QUERY)
+			return "only a metadata query carries one";
+		/* A metadata query is its query (whole: kof_form_query_check) and nothing a search or a fact has. */
+		if (m->kind == KOF_FORM_M_QUERY) {
+			const char *w;
+
+			if (m->n || m->rule || m->thresh || m->anchor || m->mask || m->at || m->span || m->fact || m->val)
+				return "a metadata query is its query, and names no marker and no fact";
+			if ((w = kof_form_query_check(m->query)) != NULL)
+				return w;
+			continue;
+		}
+		/* A leaf that is not a search names nothing: its fact (or none, an anomaly) and its value are all it is. */
+		if (m->kind == KOF_FORM_M_FACT || m->kind == KOF_FORM_M_ANOMALY) {
+			if (m->n || m->rule || m->thresh || m->anchor || m->mask || m->at || m->span)
+				return "a fact or anomaly leaf is its fact and its value, and names no marker";
+			if (m->kind == KOF_FORM_M_FACT ? !m->fact : m->fact != 0)
+				return "a fact leaf names a fact, an anomaly leaf none";
+			continue;
+		}
+		if (m->fact || m->val)
+			return "a search names no fact";
+		/* (n is a byte: KOF_FORM_MAX_ARG, 255, is its own bound) */
+		if (!m->n || m->n > m->n_cap || !m->arg)
 			return "a matcher lists no name or too many";
 		if (m->kind == KOF_FORM_M_FIND) {
-			if (m->rule > (uint8_t)KOF_FORM_R_AT)
+			if (m->rule > (uint8_t)KOF_FORM_R_RANGE_MULTI)
 				return "a matcher has a rule this build does not know";
 			for (k = 0; k < m->n; k++)
 				if (m->arg[k] >= f->n_str)
 					return "a matcher names a marker the form does not have";
 			if (m->rule == KOF_FORM_R_AT) {
-				if (m->n != 1u || m->anchor > KOF_FORM_ANCHOR_EOF || m->mask || m->thresh)
+				if (m->n != 1u || m->anchor > KOF_FORM_ANCHOR_EOF || m->mask || m->thresh || m->span)
 					return "an AT matcher is one marker, an anchor and a step";
+			} else if (kof_form_rule_is_range(m->rule)) {
+				if (m->anchor > KOF_FORM_ANCHOR_EOF || m->mask)
+					return "a range matcher is its markers, an anchor, a start and a span";
+				if (m->rule == KOF_FORM_R_RANGE_MULTI ? (!m->thresh || m->thresh > m->n) : m->thresh != 0)
+					return "a threshold the matcher cannot reach";
 			} else {
-				if (!m->mask || m->anchor || m->at)
+				if (!m->mask || m->anchor || m->at || m->span)
 					return "a searching matcher names a region and no offset";
 				if (m->rule == KOF_FORM_R_MULTI ? (!m->thresh || m->thresh > m->n) : m->thresh != 0)
 					return "a threshold the matcher cannot reach";
@@ -168,14 +385,16 @@ const char *kof_form_check(const struct kof_form *f)
 			for (k = 0; k < m->n; k++)
 				if (m->arg[k] >= f->n_block)
 					return "a matcher names a block the form does not have";
-			if (!m->thresh || m->thresh > 100u || m->rule || m->anchor || m->mask || m->at)
+			if (!m->thresh || m->thresh > 100u || m->rule || m->anchor || m->mask || m->at || m->span)
 				return "a similarity matcher is a percentage of 1 to 100";
 		} else {
 			return "a matcher has a kind this build does not know";
 		}
 	}
-	/* One stage answers a form: the strings are searched when the object is detected, the blocks are scored where
-	 * the similarity stage looks, and which object that is can differ (a block is cut from the normalised view). */
+	/* One stage answers a form: a form with a block is answered where the similarity stage looks (a block is cut from the
+	 * normalised view), its strings searched there in the same object; a form with none when the object is detected.
+	 * Strings and blocks in one form were refused until 2026-11-26 (owner: one condition over every kind of leaf), so an
+	 * older engine refuses such a record whole. */
 	{
 		uint32_t n_sim = 0;
 
@@ -183,37 +402,8 @@ const char *kof_form_check(const struct kof_form *f)
 			n_sim += f->match[i].kind == KOF_FORM_M_SIM;
 		if (n_sim != f->n_sim)
 			return "the count of similarity matchers is not the form's";
-		if (n_sim && n_sim != f->n_match)
-			return "a form mixes string matchers and similarity matchers";
 	}
-	/* The expression is a TREE: children before the parent, the root last, every other node used exactly once, so
-	 * its evaluation is linear in its size however a hostile record spells it. */
-	memset(used, 0, sizeof used);
-	for (i = 0; i < f->n_node; i++) {
-		const struct kof_form_node *n = &f->node[i];
-
-		switch (n->op) {
-		case KOF_FORM_OP_LEAF:
-			if (n->a >= f->n_match || n->b)
-				return "an expression leaf names no matcher";
-			break;
-		case KOF_FORM_OP_NOT:
-			if (n->a >= i || n->b || used[n->a]++)
-				return "an expression is not a tree";
-			break;
-		case KOF_FORM_OP_AND:
-		case KOF_FORM_OP_OR:
-			if (n->a >= i || n->b >= i || used[n->a]++ || used[n->b]++)
-				return "an expression is not a tree";
-			break;
-		default:
-			return "an expression has an operator this build does not know";
-		}
-	}
-	for (i = 0; i + 1u < f->n_node; i++)
-		if (!used[i])
-			return "an expression has a part nothing uses";
-	return NULL;
+	return form_tree_check(f->node, f->n_node, f->n_match);
 }
 
 /* ---- the wire --------------------------------------------------------------- */
@@ -249,6 +439,98 @@ static uint32_t get32(const uint8_t *p)
 static uint64_t get64(const uint8_t *p)
 {
 	return (uint64_t)get32(p) | ((uint64_t)get32(p + 4) << 32);
+}
+
+size_t kof_form_query_write(const struct kof_form_query *q, uint8_t *out)
+{
+	size_t at = 0;
+	uint32_t k;
+
+	if (!out || !kof_form_query_size(q))
+		return 0;
+	out[at++] = q->group;
+	out[at++] = q->op;
+	out[at++] = q->n_val;
+	put16(out + at, q->attr);
+	out[at + 2u] = q->field_on;
+	out[at + 3u] = q->arith;
+	put16(out + at + 4u, q->field);
+	put64(out + at + 6u, q->num);
+	out[at + 14u] = q->id;
+	at += 15u;
+	for (k = 0; k < q->n_val; k++) {
+		const struct kof_form_qval *v = &q->val[k];
+
+		out[at++] = v->tag;
+		if (v->tag == 0u) {
+			out[at++] = 8u;
+			put64(out + at, v->num);
+			at += 8u;
+		} else {
+			out[at++] = v->text_n;
+			memcpy(out + at, v->text, v->text_n);
+			at += v->text_n;
+		}
+	}
+	return at;
+}
+
+struct kof_form_query *kof_form_query_read(const uint8_t *p, size_t n, const char **why)
+{
+	struct kof_form_query *q;
+	const char *w = "a metadata query does not add up";
+	size_t at = QUERY_FIXED;
+	uint32_t k;
+
+	if (!p || n < QUERY_FIXED) {
+		if (why)
+			*why = w;
+		return NULL;
+	}
+	if (!(q = kof_form_query_new(p[2]))) {
+		if (why)
+			*why = "out of memory";
+		return NULL;
+	}
+	q->group = p[0];
+	q->op = p[1];
+	q->attr = (uint16_t)get16(p + 3);
+	q->field_on = p[5];
+	q->arith = p[6];
+	q->field = (uint16_t)get16(p + 7);
+	q->num = get64(p + 9);
+	q->id = p[17];
+	for (k = 0; k < q->n_val; k++) {
+		struct kof_form_qval *v = &q->val[k];
+		uint32_t len;
+
+		if (n - at < 2u)
+			goto bad;
+		v->tag = p[at];
+		len = p[at + 1u];
+		at += 2u;
+		if (n - at < len || (v->tag == 0u && len != 8u))
+			goto bad;
+		if (v->tag == 0u)
+			v->num = get64(p + at);
+		else {
+			v->text_n = (uint8_t)len;
+			memcpy(v->text, p + at, len);
+		}
+		at += len;
+	}
+	if (at != n)
+		goto bad;
+	if ((w = kof_form_query_check(q)) != NULL)
+		goto bad;
+	if (why)
+		*why = NULL;
+	return q;
+bad:
+	if (why)
+		*why = w;
+	kof_form_query_free(q);
+	return NULL;
 }
 
 /* One walk for the size and the write: `out` NULL counts. Returns the stream's length. */
@@ -293,14 +575,36 @@ static size_t wire_walk(const struct kof_form *f, uint8_t *out)
 	for (i = 0; i < f->n_match; i++) {
 		const struct kof_form_match *m = &f->match[i];
 
-		if (m->kind == KOF_FORM_M_FIND) {
+		if (m->kind == KOF_FORM_M_QUERY) {
+			/* A FIND item of the query's length, its rule QUERY (diagform.h): an older decoder refuses it. */
+			size_t bn = query_bytes(m->query);
+
+			ITEM(KOF_FORM_I_FIND, 1u + (uint32_t)bn);
+			if (out) {
+				out[at] = (uint8_t)KOF_FORM_R_QUERY;
+				(void)kof_form_query_write(m->query, out + at + 1u);
+			}
+			at += 1u + bn;
+		} else if (m->kind == KOF_FORM_M_FACT || m->kind == KOF_FORM_M_ANOMALY) {
+			/* A FIND item with no marker, the rule saying which leaf (diagform.h): an older decoder refuses it. */
+			ITEM(KOF_FORM_I_FIND, 16u);
+			if (out) {
+				out[at] = (uint8_t)(m->kind == KOF_FORM_M_FACT ? KOF_FORM_R_FACT : KOF_FORM_R_ANOMALY);
+				out[at + 1u] = 0;
+				out[at + 2u] = 0;
+				out[at + 3u] = 0;
+				put32(out + at + 4u, m->fact);
+				put64(out + at + 8u, m->val);
+			}
+			at += 16u;
+		} else if (m->kind == KOF_FORM_M_FIND) {
 			ITEM(KOF_FORM_I_FIND, 16u + m->n);
 			if (out) {
 				out[at] = m->rule;
 				out[at + 1u] = m->thresh;
 				out[at + 2u] = m->anchor;
 				out[at + 3u] = m->n;
-				put32(out + at + 4u, m->mask);
+				put32(out + at + 4u, kof_form_rule_is_range(m->rule) ? m->span : m->mask);
 				put64(out + at + 8u, (uint64_t)m->at);
 				memcpy(out + at + 16u, m->arg, m->n);
 			}
@@ -421,17 +725,50 @@ struct kof_form *kof_form_decode(const uint8_t *p, size_t n, const char **why)
 		case KOF_FORM_I_FIND: {
 			struct kof_form_match *m;
 
-			if (len < 17u || f->n_match >= KOF_FORM_MAX_MATCH || b[3] > KOF_FORM_MAX_ARG ||
-			    len != 16u + b[3])
+			/* The retired declared metadata block (rule 9): refused with what it was. */
+			if (len >= 1u && b[0] == KOF_FORM_R_BLOCK_RETIRED) {
+				w = "a declared metadata block (KOF_DIAG_META, rule 9) is no longer read: rebuild the diagnose from its KOF_META leaves";
 				goto bad;
-			m = &f->match[f->n_match++];
-			memset(m, 0, sizeof *m);
+			}
+			/* The query before its object ID byte (rule 10, metaid): refused with what it was, never read shifted. */
+			if (len >= 1u && b[0] == KOF_FORM_R_QUERY_RETIRED) {
+				w = "a metadata query of rule 10 (before the object ID byte, 2026-11-29) is no longer read: rebuild the diagnose "
+				    "from its KOF_META leaves";
+				goto bad;
+			}
+			/* A metadata query: the rule, then the query's own bytes (kof_form_query_read). */
+			if (len >= 1u && b[0] == KOF_FORM_R_QUERY) {
+				struct kof_form_query *qq = kof_form_query_read(b + 1, len - 1u, &w);
+
+				if (!qq)
+					goto bad;
+				if (!kof_form_add_query(f, qq)) {
+					kof_form_query_free(qq);
+					w = "the stream does not add up";
+					goto bad;
+				}
+				break;
+			}
+			/* A fact or anomaly leaf: 16 bytes, no marker, the fact in the mask slot and the value in the at slot. */
+			if (len == 16u && (b[0] == KOF_FORM_R_FACT || b[0] == KOF_FORM_R_ANOMALY)) {
+				if (b[1] || b[2] || b[3] || get32(b + 4) > 0xffffu || !(m = kof_form_add_match(f, 0)))
+					goto bad;
+				m->kind = b[0] == KOF_FORM_R_FACT ? KOF_FORM_M_FACT : KOF_FORM_M_ANOMALY;
+				m->fact = (uint16_t)get32(b + 4);
+				m->val = get64(b + 8);
+				break;
+			}
+			if (len < 17u || len != 16u + b[3] || !(m = kof_form_add_match(f, b[3])))
+				goto bad;
 			m->kind = KOF_FORM_M_FIND;
 			m->rule = b[0];
 			m->thresh = b[1];
 			m->anchor = b[2];
 			m->n = b[3];
-			m->mask = get32(b + 4);
+			if (kof_form_rule_is_range(m->rule))
+				m->span = get32(b + 4);
+			else
+				m->mask = get32(b + 4);
 			m->at = (int64_t)get64(b + 8);
 			memcpy(m->arg, b + 16, m->n);
 			break;
@@ -439,11 +776,8 @@ struct kof_form *kof_form_decode(const uint8_t *p, size_t n, const char **why)
 		case KOF_FORM_I_SIM: {
 			struct kof_form_match *m;
 
-			if (len < 3u || f->n_match >= KOF_FORM_MAX_MATCH || b[1] > KOF_FORM_MAX_ARG ||
-			    len != 2u + b[1])
+			if (len < 3u || len != 2u + b[1] || !(m = kof_form_add_match(f, b[1])))
 				goto bad;
-			m = &f->match[f->n_match++];
-			memset(m, 0, sizeof *m);
 			m->kind = KOF_FORM_M_SIM;
 			m->thresh = b[0];
 			m->n = b[1];
@@ -459,12 +793,9 @@ struct kof_form *kof_form_decode(const uint8_t *p, size_t n, const char **why)
 			nn = b[0];
 			if (nn > KOF_FORM_MAX_NODE || len != 1u + 3u * nn)
 				goto bad;
-			for (k = 0; k < nn; k++) {
-				f->node[k].op = b[1u + 3u * k];
-				f->node[k].a = b[2u + 3u * k];
-				f->node[k].b = b[3u + 3u * k];
-			}
-			f->n_node = (uint16_t)nn;
+			for (k = 0; k < nn; k++)
+				if (kof_form_add_node(f, b[1u + 3u * k], b[2u + 3u * k], b[3u + 3u * k]) < 0)
+					goto bad;
 			break;
 		}
 		default:

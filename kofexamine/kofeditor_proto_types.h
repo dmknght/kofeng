@@ -72,10 +72,23 @@
  * from zero.
  */
 enum opt_kind {
-	OPT_SIZE_MIN = 0,
-	OPT_SIZE_MAX,
+	/* ONE ROW FOR THE SIZE (owner, 2026-11-25: "cái file size giờ gộp về 1 cái"), with its comparison (kof_draft.opt_op);
+	 * it was two, ">=" and "<=". */
+	OPT_SIZE = 0,
 	OPT_ARCH,
 	OPT_SUBTYPE,
+	/*
+	 * THE FILE'S METADATA (owner, 2026-11-25: "thêm các thứ như số lượng section, segment, import, export ... entry point và
+	 * attribute của entrypoint"). Each is a condition of the diagnose on the engine's fact of the same name
+	 * (KOF_FACT_SECTIONS, _SEGMENTS, _IMPORTS, _EXPORTS, _ENTRY_POINT, _ENTRY_PERM), offered and seeded from the engine's
+	 * value for the object (kof_diag_fact_value), never worked out here.
+	 */
+	OPT_SECTIONS,
+	OPT_SEGMENTS,
+	OPT_IMPORTS,
+	OPT_EXPORTS,
+	OPT_ENTRY,
+	OPT_ENTRY_PERM,
 	OPT_COUNT
 };
 
@@ -296,17 +309,6 @@ struct range {
 
 
 
-/*
- * The same four rules, as the author is shown them.
- *
- * The AT rule is the one that is about a PLACE, and the place is the whole of
- * what distinguishes it, so it is shown as find_at.
- */
-static inline const char *grp_rule_label(int rule)
-{
-	return rule == 1 ? "find_any" : rule == 2 ? "find_multi"
-	     : rule == 3 ? "find_at" : "find_all";
-}
 
 /*
  * THE TWO ATTRIBUTES OF A MARKER, SPELLED ONCE.
@@ -441,8 +443,6 @@ static inline int grp_at_sign_free(int anchor)
 
 
 
-/* Whether a matcher compares at one offset rather than searching a range. */
-static inline int grp_is_at(int rule) { return rule == 3; }
 
 /* The kinds, spelled rather than counted at the point of use. */
 #define GRP_KIND_STR    0u
@@ -557,7 +557,7 @@ struct draft_loaded {
 };
 
 struct group {
-	int      rule;              /* 0 ALL, 1 ANY, 2 threshold, 3 AT */
+	int      rule;              /* the mode: 0 Find all, 1 Find any, 2 Find at least (thresh) */
 	uint32_t thresh;
 	/*
 	 * WHERE, for rule 3 - the place kof_find_str_at compares at.
@@ -594,6 +594,20 @@ struct group {
 	 * occurrence behind it, so nothing it seeds is a place either.
 	 */
 	uint8_t  at_auto;
+	/*
+	 * AN OFFSET IS SET (owner, 2026-11-25: "[+ Offset]"; "Chỉ khi chọn offset thì mới search ở offset"). Without one the
+	 * matcher searches its region; with one each of its strings is compared at at_anchor/at_off and the mode combines the
+	 * answers ("X xuất hiện tại offset này hoặc Y xuất hiện tại offset này"). It was a fourth rule, find_at, which held one
+	 * marker and had no mode.
+	 */
+	uint8_t  at_on;
+	/*
+	 * FIND IN RANGE (owner, 2026-11-25: "find at và find in range"): with an offset set, at_range says the matcher looks in
+	 * [at_off, at_end] from the same anchor rather than at at_off alone, and a string counts when its match STARTS inside
+	 * (both ends included). at_end is a step like at_off, signed the same way (grp_at_fix_sign).
+	 */
+	uint8_t  at_range;
+	int64_t  at_end;
 	char     note[512];         /* the author's note, emitted as a comment */
 	/* How far it is scrolled inside its own box, for the same reason the
 	 * module's comment has one: sliding the whole panel to read the end of
@@ -633,13 +647,14 @@ struct group {
 	uint8_t  n_sim;
 	uint8_t  pct;               /* how much of each the rule demands */
 	/*
-	 * THE TAG AND THE TYPE OF A BLOCK MATCHER: a block matcher IS a diagnose unit
-	 * (the Blocks tab has no conditions), so these are its own, exactly as struct
-	 * cond's are a Patterns condition's. Empty and zero while none is chosen. A
-	 * string matcher is not a unit and does not read them.
+	 * THE VERDICT OF A BLOCK MATCHER THAT IS A UNIT (no condition names it): its family,
+	 * variant and tag, exactly as struct cond's (owner, 2026-11-27: family and variant per
+	 * unit, the type from the variant). Empty while none is chosen. A string matcher is
+	 * not a unit and does not read them.
 	 */
+	char     family[64];
+	char     variant[64];
 	char     tag[KOF_NAME_MAX + 1];
-	uint8_t  utype;
 	/*
 	 * THE LINK to the diagnose this matcher was LOADED from (see struct draft_loaded): that diagnose's ID VALUE, the db's
 	 * (kof_diag_report.id) - a value, never an index. Zero is a NEW unit. It lives on the matcher so that it moves with it when
@@ -648,12 +663,38 @@ struct group {
 	uint32_t link;
 };
 
+/* Whether a matcher compares at an offset rather than searching a range (group.at_on). */
+static inline int grp_is_at(const struct group *q) { return q->at_on != 0; }
+
+/*
+ * A STRING MATCHER'S MODE, AS THE PANEL SPELLS IT (owner, 2026-11-25: "Find any. Click vào có chọn find_any, find_all và
+ * find_multi"), in the order its menu lists them: grp_mode_rule(k) is the k-th row's group.rule, grp_mode_word the word.
+ *
+ * TODO(owner): the third word. The owner asked for a better word than find_multi and chose none yet. Default
+ * implemented: "Find at least" (it is followed by its number, "Find at least: 2"). It is spelled here once.
+ */
+#define GRP_MODE_N 3u
+static inline int grp_mode_rule(uint32_t row)
+{
+	return row == 0u ? 1 : row == 1u ? 0 : 2;       /* any, all, at least */
+}
+
+static inline const char *grp_mode_word(int rule)
+{
+	return rule == 1 ? "Find any" : rule == 2 ? "Find at least" : "Find all";
+}
+
 static inline void grp_at_fix_sign(struct group *q)
 {
 	if (q->at_anchor == KOF_ANCHOR_BOF && q->at_off < 0)
 		q->at_off = -q->at_off;
 	else if (q->at_anchor == KOF_ANCHOR_EOF && q->at_off > 0)
 		q->at_off = -q->at_off;
+	/* The end of a range is a step from the same anchor, signed by the same rule. */
+	if (q->at_anchor == KOF_ANCHOR_BOF && q->at_end < 0)
+		q->at_end = -q->at_end;
+	else if (q->at_anchor == KOF_ANCHOR_EOF && q->at_end > 0)
+		q->at_end = -q->at_end;
 }
 
 /* What a block matcher demands until somebody says otherwise. A placeholder,
@@ -666,27 +707,57 @@ static inline void grp_at_fix_sign(struct group *q)
 
 
 
+/*
+ * THE LEAVES OF A CONDITION (owner, 2026-11-26: "Condition giờ phải là global panel ... Đề xuất string thì gắn theo matcher, gọi là
+ * M1 thay vì chỉ 1. Cái CFG thì gọi là H1 hoặc C1 (H==hash), lineage gọi là L1, còn anomalies là A1, các cái file metadata là F1. 1
+ * ở đây là id, đổi theo id có trong file"): a string matcher M, a mutation-block matcher H, a file metadata or file format fact F,
+ * an anomaly A - a kind letter and the leaf's number within its kind (kofeditor_leaf_name: ONE spelling, the panel's, the
+ * expression's and the generated source's). L (a lineage leaf) is not built: see the report of the package.
+ *
+ * A LEAF'S SLOT is one index space for every kind, which is what a condition row's click spans and a chooser's argument carry: a
+ * matcher's slot is its index in grp[] (so every call that took a matcher index takes its slot), a fact leaf's LEAF_SLOT_F(its
+ * index in mb[]: a metadata block), an anomaly leaf's LEAF_SLOT_A(its index in aleaf[]).
+ */
+enum draft_leaf_kind { LEAF_M = 0, LEAF_H, LEAF_F, LEAF_A, LEAF_KINDS };
+#define LEAF_SLOT_F(i) ((uint32_t)MAX_GROUP + (uint32_t)(i))
+#define LEAF_SLOT_A(i) (2u * (uint32_t)MAX_GROUP + (uint32_t)(i))
+#define LEAF_SLOTS     (3u * (uint32_t)MAX_GROUP)
+
 struct cond {
-	char     expr[64];          /* over matcher ids */
 	/*
-	 * WHAT THE CONDITION FINDS, as the NAME of a tag of the Syndromes catalog
-	 * (kof_tagcat); empty is "not chosen yet". The panel offers the tags that
-	 * exist and nothing else, so no spelling can be wrong.
-	 *
-	 * THE CONDITION'S OWN, NOT SHARED: nothing else in the draft changes it.
-	 * The file name is made from this tag, this unit's type and the header's
-	 * family (cnd_file_name).
+	 * THE CONDITION'S STRUCTURE, over leaf names: "M1&!(H1|F2)" (kofeditor_leaf_name). Never typed (owner, 2026-11-27: "Bỏ cái
+	 * expression gõ tay. Mình hiển thị gần như automatic"): it is made by the condition's [+ Add] (a leaf, "Sub group" which opens a
+	 * "(" and its ")" at once, "Close group"), the leaf menu (Not, Switch, Remove) and a press on a join, and drawn token by token from
+	 * this text (draw_decl_conds), so the parentheses always balance.
 	 */
+	char     expr[64];
+	/*
+	 * THE INSERTION POINT, as how many groups are still open there: what [+ Add] makes goes before the last `depth` ")" of `expr`.
+	 * Every edit keeps the text after it a run of ")" - a leaf and a group go in AT it and "Close group" moves it past one - so a
+	 * count is the whole of it (cnd_ins_at clamps it to the run that is there).
+	 */
+	uint8_t  depth;
+	/*
+	 * A SUB CONDITION (owner, 2026-11-27: "Cái sub condition sẽ tạo cái 1a 1b ... tương đương với logic if (1) { 1a } { 1b }", numbered
+	 * 1.1, 1.2, 1.1.1: cnd_label): the index plus one of the condition it is under, 0 for a top-level one. Stored right after its parent
+	 * and the conditions under its earlier siblings; it has no file and no verdict row of its own (it is part of its top-level
+	 * condition's unit), and `sjoin` is its join to the sibling before it (0 and, 1 or; a new one is "or": "tự xổ ra 1a or 1b").
+	 */
+	uint8_t  parent;
+	uint8_t  sjoin;
+	/*
+	 * THE VERDICT OF THE UNIT (owner, 2026-11-27: "thay Type và Tag bằng Chọn Family và variant từ menu"): a family and a variant
+	 * chosen from the Pathogens catalog (kof_famcat) and a tag from the Syndromes catalog (kof_tagcat), never typed; empty is
+	 * "not chosen yet". The type the file is written with is the variant's (kof_famcat_variant_type), not chosen here.
+	 */
+	char     family[64];
+	char     variant[64];
 	char     tag[KOF_NAME_MAX + 1];
-	/*
-	 * THE MALWARE TYPE OF THIS DIAGNOSE UNIT: a kof_maltype value plus one,
-	 * zero is "not chosen yet" and is drawn `?`. A unit belongs to one type (a
-	 * sample with an exploit part and a flood part has a unit of each); the
-	 * types on offer are the ones the header's variant declares.
-	 */
-	uint8_t  utype;
-	/* Matcher ids this condition joins: "1 and 2" against "1 or 2". */
-	int      op;                /* 0 and, 1 or - between this one's ids */
+	/* The author's comment on the condition (it was the header's; owner, 2026-11-27: "matcher (+ nút) và [comment]"). Draft only. */
+	char     note[160];
+	uint32_t note_off;
+	/* The join a new leaf gets: 0 and, 1 or. */
+	int      op;
 	/* The diagnose this condition was loaded from, as struct group.link (an id value; zero is a NEW unit). */
 	uint32_t link;
 };
@@ -776,7 +847,10 @@ struct mtn_block {
 	 * finds it here, which is when it learns where it is.
 	 */
 	uint8_t  kept;
-	uint8_t  nosig;                    /* a function unit with no signature (KGENOME_MUTATION_SIG_NONE: CFG signing disabled by the owner 2026-11-15): listed, no hashes, no id */
+	/* WHAT KIND OF SIGNATURE THE UNIT HAS, as the engine answered (enum kgenome_mutation_sig, kgenome_mutation_signature): a window
+	 * sketch (MinHash), a CFG sketch, or none - a function unit (KGENOME_MUTATION_SIG_NONE: CFG signing disabled by the owner 2026-11-15),
+	 * listed, no hashes, no id. The one carrier of "has no signature" and of the hash's word (kgenome_mutation_sig_text: M:, C:, -). */
+	uint8_t  sig;
 	uint8_t  why;                      /* set only by the DISABLED CFG branch of mtn_mark (enum kof_cfgsign_state): 0 while CFG signing is disabled */
 	uint32_t fn_blk;                   /* set only by the DISABLED CFG branch of mtn_mark (reachable blocks): 0 while CFG signing is disabled */
 	uint64_t fn_off, fn_len;           /* a function unit: the extent of its first function (the unit's signature is about it): what a press on the function's name asks the engine about */
@@ -794,6 +868,44 @@ struct mtn_block {
 	 * measurement. See `kept`.
 	 */
 	uint8_t  score;
+};
+
+/*
+ * A METADATA LEAF (the Metadata table's row F<n>, owner 2026-11-29: "metadata chỉ nên là leaf condition"): ONE comparison of the engine's
+ * query (kof_meta_query, detectors/linkage/kofmeta.h) - a group (enum kof_meta_group), an attribute of it, an operator of the attribute's
+ * data type (enum kof_meta_op) and the value: a number (in the attribute's fixed point: kof_meta_num_text / _read), typed in the number
+ * editor the option rows use, or a list (is / has) of the values the engine saw in the open file - names, an enum's or a flag's words,
+ * any / none / invalid (enum kof_meta_vtag). No clauses, no chain: logic and negation are the condition's. No Field... (another number
+ * of the group): the owner removed its way in (2026-11-29: "cái menu khi click lên number trong metadata loại bỏ hoàn toàn"); a source
+ * may still write field(), which the engine answers.
+ */
+#define MB_VAL_MAX 32u      /* the values a leaf's list holds here; the record holds 255 (Save refuses past this, it never cuts) */
+struct mval {
+	uint8_t  tag;           /* enum kof_meta_vtag */
+	uint64_t num;           /* KOF_MV_NUM: the word's value */
+	char     text[64];      /* KOF_MV_TEXT: the name */
+};
+struct mclause {
+	uint16_t attr;
+	uint8_t  op;
+	uint64_t num;           /* a number: the value */
+	uint8_t  n_val;
+	struct mval val[MB_VAL_MAX];
+};
+struct mblock {
+	uint8_t        group;
+	struct mclause cl;
+	/*
+	 * THE OBJECT ID (kofmeta.h, OBJECT IDS; owner 2026-11-29: "cơ chế trong TUI đơn giản giống như id của token để chặn tránh thuật toán
+	 * swap bị nhầm"): a STABLE TOKEN, 0 for none ("any"). Leaves of one group with one token are one object. The number a person sees
+	 * and Save writes is DERIVED when asked - the token's rank among the group's live tokens (draft_mblock_id_num) - so deleting an ID
+	 * renumbers the ones after it and never turns one ID into another's: a token is never reused while a leaf holds it.
+	 */
+	uint16_t       idt;
+	/* The author's comment on the leaf (owner 2026-11-29: "ô comment thì ghi chú cạnh leaf"), as a condition's and a matcher's are:
+	 * draft only - the source does not carry a matcher's or a condition's either. */
+	char           note[160];
+	uint32_t       note_off;
 };
 
 struct kof_draft {
@@ -865,6 +977,12 @@ struct kof_draft {
 	int         opt_on[OPT_COUNT];
 	uint64_t    opt_val[OPT_COUNT];
 	/*
+	 * THE COMPARISON OF A NUMERIC OPTION (owner, 2026-11-25: "toán tử ... ==, >, <, >=, <=") - enum kof_diag_op, the engine's
+	 * one carrier (detectors/linkage/kofdiag.h). Set when the option is taken (the fact's own: >= for the size, == for a
+	 * count) and changed from the row's menu; KOF_FACT_OP_NATIVE for an option that takes none.
+	 */
+	uint8_t     opt_op[OPT_COUNT];
+	/*
 	 * WHICH OF THOSE THE ENGINE FILLED IN, rather than the reader.
 	 *
 	 * draft_seed_target copies the object's own subtype into OPT_SUBTYPE so
@@ -893,13 +1011,18 @@ struct kof_draft {
 	struct kof_diag_when gate[KOF_DIAG_MAX_WHEN];
 	uint32_t    n_gate;
 	/*
-	 * THE HEADER'S FAMILY AND VARIANT: names chosen from the Pathogens catalog
-	 * (kof_famcat), never typed. The variant is the catalog's own name
-	 * ("Mirai_A"); empty means none. A variant belongs to the family chosen
-	 * with it, and its types are what a unit may be (struct cond.utype).
+	 * THE METADATA BLOCKS, F1, F2... (owner, 2026-11-29: "cần thiết kế một bảng là file metadata ... Mỗi block logical của metadata cmp
+	 * sẽ được condition tái sử dụng"; "metadata chỉ nên là leaf condition"): the Metadata table's rows, each the F leaf a condition names,
+	 * ONE comparison (struct mblock). Unlike the gate, a leaf is in no unit until a condition names it.
+	 *
+	 * THE ANOMALY LEAVES (LEAF_A): an anomaly as KOF_FACT_ANOMALY and (format << 32) | bit, picked in a condition's [+ Add] (owner,
+	 * 2026-11-29: "anomalies có thể trực tiếp trong condition thì cảm giác nó tường minh hơn").
 	 */
-	char        family[64];
-	char        variant[64];
+	struct mblock mb[MAX_GROUP];
+	uint32_t    n_mb;
+	uint16_t    mb_tok;        /* the last object ID token given (struct mblock.idt); never 0 once one was */
+	struct kof_diag_when aleaf[MAX_GROUP];
+	uint32_t    n_aleaf;
 	/*
 	 * WHICH OBJECT FORMATS THE RULE APPLIES TO, as a bit per format.
 	 *
@@ -925,7 +1048,6 @@ struct kof_draft {
 	uint32_t    n_rng_add;
 	uint32_t    decl_cap;
 	uint32_t    saved_hash;
-	char        note[512];
 };
 
 

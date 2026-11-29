@@ -4,7 +4,7 @@
  * Defined by libgenome because the writers that rebuild an executable
  * (pe_rebuild.h, and the ELF one) take a flags word per section and read these
  * bits; the engine re-exports the header from <kofmod/kofsig.h>, where a module
- * declaring a section (kunp_rcstruct_section) has always found them.
+ * declaring a section (kof_rebuild_section) has always found them.
  *
  * Not in pe_types.h although the first reader is the PE writer: these are the
  * vocabulary of a DECLARATION, shared by every format a module may rebuild, and

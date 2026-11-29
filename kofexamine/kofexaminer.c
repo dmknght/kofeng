@@ -99,38 +99,9 @@ int kex_examine_bytes(kof_buf buf, const char *display, const char *dir)
 	const int dump = dir != 0;
 
 	{
-		/*
-		 * "~" INSTEAD OF "//" FOR EVIDENCE (owner, 2026-11-10), display only: the
-		 * `display` parameter IS the engine's own name and stays exactly that for
-		 * every other use (kof_dump_walk's directory, the next recursive call) -
-		 * only this one printed line is rewritten, on a local copy, so a reader
-		 * does not take an evidence object (kex_g_decl_evidence, set from
-		 * kof_result.evidence_only) for a piece of the file's own structure. Its
-		 * own separator is the LAST KOF_OBJ_SEP in the name - the one before this
-		 * object's own index - so a grandchild's path keeps every ancestor's "//".
-		 */
-		/* 512: generous for a path a terminal can show at all - not the engine's
-		 * own hostile-input name cap, which this display rewrite has no need of. */
-		char shown[512];
-		const char *out_name = display;
-
-		if (kex_g_decl_evidence) {
-			const char *last = NULL, *p = display;
-
-			while ((p = strstr(p, KOF_OBJ_SEP)) != NULL) {
-				last = p;
-				p += KOF_OBJ_SEP_LEN;
-			}
-			if (last && (size_t)(last - display) < sizeof shown) {
-				size_t head = (size_t)(last - display);
-
-				memcpy(shown, display, head);
-				snprintf(shown + head, sizeof shown - head, "~%s",
-					 last + KOF_OBJ_SEP_LEN);
-				out_name = shown;
-			}
-		}
-		printf("%s%s%s\n", kex_C_NAME, out_name, kex_C_OFF);
+		/* The engine's own name, as every other child prints (an island's "~" mark went with the
+		 * engine's "evidence only" mark, 2026-11-24: an island is an embedded child like any other). */
+		printf("%s%s%s\n", kex_C_NAME, display, kex_C_OFF);
 		/*
 		 * AND THE ENGINE'S ANSWER BEATS A SNIFF THAT FINDS NOTHING AT ALL, not only one that
 		 * disagrees (2026-11-10): a declared script child's own bytes need carry no tag of
@@ -149,7 +120,6 @@ int kex_examine_bytes(kof_buf buf, const char *display, const char *dir)
 			if (kex_g_decl_code)
 				kof_script_mark_code(&ctx);     /* the engine's entry kind: see kof_script_entry_is_code */
 		}
-		kex_g_parent_format = ctx.format;
 		/*
 		 * WHAT THE PRODUCER SAID THIS OBJECT'S REGIONS ARE beats what
 		 * its bytes can be parsed into - see kex_g_decl_rgn. Installed
@@ -207,6 +177,10 @@ int kex_examine_bytes(kof_buf buf, const char *display, const char *dir)
 
 		/* Regions last: they are the summary the rest explains, and with
 		 * --dump they are also the manifest of what was written. */
+		/* KNOWN DEFECT SCR-3 (2026-11-29, M) [sev L]: a script the lib lexes is printed with HEADER/BODY/MARKUP rows of 0 and "MISMATCH".
+		 * Trigger: any lexed script (shell, php: /mnt/games/normtest/fix_scriptbug/w/c2.php). Effect: script_resolve_scan answers none for a regionless object
+		 * (kof_obj_regionless: the whole object is KOF_SCAN_ALL) while the parser still lists its three regions, so the sum is 0 of n.
+		 * Reproducer: kofexaminer /mnt/games/normtest/fix_scriptbug/w/c2.php. Fix: for a regionless object print the whole object (ALL) and no sum. */
 		printf("  regions  ");
 		for (i = 0; i < f->n_regions; i++) {
 			static struct kof_range ext[KOF_SCAN_MAX_EXTENTS];

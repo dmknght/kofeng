@@ -27,7 +27,7 @@
  * milliseconds and every one came back "clean 1 file(s)" - a true statement
  * about the bytes that are there and a false impression about the program,
  * whose code the engine never saw a byte of. A verdict of "not examined" is
- * the whole point: see KOF_UNP_UNSUPPORTED in kofsig.h, where it is spelled
+ * the whole point: see KOF_BROKEN_UNSUPPORTED in kofsig.h, where it is spelled
  * out that a coding this build lacks is a gap in the engine and must never be
  * reported as a clean file.
  *
@@ -130,7 +130,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * because this module had said its piece about the same object. A
 	 * last-resort finding that outlives the resort is not a finding.
 	 */
-	if (kunp_opened_already())
+	if (kof_rebuild_opened())
 		return;
-	KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+	KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 }

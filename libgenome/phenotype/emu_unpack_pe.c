@@ -5,6 +5,7 @@
  * files share.
  */
 #include "emu_unpack_private.h"
+#include "emu_private.h"      /* kgenome_emu_libcmp_arm: the library-base compare is armed with the handover */
 
 /*
  * The image with the declared patches applied, as a private copy - or NULL when
@@ -148,9 +149,9 @@ static int pe_entry_point(const struct kgenome_pe_info *info, uint64_t base,
 {
 	/* The rules are the ELF image's word for word - see
 	 * kgenome_emu_unp_map_entry; a PE's flat map is held to the range it
-	 * mapped, which an ELF's is not. */
-	return kgenome_emu_unp_map_entry(m, info->entry_rva ? base + info->entry_rva : 0,
-					 0, "the image declares no entry point", rep, out);
+	 * mapped, which an ELF's is not. Where: the image's first start point
+	 * (info->starts, pe_kind.c: the entry, else a TLS callback). */
+	return kgenome_emu_unp_map_entry(m, info->starts.n ? base + info->starts.v[0].at : 0, 0, rep, out);
 }
 
 /* Step 3: the stack, the thread block, the libraries and the import table. 0: the run is not worth starting. */
@@ -232,9 +233,37 @@ static int pe_build_guest(struct kgenome_emu *e, const uint8_t *file, uint64_t n
 }
 
 /* Step 4: where the program will be when the loader is done: the watches. */
+void kgenome_emu_unp_pe_oep_file(const struct kgenome_pe_info *info, struct kgenome_emu_oep_file *out)
+{
+	const uint32_t sc = info ? info->sec_count : 0u;
+
+	memset(out, 0, sizeof *out);
+	if (!sc)
+		return;
+	out->sec0_mem = info->sec[0].mem_size;
+	out->sec0_raw = info->sec[0].file_size;
+	/* the dumper's FThemidaV2BySections */
+	out->v2_by_sections = sc >= 2u && sc <= KGENOME_PE_MAX_SECTIONS && info->sec[sc - 1u].mem_size == 0x1000u &&
+			      info->sec[sc - 1u].file_size == 0x1000u && info->sec[sc - 2u].mem_size == 0x1000u;
+}
+
+/* PE32's BaseOfData (the optional header's eighth dword), 0 when the header does not hold one: the end of the i386
+ * dumper's code guard (InstallCodeSectionGuard: section 0 to BaseOfData). */
+static uint64_t pe32_base_of_data(const uint8_t *file, uint64_t n)
+{
+	uint64_t lf;
+
+	if (n < 0x40u)
+		return 0;
+	lf = kof_ld_le32(file + 0x3cu);
+	if (lf > n || n - lf < 24u + 28u || kof_ld_le16(file + lf + 24u) != 0x10bu)
+		return 0;
+	return kof_ld_le32(file + lf + 24u + 24u);
+}
+
 static void pe_watch_handover(struct kgenome_emu *e, const struct kgenome_pe_info *info,
 			      uint64_t base, const struct kgenome_emu_oep *oep,
-			      unsigned n_oep)
+			      unsigned n_oep, const struct kgenome_emu_oep_file *oep_file, uint64_t bod)
 {
 	uint32_t i;
 
@@ -291,6 +320,70 @@ static void pe_watch_handover(struct kgenome_emu *e, const struct kgenome_pe_inf
 			kgenome_emu_watch_write(e, base + oep[i].rva,
 					    base + oep[i].rva + oep[i].len);
 		}
+	/*
+	 * AND THE LOADER'S LIBRARY-BASE COMPARE, ANSWERED (emu_libcmp.c): only where a module said what the program
+	 * is, so that what is not the program - where the compare lives - is known; only i386, the one width the
+	 * dumper's compare patterns exist for. The sections handed over are the image's sections outside every
+	 * declared range.
+	 */
+	/*
+	 * AND, FOR AN amd64 PROGRAM, A GUARD OVER ITS CODE: the last two data accesses the protector makes into it,
+	 * which is how a dumper finds a start that is virtualised and stolen (it read the `jmp` the VM replaced) -
+	 * see pe_oep_repair. The range is the dumper's: section 0 to its size of code.
+	 */
+	if (n_oep && info->pe32_plus && info->sec_count) {
+		e->gd.on = 1;
+		e->gd.lo = base + info->sec[0].mem_rva;
+		e->gd.hi = e->gd.lo + (info->size_of_code ? info->size_of_code : info->sec[0].mem_size);
+		e->gd.img_hi = base + info->size_of_image;
+	}
+	/*
+	 * AND FOR AN i386 PROGRAM THE SAME GUARD, ITS ACCESSES KEPT (THM7): section 0 to BaseOfData, every access the
+	 * protector makes into it once the dumper's guard would be installed (kgenome_emu_libcmp_guarded) - the call
+	 * sites it writes (FixupAPICallSites) and the first of them (DetermineIATAddress's ScanData).
+	 */
+	if (n_oep && !info->pe32_plus && info->sec_count && bod > info->sec[0].mem_rva) {
+		e->gd.on = 1;
+		e->gd.list = 1;
+		e->gd.lo = base + info->sec[0].mem_rva;
+		e->gd.hi = base + bod;
+		e->gd.img_hi = base + info->size_of_image;
+	}
+	if (n_oep && !info->pe32_plus) {
+		uint64_t sec[KGENOME_PE_MAX_SECTIONS][2];
+		uint8_t nm[KGENOME_PE_MAX_SECTIONS][8];
+		unsigned ns = 0, k;
+		/* what the protected file's header says (see struct kgenome_emu_oep_file): the ranges' own file when the
+		 * caller carried it, else this one */
+		struct kgenome_emu_oep_file ff;
+
+		if (oep_file)
+			ff = *oep_file;
+		else
+			kgenome_emu_unp_pe_oep_file(info, &ff);
+
+		for (i = 0; i < info->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++) {
+			const struct kgenome_pe_sec *s = &info->sec[i];
+			int prog = 0;
+
+			if (!s->mem_size)
+				continue;
+			for (k = 0; k < n_oep; k++)
+				if (oep[k].len && oep[k].rva < s->mem_rva + s->mem_size && oep[k].rva + oep[k].len > s->mem_rva)
+					prog = 1;
+			if (prog)
+				continue;
+			sec[ns][0] = base + s->mem_rva;
+			sec[ns][1] = base + s->mem_rva + s->mem_size;
+			memcpy(nm[ns], s->name, 8u);
+			ns++;
+		}
+		(void)kgenome_emu_libcmp_arm(e, &(const struct kgenome_emu_libcmp_req){ .img_lo = base,
+					     .img_hi = base + info->size_of_image,
+					     .compressed = ff.sec0_mem != ff.sec0_raw,
+					     .sec = (const uint64_t (*)[2])sec, .name = (const uint8_t (*)[8])nm, .n_sec = ns,
+					     .base1 = ff.sec0_mem, .v2_by_sections = ff.v2_by_sections });
+	}
 
 	if (!n_oep)
 	{
@@ -315,6 +408,33 @@ static void pe_watch_handover(struct kgenome_emu *e, const struct kgenome_pe_inf
 						   s->mem_size);
 			}
 	}
+}
+
+/*
+ * Step 4b: THE PE-HEADER ANTI-DUMP, answered as the dumper's TMInit answers it, for a program a module declared: the
+ * second character of the third section's name in the image's header becomes 'p' before the first instruction -
+ * on i386 always, on amd64 only when it is an 'i' (".idata" read as ".pdata"). The header the run maps is the file's,
+ * so the byte is found there and written into the guest; the image rebuild writes a header of its own.
+ */
+static void pe_antidump(struct kgenome_emu *e, const uint8_t *file, uint64_t n, uint64_t base,
+			const struct kgenome_pe_info *info)
+{
+	static const uint8_t p = 'p';
+	uint64_t lf, at;
+
+	if (n < 0x40u || info->sec_count < 3u)
+		return;
+	lf = kof_ld_le32(file + 0x3cu);
+	if (lf > n || n - lf < 24u)
+		return;
+	at = lf + 24u + kof_ld_le16(file + lf + 20u) + 2u * 40u + 1u;
+	if (at >= n || at >= info->header_end)
+		return;
+	if (info->pe32_plus && file[at] != 'i')
+		return;
+	if (kgenome_emu_write(e, base + at, &p, 1u))
+		KOF_TRACE("[oep] the header's anti-dump byte at %#llx is 'p' (was %#x)\n", (unsigned long long)(base + at),
+			  (unsigned)file[at]);
 }
 
 /* Step 5: the run's own state: the image, the stack range, the stages, rip and the seeds. */
@@ -407,6 +527,25 @@ static void pe_set_run_state(struct kgenome_emu *e, const struct pe_run_req *rq)
 
 		for (k = 0; k < sizeof seed / sizeof seed[0]; k++)
 			kgenome_emu_set_reg(e, seed[k], entry);
+	}
+	/*
+	 * A DLL'S ENTRY IS DllMain(hinstDLL, DLL_PROCESS_ATTACH, lpReserved), and the loader calls it so: the
+	 * image base, 1, 0 - in rcx, rdx, r8 on amd64 and above the return address on i386 (stdcall). It was
+	 * started like an EXE's entry, with the seed above in every register, and a protector's DLL stub that
+	 * reads its own module handle from the first argument (a dumper stages exactly this call before it runs a
+	 * protected DLL: "newer ones crash without it") read the entry address instead. IMAGE_FILE_DLL (0x2000).
+	 */
+	if (info->characteristics & 0x2000u) {
+		if (bits == 64) {
+			kgenome_emu_set_reg(e, KGENOME_EMU_RCX, base);
+			kgenome_emu_set_reg(e, KGENOME_EMU_RDX, 1u);
+			kgenome_emu_set_reg(e, KGENOME_EMU_R8, 0u);
+		} else {
+			const uint64_t sp = kgenome_emu_get_reg(e, KGENOME_EMU_RSP);
+			const uint32_t a[3] = { (uint32_t)base, 1u, 0u };
+
+			(void)kgenome_emu_write(e, sp + 4u, a, (unsigned)sizeof a);
+		}
 	}
 }
 
@@ -512,15 +651,158 @@ static struct kgenome_emu *pe_resume(const struct kgenome_emu_unp_pe_req *rq, co
 	}
 	if (rq->idle)
 		kgenome_emu_set_idle(e, rq->idle);
+	if (rq->events) {                       /* from here on: what the resolution run wrote carries no mark */
+		struct kgenome_emu_events ev = *rq->events;
+
+		ev.base = k->rep.base;
+		kgenome_emu_set_events(e, &ev);
+	}
 	st = go ? kgenome_emu_unp_emu_run_while_producing(e, cfg->max_insn, rq->hand_back, rq->extensions)
 		: kgenome_emu_last_stop(e);
 	pe_report(e, rep, st, k->rep.entry, k->rep.improvised);
+	if (rep)
+		rep->base = k->rep.base;      /* a forced run's region base */
 	if (rep) {
 		rep->stack_lo = k->rep.stack_lo;
 		rep->stack_hi = k->rep.stack_hi;
 		rep->resumed = 1;
 	}
 	return e;
+}
+
+/*
+ * ---- A TLS CALLBACK IS NOT THE PROGRAM'S START (THM6, the dumper's TLS handling) ------------------------------
+ *
+ * A protector calls the program's TLS callbacks itself, after it decrypted the program and before it jumps to the
+ * start: the first fetch in the program's ranges can be a callback. The dumper counts the callbacks the image
+ * declares and does not take the first of them for the start:
+ *   - HOW MANY. Its TLS directory, read out of memory as the run begins: on i386 the callback array is assumed
+ *     right after the index (AddressOfCallBacks - AddressOfIndex, 4 to 16 bytes: that many callbacks); on amd64
+ *     right before the directory (directory - AddressOfCallBacks, up to 5 pointers less the terminator). An MSVC
+ *     layout, as the dumper says; any other layout counts none, and the first fetch is the start.
+ *   - i386: the fetch is a callback when the return address is in the protector's section (the one the library-
+ *     base compare selected, else any section that is not the program's) and is not the protector's exception
+ *     handler (kgenome_emu_unp_pe_tm_handler), the first argument is page aligned (a module base) and the second
+ *     is a reason (0..3). It is NOT RUN: the run returns to the protector as `ret 0xc` would (nothing of the
+ *     program is initialised in a dump), and goes on to the next fetch. Anything else is the start.
+ *   - amd64: the callback runs (the dumper lets it, and guards the protector's section to see it come back); the
+ *     run's exec watch fires again when the protector next enters the program.
+ * At most `total` times (the count bounds it); each is said in the trace.
+ */
+struct pe_tls {
+	unsigned total, seen, w;
+	uint64_t base, size;
+};
+
+static void pe_tls_init(struct kgenome_emu *e, const struct kgenome_pe_info *info, uint64_t base, struct pe_tls *t)
+{
+	const struct kgenome_pe_dir *d = &info->dir[KGENOME_PE_DIR_TLS];
+	uint8_t td[32];
+	uint64_t idx, cb, dist;
+
+	memset(t, 0, sizeof *t);
+	t->w = info->pe32_plus ? 8u : 4u;
+	t->base = base;
+	t->size = info->size_of_image;
+	if (info->n_dirs <= KGENOME_PE_DIR_TLS || !d->size || !d->rva || d->rva >= info->size_of_image ||
+	    !kgenome_emu_read(e, base + d->rva, td, t->w == 8u ? 32u : 16u))
+		return;
+	if (t->w == 4u) {
+		idx = kof_ld_le32(td + 8);
+		cb = kof_ld_le32(td + 12);
+		dist = cb - idx;
+		if (cb > idx && dist <= 16u)
+			t->total = (unsigned)(dist / 4u);
+	} else {
+		cb = kof_ld_le64(td + 24);
+		dist = base + d->rva - cb;
+		if (base + d->rva > cb && dist <= 8u * 5u)
+			t->total = (unsigned)(dist / 8u) - 1u;
+	}
+	if (t->total)
+		KOF_TRACE("[oep] the TLS directory names up to %u callback(s): the first fetches of the program are checked\n",
+			  t->total);
+}
+
+/* The dumper's IsTMExceptionHandler: within 64 bytes at `va`, `mov eax, [ebx+0xb8]` (8B 83 B8 00, CONTEXT.Eip on
+ * i386) - the return address is the protector's exception handler, not a continuation of its VM. */
+int kgenome_emu_unp_pe_tm_handler(struct kgenome_emu *e, uint64_t va)
+{
+	uint8_t d[64];
+	unsigned n, i;
+
+	for (n = 0; n < sizeof d && kgenome_emu_read(e, va + n, d + n, 1u); n++)
+		;
+	for (i = 0; i + 4u <= n && i < 60u; i++)
+		if (d[i] == 0x8Bu && d[i + 1u] == 0x83u && d[i + 2u] == 0xB8u && !d[i + 3u])
+			return 1;
+	return 0;
+}
+
+/* 1 when the hand-over at rip was a TLS callback and the run goes on (see above). */
+static int pe_tls_skip(struct kgenome_emu *e, const struct kgenome_pe_info *info, struct pe_tls *t)
+{
+	const uint64_t rip = kgenome_emu_rip(e);
+	uint64_t sp, ret = 0, a[3] = { 0, 0, 0 }, lo, hi;
+	uint32_t k;
+	int prog = 0, tm = 0;
+
+	if (t->seen >= t->total || kgenome_emu_last_stop(e) != KGENOME_EMU_STOP_HANDOFF)
+		return 0;
+	for (k = 0; kgenome_emu_watch_exec_at(e, k, &lo, &hi); k++)
+		if (rip >= lo && rip < hi)
+			prog = 1;
+	if (!prog)
+		return 0;
+	if (t->w == 8u) {
+		/* the run goes on FROM the callback: the watch's edge is crossed already (else the gate stops here again) */
+		e->xw_was_in = 1;
+		t->seen++;
+		KOF_TRACE("[oep] TLS callback %u of %u at %#llx: run, the start is the next entry\n", t->seen, t->total,
+			  (unsigned long long)rip);
+		return 1;
+	}
+	sp = kgenome_emu_get_reg(e, KGENOME_EMU_RSP);
+	{
+		uint8_t b[16];
+
+		if (!kgenome_emu_read(e, sp, b, sizeof b))
+			return 0;
+		ret = kof_ld_le32(b);
+		a[0] = kof_ld_le32(b + 4);
+		a[1] = kof_ld_le32(b + 8);
+		a[2] = kof_ld_le32(b + 12);
+	}
+	if (e->lc.hi)
+		tm = ret >= e->lc.lo && ret < e->lc.hi;
+	else if (ret >= t->base && ret - t->base < t->size) {
+		uint32_t i;
+
+		for (i = 0; i < info->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++) {
+			const struct kgenome_pe_sec *s = &info->sec[i];
+			int in_prog = 0;
+
+			if (!(ret - t->base >= s->mem_rva && ret - t->base - s->mem_rva < s->mem_size))
+				continue;
+			for (k = 0; kgenome_emu_watch_exec_at(e, k, &lo, &hi); k++)
+				if (lo < t->base + s->mem_rva + s->mem_size && hi > t->base + s->mem_rva)
+					in_prog = 1;
+			tm = !in_prog;
+		}
+	}
+	if (!tm || kgenome_emu_unp_pe_tm_handler(e, ret) || (a[0] & 0xfffu) || a[1] > 3u) {
+		KOF_TRACE("[oep] not a TLS callback at %#llx (ret %#llx; args %#llx %#llx %#llx): the start\n",
+			  (unsigned long long)rip, (unsigned long long)ret, (unsigned long long)a[0],
+			  (unsigned long long)a[1], (unsigned long long)a[2]);
+		t->seen = t->total;     /* the dumper takes the start here and asks no more */
+		return 0;
+	}
+	t->seen++;
+	kgenome_emu_set_reg(e, KGENOME_EMU_RSP, sp + 16u);
+	kgenome_emu_set_rip(e, ret);
+	KOF_TRACE("[oep] TLS callback %u of %u at %#llx (%#llx, %llu): not run, back to %#llx\n", t->seen, t->total,
+		  (unsigned long long)rip, (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)ret);
+	return 1;
 }
 
 struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *rq)
@@ -584,6 +866,12 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 
 	base = info->image_base ? info->image_base
 			        : (cfg.bits == 64 ? KGENOME_EMU_UNP_PE_BASE_64 : KGENOME_EMU_UNP_PE_BASE_32);
+	if (rq->events) {                       /* a forced run: regions at this base, events to the engine */
+		struct kgenome_emu_events ev = *rq->events;
+
+		ev.base = base;
+		kgenome_emu_set_events(e, &ev);
+	}
 
 	kgenome_emu_unp_map_init(&m, ~0ull);
 	m.borrow = img == file;         /* a patched copy is freed below: its pages must own their bytes */
@@ -612,11 +900,28 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 		kgenome_emu_free(e);
 		return NULL;
 	}
-	pe_watch_handover(e, info, base, oep, n_oep);
+	pe_watch_handover(e, info, base, oep, n_oep, rq->oep_file, pe32_base_of_data(file, n));
+	if (n_oep)
+		pe_antidump(e, file, n, base, info);
 	pe_set_run_state(e, &(const struct pe_run_req){ .file = file, .n = n, .info = info, .base = base,
 			 .bits = cfg.bits, .idle = idle, .entry = entry, .n_oep = n_oep });
 	pe_declare_watches(e, decl, rep);
-	pe_report(e, rep, kgenome_emu_unp_emu_run_while_producing(e, bud ? bud->max_insn : 0, hand_back, extensions), entry, m.improvised);
+	{
+		struct pe_tls tls;
+		enum kgenome_emu_stop st;
+
+		if (n_oep)
+			pe_tls_init(e, info, base, &tls);
+		else
+			memset(&tls, 0, sizeof tls);
+		do
+			st = kgenome_emu_unp_emu_run_while_producing(e, bud ? bud->max_insn : 0, hand_back, extensions);
+		while (st == KGENOME_EMU_STOP_HANDOFF && !kgenome_emu_lay_captured(e) && pe_tls_skip(e, info, &tls));
+		kgenome_emu_lay_run_end(e, st);
+		pe_report(e, rep, st, entry, m.improvised);
+		if (rep)
+			rep->base = base;     /* a forced run's region base */
+	}
 	if (rep && (kgenome_emu_hit(e) & KGENOME_EMU_HIT_DECL))
 		rep->decl_cut++;        /* a range or pattern the emulator's own bound refused */
 	return e;

@@ -284,5 +284,92 @@ def non_ascii_member_names_do_not_break_the_layout():
             check(r[31:32] in ('|', '\u2502', '\u2503', '\u257f', '\u257d', '\u2575', '\u2577', ' ', '\u254f'), 'divider misplaced on row %d: %r' % (y, r[28:36]))
 
 
+# ---- a carved, executed payload is shown by its normalised view only (owner, 2026-11-18) ----------------------------------------
+# "ch\u1ec9 c\u1ea7n hi\u1ec3n th\u1ecb normalize c\u1ee7a n\u00f3" / "\u00e1p d\u1ee5ng cho m\u1ecdi script" / "kh\u00f4ng ph\u1ea3i l\u00e0 normalize c\u1ee7a file th\u01b0\u1eddng m\u00e0 ch\u1ec9 l\u00e0 c\u00e1i \u0111o\u1ea1n string l\u1ea5y
+# \u0111\u01b0\u1ee3c ki\u1ec3u payload \u0111\u01b0\u1ee3c th\u1ef1c thi": the engine marks the view of an island (kof_result.stands_for_parent) and the tree draws that view's row
+# in the island's place; the file's own view keeps its row. RED before the change: the island's row "~1:$U@L.. Script-PHP" was drawn, and
+# its view under it as "~0 Script-PHP".
+
+def script_fixture(name, text):
+    """A constructed script (no sample): the shape of an executed payload reached through a join."""
+    d = os.path.join(VT, 'fixtures')
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, name)
+    if os.path.exists(p):
+        os.chmod(p, 0o644)
+    with open(p, 'w') as f:
+        f.write(text)
+    os.chmod(p, 0o444)
+    return p
+
+
+# tests/unit/script_view_stands.c's HOHO2: the island's body is a flat chain, so the island has a view of its own
+PHP_ISLAND = ("<?php\n"
+              "$l=str_replace('k','','ckrekatek_fuknkkction');\n"
+              "$a='$aa=11;$bb=22;$cc=33;';$b='$dd=44;$ee=55;';$U=$a.$b;\n"
+              "$s=$l('',$U);\n")
+JS_ISLAND = ('<script>\n'
+             'var a="var aa = 11;      var bb = 22;      var cc = 33;          ";'
+             'var b="var dd = 44;        var ee = 55;      var ff = 66;     ";var u=a+b;eval(u);\n'
+             '</script>\n')
+
+
+def payload_rows(v, var):
+    """(y, label) of the tree rows that name the payload `var` ('$U@L4': the variable, @L the line of the call)."""
+    return [(y, v.row(y)[1:31].strip()) for y in range(2, 30) if var in v.row(y)[:31]]
+
+
+def shown_by_its_view(path, var, island_bytes):
+    with Viewer(path) as v:
+        v.pump_quiet(0.5, maxt=20)
+        rows = payload_rows(v, var)
+        eq(len(rows), 1, 'rows naming the payload %s: %r' % (var, rows))
+        check('//0' in rows[0][1], 'the payload %s has its own row, not its view: %r' % (var, rows))
+        # the FILE's own normalised view is still a row of its own (owner: only the executed string is replaced)
+        t = tree_labels(v)
+        check(any(x.startswith('//0 Script') for x in t), 'the file\'s own view row is gone: %r' % t)
+        # what only the hidden payload carries is on the shown view's dashboard: its name (variable, line) and its size
+        v.click(10, rows[0][0])
+        open_dash_tab(v, 'Overview')
+        page = '\n'.join(v.row(y) for y in range(2, v.rows - 1))
+        check('Enclosing 1' in page, 'the hidden payload is not on the view\'s dashboard:\n%s' % page)
+        m = re.search(r'Enclosing 1.*?name +(\S+) .*?size +(\d+) bytes', page, re.S)
+        check(m and m.group(1).startswith('~1:') and var in m.group(1) and '//0' not in m.group(1),
+              'the hidden payload\'s name is not shown: %r' % ((m.groups() if m else None),))
+        if island_bytes is not None:
+            check(m and int(m.group(2)) == island_bytes, 'the hidden payload\'s size: %r' % ((m.groups() if m else None),))
+        check(v.alive())
+
+
+@case(A)
+def php_executed_payload_is_shown_by_its_view():
+    shown_by_its_view(script_fixture('isl_flat.php', PHP_ISLAND), '$U@L4', len("$aa=11;$bb=22;$cc=33;$dd=44;$ee=55;"))
+
+
+@case(A)
+def js_executed_payload_is_shown_by_its_view():
+    shown_by_its_view(script_fixture('isl_page.html', JS_ISLAND), 'u@L2', None)
+
+
+@case(A)
+def php_shell_sample_payload_is_shown_by_its_view():
+    src = '/mnt/games/normtest/phpcrash/hoho.php'      # a read-only copy of samples/php_shells/hoho.php
+    if not os.path.exists(src):
+        raise Skip('no %s' % src)
+    shown_by_its_view(prep_sample(src), '$U@L11', 447)
+
+
+@case(A)
+def a_payload_with_no_view_keeps_its_row():
+    # the island's body is already tight: no view is made, so nothing stands for it and its own row stays
+    text = ("<?php\n$l=str_replace('k','','ckrekatek_fuknkkction');\n"
+            "$a='function x($t,$k){return ';$b='$t^$k;}';$U=$a.$b;\n$s=$l('',$U);\n")
+    with Viewer(script_fixture('isl_tight.php', text)) as v:
+        v.pump_quiet(0.5, maxt=20)
+        rows = payload_rows(v, '$U@L4')
+        eq(len(rows), 1, 'rows naming the payload: %r' % rows)
+        check('//0' not in rows[0][1], 'a view row with no view: %r' % rows)
+
+
 if __name__ == '__main__':
     main(A)

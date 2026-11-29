@@ -114,7 +114,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx);
  *             const struct kof_pe_info *pe = kof_pe(ctx);
  *
  *             if (pe->overlay_len)
- *                     kunp_rcstruct_window(pe->overlay_off, pe->overlay_len);
+ *                     kof_rebuild_window(pe->overlay_off, pe->overlay_len);
  *     }
  *
  * Same shape as KOF_DEFINE_SCAN and the same reason: it is the only place the
@@ -161,7 +161,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx);
  *                           Produces NOTHING. It recovers what a program hides
  *                           about ITSELF - the names behind the hashes it calls
  *                           through - and reports it on the object, with
- *                           kunp_sym_import.
+ *                           kof_syms_import.
  *
  *                           A STEP OF ITS OWN BECAUSE IT IS NOT AN OPENING STEP.
  *                           The four above open an object, and an object that

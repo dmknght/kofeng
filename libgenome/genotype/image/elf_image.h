@@ -31,6 +31,20 @@
 /* A segment that maps file bytes: PT_LOAD with a file half. .bss-only and
  * non-loadable segments are not one. The ONE spelling of the test every
  * translation and every walk over the mapped file applies. */
+/* IS THE ELF STATICALLY LINKED: no PT_INTERP (3), so no loader fills it in. The one answer: the library-span finder (trueline.c) and the
+ * File group's "linking" (kofmeta.c) ask it. */
+static inline int kgenome_elf_is_static(const struct kgenome_elf_info *e)
+{
+	uint32_t i;
+
+	if (!e)
+		return 0;
+	for (i = 0; i < e->seg_count; i++)
+		if (e->seg[i].type == 3u)
+			return 0;
+	return 1;
+}
+
 static inline int kgenome_elf_seg_is_load(const struct kgenome_elf_seg *g)
 {
 	return g->type == KGENOME_ELF_PT_LOAD && g->file_size != 0;
@@ -71,6 +85,23 @@ static inline int kgenome_elf_seg_is_load(const struct kgenome_elf_seg *g)
  */
 int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 			struct kgenome_obj *obj);
+
+/*
+ * THE KIND AND THE START POINTS (elf_kind.c, whose header holds both decision tables). The parse calls
+ * kgenome_elf_kind_decide once, after the segments and sections are read, and it fills info->kind and
+ * info->starts; a caller that built a view some other way calls it the same way. kgenome_elf_kind_select is the
+ * pure table over the probe (what the header says, nothing derived), exposed so the table can be tested row by row.
+ */
+struct kgenome_elf_kind_probe {
+	uint16_t e_type;
+	uint8_t  has_interp;    /* a PT_INTERP program header */
+	uint8_t  has_dynamic;   /* a PT_DYNAMIC program header */
+	uint8_t  df1_pie;       /* DT_FLAGS_1 has DF_1_PIE */
+	uint8_t  has_modinfo;   /* a section named .modinfo */
+};
+enum kgenome_elf_kind kgenome_elf_kind_select(const struct kgenome_elf_kind_probe *p);
+const char *kgenome_elf_kind_name(unsigned kind);
+void kgenome_elf_kind_decide(kof_buf file, struct kgenome_elf_info *info);
 
 /*
  * ---- THE TABLES, WALKED ON DEMAND -----------------------------------------

@@ -72,7 +72,7 @@ int kdet_diag_of(const kof_engine *e, uint32_t id, struct kdet_diag *out)
 	out->has_form = kdb_diagnose_form(e, id, &out->form);
 	out->kind = !out->name ? 0 : out->has_form ? KDET_KIND_FORM : KDET_KIND_GRAPH;
 	if (out->has_form)
-		(void)kdb_diagnose_form_expr(e, id, out->expr, sizeof out->expr);
+		out->expr_len = kdb_diagnose_form_expr(e, id, out->expr, sizeof out->expr);
 	return out->name != NULL;
 }
 
@@ -95,6 +95,13 @@ int kdet_matcher_text(const struct kof_diag_match *x, char *out, size_t cap)
 		return KDET_M_NOT_ASKED;
 	if (x->result == KDET_M_NOT_ASKED)
 		snprintf(out, cap, "not asked (the expression did not need it)");
+	else if (x->kind == KDET_M_FACT && x->obj)
+		snprintf(out, cap, "file metadata condition %s, its ID bound to object %u", x->result == KDET_M_YES ? "held" : "not held",
+			 (unsigned)x->obj);
+	else if (x->kind == KDET_M_FACT)
+		snprintf(out, cap, "file metadata condition %s", x->result == KDET_M_YES ? "held" : "not held");
+	else if (x->kind == KDET_M_ANOMALY)
+		snprintf(out, cap, "anomaly %s", x->result == KDET_M_YES ? "raised" : "not raised");
 	else if (x->kind == KDET_M_SIMILAR)
 		snprintf(out, cap, "similarity %u%% of the %u block(s), %u%% demanded", (unsigned)x->pct, (unsigned)x->n, (unsigned)x->need);
 	else

@@ -170,6 +170,12 @@ static const void *s_view_next(const struct kof_obj_ctx *c, uint32_t *cursor)
 	return (*cursor)++ == 0u ? (const void *)s_row_a : (const void *)s_row_b;
 }
 
+/* norm_patch: the range is 64 bit both ways, the plaintext pointer and its length are forwarded as given */
+static int s_norm_patch(const struct kof_obj_ctx *c, uint64_t off, uint64_t len, const void *bytes, uint32_t n)
+{
+	(void)c; REC("norm_patch"); R.a[0] = off; R.a[1] = len; R.a[2] = n; R.p[0] = bytes; return 0x55;
+}
+
 static const struct kof_content full = {
 	.api_resolved = s_api_resolved, .as_format = s_as_format, .at = s_at, .derive = s_derive, .child_dir = s_child_dir,
 	.child_entry_rva = s_entry, .image = s_image, .import = s_import, .import_at = s_import_at,
@@ -182,7 +188,7 @@ static const struct kof_content full = {
 	.emu_stop = s_emu_stop, .emu_take = s_emu_take, .child_want = s_child_want, .emu_watch_insn = s_emu_watch_insn,
 	.emu_write = s_emu_write,
 	.infected = s_infected, .data_xref = s_data_xref, .graph = s_graph, .diag_str32 = s_diag_str32,
-	.view_next = s_view_next,
+	.view_next = s_view_next, .norm_patch = s_norm_patch,
 };
 static const struct kof_content bare;           /* a surface with none of those slots */
 
@@ -205,91 +211,95 @@ static void forwarded(const struct kof_obj_ctx *ctx)
 	const uint8_t find[2] = { 1, 2 }, rep[2] = { 3, 4 };
 
 	ARM();
-	CK(kunp_rcstruct_section("sect", BIG, BIG + 1u, 7, 0x90) == 19 && CALLED("section") && !strcmp(R.p[0], "sect") &&
+	CK(kof_rebuild_section(&(struct kof_rebuild_section_req){ "sect", BIG, BIG + 1u, 7, 0x90 }) == 19 && CALLED("section") && !strcmp(R.p[0], "sect") &&
 	   R.a[0] == BIG && R.a[1] == BIG + 1u && R.a[2] == 7u && R.a[3] == 0x90u, "section: name, 64 bit rva and size, perm, flags; the slot's answer");
 	ARM();
-	kunp_rcstruct_as(0x103, 0x204, BIG);
+	kof_rebuild_as(0x103, 0x204, BIG);
 	CK(CALLED("as_format") && R.a[0] == 3u && R.a[1] == 4u && R.a[2] == BIG, "as: format and arch are bytes, the base is 64 bit");
 	ARM();
-	CK(kunp_rcstruct_at(BIG) == 11 && CALLED("at") && R.a[0] == BIG, "at: the offset is not cut to 32 bits");
+	CK(kof_rebuild_at(BIG) == 11 && CALLED("at") && R.a[0] == BIG, "at: the offset is not cut to 32 bits");
 	ARM();
-	CK(kunp_rcstruct_derive() == 12 && CALLED("derive"), "derive");
+	CK(kof_rebuild_derive() == 12 && CALLED("derive"), "derive");
 	ARM();
-	CK(kunp_rcstruct_dir(5, BIG, BIG + 2u) == 13 && CALLED("child_dir") && R.a[0] == 5u && R.a[1] == BIG && R.a[2] == BIG + 2u, "dir");
+	CK(kof_rebuild_dir(5, BIG, BIG + 2u) == 13 && CALLED("child_dir") && R.a[0] == 5u && R.a[1] == BIG && R.a[2] == BIG + 2u, "dir");
 	ARM();
-	CK(kunp_rcstruct_entry(BIG) == 14 && CALLED("entry") && R.a[0] == BIG, "entry");
+	CK(kof_rebuild_entry_point(BIG) == 14 && CALLED("entry") && R.a[0] == BIG, "entry");
 	ARM();
-	CK(kunp_rcstruct_image() == 15 && CALLED("image"), "image");
+	CK(kof_rebuild_image() == 15 && CALLED("image"), "image");
 	ARM();
-	CK(kunp_rcstruct_import("k32.dll", "Sleep", 0x1ffffu, BIG) == 16 && CALLED("import") && !strcmp(R.p[0], "k32.dll") &&
+	CK(kof_rebuild_import(&(struct kof_rebuild_import_req){ "k32.dll", "Sleep", 0x1ffffu, BIG }) == 16 && CALLED("import") && !strcmp(R.p[0], "k32.dll") &&
 	   !strcmp(R.p[1], "Sleep") && R.a[0] == 0x1ffffu && R.a[1] == BIG, "import: dll, function, ordinal, slot address");
 	ARM();
-	CK(kunp_rcstruct_import_at(BIG) == 17 && CALLED("import_at") && R.a[0] == BIG, "import_at");
+	CK(kof_rebuild_import_at(BIG) == 17 && CALLED("import_at") && R.a[0] == BIG, "import_at");
 	ARM();
-	CK(kunp_rcstruct_import_bytes() == BIG && CALLED("import_bytes"), "import_bytes answers 64 bits whole");
+	CK(kof_rebuild_import_bytes() == BIG && CALLED("import_bytes"), "import_bytes answers 64 bits whole");
 	ARM();
-	CK(kunp_rcstruct_reset() == 18 && CALLED("sections_reset"), "reset");
+	CK(kof_rebuild_reset() == 18 && CALLED("sections_reset"), "reset");
 	ARM();
-	rc64 = kunp_static_decode_chain(3);
+	rc64 = kuncoat_decode_chain(3);
 	CK(rc64 == BIG && CALLED("unpack_chain") && R.a[0] == 3u, "decode_chain: the index; 64 bit answer");
 	ARM();
-	rc32 = kunp_sym_import("a.dll", "Fn");
+	rc32 = kof_syms_import("a.dll", "Fn");
 	CK(rc32 == 0x7002u && CALLED("sym_import") && !strcmp(R.p[0], "a.dll") && !strcmp(R.p[1], "Fn"), "sym_import");
 	ARM();
-	rc32 = kunp_api_resolved(4, dll, sizeof dll, fn, sizeof fn);
+	rc_i = kof_norm_patch(BIG, BIG + 3u, buf, 0x1ffffu);
+	CK(rc_i == 0x55 && CALLED("norm_patch") && R.a[0] == BIG && R.a[1] == BIG + 3u && R.a[2] == 0x1ffffu && R.p[0] == buf,
+	   "norm_patch: 64 bit offset and length, the plaintext and its length; the slot's answer");
+	ARM();
+	rc32 = kof_syms_api_resolved(4, dll, sizeof dll, fn, sizeof fn);
 	CK(rc32 == 0x7001u && CALLED("api_resolved") && R.a[0] == 4u && R.a[1] == sizeof dll && R.a[2] == sizeof fn && R.p[0] == dll && R.p[1] == fn,
 	   "api_resolved: index, both buffers and both capacities in order");
 	ARM();
-	rc64 = kof_unpack_deflate(BIG, 100);
-	CK(rc64 == BIG && CALLED("unpack") && R.a[0] == KOF_UNP_DEFLATE && R.a[1] == BIG && R.a[2] == 100u && R.a[3] == 0u,
+	rc64 = kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_DEFLATE, .off = BIG, .len = 100 });
+	CK(rc64 == BIG && CALLED("unpack") && R.a[0] == KUNCOAT_METHOD_DEFLATE && R.a[1] == BIG && R.a[2] == 100u && R.a[3] == 0u,
 	   "deflate is the decode of method DEFLATE with no output hint");
 	ARM();
-	rc64 = kof_unpack_zlib(8, 9);
-	CK(rc64 == BIG && CALLED("unpack") && R.a[0] == KOF_UNP_ZLIB && R.a[1] == 8u && R.a[2] == 9u, "zlib is the decode of method ZLIB");
+	rc64 = kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_ZLIB, .off = 8, .len = 9 });
+	CK(rc64 == BIG && CALLED("unpack") && R.a[0] == KUNCOAT_METHOD_ZLIB && R.a[1] == 8u && R.a[2] == 9u, "zlib is the decode of method ZLIB");
 
 	/* the emulator's surface */
 	ARM();
-	CK(kunp_emu_api_returns("GetTickCount", BIG) == 0x7003u && CALLED("emu_api_returns") && !strcmp(R.p[0], "GetTickCount") && R.a[0] == BIG, "api_returns");
+	CK(kgenome_emu_ask_api_returns("GetTickCount", BIG) == 0x7003u && CALLED("emu_api_returns") && !strcmp(R.p[0], "GetTickCount") && R.a[0] == BIG, "api_returns");
 	ARM();
-	kunp_emu_oep_range(BIG, 0x40);
+	kof_rebuild_oep_range(BIG, 0x40);
 	CK(CALLED("emu_watch") && R.a[0] == BIG && R.a[1] == 0x40u, "oep_range is the watch slot");
 	ARM();
-	CK(kunp_emu_patch(find, rep, 2) == 0x7004u && CALLED("emu_patch") && R.p[0] == find && R.p[1] == rep && R.a[0] == 2u, "patch: find, replacement, length");
+	CK(kgenome_emu_ask_patch(find, rep, 2) == 0x7004u && CALLED("emu_patch") && R.p[0] == find && R.p[1] == rep && R.a[0] == 2u, "patch: find, replacement, length");
 	ARM();
-	CK(kunp_emu_read(BIG, buf, sizeof buf) == 0x7005u && CALLED("emu_read") && R.a[0] == BIG && R.p[0] == buf && R.a[1] == sizeof buf, "read");
+	CK(kgenome_emu_ask_read(BIG, buf, sizeof buf) == 0x7005u && CALLED("emu_read") && R.a[0] == BIG && R.p[0] == buf && R.a[1] == sizeof buf, "read");
 	ARM();
-	CK(kunp_emu_reg(7) == BIG && CALLED("emu_reg") && R.a[0] == 7u, "reg answers 64 bits whole");
+	CK(kgenome_emu_ask_reg(7) == BIG && CALLED("emu_reg") && R.a[0] == 7u, "reg answers 64 bits whole");
 	ARM();
-	rc_i = kunp_emu_region(2, &va, &len, &kind);
+	rc_i = kgenome_emu_ask_region(2, &va, &len, &kind);
 	CK(rc_i == 24 && CALLED("emu_region") && R.a[0] == 2u && R.p[0] == &va && R.p[1] == &len && R.p[2] == &kind && va == BIG && len == BIG + 1u && kind == 9u,
 	   "region: the three out pointers are the module's own");
 	ARM();
-	CK(kunp_emu_region_read(1, BIG, buf, 4) == 0x7006u && CALLED("emu_region_read") && R.a[0] == 1u && R.a[1] == BIG && R.p[0] == buf && R.a[2] == 4u, "region_read");
+	CK(kgenome_emu_ask_region_read(1, BIG, buf, 4) == 0x7006u && CALLED("emu_region_read") && R.a[0] == 1u && R.a[1] == BIG && R.p[0] == buf && R.a[2] == 4u, "region_read");
 	ARM();
-	CK(kunp_emu_resume() == 0x7007u && CALLED("emu_resume"), "resume");
+	CK(kgenome_emu_ask_resume() == 0x7007u && CALLED("emu_resume"), "resume");
 	ARM();
-	CK(kunp_emu_run(2) == 0x7008u && CALLED("emu_run") && R.a[0] == 2u, "run");
+	CK(kgenome_emu_ask_run(2) == 0x7008u && CALLED("emu_run") && R.a[0] == 2u, "run");
 	ARM();
-	kunp_emu_set_ip(BIG);
+	kgenome_emu_ask_set_ip(BIG);
 	CK(CALLED("emu_set_ip") && R.a[0] == BIG, "set_ip");
 	ARM();
-	kunp_emu_set_reg(3, BIG);
+	kgenome_emu_ask_set_reg(3, BIG);
 	CK(CALLED("emu_set_reg") && R.a[0] == 3u && R.a[1] == BIG, "set_reg: a 64 bit value");
 	ARM();
-	kunp_emu_slice(BIG);
+	kgenome_emu_ask_slice(BIG);
 	CK(CALLED("emu_slice") && R.a[0] == BIG, "slice");
 	ARM();
-	CK(kunp_emu_stop() == 0x7009u && CALLED("emu_stop"), "stop");
+	CK(kgenome_emu_ask_stop() == 0x7009u && CALLED("emu_stop"), "stop");
 	ARM();
-	CK(kunp_emu_take(6) == 25 && CALLED("emu_take") && R.a[0] == 6u, "take");
+	CK(kof_rebuild_take(6) == 25 && CALLED("emu_take") && R.a[0] == 6u, "take");
 	ARM();
-	kunp_emu_want(3, 2);
+	kof_rebuild_want(3, 2);
 	CK(CALLED("child_want") && R.a[0] == 3u && R.a[1] == 2u, "want is the child_want slot: what, level");
 	ARM();
-	kunp_emu_watch_insn(find, 2, 5);
+	kgenome_emu_ask_watch_insn(find, 2, 5);
 	CK(CALLED("emu_watch_insn") && R.p[0] == find && R.a[0] == 2u && R.a[1] == 5u, "watch_insn: bytes, count, length in order");
 	ARM();
-	CK(kunp_emu_write(BIG, find, 2) == 0x700au && CALLED("emu_write") && R.a[0] == BIG && R.p[0] == find && R.a[1] == 2u, "write");
+	CK(kgenome_emu_ask_write(BIG, find, 2) == 0x700au && CALLED("emu_write") && R.a[0] == BIG && R.p[0] == find && R.a[1] == 2u, "write");
 
 	/* the disassembler's */
 	ARM();
@@ -334,7 +344,7 @@ static void forwarded(const struct kof_obj_ctx *ctx)
 /* a producer macro that returns from its caller */
 static void broken_exit(const struct kof_obj_ctx *ctx)
 {
-	KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+	KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 	R.calls += 100u;                    /* not reached */
 }
 
@@ -342,7 +352,7 @@ static void broken_run(const struct kof_obj_ctx *ctx)
 {
 	ARM();
 	broken_exit(ctx);
-	CK(CALLED("incomplete") && R.a[0] == KOF_UNP_DAMAGED, "KUNP_RCSTRUCT_BROKEN records the reason and RETURNS from the module's function");
+	CK(CALLED("incomplete") && R.a[0] == KOF_BROKEN_DAMAGED, "KOF_REBUILD_BROKEN records the reason and RETURNS from the module's function");
 }
 
 /* ---- a surface without the slots ---------------------------------------------------------------------------- */
@@ -358,25 +368,26 @@ static void defaults(const struct kof_obj_ctx *ctx)
 
 	ARM();
 	/* the defaults are not all 0: a refused section is -1, an address that is not in the file is KOF_BROKEN */
-	CK(kunp_rcstruct_section("s", 1, 2, 3, 4) == -1, "no section slot: -1, the same as a refusal");
-	bad += kunp_rcstruct_at(1) != 0 || kunp_rcstruct_derive() != 0 || kunp_rcstruct_dir(1, 2, 3) != 0 || kunp_rcstruct_entry(1) != 0;
-	bad += kunp_rcstruct_image() != 0 || kunp_rcstruct_import("a", "b", 1, 2) != 0 || kunp_rcstruct_import_at(1) != 0;
-	bad += kunp_rcstruct_import_bytes() != 0 || kunp_rcstruct_reset() != 0 || kunp_static_decode_chain(1) != 0;
-	bad += kunp_sym_import("a", "b") != 0 || kunp_api_resolved(1, dll, 8, fn, 8) != 0;
-	bad += kof_unpack_deflate(1, 2) != 0 || kof_unpack_zlib(1, 2) != 0;
+	CK(kof_rebuild_section(&(struct kof_rebuild_section_req){ "s", 1, 2, 3, 4 }) == -1, "no section slot: -1, the same as a refusal");
+	bad += kof_rebuild_at(1) != 0 || kof_rebuild_derive() != 0 || kof_rebuild_dir(1, 2, 3) != 0 || kof_rebuild_entry_point(1) != 0;
+	bad += kof_rebuild_image() != 0 || kof_rebuild_import(&(struct kof_rebuild_import_req){ "a", "b", 1, 2 }) != 0 || kof_rebuild_import_at(1) != 0;
+	bad += kof_rebuild_import_bytes() != 0 || kof_rebuild_reset() != 0 || kuncoat_decode_chain(1) != 0;
+	bad += kof_syms_import("a", "b") != 0 || kof_syms_api_resolved(1, dll, 8, fn, 8) != 0;
+	bad += kof_norm_patch(1, 2, buf, 1) != 0;
+	bad += kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_DEFLATE, .off = 1, .len = 2 }) != 0 || kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_ZLIB, .off = 1, .len = 2 }) != 0;
 	CK(!bad, "every producing macro on a surface without producing slots answers 0");
-	kunp_rcstruct_as(1, 2, 3);
-	kunp_emu_want(1, 2);
-	kunp_emu_oep_range(1, 2);
-	kunp_emu_set_ip(1);
-	kunp_emu_set_reg(1, 2);
-	kunp_emu_slice(1);
-	kunp_emu_watch_insn(buf, 1, 2);
+	kof_rebuild_as(1, 2, 3);
+	kof_rebuild_want(1, 2);
+	kof_rebuild_oep_range(1, 2);
+	kgenome_emu_ask_set_ip(1);
+	kgenome_emu_ask_set_reg(1, 2);
+	kgenome_emu_ask_slice(1);
+	kgenome_emu_ask_watch_insn(buf, 1, 2);
 	kof_mark_infected(1, 2, 3);
-	bad = kunp_emu_api_returns("x", 1) != 0 || kunp_emu_patch(buf, buf, 1) != 0 || kunp_emu_read(1, buf, 1) != 0 ||
-	      kunp_emu_reg(1) != 0 || kunp_emu_region(0, &va, &len, &kind) != 0 || kunp_emu_region_read(0, 1, buf, 1) != 0 ||
-	      kunp_emu_resume() != 0 || kunp_emu_run(1) != 0 || kunp_emu_stop() != 0 || kunp_emu_take(0) != 0 ||
-	      kunp_emu_write(1, buf, 1) != 0;
+	bad = kgenome_emu_ask_api_returns("x", 1) != 0 || kgenome_emu_ask_patch(buf, buf, 1) != 0 || kgenome_emu_ask_read(1, buf, 1) != 0 ||
+	      kgenome_emu_ask_reg(1) != 0 || kgenome_emu_ask_region(0, &va, &len, &kind) != 0 || kgenome_emu_ask_region_read(0, 1, buf, 1) != 0 ||
+	      kgenome_emu_ask_resume() != 0 || kgenome_emu_ask_run(1) != 0 || kgenome_emu_ask_stop() != 0 || kof_rebuild_take(0) != 0 ||
+	      kgenome_emu_ask_write(1, buf, 1) != 0;
 	CK(!bad && va == 5u && len == 6u && kind == 8u, "the emulator macros on a surface without it: 0, and the out parameters are left alone");
 	bad = cell_next(&ins) != 0 || cell_reg(1, &reg) != 0 || cell_seek(1, 0) != 0;
 	CK(!bad && reg == 7u, "the disassembler macros: 0, out parameter untouched");
@@ -392,7 +403,7 @@ static void defaults(const struct kof_obj_ctx *ctx)
 	CK(R.calls == 0u, "and nothing was called");
 	/* the producer's `return` still happens with no slot behind it */
 	broken_exit(ctx);
-	CK(R.calls == 0u, "KUNP_RCSTRUCT_BROKEN with no slot returns without calling anything (and without reaching what follows)");
+	CK(R.calls == 0u, "KOF_REBUILD_BROKEN with no slot returns without calling anything (and without reaching what follows)");
 }
 
 /* ---- the aliases: the module-facing spelling IS the lib's ------------------------------------------------------ */

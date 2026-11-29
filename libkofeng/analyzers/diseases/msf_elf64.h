@@ -10,7 +10,7 @@
  * It lived inside bases/decoders/msf_xor_00.c as `emit_elf_hdr`, which is why the
  * split is worth stating. That copy assembled 0x78 bytes of ELF header and
  * program header field by field and handed them over with
- * kunp_rcstruct_write - the round trip the declaration mechanism exists to
+ * kof_rebuild_write - the round trip the declaration mechanism exists to
  * end, and the last one left in this tree. Nothing in the engine knew those
  * bytes were a header, so the child's first 0x78 bytes were content like the
  * rest and the layout the module knew exactly had to be parsed back out of
@@ -31,17 +31,17 @@
  * The template's own numbers, read off the cleartext sample:
  *   base   0x400000   where msfvenom links these
  *   header 0x78       64-byte ELF64 header + one 56-byte program header,
- *                     which is exactly KUNP_HDR_ELF64 - the room the engine
+ *                     which is exactly KOF_REBUILD_HDR_ELF64 - the room the engine
  *                     needs in front of the first section
  */
 #define MSF_ELF64_BASE  0x400000ull
-#define MSF_ELF64_HDR   KUNP_HDR_ELF64
+#define MSF_ELF64_HDR   KOF_REBUILD_HDR_ELF64
 
 /*
  * DECLARE the ELF a payload of `payload_n` bytes is to become. Returns 0 when
  * the host refused, so a caller stops.
  *
- * Call this, then write the payload, then kunp_rcstruct_done().
+ * Call this, then write the payload, then kof_rebuild_done().
  *
  * RWX, because that is what the template's own PT_LOAD asks for and because
  * the payload writes to itself. The engine ORs the permissions of the declared
@@ -59,15 +59,15 @@ static int msf_decl_elf64(const struct kof_obj_ctx *ctx, uint64_t payload_n)
 {
 	if (!payload_n)
 		return 0;
-	if (kunp_rcstruct_section(".text", MSF_ELF64_HDR, payload_n,
-				  KUNP_PERM_R | KUNP_PERM_W | KUNP_PERM_X,
-				  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT) < 0)
+	if (kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", MSF_ELF64_HDR, payload_n,
+				  KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X,
+				  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT }) < 0)
 		return 0;
-	kunp_rcstruct_as(KOF_FMT_ELF, KGENOME_ARCH_X86_64, MSF_ELF64_BASE);
-	if (!kunp_rcstruct_image())
+	kof_rebuild_as(KOF_FMT_ELF, KGENOME_ARCH_X86_64, MSF_ELF64_BASE);
+	if (!kof_rebuild_image())
 		return 0;
-	kunp_rcstruct_entry(MSF_ELF64_HDR);
-	return kunp_rcstruct_at(MSF_ELF64_HDR);
+	kof_rebuild_entry_point(MSF_ELF64_HDR);
+	return kof_rebuild_at(MSF_ELF64_HDR);
 }
 
 #endif /* KOFSHARED_MSF_ELF64_H */

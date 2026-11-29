@@ -61,6 +61,14 @@ uint32_t kentropy_hist(const uint32_t hist[256], uint64_t total);
 uint32_t kentropy_hist_centi(const uint32_t hist[256], uint64_t total);
 
 /*
+ * THE SAME NUMBER AS A REAL, 0.0 to 8.0, NOT ROUNDED: what a metadata query compares (owner 2026-11-29: "cái dấu . thì convert sang
+ * float"; a person types 7.9999 and means it). The SAME sum as kentropy_hist_centi - one computation, two readings - so its error is the
+ * 12-bit log's, at most 1/4096 bit, and a histogram whose shares are powers of two (every value equally often: 8.0) is exact. A bucket
+ * above `total` is clamped as there; 0.0 for no bytes.
+ */
+double   kentropy_hist_real(const uint32_t hist[256], uint64_t total);
+
+/*
  * THE COUNT ITSELF: add the `n` bytes at `bytes` to `hist`. The one place a byte
  * histogram is built - kentropy_eighths, the emulator's gate windows and the
  * engine's region measure all count through it, and each then asks

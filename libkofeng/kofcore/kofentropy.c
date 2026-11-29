@@ -100,13 +100,12 @@ static uint64_t log2_ratio_q12(uint64_t num, uint64_t den)
 	return ((uint64_t)(lg - 16u) << 12) | bits;
 }
 
-uint32_t kentropy_hist_centi(const uint32_t hist[256], uint64_t total)
+/* The sum both readings are made of: total x entropy in Q12 (sum of c x log2(total / c)), a bucket above `total` clamped to it. */
+static uint64_t hist_acc_q12(const uint32_t hist[256], uint64_t n)
 {
-	uint64_t acc = 0, n = total, centi;
+	uint64_t acc = 0;
 	unsigned k;
 
-	if (!hist || !n)
-		return 0;
 	for (k = 0; k < 256u; k++) {
 		uint64_t c = hist[k];
 
@@ -116,6 +115,25 @@ uint32_t kentropy_hist_centi(const uint32_t hist[256], uint64_t total)
 			c = n;
 		acc += c * log2_ratio_q12(n, c);
 	}
-	centi = (acc * 100u + n * 2048u) / (n * 4096u);
+	return acc;
+}
+
+uint32_t kentropy_hist_centi(const uint32_t hist[256], uint64_t total)
+{
+	uint64_t n = total, centi;
+
+	if (!hist || !n)
+		return 0;
+	centi = (hist_acc_q12(hist, n) * 100u + n * 2048u) / (n * 4096u);
 	return centi > 800u ? 800u : (uint32_t)centi;
+}
+
+double kentropy_hist_real(const uint32_t hist[256], uint64_t total)
+{
+	double e;
+
+	if (!hist || !total)
+		return 0.0;
+	e = (double)hist_acc_q12(hist, total) / ((double)total * 4096.0);
+	return e > 8.0 ? 8.0 : e;
 }

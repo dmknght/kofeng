@@ -401,7 +401,7 @@ static void read_chain(kof_buf f, const struct kof_pdf_object *o,
 			 * data is in zlib/deflate format, so the two byte
 			 * header is there and a raw inflate would fail on it.
 			 */
-			out[n++] = KOF_UNP_ZLIB;
+			out[n++] = KUNCOAT_METHOD_ZLIB;
 			continue;
 		}
 		/*
@@ -412,7 +412,7 @@ static void read_chain(kof_buf f, const struct kof_pdf_object *o,
 		 * reported as one the engine could not finish, exit 2.
 		 */
 		if (pdf_filter_bit(f_i) == KOF_PDF_F_ASCII85) {
-			out[n++] = KOF_UNP_ASCII85;
+			out[n++] = KUNCOAT_METHOD_ASCII85;
 			continue;
 		}
 		/*
@@ -422,15 +422,15 @@ static void read_chain(kof_buf f, const struct kof_pdf_object *o,
 		 * common one.
 		 */
 		if (pdf_filter_bit(f_i) == KOF_PDF_F_ASCIIHEX) {
-			out[n++] = KOF_UNP_ASCIIHEX;
+			out[n++] = KUNCOAT_METHOD_ASCIIHEX;
 			continue;
 		}
 		if (pdf_filter_bit(f_i) == KOF_PDF_F_RUNLEN) {
-			out[n++] = KOF_UNP_RUNLENGTH;
+			out[n++] = KUNCOAT_METHOD_RUNLENGTH;
 			continue;
 		}
 		if (pdf_filter_bit(f_i) == KOF_PDF_F_LZW) {
-			out[n++] = KOF_UNP_LZW;
+			out[n++] = KUNCOAT_METHOD_LZW;
 			continue;
 		}
 		/*

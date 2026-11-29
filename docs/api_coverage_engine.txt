@@ -27,6 +27,11 @@ SUMMARY (before -> after): functions 529: 288 untested -> 39, macros 951: 669 un
   HAND-EDITED 2026-10-15 (the old verdict removed): the rows of every name that is no longer declared in these headers (53 function, macro and type rows,
   among them the whole of kofmod/heur.h and kofmod/kofcure.h) and the seven cure/pz slot rows are dropped, and the tests deleted with it are struck from the credit
   columns. The generator is bound to another tree and was not re-run, so the SUMMARY counts above and the slot count are those of the regeneration, not recounted.
+  HAND-EDITED 2026-11-24 (the child API renamed, kunp_* -> kof_rebuild_* / kuncoat_* / kgenome_emu_ask_*; the method ids moved to
+  libuncoat as KUNCOAT_METHOD_*, decompressors/method.h): no generator for this file exists in the tree, so the 78 name rows that named a
+  name no longer declared in these headers (kunp_*, KUNP_*, and the method ids and their name function, now libuncoat's and out of this
+  file's scope) are dropped, and in 53 vtable slot rows the wrapper column names the macro that calls the slot today (found by its
+  ctx->content-><slot> call; "-" when none does). The credit columns and the counts above are not recounted.
   BASELINE: the same scripts on the tree this work started from (pristine40): functions 511: 48 untested, macros 977: 201, types 165: 0,
   vtable slots 92: 32. The first count (449 / 932 / 157 names, 16 / 141 / 0 untested) predates the budget, the mutation index, the PDF units,
   the script normaliser and the binaries parsers, which added headers; "before" counts the names no test named before the files listed under
@@ -830,54 +835,10 @@ kofcore/kofmod/kofcap.h                 macro  KOF_NUCLEO_WRITE                 
 kofcore/kofmod/kofcap.h                 macro  kof_flow_cap                                  UNTESTED                           api_engine_constants.c
 kofcore/kofmod/kofcap.h                 macro  kof_flow_cap_name                             UNTESTED                           api_engine_slots.c
 kofcore/kofmod/kofchild.h               macro  KOFENG_KOFCHILD_H                             UNTESTED                           (include guard: tools/check_layers.py)
-kofcore/kofmod/kofchild.h               macro  KUNP_HDR_ELF32                                UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofchild.h               macro  KUNP_HDR_ELF64                                UNTESTED                           api_engine_constants.c, api_engine_modhelpers.c
-kofcore/kofmod/kofchild.h               macro  KUNP_PERM_R                                   UNTESTED                           api_engine_constants.c, api_engine_modhelpers.c
-kofcore/kofmod/kofchild.h               macro  KUNP_PERM_W                                   UNTESTED                           api_engine_constants.c, api_engine_modhelpers.c
-kofcore/kofmod/kofchild.h               macro  KUNP_PERM_X                                   UNTESTED                           api_engine_constants.c, api_engine_modhelpers.c
-kofcore/kofmod/kofchild.h               macro  KUNP_RCSTRUCT_BROKEN                          UNTESTED                           api_engine_slots.c
 kofcore/kofmod/kofchild.h               macro  kof_fmt_wanted                                probe_read_00.c                    
 kofcore/kofmod/kofchild.h               macro  kof_unpack_at                                 custom_stub_demo.c                 
 kofcore/kofmod/kofchild.h               macro  kof_unpack_deflate                            UNTESTED                           api_engine_slots.c
 kofcore/kofmod/kofchild.h               macro  kof_unpack_zlib                               UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_api_resolved                             UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_capsid_apply                             probe_crypt_00.c                   
-kofcore/kofmod/kofchild.h               macro  kunp_decrypt                                  probe_crypt_00.c                   
-kofcore/kofmod/kofchild.h               macro  kunp_decrypt_peek                             probe_crypt_00.c                   
-kofcore/kofmod/kofchild.h               macro  kunp_opened_already                           probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_as                              UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_at                              UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_broken                          probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_build                           probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_child_entry                     probe_entry_00.c                   
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_derive                          UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_dir                             UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_done                            budget.c, child_fuzz.c, custom_stu 
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_entry                           UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_format                          probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_image                           UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_import                          UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_import_at                       UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_import_bytes                    UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_kind                            probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_layout_of_image                 pe_rebuild.c                       
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_name                            budget.c, probe_unpack_00.c        
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_note                            probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_poke                            probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_read                            probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_reset                           UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_section                         UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_supersedes                      msf_xor.c, probe_unpack_00.c       
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_window                          budget.c, child_fuzz.c, layer_u_00 
-kofcore/kofmod/kofchild.h               macro  kunp_rcstruct_write                           budget.c, child_fuzz.c, custom_stu 
-kofcore/kofmod/kofchild.h               macro  kunp_static_decode                            probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_static_decode_chain                      UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               macro  kunp_static_entry                             probe_entry_00.c                   
-kofcore/kofmod/kofchild.h               macro  kunp_static_gather                            budget.c, probe_unpack_00.c        
-kofcore/kofmod/kofchild.h               macro  kunp_static_gather_all                        budget.c                           
-kofcore/kofmod/kofchild.h               macro  kunp_static_peek                              probe_unpack_00.c                  
-kofcore/kofmod/kofchild.h               macro  kunp_sym_import                               UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofchild.h               type   enum kunp_rcstruct_broken                     probe_unpack_00.c                  
 kofcore/kofmod/kofcontent.h             macro  KOFENG_KOFCONTENT_H                           UNTESTED                           (include guard: tools/check_layers.py)
 kofcore/kofmod/kofcontent.h             type   struct kof_content                            find_str_forms.c, probe_read_00.c, api_engine_macros.c, api_engine_modabi.c, api_engine_modhelpers.c, api_engine_scanint.c, api_engine_slots.c
 kofcore/kofmod/kofctx.h                 macro  KOFENG_KOFCTX_H                               UNTESTED                           (include guard: tools/check_layers.py)
@@ -997,19 +958,11 @@ kofcore/kofmod/kofdiagtree.h            type   struct kof_diag                  
 kofcore/kofmod/kofdiagtree.h            type   struct kof_diag_node                          caps_fix.h, diag_kind.c, diag_node 
 kofcore/kofmod/kofdiagtree.h            type   struct kof_diag_when                          UNTESTED                           (through its members: constants and fields of this header are exercised)
 kofcore/kofmod/kofentry.h               func   kof_entry_kind_name                           UNTESTED                           api_engine_modhelpers.c
-kofcore/kofmod/kofentry.h               func   kof_unp_method_name                           UNTESTED                           api_engine_modhelpers.c
 kofcore/kofmod/kofentry.h               macro  KOFENG_KOFENTRY_H                             UNTESTED                           (include guard: tools/check_layers.py)
 kofcore/kofmod/kofentry.h               macro  KOF_ENT_F_CODED_UNKNOWN                       entry_check.h, pdf_chain.c         api_engine_constants.c
 kofcore/kofmod/kofentry.h               macro  KOF_ENT_F_SCATTERED                           cab_walk.c, chm_walk.c, entry_chec api_engine_constants.c
-kofcore/kofmod/kofentry.h               macro  KOF_UNP_ASPACK_MARK                           UNTESTED                           api_engine_macros.c
-kofcore/kofmod/kofentry.h               macro  KOF_UNP_IS_LZX                                entry_check.h, lzx_cab.c           
-kofcore/kofmod/kofentry.h               macro  KOF_UNP_LZMA_MPRESS_PROPS                     UNTESTED                           api_engine_macros.c
-kofcore/kofmod/kofentry.h               macro  KOF_UNP_LZMA_PROPS                            UNTESTED                           api_engine_modhelpers.c
-kofcore/kofmod/kofentry.h               macro  KOF_UNP_LZX                                   UNTESTED                           api_engine_modhelpers.c
-kofcore/kofmod/kofentry.h               macro  KOF_UNP_LZX_RESET                             chm_walk.c                         api_engine_modhelpers.c
 kofcore/kofmod/kofentry.h               type   enum kof_embed_search                         UNTESTED                           (through its members: constants and fields of this header are exercised)
 kofcore/kofmod/kofentry.h               type   enum kof_entry_kind                           UNTESTED                           (through its members: constants and fields of this header are exercised)
-kofcore/kofmod/kofentry.h               type   enum kof_unp_method                           UNTESTED                           (through its members: constants and fields of this header are exercised)
 kofcore/kofmod/kofentry.h               type   struct kof_entry                              arj_walk.c, cab_walk.c, chm_object 
 kofcore/kofmod/kofhit.h                 macro  KOFENG_KOFHIT_H                               UNTESTED                           (include guard: tools/check_layers.py)
 kofcore/kofmod/kofhit.h                 macro  kof_debug                                     custom_stub_demo.c, probe_crypt_00 api_engine_modabi.c
@@ -1020,35 +973,9 @@ kofcore/kofmod/kofmodemu.h              macro  KOFENG_KOFMODEMU_H               
 kofcore/kofmod/kofmodemu.h              macro  KOF_EMU_RGN_EXEC                              UNTESTED                           api_engine_constants.c, api_engine_modhelpers.c
 kofcore/kofmod/kofmodemu.h              macro  KOF_EMU_RGN_IMAGE                             UNTESTED                           api_engine_constants.c, api_engine_modhelpers.c
 kofcore/kofmod/kofmodemu.h              macro  KOF_EMU_RGN_WRITTEN                           UNTESTED                           api_engine_constants.c, api_engine_modhelpers.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_AX                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_BP                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_BX                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_CX                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_DI                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_DX                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_IP                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_SI                                   UNTESTED                           api_engine_constants.c
-kofcore/kofmod/kofmodemu.h              macro  KUNP_REG_SP                                   UNTESTED                           api_engine_constants.c
 kofcore/kofmod/kofmodemu.h              macro  cell_next                                     UNTESTED                           api_engine_slots.c
 kofcore/kofmod/kofmodemu.h              macro  cell_reg                                      UNTESTED                           api_engine_slots.c
 kofcore/kofmod/kofmodemu.h              macro  cell_seek                                     UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_api_returns                          UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_oep_range                            UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_patch                                UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_read                                 UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_reg                                  UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_region                               UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_region_read                          UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_resume                               UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_run                                  UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_set_ip                               UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_set_reg                              UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_slice                                UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_stop                                 UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_take                                 UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_want                                 UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_watch_insn                           UNTESTED                           api_engine_slots.c
-kofcore/kofmod/kofmodemu.h              macro  kunp_emu_write                                UNTESTED                           api_engine_slots.c
 kofcore/kofmod/kofmutation.h            func   kof_mutation_fold                             UNTESTED                           api_engine_detect.c, api_engine_modhelpers.c
 kofcore/kofmod/kofmutation.h            func   kof_mutation_same_block                       UNTESTED                           api_engine_modhelpers.c
 kofcore/kofmod/kofmutation.h            macro  KOFENG_KOFMUTATION_H                          UNTESTED                           (include guard: tools/check_layers.py)
@@ -1721,42 +1648,42 @@ rd16                   kof_u16                                          layer_u_
 rd32                   kof_u32                                          decomp_fuzz.c, imports_fuzz.c, lzh api_engine_modhelpers.c, api_engine_scanint.c, probe_read_00.c
 rd64                   kof_u64                                          lzx_chm.c                          api_engine_modabi.c, api_engine_modhelpers.c, api_engine_scanint.c, probe_read_00.c
 memeq                  kof_memeq                                        UNTESTED                           api_engine_modabi.c (probe_read_00), api_engine_modabi.c, api_engine_scanint.c, probe_read_00.c
-at                     kunp_rcstruct_at                                 ads_walk.c, amsi_rule.c, antarc_fa api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_bytes.c, api_engine_constants.c, api_engine_db.c, api_engine_detect.c, api_engine_macros.c, api_engine_modabi.c, api_engine_modhelpers.c, api_engine_parsers.c, api_engine_platform.c, api_engine_ranges.c, api_engine_scan.c, api_engine_scanint.c, api_engine_scripts.c, api_engine_slots.c, api_engine_verdict.c, db_load_opt.c, diag_graph_block.c, hostile_engine_archives.c, hostile_engine_parsers.c, hostile_engine_scan.c, hostile_engine_seeds.h, limits_children.c, parse_limits.c, pdf_units.c, probe_crypt_00.c, probe_read_00.c, probe_unpack_00.c, scan_modctx.c, scan_share.c, sym_blocks.c
+at                     kof_rebuild_at                                   ads_walk.c, amsi_rule.c, antarc_fa api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_bytes.c, api_engine_constants.c, api_engine_db.c, api_engine_detect.c, api_engine_macros.c, api_engine_modabi.c, api_engine_modhelpers.c, api_engine_parsers.c, api_engine_platform.c, api_engine_ranges.c, api_engine_scan.c, api_engine_scanint.c, api_engine_scripts.c, api_engine_slots.c, api_engine_verdict.c, db_load_opt.c, diag_graph_block.c, hostile_engine_archives.c, hostile_engine_parsers.c, hostile_engine_scan.c, hostile_engine_seeds.h, limits_children.c, parse_limits.c, pdf_units.c, probe_crypt_00.c, probe_read_00.c, probe_unpack_00.c, scan_modctx.c, scan_share.c, sym_blocks.c
 find_str               KOF_FS_ONE                                       find_str_forms.c                   api_engine_macros.c, api_engine_scanint.c, (through KOF_FS_*: bases/signatures are built by make test-sigs; see sig_str.c, sig_hex.c)
 find_str_at            kof_find_str_at                                  hex_match.c, layer api_engine_scanint.c, probe_crypt_00.c, probe_read_00.c, probe_unpack_00.c
 find_str_in            kof_find_str_in                                  sig_hex.c                          api_engine_scanint.c, probe_read_00.c
 csum                   kof_csum                                         UNTESTED                           api_engine_modabi.c, api_engine_scanint.c, probe_read_00.c
-window                 kunp_rcstruct_window                             api_celllysis.c, api_constants.c,  api_engine_bytes.c, api_engine_detect.c, api_engine_modabi.c, api_engine_modhelpers.c, api_engine_parsers.c, api_engine_scanint.c, api_engine_scripts.c, hostile_engine_parsers.c, limits_children.c, parse_limits.c, pdf_units.c, probe_read_00.c, probe_unpack_00.c
-emit                   kunp_rcstruct_write                              budget.c, child_fuzz.c, cond_expr. api_engine_modabi.c, api_engine_scanint.c, probe_unpack_00.c
-child                  kunp_rcstruct_done                               antarc_pev.c, antarc_walk.c, budge api_engine_bytes.c, api_engine_macros.c, api_engine_modabi.c, api_engine_modhelpers.c, api_engine_scan.c, api_engine_scanint.c, api_engine_scripts.c, api_engine_slots.c, api_engine_verdict.c, diag_graph_block.c, hostile_engine_archives.c, hostile_engine_parsers.c, hostile_engine_scan.c, limits_children.c, pdf_units.c, probe_crypt_00.c, probe_entry_00.c, probe_unpack_00.c, scan_modctx.c
-unpack                 kunp_static_decode                               bz2_object.c, decrypt_layers.c, em api_engine_db.c, api_engine_scanint.c, api_engine_slots.c, probe_unpack_00.c, scan_modctx.c
-unpack_peek            kunp_static_peek                                 UNTESTED                           probe_unpack_00.c
-child_format           kunp_rcstruct_format                             UNTESTED                           api_engine_scanint.c, probe_unpack_00.c
-child_kind             kunp_rcstruct_kind                               UNTESTED                           probe_unpack_00.c
-child_want             kunp_emu_want                                    UNTESTED                           api_engine_slots.c
-emu_watch              kunp_emu_oep_range                               UNTESTED                           api_engine_slots.c
-child_entry            kunp_rcstruct_child_entry                        UNTESTED                           api_engine_modabi.c, probe_entry_00.c
-unpack_chain           kunp_static_decode_chain                         UNTESTED                           api_engine_slots.c
+window                 kof_rebuild_window                               api_celllysis.c, api_constants.c,  api_engine_bytes.c, api_engine_detect.c, api_engine_modabi.c, api_engine_modhelpers.c, api_engine_parsers.c, api_engine_scanint.c, api_engine_scripts.c, hostile_engine_parsers.c, limits_children.c, parse_limits.c, pdf_units.c, probe_read_00.c, probe_unpack_00.c
+emit                   kof_rebuild_write                                budget.c, child_fuzz.c, cond_expr. api_engine_modabi.c, api_engine_scanint.c, probe_unpack_00.c
+child                  kof_rebuild_done                                 antarc_pev.c, antarc_walk.c, budge api_engine_bytes.c, api_engine_macros.c, api_engine_modabi.c, api_engine_modhelpers.c, api_engine_scan.c, api_engine_scanint.c, api_engine_scripts.c, api_engine_slots.c, api_engine_verdict.c, diag_graph_block.c, hostile_engine_archives.c, hostile_engine_parsers.c, hostile_engine_scan.c, limits_children.c, pdf_units.c, probe_crypt_00.c, probe_entry_00.c, probe_unpack_00.c, scan_modctx.c
+unpack                 kuncoat_decompress                               bz2_object.c, decrypt_layers.c, em api_engine_db.c, api_engine_scanint.c, api_engine_slots.c, probe_unpack_00.c, scan_modctx.c
+unpack_peek            kuncoat_decompress_peek                          UNTESTED                           probe_unpack_00.c
+child_format           -                                                UNTESTED                           api_engine_scanint.c, probe_unpack_00.c
+child_kind             -                                                UNTESTED                           probe_unpack_00.c
+child_want             kof_rebuild_want                                 UNTESTED                           api_engine_slots.c
+emu_watch              kof_rebuild_oep_range                            UNTESTED                           api_engine_slots.c
+child_entry            -                                                UNTESTED                           api_engine_modabi.c, probe_entry_00.c
+unpack_chain           kuncoat_decode_chain                             UNTESTED                           api_engine_slots.c
 find_str_where         kof_find_str_where                               custom_stub_demo.c                 api_engine_scanint.c, probe_read_00.c
-gather                 kunp_static_gather                               budget.c                           api_engine_modabi.c, probe_unpack_00.c
-name_next              kunp_rcstruct_name                               budget.c                           probe_unpack_00.c
-note_next              kunp_rcstruct_note                               UNTESTED                           probe_unpack_00.c
-produced_read          kunp_rcstruct_read                               UNTESTED                           api_engine_scanint.c, probe_unpack_00.c
-produced_poke          kunp_rcstruct_poke                               UNTESTED                           api_engine_scanint.c, probe_unpack_00.c
-derive                 kunp_rcstruct_derive                                                  api_engine_slots.c
-image                  kunp_rcstruct_image                              amsi_rule.c, antarc_pev.c, api_emu api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c
-section                kunp_rcstruct_section                            api_constants.c, api_diag.c, api_i api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c, hostile_engine_archives.c
-sections_reset         kunp_rcstruct_reset                              UNTESTED                           api_engine_slots.c
-child_entry_rva        kunp_rcstruct_entry                              UNTESTED                           api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c
-child_dir              kunp_rcstruct_dir                                UNTESTED                           api_engine_slots.c
-layout_of_produced     kunp_rcstruct_layout_of_image                    pe_rebuild.c                       api_engine_modhelpers.c
-emu_run                kunp_emu_run                                     UNTESTED                           api_engine_slots.c
-emu_region             kunp_emu_region                                  UNTESTED                           api_engine_modhelpers.c, api_engine_slots.c
-emu_reg                kunp_emu_reg                                     UNTESTED                           api_engine_slots.c
-emu_take               kunp_emu_take                                    UNTESTED                           api_engine_modhelpers.c, api_engine_slots.c
-opened_already         kunp_opened_already                              UNTESTED                           api_engine_modabi.c, probe_unpack_00.c
-incomplete             kunp_rcstruct_broken                             budget.c, diag_ledger_e2e.c, diags api_engine_modabi.c, api_engine_slots.c, probe_unpack_00.c, scan_modctx.c
-unpack_entry           kunp_static_entry                                UNTESTED                           api_engine_modabi.c, probe_entry_00.c
+gather                 kof_rebuild_gather                               budget.c                           api_engine_modabi.c, probe_unpack_00.c
+name_next              -                                                budget.c                           probe_unpack_00.c
+note_next              -                                                UNTESTED                           probe_unpack_00.c
+produced_read          kof_rebuild_read                                 UNTESTED                           api_engine_scanint.c, probe_unpack_00.c
+produced_poke          kof_rebuild_poke                                 UNTESTED                           api_engine_scanint.c, probe_unpack_00.c
+derive                 kof_rebuild_derive                               api_engine_slots.c
+image                  kof_rebuild_image                                amsi_rule.c, antarc_pev.c, api_emu api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c
+section                kof_rebuild_section                              api_constants.c, api_diag.c, api_i api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c, hostile_engine_archives.c
+sections_reset         kof_rebuild_reset                                UNTESTED                           api_engine_slots.c
+child_entry_rva        kof_rebuild_entry_point                          UNTESTED                           api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c
+child_dir              kof_rebuild_dir                                  UNTESTED                           api_engine_slots.c
+layout_of_produced     kof_rebuild_layout_of_image                      pe_rebuild.c                       api_engine_modhelpers.c
+emu_run                kgenome_emu_ask_run                              UNTESTED                           api_engine_slots.c
+emu_region             kgenome_emu_ask_region                           UNTESTED                           api_engine_modhelpers.c, api_engine_slots.c
+emu_reg                kgenome_emu_ask_reg                              UNTESTED                           api_engine_slots.c
+emu_take               kof_rebuild_take                                 UNTESTED                           api_engine_modhelpers.c, api_engine_slots.c
+opened_already         kof_rebuild_opened                               UNTESTED                           api_engine_modabi.c, probe_unpack_00.c
+incomplete             kof_rebuild_broken                               budget.c, diag_ledger_e2e.c, diags api_engine_modabi.c, api_engine_slots.c, probe_unpack_00.c, scan_modctx.c
+unpack_entry           kuncoat_decompress_entry                         UNTESTED                           api_engine_modabi.c, probe_entry_00.c
 syms                   kof_syms                                         caps_fix.h, caps_syms.c, diag_pe_e 
 data_xref              kof_data_xref                                    UNTESTED                           api_engine_slots.c
 fmt_wanted             kof_fmt_wanted                                   UNTESTED                           api_engine_modabi.c, probe_read_00.c
@@ -1767,39 +1694,39 @@ mutation_score         kof_mutation_score                               anyregio
 reserved_0             -                                                UNTESTED                           scan_modctx.c (reserved slot: NULL by design)
 reserved_1             -                                                UNTESTED                           scan_modctx.c (reserved slot: NULL by design)
 reserved_2             -                                                UNTESTED                           scan_modctx.c (reserved slot: NULL by design)
-supersede              kunp_rcstruct_supersedes                         msf_xor.c                          api_engine_modabi.c, probe_unpack_00.c
-as_format              kunp_rcstruct_as                                 amsi_rule.c, proc_rule.c           api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c, hostile_engine_scan.c
-packer_build           kunp_rcstruct_build                              UNTESTED                           api_engine_modabi.c, probe_unpack_00.c
-emu_read               kunp_emu_read                                    UNTESTED                           api_engine_slots.c
-emu_watch_insn         kunp_emu_watch_insn                              UNTESTED                           api_engine_slots.c
-emu_resume             kunp_emu_resume                                  UNTESTED                           api_engine_slots.c
-import                 kunp_rcstruct_import                             api_image.c, caps_pe.c, caps_syms. api_engine_scripts.c, api_engine_slots.c, sym_blocks.c
-import_bytes           kunp_rcstruct_import_bytes                       UNTESTED                           api_engine_slots.c
-import_at              kunp_rcstruct_import_at                          UNTESTED                           api_engine_slots.c
-emu_slice              kunp_emu_slice                                   UNTESTED                           api_engine_slots.c
-emu_stop               kunp_emu_stop                                    UNTESTED                           api_engine_slots.c
+supersede              kof_rebuild_supersedes                           msf_xor.c                          api_engine_modabi.c, probe_unpack_00.c
+as_format              kof_rebuild_as                                   amsi_rule.c, proc_rule.c           api_engine_modhelpers.c (fake host, msf_decl_*), api_engine_modhelpers.c, api_engine_slots.c, hostile_engine_scan.c
+packer_build           kof_rebuild_build                                UNTESTED                           api_engine_modabi.c, probe_unpack_00.c
+emu_read               kgenome_emu_ask_read                             UNTESTED                           api_engine_slots.c
+emu_watch_insn         kgenome_emu_ask_watch_insn                       UNTESTED                           api_engine_slots.c
+emu_resume             kgenome_emu_ask_resume                           UNTESTED                           api_engine_slots.c
+import                 kof_rebuild_import                               api_image.c, caps_pe.c, caps_syms. api_engine_scripts.c, api_engine_slots.c, sym_blocks.c
+import_bytes           kof_rebuild_import_bytes                         UNTESTED                           api_engine_slots.c
+import_at              kof_rebuild_import_at                            UNTESTED                           api_engine_slots.c
+emu_slice              kgenome_emu_ask_slice                            UNTESTED                           api_engine_slots.c
+emu_stop               kgenome_emu_ask_stop                             UNTESTED                           api_engine_slots.c
 dis_seek               cell_seek                                        UNTESTED                           api_engine_slots.c
 dis_next               cell_next                                        UNTESTED                           api_engine_slots.c
 dis_reg                cell_reg                                         UNTESTED                           api_engine_slots.c
-emu_region_read        kunp_emu_region_read                             UNTESTED                           api_engine_slots.c
+emu_region_read        kgenome_emu_ask_region_read                      UNTESTED                           api_engine_slots.c
 infected               kof_mark_infected                                fridge.c,        api_engine_constants.c, api_engine_macros.c, api_engine_slots.c, api_engine_verdict.c
-emu_set_reg            kunp_emu_set_reg                                 UNTESTED                           api_engine_slots.c
-emu_set_ip             kunp_emu_set_ip                                  UNTESTED                           api_engine_slots.c
-emu_write              kunp_emu_write                                   UNTESTED                           api_engine_slots.c
+emu_set_reg            kgenome_emu_ask_set_reg                          UNTESTED                           api_engine_slots.c
+emu_set_ip             kgenome_emu_ask_set_ip                           UNTESTED                           api_engine_slots.c
+emu_write              kgenome_emu_ask_write                            UNTESTED                           api_engine_slots.c
 diag                   -                                                caps_db.c, diag_code_run.c, diag_g api_engine_macros.c, api_engine_slots.c, scan_modctx.c
 pth_feeds_unused       -                                                UNTESTED                           (reserved slot: NULL by design)
 graph                  kof_diag_graph                                   api_constants.c, api_diag.c, budge api_engine_constants.c, api_engine_detect.c, api_engine_modhelpers.c, api_engine_slots.c, diag_graph_block.c, scan_modctx.c
 diag_share             -                                                UNTESTED                           scan_modctx.c
 diag_str               -                                                diag_str.c                         
-emu_api_returns        kunp_emu_api_returns                             UNTESTED                           api_engine_slots.c
-emu_patch              kunp_emu_patch                                   UNTESTED                           api_engine_slots.c
-api_resolved           kunp_api_resolved                                UNTESTED                           api_engine_slots.c
-sym_import             kunp_sym_import                                  UNTESTED                           api_engine_slots.c
-decrypt                kunp_decrypt                                     decrypt_layers.c, emu_unpack.c, la api_engine_modabi.c, probe_crypt_00.c
-decrypt_peek           kunp_decrypt_peek                                UNTESTED                           api_engine_modabi.c, probe_crypt_00.c
-capsid_apply           kunp_capsid_apply                                UNTESTED                           api_engine_modabi.c, probe_crypt_00.c
+emu_api_returns        kgenome_emu_ask_api_returns                      UNTESTED                           api_engine_slots.c
+emu_patch              kgenome_emu_ask_patch                            UNTESTED                           api_engine_slots.c
+api_resolved           kof_syms_api_resolved                            UNTESTED                           api_engine_slots.c
+sym_import             kof_syms_import                                  UNTESTED                           api_engine_slots.c
+decrypt                kuncoat_decrypt                                  decrypt_layers.c, emu_unpack.c, la api_engine_modabi.c, probe_crypt_00.c
+decrypt_peek           kuncoat_decrypt_peek                             UNTESTED                           api_engine_modabi.c, probe_crypt_00.c
+capsid_apply           kuncoat_decrypt_apply                            UNTESTED                           api_engine_modabi.c, probe_crypt_00.c
 diag32                 kof_diag                                         caps_db.c, caps_fix.h, diag_db.c   
 diag_share32           kof_diag_share                                   caps_db.c, diag_nodes.c, diagsrc.c scan_modctx.c
 diag_str32             kof_diag_str_one                                 caps_db.c                          api_engine_macros.c, api_engine_slots.c
 
-view_next              kof_zip_next, kof_pdf_next                       view_tables.c, view_oldpack.c      api_engine_slots.c (the slot, a NULL slot, the cursor)
+view_next              kof_zip_next,                                    kof_pdf_next                       view_tables.c, view_oldpack.c      api_engine_slots.c (the slot, a NULL slot, the cursor)

@@ -746,9 +746,13 @@ void menu_run(struct view *v, int a)
 		uint32_t bi = mtn_at_byte(v);
 
 		if (bi < v->ed.dr.n_blk) {
+			char ht[16];
+
+			/* the block's hash with its kind, the table's one spelling (kgenome_mutation_sig_text) */
+			(void)kgenome_mutation_sig_text(v->ed.dr.blk[bi].sig, v->ed.dr.blk[bi].id, ht, sizeof ht);
 			v->ed.dr.blk[bi].lit = 1;
-			say_note(&v->ed, "Block %08x, %llu bytes from 0x%llx",
-				 v->ed.dr.blk[bi].id,
+			say_note(&v->ed, "Block %s, %llu bytes from 0x%llx",
+				 ht,
 				 (unsigned long long)v->ed.dr.blk[bi].len,
 				 (unsigned long long)v->ed.dr.blk[bi].off);
 		}
@@ -764,7 +768,6 @@ void menu_run(struct view *v, int a)
 		v->goto_open = 1;
 		v->find_open = 0;      /* they share the box - see draw_goto */
 		v->gotobuf[0] = 0;
-		v->num_fresh = 1;
 		v->edit = 520;
 		v->menu_open = 0;
 		v->ed.dr.warn[0] = 0;

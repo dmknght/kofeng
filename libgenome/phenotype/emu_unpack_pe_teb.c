@@ -69,7 +69,7 @@
  */
 #define TEB_BASE_64   0x000007fff0001000ull
 #define TEB_BASE_32   0x7ffe1000ull
-#define TEB_SPAN      (4ull * KGENOME_EMU_PAGE)   /* TEB, PEB, LDR, then the heap */
+#define TEB_SPAN      (3ull * KGENOME_EMU_PAGE)   /* TEB, PEB, LDR */
 
 /* The field offsets, which differ by width and are the architecture's. */
 #define TEB64_SELF    0x30u
@@ -109,19 +109,15 @@
  *                     later reader knows it is answered rather than forgotten.
  *   ProcessHeap       a POINTER, and a null one is the worse failure: a guest
  *                     reading the heap's Flags through it faults at a low
- *                     address instead of reading a zero. It gets a real page.
- *   heap Flags        2 and ForceFlags 0 on a normal process; 0x40000062 and
- *                     0x40000060 under a debugger.
+ *                     address instead of reading a zero. It is a heap region of
+ *                     its own with the header a Windows heap has, Flags 2 and
+ *                     ForceFlags 0 as on a process with no debugger
+ *                     (kgenome_emu_win_heap_make, emu_win.c).
  */
 #define PEB32_NTGLOBAL   0x68u
 #define PEB64_NTGLOBAL   0xbcu
 #define PEB32_HEAP       0x18u
 #define PEB64_HEAP       0x30u
-#define HEAP32_FLAGS     0x0cu
-#define HEAP32_FORCE     0x10u
-#define HEAP64_FLAGS     0x70u
-#define HEAP64_FORCE     0x74u
-#define HEAP_PAGE_OFF    (3ull * KGENOME_EMU_PAGE)   /* after TEB, PEB, LDR */
 
 #define TEB32_SELF    0x18u
 #define TEB32_PEB     0x30u
@@ -141,17 +137,19 @@ static void put_w(uint8_t *p, unsigned bits, uint64_t v)
 int kgenome_emu_unp_build_teb_pe(struct kgenome_emu *e, unsigned bits, uint64_t image_base,
 			uint64_t stack_lo, uint64_t stack_hi)
 {
-	uint8_t page[4u * KGENOME_EMU_PAGE];
+	uint8_t page[3u * KGENOME_EMU_PAGE];
 	uint64_t teb = bits == 32u ? TEB_BASE_32 : TEB_BASE_64;
 	uint64_t peb = teb + KGENOME_EMU_PAGE;
 	uint64_t ldr = peb + KGENOME_EMU_PAGE;
 	uint8_t *t = page, *p = page + KGENOME_EMU_PAGE, *l = page + 2u * KGENOME_EMU_PAGE;
-	uint8_t *hp = page + 3u * KGENOME_EMU_PAGE;
-	uint64_t heap = teb + HEAP_PAGE_OFF;
+	/* the process heap, below the image (emu_win.c); 0 when no region could be made, which ends the setup */
+	uint64_t heap = kgenome_emu_win_heap_make(e, image_base);
 	unsigned w = bits == 32u ? 4u : 8u;
 	unsigned lists = bits == 32u ? LDR32_LISTS : LDR64_LISTS;
 	unsigned k;
 
+	if (!heap)
+		return 0;
 	memset(page, 0, sizeof page);
 
 	if (bits == 32u) {
@@ -171,8 +169,6 @@ int kgenome_emu_unp_build_teb_pe(struct kgenome_emu *e, unsigned bits, uint64_t 
 		put_w(t + TEB32_PEB,  bits, peb);
 		put_w(p + PEB32_HEAP, bits, heap);
 		put_w(p + PEB32_NTGLOBAL, bits, 0);
-		put_w(hp + HEAP32_FLAGS, bits, 2u);
-		put_w(hp + HEAP32_FORCE, bits, 0);
 		p[PEB32_DEBUG] = 0;
 		put_w(p + PEB32_IMAGE, bits, image_base);
 		put_w(p + PEB32_LDR,   bits, ldr);
@@ -183,8 +179,6 @@ int kgenome_emu_unp_build_teb_pe(struct kgenome_emu *e, unsigned bits, uint64_t 
 		put_w(t + TEB64_PEB,  bits, peb);
 		put_w(p + PEB64_HEAP, bits, heap);
 		put_w(p + PEB64_NTGLOBAL, bits, 0);
-		put_w(hp + HEAP64_FLAGS, bits, 2u);
-		put_w(hp + HEAP64_FORCE, bits, 0);
 		p[PEB64_DEBUG] = 0;
 		put_w(p + PEB64_IMAGE, bits, image_base);
 		put_w(p + PEB64_LDR,   bits, ldr);
@@ -354,6 +348,5 @@ int kgenome_emu_unp_build_teb_pe(struct kgenome_emu *e, unsigned bits, uint64_t 
 	 * interpreter's address arithmetic uses.
 	 */
 	kgenome_emu_set_seg_base(e, bits == 32u ? 4u : 5u, teb);
-	kgenome_emu_win_set_heap(e, heap);
 	return 1;
 }

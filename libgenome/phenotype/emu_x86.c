@@ -235,8 +235,8 @@ KGENOME_EMU_INLINE int x86_decode(struct kgenome_emu *e, const uint8_t *code, un
 	ixp->n = kgenome_x86_nops(&ixp->h);
 	kgenome_x86_operands(&ixp->h, ixp->op);
 	/* Operands past the last one built are DEFINED, as zero: the run reads op[0] of every
-	 * instruction (the operand size, for those that have none), and what a slot or the scratch
-	 * held before is the previous occupant's, or uninitialised stack when the cache is off. */
+	 * instruction (the operand size, for those that have none), and what the scratch held
+	 * before is the previous instruction's (struct kgenome_emu_icache.x). */
 	if (ixp->n < KGENOME_X86_MAX_OPS)
 		memset(&ixp->op[ixp->n], 0, (KGENOME_X86_MAX_OPS - ixp->n) * sizeof ixp->op[0]);
 	return 1;
@@ -567,6 +567,9 @@ KGENOME_EMU_INLINE int x86_exec(struct kgenome_emu *e, const struct kgenome_emu_
 	case KGENOME_X86_I_PUSHF:
 		if (!kgenome_emu_push(e, e->flags | FL_ALWAYS_1 | FL_IF))
 			return KGENOME_EMU_RUN_FAULT;
+		/* the pushed flags are where a dumper's breakpoint after `cmp ; pushfd` reads them: emu_libcmp.c */
+		if (e->lc.phase)
+			kgenome_emu_libcmp_pushf(e, *next);
 		break;
 
 	case KGENOME_X86_I_POPF:

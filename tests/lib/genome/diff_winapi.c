@@ -315,7 +315,7 @@ static const struct doc DOC[] = {
 	{ "GetSystemDirectoryA", 2, K_VAL, 0x14, "the length of the path plus one when the buffer cannot hold it (20 for C:\\Windows\\System32), else the length" },
 	{ "GetWindowsDirectoryA", 2, K_VAL, 0xb, "the length of the path plus one when the buffer cannot hold it (11 for C:\\Windows), else the length" },
 	{ "GetTempPathA", 2, K_VAL, 0x11, "the length of the invented path plus one when the buffer cannot hold it, else the length" },
-	{ "GetFileAttributesA", 1, K_NEG1, 0, "INVALID_FILE_ATTRIBUTES: every file the guest names is absent" },
+	{ "GetFileAttributesA", 1, K_NEG1, 0, "INVALID_FILE_ATTRIBUTES for a name the machine lacks (NULL here); the program's file and its directories have attributes, as GetFileAttributesExA says (THM6-D2)" },
 	{ "CreateFileA", 7, K_NEG1, 0, "INVALID_HANDLE_VALUE: no file system is modelled" },
 	{ "ReadFile", 5, K_VAL, 0x0, "0: no file is ever open" },
 	{ "WriteFile", 5, K_VAL, 0x0, "0: no file is ever open" },

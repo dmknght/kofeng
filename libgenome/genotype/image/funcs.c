@@ -534,10 +534,10 @@ void kgenome_fntab_symtab(kof_buf file, const struct kgenome_elf_info *e, int dy
 			value &= ~(uint64_t)1u;
 			f.isa_mode = KGENOME_FN_ISA_THUMB;
 		}
-		/* By the object's type, not by whether this section has an
+		/* By the object's kind, not by whether this section has an
 		 * address: a linked file's section at address zero would be read
 		 * as relocatable. */
-		if (e->e_type != KGENOME_ELF_REL) {
+		if (!kgenome_elf_kind_relocatable(e->kind)) {
 			if (!kgenome_elf_va_to_off(e, value, sy.size ? sy.size : 1u, &off))
 				continue;
 			/* The segment cross-check: an ET_REL object (a .ko, a .o) has no program

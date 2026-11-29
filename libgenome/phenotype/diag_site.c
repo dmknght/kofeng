@@ -142,6 +142,7 @@ static void note_node(struct kgenome_diag_scan *s, struct kgenome_diag_orgs *w,
 	h = kgenome_diag_hit_add(s, at, cap, x->fl);
 	if (!h)
 		return;
+	h->callee = nm;                 /* the system call's name in the table the number was read with */
 	/*
 	 * The third argument is the one that separates a code region from a
 	 * buffer, and the first two separate a socket from a raw socket.

@@ -37,14 +37,51 @@ int oc_can_produce(const struct kof_scanner *sc);
 /* ---- declaring and producing a child (objctx_child.c, for now objctx.c) ---- */
 
 /* Close what has been emitted as one child. 1 on success. */
-int oc_child(const struct kof_obj_ctx *ctx);
-/* What the next child IS, as an entry kind (KOF_ENT_*, kofentry.h). */
-void oc_child_kind(const struct kof_obj_ctx *ctx, uint32_t kind);
-/* The next child is evidence, not a scan target of its own - see
- * kof_src_declare_evidence_only in objsrc.h. */
-void oc_child_evidence_only(const struct kof_obj_ctx *ctx);
+int oc_rebuild_done(const struct kof_obj_ctx *ctx);
+/* What the next child IS - name, kind, format, entry - and whether it is whole: the bodies of the
+ * module's kof_rebuild_id and kof_rebuild_state slots, which the host's producers reach through
+ * oc_rebuild_host (one path, objctx_child.c). */
+int oc_rebuild_id(const struct kof_obj_ctx *ctx, const struct kof_rebuild_id_req *rq);
+int oc_rebuild_state(const struct kof_obj_ctx *ctx, const struct kof_rebuild_state_req *rq);
+/*
+ * A child of the HOST's own making: its identity (the same request a module gives) and what only
+ * the host may say - its level (enum kof_child_level; a module's is its step),
+ * standing for this object, its place in this object when it is text, and KOF_XF_* bits no
+ * primitive records (KOF_XF_EVALUATED). Said before the bytes; see oc_rebuild_host.
+ */
+struct oc_rebuild_req {
+	const struct kof_rebuild_id_req *id;    /* NULL: nothing said about name, kind, format, entry */
+	uint32_t level;                         /* enum kof_child_level, never KOF_LEVEL_NONE */
+	uint32_t xf;                            /* KOF_XF_* the host did itself */
+	uint8_t  stands_for_parent;
+	const struct kof_src_place *place;      /* NULL: none */
+};
+int oc_rebuild_host(const struct kof_obj_ctx *ctx, const struct oc_rebuild_req *rq);
+/* What a primitive did to the bytes of the child being built (KOF_XF_*, the decoder's method or 0)
+ * and, when it read the parent, from where (`from` NULL: it did not): objctx_child_sink.c. */
+void oc_rebuild_mark(struct kof_scanner *sc, uint32_t xf, uint32_t method, const uint64_t *from);
+/* Keep or replace, when two productions of one member, place or layer meet: the table is at its head
+ * (objctx_child_sink.c). 1: the new content replaces the old. */
+int oc_kid_replaces(int old_partial, int new_partial);
+/* A later production of a layer that has its child: put into it (OC_MERGE_INTO) or standing in its place
+ * (OC_MERGE_REPLACE: the earlier was partial, the later whole) - objctx_child_same.c, the table at its head. */
+#define OC_MERGE_INTO    1
+#define OC_MERGE_REPLACE 2
+int oc_kid_merge(struct kof_scanner *sc, uint32_t at, struct kof_objsrc *kid, uint32_t level, uint32_t xf);
+/* WHICH CHILD A PUSH IS (objctx_child_same.c): its level (a module's step, a host producer's declaration;
+ * KOF_LEVEL_NONE when nothing declared one), its key among this object's children (0: always new), the child
+ * of the same key and level it replaces (sc->child.n: none), and the index those are found by. */
+uint32_t oc_kid_level(const struct kof_scanner *sc);
+uint64_t oc_kid_key(const struct kof_scanner *sc, uint32_t level);
+uint32_t oc_kid_same(const struct kof_scanner *sc, uint32_t level, uint64_t key);
+void oc_kid_index_put(struct kof_scanner *sc, uint32_t i);
+int  oc_kid_index_grow(struct kof_scanner *sc, uint32_t nc);
+/* Empty the index before the children are let go. */
+void oc_kid_index_clear(struct kof_scanner *sc);
+/* The emit slot: bytes the producer wrote itself (KOF_XF_WRITTEN), then oc_rebuild_write. */
+int oc_rebuild_write_slot(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n);
 /* Emit all of `n` bytes; 1 when every byte was taken, 0 when a limit refused. */
-int oc_emit_exact(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n);
+int oc_rebuild_write_exact(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n);
 
 /* ---- the interpreter (objctx_emu.c) ---- */
 uint32_t oc_emu_run(const struct kof_obj_ctx *ctx, uint32_t vouch);
@@ -53,6 +90,8 @@ uint32_t oc_emu_run(const struct kof_obj_ctx *ctx, uint32_t vouch);
 uint64_t oc_emu_tree_insn(uint64_t root_size, uint64_t host_max);
 uint64_t oc_emu_afford(struct kof_scanner *sc, uint64_t own);
 void oc_emu_charge(struct kof_scanner *sc, uint64_t insn);
+/* The tree's interpreter allowance refused a run: counted (emu_budget_denied) and said on the object (Limit). */
+void oc_emu_denied(struct kof_scanner *sc);
 /* The diagnose scan's emulating routes against the tree's allowance: begin trims the
  * budget and the routes to what is left (or drops them, said), end charges what ran and
  * marks a scan that lost a route incomplete. The PE API-resolution product likewise. */
@@ -66,6 +105,17 @@ struct kgenome_diag_apihash_set *oc_emu_apihash(struct kof_scanner *sc,
 /* The PE machine kept between the API-resolution run and the unpack run (sc->obj.emu.kept), let go. */
 void oc_emu_kept_drop(struct kof_scanner *sc);
 /* Takes ownership of the finished run, gathers what it produced (objctx_emu_gather.c). */
+/* Routine v2 of a forced run (objctx_emu_dispatch.c, objctx_emu_rebuild.c): the case, its one dispatch, the
+ * callback the emulator reports to, and the capture. */
+enum oc_emu_case { OC_EMU_CASE_NONE = 0, OC_EMU_CASE_UNPACK = 1, OC_EMU_CASE_DECRYPT = 2 };
+uint32_t oc_emu_dispatch(uint32_t event, int from_written, uint32_t cur, uint32_t *next);
+uint32_t oc_emu_event(void *user, struct kgenome_emu *e, const struct kgenome_emu_event_info *ev);
+int      oc_emu_v2_begin(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struct kgenome_emu_events *ev);
+void     oc_emu_v2_end(struct kof_scanner *sc);
+uint32_t oc_emu_rebuild(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struct kgenome_emu *e,
+			const struct kgenome_emu_unp_report *rep);
+uint8_t *oc_emu_image_extras(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struct kgenome_emu *e, uint64_t base,
+			     kof_buf img, uint64_t *out_n);
 uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx, struct kof_scanner *sc,
 		       struct kgenome_emu *e, struct kgenome_emu_unp_report rep);
 int oc_emu_region(const struct kof_obj_ctx *ctx, uint32_t i,
@@ -81,8 +131,8 @@ uint32_t oc_emu_patch(const struct kof_obj_ctx *ctx, const uint8_t *find,
 		      const uint8_t *rep, uint32_t n);
 uint32_t oc_emu_write(const struct kof_obj_ctx *ctx, uint64_t va,
 			    const uint8_t *bytes, uint32_t n);
-int oc_emu_take(const struct kof_obj_ctx *ctx, uint32_t i);
-int oc_opened_already(const struct kof_obj_ctx *ctx);
+int oc_rebuild_take(const struct kof_obj_ctx *ctx, uint32_t i);
+int oc_rebuild_opened(const struct kof_obj_ctx *ctx);
 uint32_t oc_api_resolved(const struct kof_obj_ctx *ctx, uint32_t i,
 			 char *dll, uint32_t dll_cap, char *fn,
 			 uint32_t fn_cap);
@@ -91,7 +141,7 @@ uint32_t oc_sym_import(const struct kof_obj_ctx *ctx, const char *dll,
 
 /* ---- shared helpers (objctx.c) ---- */
 uint64_t oc_scan_room(const struct kof_scanner *sc);
-uint64_t oc_emit_all(const struct kof_obj_ctx *ctx, const uint8_t *p,
+uint64_t oc_rebuild_write_all(const struct kof_obj_ctx *ctx, const uint8_t *p,
 			 uint64_t n);
 /*
  * THE THREE WAYS AN OBJECT IS SAID TO BE CUT, each with the place that said it. The macros
@@ -193,12 +243,14 @@ uint64_t oc_unpack_entry(const struct kof_obj_ctx *ctx, uint32_t method,
 uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index);
 /* The walk behind kof_zip_next / kof_pdf_next (scan_facts.c). */
 const void *oc_view_next(const struct kof_obj_ctx *ctx, uint32_t *cursor);
+/* What a range of the object holds once decrypted, for its view (scan_norm_patch.c) - see norm_patch in kofcontent.h. */
+int oc_norm_patch(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len, const void *bytes, uint32_t n);
 
 /* ---- shared helpers (objctx.c) ---- */
 void oc_scan_release(struct kof_scanner *sc, uint64_t produced);
 uint32_t oc_broken_of_status(enum kuncoat_status st);
-void oc_incomplete(const struct kof_obj_ctx *ctx, uint32_t reason);
-int oc_emit(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n);
+void oc_rebuild_broken(const struct kof_obj_ctx *ctx, uint32_t reason);
+int oc_rebuild_write(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t n);
 
 /* ---- memory ceiling (objctx.c) ---- */
 void oc_scan_charge_(struct kof_scanner *sc, uint64_t n);
@@ -241,9 +293,6 @@ uint32_t oc_script_consts(struct kof_scanner *sc, uint32_t lang, kof_buf b, uint
  */
 struct oc_consts;
 uint32_t oc_syms_build(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kgenome_pe_imptab *imp, uint32_t *passes);
-/* The object whose text the next scan reads: its parse's island table is what the measure (kgenome_diag_text_req.obf_isl) is handed. Asked by every stage
- * that makes the scan with the object in hand, before it. */
-void oc_text_page(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 struct oc_consts *oc_text_consts(struct kof_scanner *sc, uint32_t lang, kof_buf b);
 int oc_text_eval_cut(const struct kof_scanner *sc);
 struct kgenome_diag_scan *oc_text_take(struct kof_scanner *sc, uint32_t lang, kof_buf b);
@@ -265,7 +314,7 @@ void oc_script_dec_end(struct oc_script_dec *d);
 uint32_t oc_script_form(const struct oc_script_form_req *rq, uint32_t *n_dec);
 
 /* ---- the interpreter, vtable entries (objctx_emu.c) ---- */
-void oc_emu_watch(const struct kof_obj_ctx *ctx, uint64_t rva,
+void oc_rebuild_oep_range(const struct kof_obj_ctx *ctx, uint64_t rva,
 			uint64_t len);
 uint64_t oc_emu_reg(const struct kof_obj_ctx *ctx, uint32_t gpr);
 uint32_t oc_emu_read(const struct kof_obj_ctx *ctx, uint64_t va,
@@ -277,45 +326,42 @@ uint32_t oc_emu_stop(const struct kof_obj_ctx *ctx);
 uint32_t oc_emu_resume(const struct kof_obj_ctx *ctx);
 
 /* ---- child production, vtable entries (objctx_child.c) ---- */
-int oc_window(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len);
-void oc_supersede(const struct kof_obj_ctx *ctx);
-int oc_section(const struct kof_obj_ctx *ctx, const char *name,
+int oc_rebuild_window(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len);
+void oc_rebuild_supersedes(const struct kof_obj_ctx *ctx);
+int oc_rebuild_section(const struct kof_obj_ctx *ctx, const char *name,
 		     uint64_t rva, uint64_t vsize, uint32_t perm,
 		     uint32_t flags);
-int oc_sections_reset(const struct kof_obj_ctx *ctx);
-uint32_t oc_produced_read(const struct kof_obj_ctx *ctx, uint64_t off,
+int oc_rebuild_reset(const struct kof_obj_ctx *ctx);
+uint32_t oc_rebuild_read(const struct kof_obj_ctx *ctx, uint64_t off,
 				void *out, uint32_t cap);
-int oc_produced_poke(const struct kof_obj_ctx *ctx, uint64_t off,
+int oc_rebuild_poke(const struct kof_obj_ctx *ctx, uint64_t off,
 			   const void *bytes, uint32_t n);
-void oc_packer_build(const struct kof_obj_ctx *ctx, const char *build);
-void oc_note_next(const struct kof_obj_ctx *ctx, const char *text);
-void oc_name_next(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len);
-uint64_t oc_layout_of_produced(const struct kof_obj_ctx *ctx);
-int oc_import(const struct kof_obj_ctx *ctx, const char *dll,
+void oc_rebuild_build(const struct kof_obj_ctx *ctx, const char *build);
+uint64_t oc_rebuild_layout_of_image(const struct kof_obj_ctx *ctx);
+int oc_rebuild_import(const struct kof_obj_ctx *ctx, const char *dll,
 		    const char *fn, uint32_t ordinal, uint64_t iat_rva);
-uint64_t oc_import_bytes(const struct kof_obj_ctx *ctx);
-int oc_import_at(const struct kof_obj_ctx *ctx, uint64_t rva);
+uint64_t oc_rebuild_import_bytes(const struct kof_obj_ctx *ctx);
+int oc_rebuild_import_at(const struct kof_obj_ctx *ctx, uint64_t rva);
 uint64_t oc_sec_span(const struct kof_scanner *sc);
-int oc_image(const struct kof_obj_ctx *ctx);
-uint64_t oc_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_t cap);
-int oc_derive(const struct kof_obj_ctx *ctx);
-void oc_child_want(const struct kof_obj_ctx *ctx, uint32_t want,
+int oc_rebuild_image(const struct kof_obj_ctx *ctx);
+uint64_t oc_rebuild_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_t cap);
+int oc_rebuild_derive(const struct kof_obj_ctx *ctx);
+void oc_rebuild_want(const struct kof_obj_ctx *ctx, uint32_t want,
 			 uint32_t level);
-void oc_child_format(const struct kof_obj_ctx *ctx, uint8_t fmt);
-void oc_child_entry(const struct kof_obj_ctx *ctx, uint32_t index);
 /* The next child's own image description (format, arch, subtype, entry, a copy of its
  * header struct) - see kof_src_declare_desc, sx_inherit_image. */
-void oc_child_desc(const struct kof_obj_ctx *ctx, uint8_t fmt, uint8_t arch, uint8_t subtype,
+void oc_rebuild_desc(const struct kof_obj_ctx *ctx, uint8_t fmt, uint8_t arch, uint8_t subtype,
 		   uint64_t entry_off, const void *img, uint32_t img_len);
-int oc_child_entry_rva(const struct kof_obj_ctx *ctx, uint64_t rva);
-int oc_child_dir(const struct kof_obj_ctx *ctx, uint32_t idx,
+int oc_rebuild_entry_point(const struct kof_obj_ctx *ctx, uint64_t rva);
+int oc_rebuild_dir(const struct kof_obj_ctx *ctx, uint32_t idx,
 		       uint64_t rva, uint64_t size);
-int oc_at(const struct kof_obj_ctx *ctx, uint64_t off);
-void oc_as_format(const struct kof_obj_ctx *ctx, uint8_t fmt,
+int oc_rebuild_at(const struct kof_obj_ctx *ctx, uint64_t off);
+void oc_rebuild_as(const struct kof_obj_ctx *ctx, uint8_t fmt,
 			uint8_t arch, uint64_t base);
 
 /* ---- child production (objctx_child.c) ---- */
 void oc_pend_clear(struct kof_scanner *sc);
+void oc_pend_crc(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len, int coded);
 int oc_pend_regions(struct kof_scanner *sc, uint32_t need);
 
 /* ---- what the units of the child family share (objctx_child*.c) ---- */
@@ -335,8 +381,7 @@ int oc_pend_regions(struct kof_scanner *sc, uint32_t need);
 #define EMIT_MAX (1u << 20)
 
 int oc_child_is64(const struct kof_obj_ctx *ctx);
-int oc_kid_push(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
-		    struct kof_objsrc *kid);
+int oc_kid_push(struct kof_scanner *sc, struct kof_objsrc *kid);
 void oc_scan_release_cb(void *sc, uint64_t produced);
 /* What one collected child costs besides its bytes (its record and its row in sc->child), charged to the
  * resident ceiling when it is pushed - see kid_charge, objctx_child_sink.c. */
@@ -356,7 +401,7 @@ void kof_scan_spill_hook(struct kof_scanner *sc, const struct kof_spill_io *io);
 
 /* ---- what the emulator units share (objctx_emu*.c) ---- */
 /*
- * Hand one recovered image to the sink. Emitted in pieces because oc_emit takes
+ * Hand one recovered image to the sink. Emitted in pieces because oc_rebuild_write takes
  * a uint32 length and refuses anything over EMIT_MAX - a decompressor already
  * works a window at a time and so does this.
  */
@@ -380,6 +425,11 @@ void kof_scan_spill_hook(struct kof_scanner *sc, const struct kof_spill_io *io);
  * a leftover. It goes out raw, one child per region, which is what this did for
  * everything before the reconstruction existed.
  */
+/* KNOWN DEFECT EMUUNI-D4 (2026-11-25, R) [sev M]: the tables of one run's output are fixed counts, not the input's.
+ * EMU_EXTRA_MAX 32 here, KOF_EMU_RGN_MAX 64 (scan_types.h), EH_MAX 64 (kofmod/emu_harvest.h). Trigger: a run that
+ * leaves more regions than the count. Effect: the rest is cut (said as KOF_BROKEN_LIMIT) by a number that follows
+ * no input or ledger (rule 4). Reproducer: none on the corpora (R). Fix: grow the tables with kof_tab_grow, charged
+ * to the scanner's ledger, so the ledger is the only bound. */
 #define EMU_EXTRA_MAX 32u
 
 struct emu_extra {
@@ -411,6 +461,15 @@ unsigned oc_diag_author_routes(const struct kof_obj_ctx *ctx);
 uint64_t oc_obj_anomalies(const struct kof_obj_ctx *ctx, uint8_t *fmt);
 uint8_t oc_diag_gate_shape(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t val);
 int oc_diag_gate_pass(uint8_t state);
+/* ONE CONDITION ON A FACT the engine publishes (KOF_DIAG_HAS_ATTRB, and a form's fact leaf: pack/diagform.h): 1 when the object
+ * holds it, 0 when it does not or has no answer (objctx_diag_gate.c). The gate and the fact leaf read this one function. */
+int oc_diag_fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t want);
+/* THE SYMBOL BLOCK A FACT READS (a count of imports or exports): the scanner's (oc_syms, built once per object) for an ELF or a PE in a
+ * scan, NULL otherwise. The one rule of the gate's fact and a metadata block's count (objctx_diag_gate.c). */
+const uint8_t *oc_fact_syms(const struct kof_obj_ctx *ctx, uint32_t *n);
+/* A module's kof_meta(): the words read by the leaf's one reader (kof_dsrc_query_of) and answered by the engine's one query
+ * (kof_meta_query), as a diagnose's KOF_META leaf is (objctx_diag_form.c). */
+int oc_meta_query(const struct kof_obj_ctx *ctx, const char *const *words, uint32_t n);
 int oc_diag_gate_defer(struct kof_scanner *sc, uint32_t i);
 void oc_diag_gate_settle(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 void oc_diag_gate_report(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t i, struct kof_diag_report *out);

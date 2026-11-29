@@ -9,6 +9,18 @@
  * A branch out of the span, a backward branch, and a call that the table did
  * not list.
  */
+
+/*
+ * IS THERE ALREADY A FIELD NODE AT THIS INSTRUCTION - the one duplicate test of the three field rules below (LGC-1d, lgfix1). They asked
+ * "any node at rip" in two places and "a field node at rip" in the third: when a call's node sat at its RESUME address (the next
+ * instruction), a field access that is that next instruction was dropped as a duplicate of the call. Every node is at its own first
+ * byte now (kgenome_diag_hit.at), so only a field node can be at a field access's instruction.
+ */
+int kgenome_diag_emu_field_dup(const struct kgenome_diag_hit *e, uint64_t rip)
+{
+	return e && e->at == rip && (e->cap == KGENOME_NUCLEO_ACTION_READ || e->cap == KGENOME_NUCLEO_ACTION_WRITE);
+}
+
 static enum kgenome_diag_emu_rel_act rel_branches(struct kgenome_diag_emu_rel_span *S,
 				 const struct kgenome_cell_insn *ci, uint32_t clen,
 				 uint64_t rip)
@@ -254,19 +266,7 @@ static void rel_field_global(struct kgenome_diag_emu_rel_walk *R, struct kgenome
 			for (t2 = 0; t2 < lv; t2++) {
 				const struct kgenome_diag_hit *e =
 				  kgenome_diag_scan_at(s, t2);
-				/* ONLY ANOTHER FIELD
-				 * NODE COUNTS. A node's
-				 * `at` is a call's RESUME
-				 * address, which is the
-				 * very next instruction -
-				 * and in diamorphine that
-				 * instruction IS the read
-				 * of kp.addr, so the two
-				 * collided and the read
-				 * was dropped. */
-				if (e && e->at == rip &&
-				    (e->cap == KGENOME_NUCLEO_ACTION_READ ||
-				     e->cap == KGENOME_NUCLEO_ACTION_WRITE))
+				if (kgenome_diag_emu_field_dup(e, rip))
 					dup2 = 1;
 			}
 			fh = dup2 ? NULL
@@ -277,7 +277,8 @@ static void rel_field_global(struct kgenome_diag_emu_rel_walk *R, struct kgenome
 			if (fh) {
 				fh->attr = tg -
 				  S->seen[z].val;
-				kgenome_diag_emu_field_value(fh, ci, mi);
+				kgenome_diag_hit_field_value(fh, ci, mi);
+				kgenome_diag_hit_site(fh, rip, ci->op, 0, ci->len);
 				kgenome_diag_note_in(s, fh,
 				  S->seen[z].node,
 				  mi == 0u
@@ -342,7 +343,8 @@ static void rel_field_held(struct kgenome_diag_emu_rel_walk *R, struct kgenome_d
 			for (t2 = 0; t2 < lv; t2++) {
 				const struct kgenome_diag_hit *e =
 				  kgenome_diag_scan_at(s, t2);
-				if (e && e->at == rip)
+				/* another FIELD node at this instruction (kgenome_diag_emu_field_dup): a call node is at its own first byte, never here */
+				if (kgenome_diag_emu_field_dup(e, rip))
 					dup2 = 1;
 			}
 			fh = dup2 ? NULL
@@ -354,7 +356,8 @@ static void rel_field_held(struct kgenome_diag_emu_rel_walk *R, struct kgenome_d
 			if (fh) {
 				fh->attr = (uint64_t)
 				  ci->o[mi].disp;
-				kgenome_diag_emu_field_value(fh, ci, mi);
+				kgenome_diag_hit_field_value(fh, ci, mi);
+				kgenome_diag_hit_site(fh, rip, ci->op, 0, ci->len);
 				kgenome_diag_note_in(s, fh,
 				  S->seen[z].node,
 				  mi == 0u
@@ -394,7 +397,7 @@ static enum kgenome_diag_emu_rel_act rel_field_token(struct kgenome_diag_emu_rel
 		for (t = 0; t < live; t++) {
 			const struct kgenome_diag_hit *e =
 			  kgenome_diag_scan_at(s, t);
-			if (e && e->at == rip)
+			if (kgenome_diag_emu_field_dup(e, rip))
 				dup = 1;
 		}
 		if (!dup) {
@@ -408,7 +411,8 @@ static enum kgenome_diag_emu_rel_act rel_field_token(struct kgenome_diag_emu_rel
 				fh->attr =
 				  (uint64_t)
 				  ci->o[mi].disp;
-				kgenome_diag_emu_field_value(fh, ci, mi);
+				kgenome_diag_hit_field_value(fh, ci, mi);
+				kgenome_diag_hit_site(fh, rip, ci->op, 0, ci->len);
 				if (own < live)
 					kgenome_diag_note_in(s, fh,
 					  (uint16_t)own,

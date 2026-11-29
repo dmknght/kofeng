@@ -79,38 +79,27 @@ static void random_tree(struct kof_form *f, uint32_t n_leaves_wanted)
 
 	f->n_node = 0;
 	for (i = 0; i < n_leaves_wanted; i++) {
-		f->node[f->n_node].op = KOF_FORM_OP_LEAF;
-		f->node[f->n_node].a = (uint8_t)(rnd() % f->n_match);
-		f->node[f->n_node].b = 0;
-		pending[np++] = (uint8_t)f->n_node++;
+		(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, (uint8_t)(rnd() % f->n_match), 0);
+		pending[np++] = (uint8_t)(f->n_node - 1u);
 		if (np >= 2u && f->n_node + 2u < KOF_FORM_MAX_NODE && rnd() % 3u) {
 			/* join the top two or negate the top one */
 			if (rnd() % 4u == 0) {
-				f->node[f->n_node].op = KOF_FORM_OP_NOT;
-				f->node[f->n_node].a = pending[np - 1u];
-				f->node[f->n_node].b = 0;
-				pending[np - 1u] = (uint8_t)f->n_node++;
+				(void)kof_form_add_node(f, KOF_FORM_OP_NOT, pending[np - 1u], 0);
+				pending[np - 1u] = (uint8_t)(f->n_node - 1u);
 			} else {
-				f->node[f->n_node].op = (rnd() & 1u) ? KOF_FORM_OP_AND : KOF_FORM_OP_OR;
-				f->node[f->n_node].a = pending[np - 2u];
-				f->node[f->n_node].b = pending[np - 1u];
+				(void)kof_form_add_node(f, (rnd() & 1u) ? KOF_FORM_OP_AND : KOF_FORM_OP_OR, pending[np - 2u], pending[np - 1u]);
 				np--;
-				pending[np - 1u] = (uint8_t)f->n_node++;
+				pending[np - 1u] = (uint8_t)(f->n_node - 1u);
 			}
 		}
 	}
 	while (np > 1u) {
-		f->node[f->n_node].op = (rnd() & 1u) ? KOF_FORM_OP_AND : KOF_FORM_OP_OR;
-		f->node[f->n_node].a = pending[np - 2u];
-		f->node[f->n_node].b = pending[np - 1u];
+		(void)kof_form_add_node(f, (rnd() & 1u) ? KOF_FORM_OP_AND : KOF_FORM_OP_OR, pending[np - 2u], pending[np - 1u]);
 		np--;
-		pending[np - 1u] = (uint8_t)f->n_node++;
+		pending[np - 1u] = (uint8_t)(f->n_node - 1u);
 	}
 	if (rnd() % 5u == 0 && f->n_node < KOF_FORM_MAX_NODE) {
-		f->node[f->n_node].op = KOF_FORM_OP_NOT;
-		f->node[f->n_node].a = (uint8_t)(f->n_node - 1u);
-		f->node[f->n_node].b = 0;
-		f->n_node++;
+		(void)kof_form_add_node(f, KOF_FORM_OP_NOT, (uint8_t)(f->n_node - 1u), 0);
 	}
 }
 
@@ -153,9 +142,8 @@ static struct kof_form *random_form(void)
 	}
 	nm = 1u + rnd() % 6u;
 	for (i = 0; i < nm; i++) {
-		struct kof_form_match *m = &f->match[f->n_match++];
+		struct kof_form_match *m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 
-		memset(m, 0, sizeof *m);
 		if (sim) {
 			m->kind = KOF_FORM_M_SIM;
 			m->thresh = (uint8_t)(1u + rnd() % 100u);
@@ -201,9 +189,16 @@ static int same_form(const struct kof_form *a, const struct kof_form *b)
 		    a->block[i].side != b->block[i].side || a->block[i].n_hash != b->block[i].n_hash ||
 		    memcmp(a->hash + a->block[i].first, b->hash + b->block[i].first, a->block[i].n_hash * 4u))
 			return 0;
-	for (i = 0; i < a->n_match; i++)
-		if (memcmp(&a->match[i], &b->match[i], sizeof a->match[i]))
+	/* field by field: a matcher's names are its own allocation (the tables grow, 2026-11-26), so its bytes are compared, not its pointer
+	 * nor the room it was made with */
+	for (i = 0; i < a->n_match; i++) {
+		const struct kof_form_match *x = &a->match[i], *y = &b->match[i];
+
+		if (x->kind != y->kind || x->rule != y->rule || x->thresh != y->thresh || x->anchor != y->anchor || x->n != y->n ||
+		    x->mask != y->mask || x->at != y->at || x->span != y->span || x->fact != y->fact || x->val != y->val ||
+		    (x->n && memcmp(x->arg, y->arg, x->n)))
 			return 0;
+	}
 	for (i = 0; i < a->n_node; i++)
 		if (memcmp(&a->node[i], &b->node[i], sizeof a->node[i]))
 			return 0;
@@ -350,6 +345,33 @@ static void sections(void)
 
 /* ---- bounds -------------------------------------------------------------------- */
 
+/* Room for `n` expression nodes, written by index (the table grows with kof_form_add_node; a case that writes a node by index asks for
+ * room first). n_node is left as it was. */
+static void node_room(struct kof_form *f, uint32_t n)
+{
+	uint16_t keep = f->n_node;
+
+	while (f->n_node < n && kof_form_add_node(f, 0, 0, 0) >= 0)
+		;
+	f->n_node = keep;
+}
+
+/* A second matcher like matcher `from`, with names of its own (a struct copy would share them). */
+static struct kof_form_match *match_copy(struct kof_form *f, uint32_t from)
+{
+	struct kof_form_match *m = kof_form_add_match(f, f->match[from].n_cap);
+	uint8_t *arg;
+
+	if (!m)
+		return NULL;
+	arg = m->arg;
+	*m = f->match[from];
+	m->arg = arg;
+	if (arg && f->match[from].arg)
+		memcpy(arg, f->match[from].arg, m->n_cap);
+	return m;
+}
+
 /* A minimal valid form: one literal, one ANY matcher, one leaf. */
 static struct kof_form *minimal(void)
 {
@@ -357,14 +379,13 @@ static struct kof_form *minimal(void)
 	struct kof_form_match *m;
 
 	kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"abcd", 4u);
-	m = &f->match[f->n_match++];
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 	m->kind = KOF_FORM_M_FIND;
 	m->rule = KOF_FORM_R_ANY;
 	m->n = 1;
 	m->mask = 1;
-	f->node[0].op = KOF_FORM_OP_LEAF;
-	f->n_node = 1;
+	(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, 0, 0);
+	node_room(f, 8);
 	return f;
 }
 
@@ -382,8 +403,10 @@ static void bounds(void)
 	for (i = 0; i < KOF_FORM_MAX_STR; i++)
 		if (kof_form_add_str(f, KOF_STR_LITERAL, 0, big, 3u) < 0)
 			break;
-	ok("64 strings fit", i == KOF_FORM_MAX_STR);
-	ok("the 65th string is refused, not dropped", kof_form_add_str(f, KOF_STR_LITERAL, 0, big, 3u) < 0 && f->n_str == 64u);
+	/* CHANGED 2026-11-26 (owner: the counts of a condition are not a fixed table): 64 fixed slots became a growing table bounded by the
+	 * marker index's one byte (256). It said "64 strings fit", "the 65th is refused". */
+	ok("256 strings fit (a marker index is a byte)", i == KOF_FORM_MAX_STR && f->n_str == 256u);
+	ok("the 257th string is refused, not dropped", kof_form_add_str(f, KOF_STR_LITERAL, 0, big, 3u) < 0 && f->n_str == 256u);
 	kof_form_free(f);
 	f = kof_form_new();
 	ok("a 512 byte literal fits", kof_form_add_str(f, KOF_STR_LITERAL, 0, big, 512u) == 0);
@@ -396,8 +419,8 @@ static void bounds(void)
 	for (i = 0; i < KOF_FORM_MAX_BLOCK; i++)
 		if (kof_form_add_block(f, 1u, 0, h, 16u) < 0)
 			break;
-	ok("32 blocks fit", i == KOF_FORM_MAX_BLOCK);
-	ok("the 33rd block is refused", kof_form_add_block(f, 1u, 0, h, 16u) < 0);
+	ok("256 blocks fit (a block index is a byte; was 32)", i == KOF_FORM_MAX_BLOCK && f->n_block == 256u);
+	ok("the 257th block is refused", kof_form_add_block(f, 1u, 0, h, 16u) < 0);
 	kof_form_free(f);
 	f = kof_form_new();
 	ok("a block of 128 hashes fits", kof_form_add_block(f, 1u, 0, h, KOF_FORM_HASH_MAX) == 0);
@@ -416,45 +439,51 @@ static void bounds(void)
 	ok("a block of 15 hashes does not check", kof_form_check(f) != NULL);
 	kof_form_free(f);
 
-	/* 16 names in one matcher fit, 17 do not */
+	/* 255 names in one matcher fit (its count is a byte; was 16): 16, 17 and 255 check; one past the room it was made with does not */
 	f = minimal();
-	for (i = 1; i < 20u; i++)
+	for (i = 1; i < 256u; i++)
 		kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"zzzz", 4u);
-	for (i = 1; i < 16u; i++)
+	for (i = 1; i < 255u; i++)
 		f->match[0].arg[i] = (uint8_t)i;
 	f->match[0].n = 16;
 	ok("a matcher of 16 names checks", kof_form_check(f) == NULL);
 	f->match[0].n = 17;
-	ok("a matcher of 17 names does not", kof_form_check(f) != NULL);
+	ok("a matcher of 17 names checks (it did not when 16 was a fixed array)", kof_form_check(f) == NULL);
+	f->match[0].n = 255;
+	ok("a matcher of 255 names checks", kof_form_check(f) == NULL);
+	w = wire_of(f, &n);
+	{
+		struct kof_form *g = w ? kof_form_decode(w, n, NULL) : NULL;
+
+		ok("and 255 names go over the wire and come back", g && g->match[0].n == 255u && same_form(f, g));
+		kof_form_free(g);
+	}
+	free(w);
+	f->match[0].n_cap = 254;
+	ok("a matcher that lists past its room does not check", kof_form_check(f) != NULL);
+	f->match[0].n_cap = 255;
+	ok("nor one without names", (f->match[0].n = 0, kof_form_check(f) != NULL));
+	f->match[0].n = 1;
+	ok("a matcher of more names than one byte counts cannot be made", kof_form_add_match(f, KOF_FORM_MAX_ARG + 1u) == NULL);
 	kof_form_free(f);
 
-	/* 128 nodes fit: 64 leaves, 63 ANDs, one NOT; one more does not */
+	/* 255 nodes fit (the count is a byte; was 128): 128 leaves over 128 matchers, 127 ANDs; one more does not */
 	f = kof_form_new();
 	kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"abcd", 4u);
-	for (i = 0; i < KOF_FORM_MAX_MATCH; i++) {
-		struct kof_form_match *m = &f->match[f->n_match++];
+	for (i = 0; i < 128u; i++) {
+		struct kof_form_match *m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 
-		memset(m, 0, sizeof *m);
 		m->kind = KOF_FORM_M_FIND;
 		m->rule = KOF_FORM_R_ANY;
 		m->n = 1;
 		m->mask = 1;
 	}
-	for (i = 0; i < KOF_FORM_MAX_MATCH; i++) {
-		f->node[f->n_node].op = KOF_FORM_OP_LEAF;
-		f->node[f->n_node].a = (uint8_t)i;
-		f->n_node++;
-	}
-	for (i = 0; i + 1u < KOF_FORM_MAX_MATCH; i++) {
-		f->node[f->n_node].op = KOF_FORM_OP_AND;
-		f->node[f->n_node].a = i ? (uint8_t)(KOF_FORM_MAX_MATCH + i - 1u) : 0;
-		f->node[f->n_node].b = (uint8_t)(i ? i + 1u : 1u);
-		f->n_node++;
-	}
-	f->node[f->n_node].op = KOF_FORM_OP_NOT;
-	f->node[f->n_node].a = (uint8_t)(f->n_node - 1u);
-	f->n_node++;
-	ok("an expression of 128 nodes (64 matchers, 63 ands, a not) checks", f->n_node == 128u && kof_form_check(f) == NULL);
+	for (i = 0; i < 128u; i++)
+		(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, (uint8_t)i, 0);
+	for (i = 0; i + 1u < 128u; i++)
+		(void)kof_form_add_node(f, KOF_FORM_OP_AND, i ? (uint8_t)(128u + i - 1u) : 0, (uint8_t)(i ? i + 1u : 1u));
+	ok("an expression of 255 nodes (128 matchers, 127 ands) checks", f->n_node == 255u && kof_form_check(f) == NULL);
+	ok("a 256th node cannot be made (the count is a byte)", kof_form_add_node(f, KOF_FORM_OP_NOT, 254, 0) < 0 && f->n_node == 255u);
 	w = wire_of(f, &n);
 	ok("and goes over the wire", w != NULL);
 	if (w) {
@@ -464,8 +493,9 @@ static void bounds(void)
 		kof_form_free(g);
 	}
 	free(w);
-	f->n_node = 129;
-	ok("129 nodes do not check", kof_form_check(f) != NULL);
+	f->n_node = 256;
+	ok("256 nodes do not check", kof_form_check(f) != NULL);
+	f->n_node = 255;
 	kof_form_free(f);
 
 	/* the stream bound: a stream one byte over refuses before it is read */
@@ -487,8 +517,7 @@ static void tree_and_stages(void)
 	uint8_t *w;
 
 	f = minimal();
-	f->match[f->n_match] = f->match[0];
-	f->n_match++;
+	(void)match_copy(f, 0);
 	f->node[0].op = KOF_FORM_OP_LEAF;
 	f->node[0].a = 0;
 	f->node[1].op = KOF_FORM_OP_LEAF;
@@ -559,19 +588,24 @@ static void tree_and_stages(void)
 		for (i = 0; i < KGENOME_MUTATION_MIN_HASH; i++)
 			h[i] = i + 1u;
 		kof_form_add_block(f, 1u, 0, h, KGENOME_MUTATION_MIN_HASH);
-		m = &f->match[f->n_match++];
-		memset(m, 0, sizeof *m);
+		m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 		m->kind = KOF_FORM_M_SIM;
 		m->thresh = 60;
 		m->n = 1;
 		f->n_sim = 1;
+		m->arg[0] = 0;
 		f->node[1].op = KOF_FORM_OP_LEAF;
 		f->node[1].a = 1;
 		f->node[2].op = KOF_FORM_OP_AND;
 		f->node[2].a = 0;
 		f->node[2].b = 1;
 		f->n_node = 3;
-		ok("a form of strings and blocks is refused (two stages)", kof_form_check(f) != NULL);
+		/* FLIPPED 2026-11-26 (owner: one condition over every kind of leaf): it said "a form of strings and blocks is refused (two
+		 * stages)"; such a form is asked at the similarity stage now, and an older engine refuses it. */
+		ok("a form of strings and blocks checks", kof_form_check(f) == NULL);
+		f->n_sim = 0;
+		ok("but the count of its similarity matchers is the form's", kof_form_check(f) != NULL);
+		f->n_sim = 1;
 	}
 	kof_form_free(f);
 
@@ -656,15 +690,13 @@ static struct kof_form *rich_strings(void)
 	kof_form_add_str(f, KOF_STR_LITERAL, KOF_STR_ICASE, (const uint8_t *)"abcd", 4u);        /* 0 */
 	kof_form_add_str(f, KOF_STR_HEX, 0, prog[0], prog_n[0]);                                  /* 1 */
 	kof_form_add_str(f, KOF_STR_LITERAL, KOF_STR_FULLWORD, (const uint8_t *)"wxyz", 4u);      /* 2 */
-	m = &f->match[f->n_match++];                                                              /* 0: ANY of 0, 1 */
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);                                                              /* 0: ANY of 0, 1 */
 	m->kind = KOF_FORM_M_FIND;
 	m->rule = KOF_FORM_R_ANY;
 	m->n = 2;
 	m->arg[1] = 1;
 	m->mask = 0x80000000u;
-	m = &f->match[f->n_match++];                                                              /* 1: 2 of 3 */
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);                                                              /* 1: 2 of 3 */
 	m->kind = KOF_FORM_M_FIND;
 	m->rule = KOF_FORM_R_MULTI;
 	m->n = 3;
@@ -672,8 +704,7 @@ static struct kof_form *rich_strings(void)
 	m->arg[2] = 2;
 	m->thresh = 2;
 	m->mask = 0x10u;
-	m = &f->match[f->n_match++];                                                              /* 2: AT entry + 8 */
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);                                                              /* 2: AT entry + 8 */
 	m->kind = KOF_FORM_M_FIND;
 	m->rule = KOF_FORM_R_AT;
 	m->n = 1;
@@ -681,6 +712,31 @@ static struct kof_form *rich_strings(void)
 	m->anchor = KOF_FORM_ANCHOR_ENTRY;
 	m->at = 8;
 	leaf(f, 0); leaf(f, 1); join(f, KOF_FORM_OP_AND, 0, 1); leaf(f, 2); join(f, KOF_FORM_OP_OR, 2, 3);
+	return f;
+}
+
+static struct kof_form *rich_blocks(void);
+
+/* FIND IN RANGE: at least 2 of 3 markers whose match starts in [EOF - 16, EOF - 8]. */
+static struct kof_form *rich_range(void)
+{
+	struct kof_form *f = kof_form_new();
+	struct kof_form_match *m;
+
+	kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"abcd", 4u);
+	kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"efgh", 4u);
+	kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"ijkl", 4u);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
+	m->kind = KOF_FORM_M_FIND;
+	m->rule = KOF_FORM_R_RANGE_MULTI;
+	m->thresh = 2;
+	m->n = 3;
+	m->arg[1] = 1;
+	m->arg[2] = 2;
+	m->anchor = KOF_FORM_ANCHOR_EOF;
+	m->at = -16;
+	m->span = 8;
+	leaf(f, 0);
 	return f;
 }
 
@@ -694,8 +750,7 @@ static struct kof_form *rich_blocks(void)
 		h[i] = i * 31u + 7u;
 	kof_form_add_block(f, 0x20u, 0, h, 20u);
 	kof_form_add_block(f, 0x40000000u, 1, h, KOF_FORM_HASH_MAX);
-	m = &f->match[f->n_match++];
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 	m->kind = KOF_FORM_M_SIM;
 	m->thresh = 75;
 	m->n = 2;
@@ -752,7 +807,9 @@ static void one_field_at_a_time(void)
 		ok("a hex program that is not one (bytes of nothing)", kof_form_check(h) != NULL);
 		kof_form_free(h);
 	}
-	MUT(rich_strings(), "a matcher rule this build does not know", match[0].rule, 4u);
+	/* 4 was this test's unknown rule until FIND IN RANGE took 4..6 (2026-11-25): an older build refuses them as this one
+	 * refuses 7 - the same check, one past the last rule it knows. */
+	MUT(rich_strings(), "a matcher rule this build does not know", match[0].rule, (uint8_t)(KOF_FORM_R_RANGE_MULTI + 1u));
 	MUT(rich_strings(), "a matcher of a kind this build does not know", match[0].kind, 2u);
 	MUT(rich_strings(), "a searching matcher with an anchor", match[0].anchor, 1u);
 	MUT(rich_strings(), "a searching matcher with a step", match[0].at, 4);
@@ -882,18 +939,12 @@ static void one_field_at_a_time(void)
 
 static void leaf(struct kof_form *f, uint8_t m)
 {
-	f->node[f->n_node].op = KOF_FORM_OP_LEAF;
-	f->node[f->n_node].a = m;
-	f->node[f->n_node].b = 0;
-	f->n_node++;
+	(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, m, 0);
 }
 
 static void join(struct kof_form *f, uint8_t op, uint8_t a, uint8_t b)
 {
-	f->node[f->n_node].op = op;
-	f->node[f->n_node].a = a;
-	f->node[f->n_node].b = b;
-	f->n_node++;
+	(void)kof_form_add_node(f, op, a, b);
 }
 
 static int says(struct kof_form *f, const char *want)
@@ -913,11 +964,8 @@ static void spelling(void)
 	struct kof_form *f = minimal();
 	char tiny[4];
 
-	f->n_match = 4;
-	for (int i = 1; i < 4; i++) {
-		f->match[i] = f->match[0];
-		f->match[i].arg[0] = 0;
-	}
+	for (int i = 1; i < 4; i++)
+		(void)match_copy(f, 0);
 	/* 0 & !1 | 2 */
 	f->n_node = 0;
 	leaf(f, 0); leaf(f, 1); join(f, KOF_FORM_OP_NOT, 1, 0); join(f, KOF_FORM_OP_AND, 0, 2); leaf(f, 2);
@@ -941,6 +989,50 @@ static void spelling(void)
 	kof_form_free(f);
 }
 
+/*
+ * THE RANGE RULES (pack/diagform.h, RANGE_*): the span rides in the FIND item's mask slot and comes back whole, every
+ * field the rule does not use is refused, and a rule past the last this build knows is refused as an older build refuses
+ * these (its check stops at AT: base's own diag_form_wire.c set match[0].rule = 4 and expected a refusal).
+ */
+static void range_rule(void)
+{
+	struct kof_form *f = rich_range(), *g = NULL;
+	size_t n = 0;
+	uint8_t *w;
+
+	ok("a range form checks clean", kof_form_check(f) == NULL);
+	w = wire_of(f, &n);
+	g = w ? kof_form_decode(w, n, NULL) : NULL;
+	ok("a range form round-trips with its span, anchor, start and threshold", g && same_form(f, g) && g->match[0].span == 8u &&
+	   g->match[0].at == -16 && g->match[0].anchor == KOF_FORM_ANCHOR_EOF && g->match[0].thresh == 2u && g->match[0].mask == 0u);
+	kof_form_free(g);
+	free(w);
+	kof_form_free(f);
+	f = rich_range();
+	f->match[0].span = 0;
+	ok("a range of one place (start == end) checks clean", kof_form_check(f) == NULL);
+	kof_form_free(f);
+	f = rich_range();
+	f->match[0].rule = KOF_FORM_R_RANGE_ANY;
+	f->match[0].thresh = 0;
+	ok("RANGE_ANY with no threshold checks clean", kof_form_check(f) == NULL);
+	kof_form_free(f);
+	MUT(rich_range(), "a range matcher with a region", match[0].mask, 1u);
+	MUT(rich_range(), "a range matcher with an anchor this build does not know", match[0].anchor, 3u);
+	MUT(rich_range(), "RANGE_MULTI with a threshold of zero", match[0].thresh, 0u);
+	MUT(rich_range(), "RANGE_MULTI with more than it lists", match[0].thresh, 4u);
+	MUT(rich_strings(), "a searching matcher with a span", match[0].span, 1u);
+	MUT(rich_strings(), "AT with a span", match[2].span, 1u);
+	MUT(rich_blocks(), "a similarity matcher with a span", match[0].span, 1u);
+	{
+		struct kof_form *h = rich_range();
+
+		h->match[0].rule = KOF_FORM_R_RANGE_ALL;
+		ok("RANGE_ALL with a threshold is refused", kof_form_check(h) != NULL);
+		kof_form_free(h);
+	}
+}
+
 int main(void)
 {
 	make_programs();
@@ -951,6 +1043,7 @@ int main(void)
 	bounds();
 	tree_and_stages();
 	one_field_at_a_time();
+	range_rule();
 	spelling();
 	if (failures) {
 		printf("diag_form_wire: %d FAIL\n", failures);

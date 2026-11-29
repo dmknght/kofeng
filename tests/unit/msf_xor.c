@@ -248,7 +248,7 @@ int main(int argc, char **argv)
 		 * layer that is nothing but a forty-six byte decryptor in
 		 * front of the next layer's ciphertext is not a thing
 		 * recovered, and the module says so with
-		 * kunp_rcstruct_supersedes. Only the program at the bottom
+		 * kof_rebuild_supersedes. Only the program at the bottom
 		 * comes out.
 		 */
 		printf("  ba lớp bọc -> %llu object con\n",

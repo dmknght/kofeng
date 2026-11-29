@@ -37,6 +37,7 @@
 static int fails;
 
 static struct kof_editor E;
+#include "draft_cat.h"   /* the tree's own Pathogens catalog lent to the editor (dc_load): a unit's type is its variant's */
 static char dir[256];
 static char msg[800];
 
@@ -328,8 +329,7 @@ static void new_draft(void)
 	memset(&E.dr, 0, sizeof E.dr);
 	E.dr.blk = calloc(64, sizeof *E.dr.blk);
 	E.dr.fmt_mask = 1u << KOF_FMT_ELF;
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
+	(void)dc_load(&E, "bases/pathogens");
 }
 
 /* One block of a real file into the block table, as the engine's carve offers it. */
@@ -379,12 +379,12 @@ static uint32_t load_file(const char *stem, int *linked)
 		if (DS->item[i].kind == KDS_SIMILAR)
 			pct = DS->item[i].a;
 	}
-	snprintf(E.dr.family, sizeof E.dr.family, "%.40s", v.family);
-	snprintf(E.dr.variant, sizeof E.dr.variant, "%.40s_%.20s", v.family, v.variant);
 	blk_set_picked(&E, blk, 1);
 	g = grp_of_block(&E, blk);
+	/* the unit's own family and variant (2026-11-27: they were the header's); its type is the variant's in the catalog */
+	snprintf(E.dr.grp[g].family, sizeof E.dr.grp[g].family, "%.40s", v.family);
+	snprintf(E.dr.grp[g].variant, sizeof E.dr.grp[g].variant, "%.40s_%.20s", v.family, v.variant);
 	snprintf(E.dr.grp[g].tag, sizeof E.dr.grp[g].tag, "%s", v.tag);
-	E.dr.grp[g].utype = (uint8_t)(v.type + 1u);
 	E.dr.grp[g].pct = (uint8_t)pct;
 	*linked = draft_link_unit(&E, 1, g, dir, idof(stem), stem);
 	kof_dsrc_view_free(&v);
@@ -424,7 +424,8 @@ static uint32_t add_new_unit(uint32_t seed, const char *tag)
 	blk_set_picked(&E, blk, 1);
 	g = grp_of_block(&E, blk);
 	snprintf(E.dr.grp[g].tag, sizeof E.dr.grp[g].tag, "%s", tag);
-	E.dr.grp[g].utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1u);
+	snprintf(E.dr.grp[g].family, sizeof E.dr.grp[g].family, "%s", "Mirai");
+	snprintf(E.dr.grp[g].variant, sizeof E.dr.grp[g].variant, "%s", "Mirai_A");     /* Botnet in the tree's catalog */
 	E.dr.grp[g].pct = 70;
 	return g;
 }
@@ -712,9 +713,10 @@ static void not_linked(void)
 		E.dr.grp[0].pct = 60;
 		CK(draft_link_unit(&E, 1, 0, dir, idof("botnet_mirai_mirai-flood_01"), "botnet_mirai_mirai-flood_01") == 0);
 		E.dr.grp[0].pct = saved.pct;
-		E.dr.grp[0].utype = (uint8_t)(KOF_MALTYPE_TROJAN + 1u);
+		/* another variant (here one the catalog does not have: no type) is another diagnose */
+		snprintf(E.dr.grp[0].variant, sizeof E.dr.grp[0].variant, "%s", "Mirai_Q");
 		CK(draft_link_unit(&E, 1, 0, dir, idof("botnet_mirai_mirai-flood_01"), "botnet_mirai_mirai-flood_01") == 0);
-		E.dr.grp[0].utype = saved.utype;
+		snprintf(E.dr.grp[0].variant, sizeof E.dr.grp[0].variant, "%s", saved.variant);
 		E.dr.grp[0].tag[0] = 'X';
 		CK(draft_link_unit(&E, 1, 0, dir, idof("botnet_mirai_mirai-flood_01"), "botnet_mirai_mirai-flood_01") == 0);
 		E.dr.grp[0].tag[0] = saved.tag[0];
@@ -996,7 +998,8 @@ static void re_added(void)
 	blk_set_picked(&E, blk, 1);
 	g = grp_of_block(&E, blk);
 	snprintf(E.dr.grp[g].tag, sizeof E.dr.grp[g].tag, "Mirai-flood");
-	E.dr.grp[g].utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1u);
+	snprintf(E.dr.grp[g].family, sizeof E.dr.grp[g].family, "%s", "Mirai");
+	snprintf(E.dr.grp[g].variant, sizeof E.dr.grp[g].variant, "%s", "Mirai_A");
 	E.dr.grp[g].pct = 70;
 	before = snap();
 	CK(save() == 0);
@@ -1203,10 +1206,16 @@ static void limits(void)
 	/* a name too long for a diagnose */
 	clean();
 	new_draft();
-	(void)add_new_unit(72, "Mirai-flood");
-	memset(E.dr.family, 'a', 60u);
-	E.dr.family[60] = 0;
-	snprintf(E.dr.variant, sizeof E.dr.variant, "%s_A", E.dr.family);
+	{
+		uint32_t g = add_new_unit(72, "Mirai-flood");
+
+		char longname[61];
+
+		memset(longname, 'a', 60u);
+		longname[60] = 0;
+		snprintf(E.dr.grp[g].family, sizeof E.dr.grp[g].family, "%s", longname);
+		snprintf(E.dr.grp[g].variant, sizeof E.dr.grp[g].variant, "%s_A", longname);
+	}
 	rc = save();
 	CKM(rc < 0 && count_files() == 0u, "a long name");
 
@@ -1305,11 +1314,10 @@ static void conditions(void)
 	q->mask = KOF_SCAN_ELF_CODE;
 	c = &E.dr.cnd[E.dr.n_cnd++];
 	memset(c, 0, sizeof *c);
-	snprintf(c->expr, sizeof c->expr, "1");
-	c->utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1u);
+	snprintf(c->expr, sizeof c->expr, "M1");
+	snprintf(c->family, sizeof c->family, "Mirai");
+	snprintf(c->variant, sizeof c->variant, "Mirai_A");
 	snprintf(c->tag, sizeof c->tag, "flood");
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
 	E.dr.fmt_mask = 1u << KOF_FMT_ELF;
 	rc = save();
 	CKM(rc == 1, "the condition is written");
@@ -1506,7 +1514,7 @@ static void failures(void)
 	copy_real_all();
 	load_all8();
 	CK(untick("botnet_mirai_mirai-flood_01"));
-	E.dr.grp[0].utype = 0;
+	E.dr.grp[0].variant[0] = 0;                          /* no variant: no type */
 	before = snap();
 	CK(save() < 0 && strstr(msg, "Not written") != NULL);
 	after = snap();
@@ -1522,8 +1530,6 @@ static void seam(void)
 
 	clean();
 	new_draft();
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
 	g = add_new_unit(31, "flood");
 	(void)g;
 	CK(draft_generate_with(&E, dir, msg, sizeof msg, 0) == 1);

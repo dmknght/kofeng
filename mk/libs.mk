@@ -200,3 +200,16 @@ $(KUNCOAT_LIB): $(UC_OBJ)
 	@$(call RM,$@)
 	$(AR) rcs $@ $^
 
+# THE OBFUSCATION MODEL TABLES (libgenome/phenotype/diag_text_obf_model.c) are written from the clean script corpus by
+# tools/obfmodel/obf_model_gen.c, which links this lib (the features and the 3-grams it fits on are the lib's own) and is
+# not run by `make`: the corpus is not in this tree. The tables are checked in and carry the checksum the generator wrote
+# (tests/lib/genome/diag_text_obf.c recomputes it). Re-running it needs the corpus on disk: CORPUS=<the directory that
+# holds manifest.tsv and splits.tsv>.
+CORPUS ?=
+.PHONY: obf-model
+obf-model: $(KGENOME_LIB)
+	@$(if $(CORPUS),$(NOOP),$(error obf-model: pass CORPUS=<the corpus directory holding manifest.tsv and splits.tsv>))
+	@$(call MKDIR,$(TEST))
+	$(CC) -O2 -std=gnu11 -Ilibkofeng/kofcore -Ilibgenome -Ilibuncoat tools/obfmodel/obf_model_gen.c $(KGENOME_LIB) -lm -o $(TEST)/obf_model_gen$(EXE)
+	@$(call EXEC,$(TEST)/obf_model_gen$(EXE)) $(CORPUS) libgenome/phenotype/diag_text_obf_model.c
+

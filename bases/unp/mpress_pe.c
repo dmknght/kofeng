@@ -76,7 +76,7 @@
  * the LZMA stub does. An earlier MPRESS with a different coding, and the two
  * bytes this reads as properties are the first two bytes of its stream.
  *
- * So they are reported KOF_UNP_UNSUPPORTED, which is what they are: a version
+ * So they are reported KOF_BROKEN_UNSUPPORTED, which is what they are: a version
  * this build lacks. Adding that coding is a separate piece of work with its own
  * measurement, and until it happens these two objects are honestly described
  * rather than quietly declared clean.
@@ -229,13 +229,13 @@ struct mp_build {
 };
 
 static const struct mp_build mp_builds[] = {
-	{ 0x2b6u, 0x2bcu, 0x2b8u, 1u, "PE:MPRESS 1.01-1.05 LZMAT" },
-	{ 0x29eu, 0x2a4u, 0x2a0u, 1u, "PE:MPRESS 1.07-1.27 LZMAT" },
-	{ 0x299u, 0x29fu, 0x29bu, 1u, "PE:MPRESS 2.01 LZMAT" },
-	{ 0xb57u, 0xb5du, 0xb59u, 0u, "PE:MPRESS 2.05 LZMA" },
-	{ 0x29cu, 0x2a2u, 0x29eu, 1u, "PE:MPRESS 2.05 LZMAT" },
-	{ 0xb5au, 0xb60u, 0xb5cu, 0u, "PE:MPRESS 2.12-2.19 LZMA" },
-	{ 0x29fu, 0x2a5u, 0x2a1u, 1u, "PE:MPRESS 2.12-2.19 LZMAT" }
+	{ 0x2b6u, 0x2bcu, 0x2b8u, 1u, "1.01-1.05 LZMAT" },
+	{ 0x29eu, 0x2a4u, 0x2a0u, 1u, "1.07-1.27 LZMAT" },
+	{ 0x299u, 0x29fu, 0x29bu, 1u, "2.01 LZMAT" },
+	{ 0xb57u, 0xb5du, 0xb59u, 0u, "2.05 LZMA" },
+	{ 0x29cu, 0x2a2u, 0x29eu, 1u, "2.05 LZMAT" },
+	{ 0xb5au, 0xb60u, 0xb5cu, 0u, "2.12-2.19 LZMA" },
+	{ 0x29fu, 0x2a5u, 0x2a1u, 1u, "2.12-2.19 LZMAT" }
 };
 
 /*
@@ -287,8 +287,8 @@ static const struct mp_build *mp_build_of(const struct kof_obj_ctx *ctx,
  *
  * MPRESS keeps the program's real entry point in a fix-up stub that it
  * compressed together with the program, so it is knowable only after the
- * content exists. kunp_rcstruct_read reaches back into the produced child to find it
- * and kunp_rcstruct_entry says what it is; see produced_read in kofsig.h for why
+ * content exists. kof_rebuild_read reaches back into the produced child to find it
+ * and kof_rebuild_entry_point says what it is; see produced_read in kofsig.h for why
  * unpack_peek cannot do this.
  *
  * The child is a flat image - file offset equals RVA, which is how the
@@ -329,7 +329,7 @@ static int mp_fixup(const struct kof_obj_ctx *ctx, const struct kof_pe_info *pe,
 	      kof_u32(ep_off + b->fso) - pcs;
 	if (fix >= ps->mem_size)
 		return 0;
-	if (kunp_rcstruct_read((uint64_t)ps->mem_rva + fix + 7u, &mark, 1u) != 1u)
+	if (kof_rebuild_read((uint64_t)ps->mem_rva + fix + 7u, &mark, 1u) != 1u)
 		return 0;
 	for (k = 0; k < sizeof mp_fixes / sizeof mp_fixes[0]; k++)
 		if (mp_fixes[k].mark == mark) {
@@ -355,7 +355,7 @@ static uint32_t mp_oep_of(const struct kof_obj_ctx *ctx,
 	at = fix + mp_fixes[row].oep;
 	if (at + 4u > pe->sec[found].mem_size)
 		return 0;
-	if (kunp_rcstruct_read(sect_rva + at, raw, 4u) != 4u)
+	if (kof_rebuild_read(sect_rva + at, raw, 4u) != 4u)
 		return 0;
 	return (uint32_t)sect_rva + fix + mp_fixes[row].hints +
 	       ((uint32_t)raw[0] | ((uint32_t)raw[1] << 8) |
@@ -397,7 +397,7 @@ static uint32_t mp_str_at(const struct kof_obj_ctx *ctx, uint64_t off,
 	while (n + 1u < cap) {
 		uint8_t c = 0;
 
-		if (kunp_rcstruct_read(off + n, &c, 1u) != 1u)
+		if (kof_rebuild_read(off + n, &c, 1u) != 1u)
 			return cap;
 		out[n] = (char)c;
 		if (!c)
@@ -449,7 +449,7 @@ static uint32_t mp_imports(const struct kof_obj_ctx *ctx,
 		int32_t diff;
 		uint32_t len, cnt = 0;
 
-		if (rp + 4u > lim || kunp_rcstruct_read(sect + rp, raw, 4u) != 4u)
+		if (rp + 4u > lim || kof_rebuild_read(sect + rp, raw, 4u) != 4u)
 			return 0;
 		diff = (int32_t)((uint32_t)raw[0] | ((uint32_t)raw[1] << 8) |
 				 ((uint32_t)raw[2] << 16) |
@@ -467,7 +467,7 @@ static uint32_t mp_imports(const struct kof_obj_ctx *ctx,
 			uint8_t b = 0;
 
 			if (rp >= lim ||
-			    kunp_rcstruct_read(sect + rp, &b, 1u) != 1u)
+			    kof_rebuild_read(sect + rp, &b, 1u) != 1u)
 				return 0;
 			if (!b)
 				break;
@@ -480,13 +480,13 @@ static uint32_t mp_imports(const struct kof_obj_ctx *ctx,
 			if (b <= 0x20u) {
 				uint8_t o2[2] = { 0, 0 };
 
-				if (kunp_rcstruct_read(sect + rp + 1u, o2,
+				if (kof_rebuild_read(sect + rp + 1u, o2,
 						       2u) != 2u)
 					return 0;
-				if (!kunp_rcstruct_import(dll, 0,
+				if (!kof_rebuild_import(&(struct kof_rebuild_import_req){ dll, 0,
 							  (uint32_t)o2[0] |
 							  ((uint32_t)o2[1] << 8),
-							  dest + cnt * 4u))
+							  dest + cnt * 4u }))
 					return 0;
 				rp += 3u;
 			} else {
@@ -494,8 +494,8 @@ static uint32_t mp_imports(const struct kof_obj_ctx *ctx,
 						MP_IMP_NAME);
 				if (len >= MP_IMP_NAME || !len)
 					return 0;
-				if (!kunp_rcstruct_import(dll, fn, 0,
-							  dest + cnt * 4u))
+				if (!kof_rebuild_import(&(struct kof_rebuild_import_req){ dll, fn, 0,
+							  dest + cnt * 4u }))
 					return 0;
 				rp += len + 1u;
 			}
@@ -528,12 +528,12 @@ static uint32_t mp_imports(const struct kof_obj_ctx *ctx,
 static uint32_t mp_place_imports(const struct kof_obj_ctx *ctx,
 				 const struct kof_pe_info *pe)
 {
-	uint64_t need = kunp_rcstruct_import_bytes();
+	uint64_t need = kof_rebuild_import_bytes();
 	uint32_t base = (uint32_t)pei_image_end(pe);
 
 	if (!need || need > MP_IMP_CAP)
 		return 0;
-	if (!kunp_rcstruct_import_at(base))
+	if (!kof_rebuild_import_at(base))
 		return 0;
 	return (uint32_t)need;
 }
@@ -568,7 +568,7 @@ static int mp_zero_run(const struct kof_obj_ctx *ctx, uint64_t at, uint32_t n)
 	while (n) {
 		uint32_t want = n > sizeof b ? (uint32_t)sizeof b : n;
 
-		got = kunp_rcstruct_read(at, b, want);
+		got = kof_rebuild_read(at, b, want);
 		if (got != want)
 			return 0;
 		for (k = 0; k < got; k++)
@@ -716,7 +716,7 @@ static void mp_split(const struct kof_obj_ctx *ctx,
 	 * before the content existed: they sit between the old boundaries, and
 	 * correcting entries one at a time cannot express that.
 	 */
-	if (!kunp_rcstruct_reset())
+	if (!kof_rebuild_reset())
 		return;
 	for (i = 0; i < pe->sec_count && i < KOF_PE_MAX_SECTIONS; i++) {
 		const struct kof_pe_sec *t = &pe->sec[i];
@@ -730,16 +730,16 @@ static void mp_split(const struct kof_obj_ctx *ctx,
 				for (c = 0; c < 8u; c++)
 					nm[c] = sec[q].nm[c];
 				nm[8] = 0;
-				if (kunp_rcstruct_section(nm, sec[q].rva, sec[q].len,
+				if (kof_rebuild_section(&(struct kof_rebuild_section_req){ nm, sec[q].rva, sec[q].len,
 						    sec[q].code
-						    ? (KUNP_PERM_R |
-						       KUNP_PERM_X)
-						    : (KUNP_PERM_R |
-						       KUNP_PERM_W),
+						    ? (KOF_REBUILD_PERM_R |
+						       KOF_REBUILD_PERM_X)
+						    : (KOF_REBUILD_PERM_R |
+						       KOF_REBUILD_PERM_W),
 						    (sec[q].code
 						     ? KOF_SECF_CODE
 						     : KOF_SECF_DATA) |
-						    KOF_SECF_REBUILT) < 0)
+						    KOF_SECF_REBUILT }) < 0)
 					return;
 			}
 			continue;
@@ -754,17 +754,17 @@ static void mp_split(const struct kof_obj_ctx *ctx,
 		 * to DATA - measured on update_v103.exe, a DATA region of 3972
 		 * bytes with not one non-zero byte in it.
 		 */
-		if (kunp_rcstruct_section(t->name, t->mem_rva, t->mem_size,
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ t->name, t->mem_rva, t->mem_size,
 				    kof_pe_perm_decl(t->perm),
 				    ((t->perm & KOF_PE_PERM_X) ? KOF_SECF_CODE
 							       : KOF_SECF_DATA) |
-				    KOF_SECF_READ) < 0)
+				    KOF_SECF_READ }) < 0)
 			return;
 		if (pei_span(t) > t->mem_size &&
-		    kunp_rcstruct_section("", t->mem_rva + t->mem_size,
+		    kof_rebuild_section(&(struct kof_rebuild_section_req){ "", t->mem_rva + t->mem_size,
 				    pei_span(t) - t->mem_size,
 				    kof_pe_perm_decl(t->perm),
-				    KOF_SECF_PAD | KOF_SECF_READ) < 0)
+				    KOF_SECF_PAD | KOF_SECF_READ }) < 0)
 			return;
 	}
 	/*
@@ -781,9 +781,9 @@ static void mp_split(const struct kof_obj_ctx *ctx,
 	 * of it outside every declared section.
 	 */
 	if (imp_len)
-		kunp_rcstruct_section(".kofimp", imp_base, imp_len,
-				      KUNP_PERM_R,
-				      KOF_SECF_DATA | KOF_SECF_SYNTHETIC);
+		kof_rebuild_section(&(struct kof_rebuild_section_req){ ".kofimp", imp_base, imp_len,
+				      KOF_REBUILD_PERM_R,
+				      KOF_SECF_DATA | KOF_SECF_SYNTHETIC });
 }
 
 void kof_unpack(const struct kof_obj_ctx *ctx)
@@ -807,7 +807,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * at a different offset from the entry point.
 	 */
 	if (build)
-		kunp_rcstruct_build(build->name);
+		kof_rebuild_build(build->name);
 
 	for (i = 0; i < pe->sec_count && i < KOF_PE_MAX_SECTIONS; i++) {
 		const struct kof_pe_sec *s = &pe->sec[i];
@@ -861,7 +861,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * seventh is the PE32+ one.
 	 */
 	if (!build && !pe->pe32_plus)
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 
 	stream = pe->sec[found].file_off;
 	u_len  = pe->sec[found].mem_size;
@@ -900,7 +900,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * DAMAGED - the file is intact and it is this build that falls
 		 * short, and kofsig.h reserves each word for exactly that.
 		 */
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 	}
 
 	/*
@@ -924,7 +924,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * Asked for through the method id because the transform needs the
 	 * whole decoded output and a module has no buffer to hold it - the
 	 * host does the decode, so the host does the undo, exactly as it
-	 * already does for KOF_UNP_LZMA2_BCJ_X86.
+	 * already does for KUNCOAT_METHOD_LZMA2_BCJ_X86.
 	 *
 	 * THE WIDTH COMES FROM THE FILE, and it has to: the two stubs convert
 	 * different opcodes, and the wide rule applied to a 32 bit image
@@ -932,7 +932,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 */
 	/*
 	 * THE HEADER FIRST, THEN THE IMAGE. The child is built in order - see
-	 * kofsig.h on kunp_static_decode, which says plainly that a module may
+	 * kofsig.h on kuncoat_decompress, which says plainly that a module may
 	 * "put more after the decompressed bytes", so it may equally put
 	 * something before them.
 	 *
@@ -962,10 +962,10 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * content: measured on update_v103.exe, a DATA region of 3972
 		 * bytes without one non-zero byte in it.
 		 */
-		if (kunp_rcstruct_section(t->name, t->mem_rva, t->mem_size,
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ t->name, t->mem_rva, t->mem_size,
 				    kof_pe_perm_decl(t->perm),
-				    KOF_SECF_DATA | KOF_SECF_READ) < 0)
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				    KOF_SECF_DATA | KOF_SECF_READ }) < 0)
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		/*
 		 * AND NOT AFTER THE LAST ONE.
 		 *
@@ -981,11 +981,11 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 */
 		if (pei_span(t) > t->mem_size &&
 		    (build || i + 1u < pe->sec_count) &&
-		    kunp_rcstruct_section("", t->mem_rva + t->mem_size,
+		    kof_rebuild_section(&(struct kof_rebuild_section_req){ "", t->mem_rva + t->mem_size,
 				    pei_span(t) - t->mem_size,
 				    kof_pe_perm_decl(t->perm),
-				    KOF_SECF_PAD | KOF_SECF_READ) < 0)
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				    KOF_SECF_PAD | KOF_SECF_READ }) < 0)
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	}
 	/*
 	 * A PAGE PAST THE END, RESERVED ONLY WHERE IT COULD BE USED.
@@ -999,18 +999,18 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * file that has none.
 	 */
 	if (build &&
-	    kunp_rcstruct_section("", pei_image_end(pe), PEI_PAGE, KUNP_PERM_R,
-			    KOF_SECF_PAD | KOF_SECF_READ) < 0)
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
-	if (!kunp_rcstruct_image())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	    kof_rebuild_section(&(struct kof_rebuild_section_req){ "", pei_image_end(pe), PEI_PAGE, KOF_REBUILD_PERM_R,
+			    KOF_SECF_PAD | KOF_SECF_READ }) < 0)
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
+	if (!kof_rebuild_image())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	/*
 	 * The second stage's entry, which is all that is knowable here. The
 	 * program's own is read out of the fix-up stub once the content exists
 	 * and replaces this - see mp_oep_of below. A child with no entry at all
 	 * is a PE nothing will run or disassemble from.
 	 */
-	kunp_rcstruct_entry(s2);
+	kof_rebuild_entry_point(s2);
 
 	/*
 	 * THE SECTIONS IN VIRTUAL ADDRESS ORDER, which is the order the header
@@ -1102,35 +1102,35 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		const struct kof_pe_sec *t = &pe->sec[i];
 		uint64_t span = pei_span(t), wrote;
 
-		if (!kunp_rcstruct_at(t->mem_rva))
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		if (!kof_rebuild_at(t->mem_rva))
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		if (i == found) {
 			/* LZMAT starts right after the six byte header; LZMA
 			 * starts two property bytes further on. */
 			wrote = (build && build->lzmat)
-			      ? kunp_static_decode(
-				    pe->pe32_plus ? KOF_UNP_LZMAT_MPRESS64
-						  : KOF_UNP_LZMAT_MPRESS32,
-				    stream + 6u, c_len, u_len)
-			      : kunp_static_decode(
-				    KOF_UNP_LZMA_MPRESS_PROPS(
-					lc, lp, pb, pe->pe32_plus ? 64u : 32u),
-				    stream + MP_HDR, c_len - 2u, u_len);
+			      ? kuncoat_decompress(&(struct kuncoat_decompress_req){ .method =
+				    pe->pe32_plus ? KUNCOAT_METHOD_LZMAT_MPRESS64
+						  : KUNCOAT_METHOD_LZMAT_MPRESS32, .off =
+				    stream + 6u, .len = c_len, .out_hint = u_len })
+			      : kuncoat_decompress(&(struct kuncoat_decompress_req){ .method =
+				    KUNCOAT_METHOD_LZMA_MPRESS_PROPS(
+					lc, lp, pb, pe->pe32_plus ? 64u : 32u), .off =
+				    stream + MP_HDR, .len = c_len - 2u, .out_hint = u_len });
 			got = wrote;
 			if (!wrote)
-				KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+				KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 		} else {
 			wrote = t->file_size;
 			if (wrote > span)
 				wrote = span;
 			if (wrote && !pei_copy(ctx, t->file_off, wrote))
-				kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		}
 	}
 	if (got == 0)
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 	if (got == 0)
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_DAMAGED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_DAMAGED);
 
 	/*
 	 * AND NOW THE ENTRY POINT THE PROGRAM ACTUALLY HAS.
@@ -1156,7 +1156,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * magic 0xfb2b. There is no offset to get wrong any more.
 		 */
 		if (oep && oep < pei_image_end(pe))
-			kunp_rcstruct_entry(oep);
+			kof_rebuild_entry_point(oep);
 	}
 
 
@@ -1201,13 +1201,13 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 				/* The part of the second stage's own section
 				 * that is below it - the program. */
 				if (s2 > t->mem_rva)
-					kunp_emu_oep_range(t->mem_rva,
+					kof_rebuild_oep_range(t->mem_rva,
 						      s2 - t->mem_rva);
 				continue;
 			}
 			if (i == pe->entry_sec)
 				continue;       /* the first stage's own */
-			kunp_emu_oep_range(t->mem_rva, t->mem_size);
+			kof_rebuild_oep_range(t->mem_rva, t->mem_size);
 		}
 
 	/*
@@ -1225,7 +1225,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			uint64_t sect = pe->sec[found].mem_rva;
 			uint32_t hp, need = 0, iat_lo, iat_hi;
 
-			if (kunp_rcstruct_read(sect + fix + mp_fixes[row].hints,
+			if (kof_rebuild_read(sect + fix + mp_fixes[row].hints,
 					 raw, 4u) == 4u) {
 				hp = fix + mp_fixes[row].hints +
 				     ((uint32_t)raw[0] |
@@ -1266,9 +1266,9 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		}
 	}
 
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 
 	if (got < u_len)
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 }

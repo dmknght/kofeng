@@ -190,7 +190,7 @@ static enum kgenome_emu_stop run(unsigned long dst, enum how how, unsigned plen,
 			});
 	}
 	if (!e) {
-		ck(0, rep.refused ? rep.refused : "no image");
+		ck(0, rep.refused ? kgenome_emu_unp_refused_name(rep.refused) : "no image");
 		goto out;
 	}
 	st = rep.stop;

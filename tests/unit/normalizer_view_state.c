@@ -491,11 +491,11 @@ static void source_declarations(void)
 	CK(kof_src_funcs_of(s, &n) == fp && n == 2u);
 
 	/* kind, format, language, entry */
-	kof_src_declare_kind(s, KOF_ENT_NORMALIZED);
+	kof_src_declare_level(s, KOF_LEVEL_NORMALIZE, 0, 0);
 	kof_src_declare_fmt(s, KOF_FMT_DECLARED_RAW);
 	kof_src_declare_entry(s, 7);
 	kof_src_declare_lang(s, KOF_SCRIPT_SHELL, 4);
-	CK(kof_src_kind_of(s) == KOF_ENT_NORMALIZED && kof_src_fmt_of(s) == KOF_FMT_DECLARED_RAW);
+	CK(kof_src_level_of(s) == KOF_LEVEL_NORMALIZE && kof_src_fmt_of(s) == KOF_FMT_DECLARED_RAW);
 	CK(kof_src_entry_of(s) == 7u);
 	CK(kof_src_lang_of(s, &st, &sf) && st == KOF_SCRIPT_SHELL && sf == 4u);
 	CK(kof_src_lang_of(s, NULL, NULL));
@@ -545,13 +545,13 @@ static void source_declarations(void)
 
 /* ---- what a view inherits ------------------------------------------------------------------ */
 
-static struct kof_objsrc *normalised_child(int with_desc, uint32_t kind)
+static struct kof_objsrc *normalised_child(int with_desc, uint32_t level)
 {
 	struct kof_objsrc *k = kof_src_heap(calloc(1, 32), 32);
 	uint8_t info[16] = { 1, 2, 3, 4 };
 	struct kof_src_desc d;
 
-	kof_src_declare_kind(k, kind);
+	kof_src_declare_level(k, level, 0, 0);
 	if (with_desc) {
 		memset(&d, 0, sizeof d);
 		d.fmt = KOF_FMT_ELF;
@@ -578,7 +578,7 @@ static void products_published_and_adopted(void)
 	sc->ledger.resident_max = 64u << 20;
 	old_list = sc->child.list;
 	old_n = sc->child.n;
-	old_views = sc->child.n_views;
+	old_views = sc->child.n_lvl[KOF_LEVEL_NORMALIZE];
 	bm = sc->diag.bm ? sc->diag.bm : 1u;
 	n_diag = sc->diag.cap ? sc->diag.cap : 1u;
 	CK(sc->diag.hit && sc->diag.gate && sc->diag.unk && sc->diag.n_bind && sc->diag.bind);
@@ -594,10 +594,10 @@ static void products_published_and_adopted(void)
 	sc->diag.bind[0][0] = 11;
 	sc->diag.bind[0][1] = 22;
 	/* four children: two views with a description, a view without one, and content */
-	list[0] = normalised_child(1, KOF_ENT_NORMALIZED);
-	list[1] = normalised_child(0, KOF_ENT_NORMALIZED);
-	list[2] = normalised_child(1, KOF_ENT_UNKNOWN);
-	list[3] = normalised_child(1, KOF_ENT_NORMALIZED);
+	list[0] = normalised_child(1, KOF_LEVEL_NORMALIZE);
+	list[1] = normalised_child(0, KOF_LEVEL_NORMALIZE);
+	list[2] = normalised_child(1, KOF_LEVEL_CONTAINER);
+	list[3] = normalised_child(1, KOF_LEVEL_NORMALIZE);
 	sc->child.list = list;
 	sc->child.n = 4;
 	r0 = sc->ledger.resident;
@@ -664,7 +664,7 @@ static void products_published_and_adopted(void)
 		list[k] = NULL;
 	sc->child.list = old_list;
 	sc->child.n = old_n;
-	sc->child.n_views = old_views;
+	sc->child.n_lvl[KOF_LEVEL_NORMALIZE] = old_views;
 	CK(sc->ledger.resident == r0);                             /* ... and goes back with the last view that held it */
 	kscan_free(sc);
 }

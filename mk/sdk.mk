@@ -14,6 +14,7 @@ SDK_HDR := $(SDK)/include/kofeng.h \
            $(SDK)/include/koftypes.h \
            $(SDK)/include/kofobjname.h \
            $(SDK)/include/kofresult.h \
+           $(SDK)/include/kofstats.h \
            $(SDK)/include/kofoption.h \
            $(SDK)/include/kofcore.h \
            $(SDK)/include/kofplatform.h \
@@ -47,6 +48,7 @@ SDK_HDR := $(SDK)/include/kofeng.h \
            $(SDK)/include/kofmod/basic.h \
            $(SDK)/include/kofmod/cell.h \
            $(SDK)/include/kofmod/infected.h \
+           $(SDK)/include/kofmod/kofbroken.h \
            $(SDK)/include/kofmod/kofmutation.h \
            $(SDK)/include/kofmod/kofcap.h \
            $(SDK)/include/kofmod/kofsym.h \
@@ -84,6 +86,7 @@ SDK_HDR := $(SDK)/include/kofeng.h \
            $(SDK)/include/kofmod/emu_harvest.h \
            $(SDK)/include/kofmod/ep_shape.h \
            $(SDK)/include/kofmod/stub_pat.h \
+           $(SDK)/include/kofmod/delphi.h \
            $(SDK)/include/kofmod/upx_method.h \
            $(SDK)/include/celllysis/arch.h \
            $(SDK)/include/celllysis/cell.h \
@@ -95,12 +98,14 @@ SDK_HDR := $(SDK)/include/kofeng.h \
            $(SDK)/include/genotype/image/elf_types.h \
            $(SDK)/include/genotype/image/pe_types.h \
            $(SDK)/include/genotype/image/clr_types.h \
+           $(SDK)/include/genotype/image/image_starts.h \
            $(SDK)/include/genotype/image/section_flags.h \
            $(SDK)/include/range.h \
            $(SDK)/include/celllysis/xref.h \
            $(SDK)/include/phenotype/diag_vocab.h \
            $(SDK)/include/decompressors/aspack_tab.h \
-           $(SDK)/include/decompressors/format_limits.h
+           $(SDK)/include/decompressors/format_limits.h \
+           $(SDK)/include/decompressors/method.h
 
 $(SDK)/include/kofeng.h: libkofeng/kofeng.h
 	@$(call MKDIR,$(dir $@))
@@ -112,7 +117,7 @@ $(SDK)/include/koftypes.h: libkofeng/kofcore/koftypes.h
 
 # koftypes.h and kofplatform.h are umbrellas over parts that sit beside them; a host
 # includes the umbrella and the parts must be where it looks.
-$(SDK)/include/kofobjname.h $(SDK)/include/kofresult.h $(SDK)/include/kofoption.h \
+$(SDK)/include/kofobjname.h $(SDK)/include/kofresult.h $(SDK)/include/kofstats.h $(SDK)/include/kofoption.h \
 $(SDK)/include/kofplatform_os.h $(SDK)/include/kofplatform_file.h: \
 $(SDK)/include/%.h: libkofeng/kofcore/%.h
 	@$(call MKDIR,$(dir $@))

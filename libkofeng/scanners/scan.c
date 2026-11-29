@@ -32,8 +32,8 @@
  *     runs at DETECT. Placing one between opening steps, under a condition,
  *     needs two fields in the pack's module record, which is a format decision
  *     and not this file's to take.
- *   - the scanner still carries `cur_present` and `cur_from_packer` for the
- *     lazily built feeds beside the same facts in kof_pipeline; they are set once,
+ *   - the scanner still carries `cur_present` for the
+ *     lazily built feeds beside the same fact in kof_pipeline; it is set once,
  *     by FACTS, and read by sx_need_mutation, which is not given the pipeline.
  *   - the scanner's per-module reset (sx_mod_begin) still clears its scalars by
  *     hand, on purpose: three of the fields are arrays whose bytes need no clearing
@@ -271,6 +271,8 @@ void kof_scan_free(struct kof_scanner *sc)
 	 * because there was no next object - see diag_graph. */
 	kof_scan_diag_drop(sc);
 	kof_scan_text_drop(sc);
+	sx_norm_patch_drop(sc);
+	sx_script_score_drop(sc);
 	if (sc->obj.diag.relocs) {
 		kgenome_elf_reloc_table_free(sc->obj.diag.relocs);
 		free(sc->obj.diag.relocs);
@@ -300,12 +302,12 @@ void kof_scan_free(struct kof_scanner *sc)
 	sc->match.mask_ok = NULL;
 	kof_scan_kids_reset(sc);
 	free(sc->child.list);
-	free(sc->child.packer);
+	free(sc->child.key);
+	free(sc->child.hix);
 	free(sc->child.family);
 	free(sc->child.derived_by);
 	free(sc->child.want);
 	free(sc->child.want_level);
-	free(sc->child.n_xw);
 	free(sc->child.xw);
 	/*
 	 * KOF_TARGET_COUNT AND NOT KOF_FMT_COUNT.
@@ -681,6 +683,8 @@ void sx_obj_begin(struct kof_scanner *sc)
 	 * anything reporting on it could still read it. */
 	kof_scan_diag_drop(sc);
 	kof_scan_text_drop(sc);
+	sx_norm_patch_drop(sc);
+	sx_script_score_drop(sc);
 	sym_decl_free(sc);
 	kgenome_funcs_free(&sc->obj.sym.funcs);
 	oc_script_islands_drop(sc);

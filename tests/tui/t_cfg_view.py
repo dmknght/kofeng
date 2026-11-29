@@ -19,7 +19,7 @@ from dl import *
 import subprocess
 
 A = 'cfgview'
-BLK = re.compile(r'^\s+\[( |x)\]\s+0x([0-9a-f]{8})\s+([0-9a-f]{8}|-)\s+([A-Za-z_]\S*)?\s*(\d+)\s+(CODE|DATA|NOLOAD)\b(.*)$')
+BLK = re.compile(r'^\s+\[( |x)\]\s+0x([0-9a-f]{8})\s+((?:M:|C:)[0-9a-f]{8}|-)\s+([A-Za-z_]\S*)?\s*(\d+)\s+(CODE|DATA|NOLOAD)\b(.*)$')
 
 _state = {}
 
@@ -75,6 +75,7 @@ def blocks(path=None, rows=60, cols=200):
     v = Viewer(path or scene(), rows=rows, cols=cols)
     open_tab(v, 'Blocks')
     v.wait_for('[ ]  0x', t=10)
+    enlarge(v, grip(v) - 6)   # the Gate bar (2026-11-26) takes a row above the table: the scene's DATA row fell off the panel
     return v
 
 
@@ -157,7 +158,8 @@ def func_off(v, row):
 def handle_x(v):
     """A column of the top rule that is neither a tab title nor [ Close ]: where a press takes hold of the box."""
     x0, y0, x1, y1, _ = box(v)
-    return v.row(y0).index('Graph') + len('Graph') + 6
+    # right of the LAST title (2026-11-17: the strip is Overview, Disasm, Graph, Lineage since the Graph tab came back; six past 'Graph' was a press on 'Lineage')
+    return v.row(y0).index(TABS[-1]) + len(TABS[-1]) + 6
 
 
 def show_tab(v, name):
@@ -685,8 +687,17 @@ def disasm_tab_lists_the_functions_instructions_as_the_librarys_disassembler_spe
         show_tab(v, 'Disasm')
         lines = [l.strip() for l in inner(v)[0]]
         check(any('CALL' in l and '; cv_loop' in l for l in lines), 'the call to cv_loop has no name beside it:\n%s' % '\n'.join(lines[:12]))
-        check(any('CMP' in l and '; compare eax with 0x1' in l for l in lines), 'the compare has no note')
-        check(any('JZ' in l and '; jump if eax == 0x1' in l for l in lines), 'the conditional jump has no note')
+        # (KV-CFG-W1: the box is not sized by the Disasm tab; since lgdraw2's narrower Lineage table a note past the box is read by scrolling sideways)
+        x0, y0, x1, y1, _ = box(v)
+        seen = ' '.join(lines)
+        for _ in range(6):
+            if '; compare eax with 0x1' in seen and '; jump if eax == 0x1' in seen:
+                break
+            v.hwheel((x0 + x1) // 2, y0 + 3)
+            v.pump_quiet(0.2, maxt=4)
+            seen += ' ' + ' '.join(l.strip() for l in inner(v)[0])
+        check('compare eax with 0x1' in seen, 'the compare has no note')
+        check('jump if eax == 0x1' in seen, 'the conditional jump has no note')
         close(v)
 
 
@@ -861,7 +872,7 @@ def examiner_blocks(path):
     r = subprocess.run([exe, '--blocks', path], capture_output=True, text=True)
     out = {}
     for l in r.stdout.split('\n'):
-        m = re.search(r'unit  region=CODE  off=0x([0-9a-f]+)  len=\d+  side=\w+  func=\S+.*?block_id=([0-9a-f]{8}|-)', l)
+        m = re.search(r'unit  region=CODE  off=0x([0-9a-f]+)  len=\d+  side=\w+  func=\S+.*?block_id=((?:M:|C:)[0-9a-f]{8}|-)', l)
         if m:
             out[int(m.group(1), 16)] = m.group(2)
     return out
@@ -948,21 +959,22 @@ def a_function_block_that_decided_a_diagnose_is_ticked_on_arrival_with_the_diagn
         open_tab(v, 'Blocks')
         v.wait_for('[x]  0x', t=10)
         rows = table(v)
-        ticked = [l for l in (v.row(y) for y in panel(v)) if re.match(r'\s+\[x\]\s+0x00000200\s+[0-9a-f]{8}\s+cv_loop', l)]
+        ticked = [l for l in (v.row(y) for y in panel(v)) if re.match(r'\s+\[x\]\s+0x00000200\s+M:[0-9a-f]{8}\s+cv_loop', l)]
         check(ticked, 'the function row cv_loop is not ticked: %r' % [r[:3] for r in rows[:6]])
         check(not [l for l in (v.row(y) for y in panel(v)) if re.match(r'\s+\[x\]', l) and 'cv_loop' not in l], 'another row is ticked')
         txt = '\n'.join(v.row(y) for y in panel(v))
         check('Family [ Mirai ]' in txt and 'Variant [ A ]' in txt, 'the header does not carry the diagnose\'s family and variant: %r' % txt[:200])
         fold_mutation(v)
         txt = '\n'.join(v.row(y) for y in panel(v))
-        check(re.search(r'1\.\s+(?:\S+: )?[0-9a-f]{8}\s+Threshold: >= \[\s*70\]%', txt), 'the matcher does not take the diagnose\'s 70%%: %r' % txt[-300:])
+        check(re.search(r'H1\s+(?:\S+: )?M:[0-9a-f]{8}\s+Threshold: >= \[\s*70\]%', txt), 'the matcher does not take the diagnose\'s 70%%: %r' % txt[-300:])
         # Owner 2026-10-31: the matcher row names the function (the blocks table's own name, the engine's), the hash is bare, Type and Tag are on the row under it.
         enlarge(v, 6)      # the matcher's second row must be inside the panel
         h = [m.group(3) for m in (BLK.match(l) for l in (v.row(y) for y in panel(v))) if m and m.group(4) == 'cv_loop']
         check(h, 'no cv_loop row in the table')
         ys = [y for y in panel(v) if re.match(SIM_ROW, v.row(y))]
         check(ys, 'no matcher row')
-        check(re.match(r'\s+1\.\s+cv_loop: %s\s+Threshold: >= \[\s*70\]%%' % h[0], v.row(ys[0])), 'the matcher row does not name the function: %r' % v.row(ys[0]))
+        # H1 (2026-11-26), was `1.`
+        check(re.match(r'\s+H1\s+cv_loop: %s\s+Threshold: >= \[\s*70\]%%' % h[0], v.row(ys[0])), 'the matcher row does not name the function: %r' % v.row(ys[0]))
         check('find_sim' not in v.row(ys[0]), 'the word find_sim is printed: %r' % v.row(ys[0]))
         check('#' not in v.row(ys[0]), 'a # in the matcher row: %r' % v.row(ys[0]))
         check(re.match(r'^ {7}Type: Botnet {3}Tag: \S+', v.row(ys[0] + 1)), 'Type/Tag are not on the row under it: %r' % v.row(ys[0] + 1))
@@ -985,13 +997,29 @@ def lineage_scene():
 
 
 def lineage_rows(path, off):
-    """The Lineage tab's two panes whole, as kv_lineagebody.c makes them from a scan (the helper's --lineage <db>): (drawing rows, link rows)."""
+    """The Lineage tab's two panes whole, as the engine makes them from a scan (the helper's --lineage <db>): (drawing rows, table) - the table is the
+    ENGINE's cells (lgdraw2 2026-11-26: the tab renders them with the viewer's one table, kv_table), its first row the headings, each row a list of
+    cells, the tick box first."""
     r = subprocess.run([helper(), path, '%x' % off, '--lineage', DB], capture_output=True, text=True)
     check(r.returncode == 0, 'the helper failed on %s: %s' % (path, r.stderr[-200:]))
     lines = r.stdout.split('\n')
     ng = int(lines[0].split()[1])
-    nl = int(lines[1 + ng].split()[1])
-    return lines[1:1 + ng], lines[2 + ng:2 + ng + nl]
+    check(lines[1 + ng] == 'H', 'the helper wrote no heading: %r' % lines[1 + ng])
+    nl = int(lines[3 + ng].split()[1])
+    return lines[1:1 + ng], [lines[2 + ng].split('\t')] + [l.split('\t') for l in lines[4 + ng:4 + ng + nl]]
+
+
+def table_lines(table, hoff=0, width=None):
+    """The lines of the table as a reader sees them, from the cells alone (an oracle independent of kv_table.c): every column as wide as its widest
+    cell or heading (the tick column at least 3), one blank after each; the tick column stays while the others slide `hoff` columns; cut at `width`."""
+    w = [max(len(row[k]) for row in table) for k in range(len(table[0]))]
+    w[0] = max(w[0], 3)
+    out = []
+    for row in table:
+        rest = ''.join(row[k].ljust(w[k]) + ' ' for k in range(1, len(row)))
+        line = row[0].ljust(w[0]) + ' ' + rest[hoff:]
+        out.append((' ' + line)[:width] if width else ' ' + line)
+    return out
 
 
 def lineage_open(v):
@@ -1002,7 +1030,8 @@ def lineage_open(v):
 
 
 def rule_at(rows):
-    r = [i for i, l in enumerate(rows) if re.match(r'^ -- links: \d+', l)]
+    # the rule between the panes is one border across the pane, nothing written in it (owner 2026-11-26: not "---links: 3---")
+    r = [i for i, l in enumerate(rows) if re.match(r'^ -{20,}$', l.rstrip())]
     check(len(r) == 1, 'no one rule between the panes: %r' % rows)
     return r[0]
 
@@ -1018,14 +1047,24 @@ def lineage_tab_draws_the_engines_links_on_top_and_lists_every_one_below():
         # the top pane is the drawing from its first row (nothing above it: the counts are the Overview's), all of it here
         eq([x.rstrip() for x in rows[:len(graph)]], [(' ' + g[1:][:w - 1]).rstrip() for g in graph], 'the drawing differs from the engine side')
         check(not any('lineage  nodes=' in x for x in rows), 'the Lineage tab repeats the counts: %r' % rows[:3])
-        # the rule, then one row per link: the engine's words, a tick box each
-        eq(rows[r].strip(), '-- links: %d --' % len(links), 'the rule')
-        eq([x.rstrip() for x in rows[r + 1:r + 1 + len(links)]], [(' ' + l[1:][:w - 1]).rstrip() for l in links], 'the link rows differ from the engine side')
-        txt = '\n'.join(links)
-        # every role the scene's stager gives, the system call's number among them (the tab drew the view without it before 2026-11-14)
-        for want in ('-> L2     fd', '-> L4     target', '-> L5     fd', '-> L5     buffer', 'L2 net-connect 0x13f               -> L5     number'):
-            check(want in txt, 'no link row %r in %r' % (want, txt))
-        check(all(l.startswith(' [ ] ') for l in links), 'a drawn link without a tick box: %r' % links)
+        # the rule (one border, the whole width of the pane), then the table (the viewer's one table, kv_table): the headings, one row per link with
+        # its tick box (lgdraw2: two columns, From and To with the consumer's input; no certainty, no kind)
+        eq(rows[r].rstrip(), ' ' + '-' * (w - 1), 'the rule')
+        want = [x.rstrip() for x in table_lines(links, 0, w)]
+        eq([x.rstrip() for x in rows[r + 1:r + 1 + len(links)]], want, 'the table differs from the engine\'s cells')
+        head, links = links[0], links[1:]
+        eq(head, ['', 'From', 'To'], 'the headings')
+        # every input the scene's stager gives, the system call's number among them (the tab drew the view without it before 2026-11-14)
+        # (2026-11-17, the owner's drawing: nodes in program order, the read refined to net-recv by its socket, the use chain connect -> recv, the content
+        # link recv -> exec; a link the use chain stands for is a row without a box, ' - ', and no edge). lgdraw2: the input is the consumer's, on its side
+        for frm, to in (('L1 socket', 'L2 connect(fd_0)'), ('L0 mmap', 'L4 read(buffer_1)'), ('L2 connect', 'L4 read(fd_0)'), ('L2 connect', 'L4 read(number)'),
+                        ('L4 read', 'L5 (content)'), ('L0 mmap', 'L5 (target)')):
+            check([frm, to] in [l[1:] for l in links], 'no link row %r -> %r in %r' % (frm, to, links))
+        check(not any(w_ in ' '.join(sum(links, [])) for w_ in ('proven', 'produced', 'shared', 'may')), 'a certainty or a kind in the table: %r' % links)
+        check(all(l[0] in ('[ ]', ' - ') for l in links), 'a link row neither drawn with a tick box nor undrawn: %r' % links)
+        check(any(l[0] == '[ ]' for l in links), 'no drawn link: %r' % links)
+        # the boxes: the id on the top border, the site and the call on the first row, the nucleo on the second
+        check(any(re.search(r'[-\u2500]L0[-\u2500]', g) for g in graph), 'no box carries L0 on its top border: %r' % graph[:6])
         close(v)
 
 
@@ -1035,7 +1074,7 @@ def the_overview_ends_with_the_engines_head_of_the_lineage():
     with blocks(p, rows=60) as v:
         off = func_off(v, row_named(v, 'lg_stager'))
         n_row, n_col, want = body_rows(p, off)
-        check(want[-1].strip().startswith('lineage  nodes=6  links=5  proven=5'), 'the engine side has no lineage head: %r' % want[-3:])
+        check(want[-1].strip().startswith('lineage  nodes=6  links=7  proven=7'), 'the engine side has no lineage head: %r' % want[-3:])
         same_window(v, want, 0, 0, 'overview with the lineage head')
         close(v)
 
@@ -1058,7 +1097,7 @@ def a_press_on_a_tick_box_lights_its_link_and_a_second_puts_it_out():
         check(len(num) == 1, 'no number row: %r' % rows)
         y = y0 + 1 + num[0]
         # a press on the row's text, not its box, ticks nothing
-        v.click(x0 + 1 + v.row(y)[x0:].index('net-connect'), y)
+        v.click(x0 + 1 + v.row(y)[x0:].index('connect'), y)
         v.pump_quiet(0.2, maxt=4)
         check('[ ]' in v.row(y), 'a press on the text ticked the row')
         bx = x0 + 1 + v.row(y)[x0:].index('[ ]') + 1
@@ -1067,11 +1106,11 @@ def a_press_on_a_tick_box_lights_its_link_and_a_second_puts_it_out():
         check('[x]' in v.row(y), 'the box did not tick: %r' % v.row(y))
         lit = lit_cells(v, graph_y[0], graph_y[1], x0 + 1, x1)
         check(lit, 'the ticked link is not lit in the drawing')
-        # the lit cells are a line between the connect's box and the read's (a column under L2, ending in the arrowhead over L5)
+        # the lit cells are a line between the connect's box and the recv's (a column under L2, ending in the arrowhead over L4: program order, 2026-11-17)
         ys = sorted(set(yy for _, yy in lit))
-        l2 = [yy for yy in range(*graph_y) if 'L2 net-connect' in v.row(yy)][0]
-        l5 = [yy for yy in range(*graph_y) if 'L5 mem-read' in v.row(yy)][0]
-        check(ys[0] > l2 and ys[-1] < l5, 'the lit cells %r are not between L2 (row %d) and L5 (row %d)' % (ys, l2, l5))
+        l2 = [yy for yy in range(*graph_y) if re.search('L2[-\u2500]', v.row(yy))][0]
+        l4 = [yy for yy in range(*graph_y) if re.search('L4[-\u2500]', v.row(yy))][0]
+        check(ys[0] > l2 and ys[-1] < l4, 'the lit cells %r are not between L2 (row %d) and L4 (row %d)' % (ys, l2, l4))
         check(any(v.row(yy)[xx - 1] == 'v' for xx, yy in lit), 'the arrowhead of the lit link is not lit')
         v.click(bx + 1, y)
         v.pump_quiet(0.2, maxt=4)
@@ -1106,6 +1145,65 @@ def the_wheel_scrolls_the_pane_it_is_over_and_no_key_ticks():
             v.pump_quiet(0.15, maxt=3)
             check(v.dialog() and '[x]' not in '\n'.join(inner(v)[0]), 'the key %r ticked a link or closed the dialog' % k)
         close(v)
+
+
+@case(A)
+def the_links_table_scrolls_down_and_sideways_and_a_tick_after_it_ticks_that_link():
+    """lgdraw2 (owner 2026-11-26: "bảng chưa support scroll ngang dọc à?"): on a screen too short for the table, the wheel over it scrolls its rows
+    under the headings that stay, shift+wheel over a table that fits its width moves nothing (the renderer clamps it; a table wider than its pane is
+    panned in tests/unit/kx_graph_chain.c, lineage_table: the scene's calls are too short to make one here, and a screen narrow enough has no Blocks
+    page), and a press on a tick box after both ticks the link of THAT row (its edge lit). The rows are compared with the oracle of the engine's
+    cells (table_lines)."""
+    p = lineage_scene()
+    with blocks(p, rows=18) as v:
+        off = lineage_open(v)
+        graph, table = lineage_rows(p, off)
+        x0, y0, x1, y1, _ = box(v)
+        rows, w, _ = inner(v)
+        r = rule_at(rows)
+        shown = len(rows) - r - 2                     # the link rows the pane shows under the headings
+        full = table_lines(table)
+        check(0 < shown < len(table) - 1, 'the table fits the pane: the case needs it not to (%d rows shown of %d)' % (shown, len(table) - 1))
+        check(max(len(x) for x in full) <= w, 'the table is wider than the pane: the case expects no pan here (%d, pane %d)' % (max(len(x) for x in full), w))
+        ty = y0 + 1 + r + 2                           # the screen row of the first link row
+        v.wheel((x0 + x1) // 2, ty, n=1)              # down: three rows
+        v.hwheel((x0 + x1) // 2, ty)                  # sideways: eight columns
+        v.pump_quiet(0.2, maxt=4)
+        after, _, _ = inner(v)
+        hoff, off_r = 0, min(3, len(table) - 1 - shown)
+        want = table_lines([table[0]] + table[1 + off_r:1 + off_r + shown], hoff, w)
+        eq([x.rstrip() for x in after[r + 1:r + 2 + shown]], [x.rstrip() for x in want], 'the table after a wheel down and a shift+wheel')
+        eq(after[:r + 1], rows[:r + 1], 'the wheel over the table moved the drawing or the rule')
+        # a tick after scrolling: the first drawn row shown ticks ITS link (the oracle's row off_r + k)
+        k = [i for i in range(shown) if table[1 + off_r + i][0] == '[ ]'][0]
+        yy = ty + k
+        bx = x0 + 1 + v.row(yy)[x0:].index('[ ]') + 1
+        v.click(bx + 1, yy)
+        v.pump_quiet(0.2, maxt=4)
+        check('[x]' in v.row(yy), 'the tick box after scrolling did not tick: %r' % v.row(yy))
+        check(sum('[x]' in v.row(y) for y in range(ty, ty + shown)) == 1, 'more than one row ticked')
+        check(lit_cells(v, y0 + 1, y0 + 1 + r, x0 + 1, x1), 'the ticked link is not lit in the drawing')
+        v.wheel((x0 + x1) // 2, ty, up=True, n=3)     # back to the top: the ticked row moved down by off_r
+        v.hwheel((x0 + x1) // 2, ty, left=True)
+        v.pump_quiet(0.2, maxt=4)
+        check('[x]' in v.row(ty + off_r + k), 'the tick is not on the same link after scrolling back: %r' % v.row(ty + off_r + k))
+        close(v)
+
+
+@case(A)
+def a_menu_opened_over_the_dialog_is_drawn_on_top_and_takes_the_press():
+    """The ONE z-order (owner, 2026-11-23; kv_shared.h, enum kv_layer): the Help drop-down opened over the CFG dialog is on the screen, and a press on
+    About opens About. RED on the code before it: the dialog was painted over the drop-down and a press there ran the hidden item."""
+    with blocks() as v:
+        click_name(v, row_named(v, 'cv_loop'))
+        check(current_tab(v) == 'Overview', 'the dialog did not open')
+        v.menu_open('Help')
+        v.pump_quiet()
+        it = v.popup_item('About')
+        check(it and it[3], 'the Help drop-down is not drawn over the CFG dialog: %r\n%s' % (v.popup(), v.show(1, 12)))
+        v.click(it[1] + 2, it[0])
+        v.pump_quiet()
+        check(v.has('KOFViewer'), 'a press on the drawn About did not open About')
 
 
 if __name__ == '__main__':

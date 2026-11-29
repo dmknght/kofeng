@@ -62,19 +62,25 @@ struct object {
 	uint8_t   subtype;
 	uint8_t   subfamily;
 	/*
-	 * THIS OBJECT IS EVIDENCE, NOT A SCAN TARGET OF ITS OWN - see
-	 * kof_result.evidence_only. obj_label (kv_tree_label.c) reads it to mark
-	 * the row with something other than a real child's "//", so a reader does
-	 * not take it for a piece of the file's own structure (owner, 2026-11-10).
-	 */
-	uint8_t   evidence_only;
-	/*
 	 * Set when the engine handed the symbol records over with the object -
 	 * see kof_result.syms. sym_build must not overwrite them: the object is
 	 * a rendering whose own headers cannot produce a block, and building
 	 * from them yields none.
 	 */
 	uint8_t   sym_declared;
+	/*
+	 * THE IMAGE DESCRIPTION THE ENGINE HELD for a normalised view of an ELF
+	 * or a PE - see kof_result.image: the parent's, moved through the view's
+	 * own boundary table. Copied in the callback (it does not outlive it) and
+	 * put in place of the parse examine_one makes of the view's bytes, whose
+	 * header still describes the parent. img_declared then says ob->info IS
+	 * the engine's, and is_pe / is_elf (kv_dashdata.c) accept a view only then.
+	 */
+	void     *img;
+	uint32_t  img_len;
+	uint8_t   img_fmt;
+	uint64_t  img_entry;
+	uint8_t   img_declared;
 
 	/*
 	 * THE BLOCKS THE CARVE CUT FROM THIS OBJECT, KEPT.
@@ -117,18 +123,23 @@ struct object {
 	 * that separates a peeled payload from a page description stream, and
 	 * the two want opposite answers from every item in the Analysis menu. */
 	uint32_t  entry_kind;
+	/* And how it came from its parent - enum kof_child_level, the engine's stamp (kof_result.level): a
+	 * view is KOF_LEVEL_NORMALIZE. Copied, never worked out here. */
+	uint8_t   level;
 
 	const struct kof_parser *fmt;
 	struct kof_obj_ctx            ctx;
 	void                         *info;
 
 	/*
-	 * WHAT OPENED THIS OBJECT, in the engine's own words and in one field:
-	 * "PE:MPRESS 2.12-2.19 LZMA" where the module could name a build,
-	 * "MSF.xor" where it could not. See kof_result.packer_build - the whole
-	 * answer is there and nothing here works any of it out.
+	 * WHAT OPENED THIS OBJECT, the engine's two values kept past the callback:
+	 * `packer` is kof_result.opened_by (the name, "MPRESS"), `packer_ver` is
+	 * kof_result.packer_build (the version the module read, "2.12-2.19 LZMA", or
+	 * empty). Copies of the values, never of a text made from them: a screen asks
+	 * kof_packer_label for the text each time it shows one.
 	 */
 	char              packer[48];
+	char              packer_ver[48];
 	/*
 	 * The interpreter has already been run on this object.
 	 *
@@ -215,7 +226,7 @@ struct object {
 	/*
 	 * THE SCRIPT NORM CHILD, LAID OUT FOR A READER (kgenome_textual_pretty, textual.h) - owner,
 	 * 2026-11-11: "viết và hiển thị trong kofviewer thay thế nội dung phần norm". Built once, lazily,
-	 * only for the object this IS (ctx.format == KOF_FMT_SCRIPT, entry_kind == KOF_ENT_NORMALIZED):
+	 * only for the object this IS (ctx.format == KOF_FMT_SCRIPT, level == KOF_LEVEL_NORMALIZE):
 	 * `pretty_p` is an owned copy, NULL when there is none (not that kind of object, the language has
 	 * no textual row, or the call answered nothing) - `draw_text`/`text_under` then fall back to
 	 * `buf.p`/`buf.n` exactly as before. This is a DISPLAY rendering only: it is never what the engine
@@ -293,10 +304,9 @@ struct object {
 	 * object goes (dash_drop). Heap, sized to the rows. NULL until then. */
 	struct dash_infect *inf_data;
 	struct dash_shell  *shell_data;
-	/* The ObfScore of a script (kof_script_obf: the engine's text route), computed ONCE when the Overview first shows it (dash_islands) and kept until the
-	 * object goes (dash_drop). NULL until then, and after a failed allocation (obf_done says it was asked). */
-	struct kgenome_diag_text_obf_set *obf_data;
-	uint8_t             obf_done;
+	/* The obfuscation scores of a script, the ENGINE's (kof_result.obf, made by the scan's SCORE stage): an owned copy of the records, which the
+	 * engine lends only for the callback; heur.obf.v points at it, and heur.obf.n with this NULL says the copy was refused (kv_collect.c). */
+	struct kof_obf_score *obf;
 	/*
 	 * WHICH MAPPED FILE OF A PROCESS VIEW THIS ROW IS, plus one - zero
 	 * means it is not one. An index into view.seen_path, which holds the

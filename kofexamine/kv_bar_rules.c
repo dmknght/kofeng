@@ -144,30 +144,14 @@ case BI_UNPACKER: {
 		const struct object *ob = cur_obj(v);
 
 		/*
-		 * NOT ON WHAT MPRESS PRODUCED, and only on that.
-		 *
-		 * The static path for MPRESS recovers the entry point the
-		 * program actually has, rebuilds the import directory from the
-		 * packer's own hints, and cuts the decompressed span back into
-		 * the sections it came from - measured against Avast's own
-		 * unpacked output of the same file, 1263 of 1265 pages match
-		 * byte for byte. There is nothing left for an interpreter to
-		 * find, and offering it here invites a reader to spend a run
-		 * discovering that: one sample faults after 22 instructions
-		 * because what is under MPRESS is VMProtect, and another
-		 * spends ten seconds reaching ExitProcess for two command line
-		 * strings.
-		 *
-		 * Every other object still gets the row. This is a statement
-		 * about one packer, not about the interpreter.
+		 * NO PACKER IS NAMED HERE. A rule meant to hide this row on what MPRESS
+		 * produced compared the object's own packer text with "MPRESS": on a
+		 * child it never matched (a child's text is its own opener's, and an
+		 * MPRESS file's began "PE:"), and the one object it did match was an
+		 * x64 MPRESS FILE whose build was not read (text "MPRESS.PE") - the
+		 * wrong object. A tool does not decide by a packer's name, and no engine
+		 * fact says "nothing left for an interpreter to find". Removed 2026-11-23.
 		 */
-		/* The producer's source basename, which is what
-		 * kof_result.produced_by carries - "mpress_pe", not the
-		 * debug-note prefix "MPRESS.PE" this used to be matched
-		 * against. */
-		if (ob && ob->packer[0] &&
-		    strncmp(ob->packer, "MPRESS", 6) == 0)
-			return 0;
 		return obj_maybe_code(ob);
 	}
 	default:
@@ -315,12 +299,17 @@ case BI_UNPACKER:
 	case BI_FIND:      return 1;
 	case BI_GOTO:      return 1;            /* draw_goto / goto_take */
 	/*
-	 * THE INFECTION DIALOG IS SWITCHED OFF FOR NOW (owner): the item stays in the menu, greyed. The analysis behind its two
-	 * tabs (shellcode candidates and the infection-prone regions) is to be reworked against real-world samples before it is
-	 * offered. When it is switched back on, the item is live when the engine reported infected ranges on the object (Infected
-	 * data) or the format can carry shellcode (Shellcode, a capability of the format: kv_cap); the dialog is complete.
+	 * THE INFECTION DIALOG, HALF ON (owner, 2026-11-19). On: the Infected data tab, and the item is live exactly when the engine
+	 * reported infected ranges on the object (kof_result.infected, kept as object.infected by kv_collect.c). That is evidence a
+	 * module marks, so the tab shows it with no verdict, no matched diagnose and no detection. Off: the Shellcode tab (the
+	 * shellcode candidates), still to be reworked against real-world samples; the strip does not offer it (dash_tabs), and a
+	 * format that could carry shellcode no longer makes the item live on its own.
 	 */
-	case BI_INFECTION: return 0;
+	case BI_INFECTION: {
+		const struct object *ob = cur_obj(v);
+
+		return ob && ob->n_infected != 0;
+	}
 	/* Always: the text it decodes usually comes from outside the file, so
 	 * there is nothing about the object that could make it unavailable. */
 	case BI_ENCSTR:    return 1;

@@ -110,7 +110,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		      hdr + size + 1u != ctx->obj_size))
 		return;
 
-	kunp_rcstruct_name(name_off, i - name_off);
-	if (!kunp_rcstruct_window(hdr, size))
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_LIMIT);
+	kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = name_off, .name_len = i - name_off });
+	if (!kof_rebuild_window(hdr, size))
+		KOF_REBUILD_BROKEN(KOF_BROKEN_LIMIT);
 }

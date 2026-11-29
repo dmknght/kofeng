@@ -25,6 +25,31 @@
  * `total` is then the number of rows there would have been.
  *
  * The 16-byte entry area is a choice, not a measurement: a jump or call patch is 5 to 14 bytes. [Unverified]
+ *
+ * TODO(owner) 2026-11-19, THE DIAGNOSIS ALGORITHM THE INFECTION TABLE NEEDS (owner: "cái này sẽ là quan trọng cho bảng
+ * infection. vì nó phải tạo công cụ đoán infected file"). WHAT IS WRONG TODAY (R, read in this file and kv_dashdata.c):
+ * this list is a fact about the FORMAT - the same rows for a clean file and an infected one - and a row is `flagged` only
+ * when it overlaps a range a family module declared. So (1) with no family module nothing is ever flagged: as a diagnosis it
+ * is blind; (2) with one, overlap is coarse: on the Fsysna sample filedata_2 the worm range covers the whole image and all 7
+ * region rows are flagged although none was modified, while the overlay row is the intact ORIGINAL program; (3) nothing
+ * measures evidence AT a place.
+ * WHAT TO BUILD: per region, checks that answer "was this place altered", each an engine anomaly with a state (PROVEN /
+ * SUSPECT / UNKNOWN) and its evidence, decided here or in the engine, shown by the table, never computed by the viewer:
+ *   - entry point: outside the first code section; inside the last section; inside the header cave / slack / overlay;
+ *     first instructions a jump or call out of the entry section (a patched entry);
+ *   - last section / segment: writable AND executable; holds decodable code reachable from the entry while its flags or
+ *     name say data; raw or virtual size grown beyond the image's alignment pattern; characteristics unlike the compiler's;
+ *   - slack, gaps, header cave: non-padding bytes that decode as code and are reached from the entry, TLS or init tables;
+ *   - TLS callbacks / init-fini arrays: an entry pointing outside the compiler's code, into the last section, a cave or slack;
+ *   - directories moved into the last section (import, relocation) when the compiler puts them elsewhere;
+ *   - overlay: a complete PE/ELF of its own (the prepended-worm shape, filedata_2), an encoded trailer, a length field that
+ *     matches the overlay's size;
+ *   - consistency: header fields that disagree with the content (SizeOfCode / SizeOfImage / checksum versus sections), the
+ *     compiler's own layout (from the function table and compiler facts) versus where the code actually is.
+ * Rules: each check is a measured fact with its evidence, not a score; UNKNOWN never counts as clean; a family module's
+ * declared range stays the strongest evidence and is shown as its own row (REPORTED), not only as overlap. Measure every
+ * check on clean binaries of several compilers (false positives per check) and on real infectors (Sality, Virut-like
+ * appenders, prependers such as Fsysna) before it is shown as a finding.
  */
 #ifndef KGENOME_IMAGE_INFECT_H
 #define KGENOME_IMAGE_INFECT_H

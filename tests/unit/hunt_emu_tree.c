@@ -365,7 +365,9 @@ int main(void)
 
 	/* 3. One large file that is the whole tree keeps its budget: a spinner with an overlay
 	 * is a file of 132097 bytes, whose own limit (512 per byte, 67.6 Mi) is under the
-	 * allowance (64 Mi + 67.6 Mi). It runs for all of it and nothing is refused. */
+	 * allowance (64 Mi + 67.6 Mi). It runs for all of it and nothing is refused - and the
+	 * run, which ends at its own budget and not at an end of the program, says so: one Limit
+	 * (owner 2026-11-23: every way a run ends short is reported; it was 0, silent). */
 	large = calloc(1, large_n);
 	memcpy(large, spinner, sizeof spinner);
 	scan(eng, large, large_n, 0, &big);
@@ -375,7 +377,7 @@ int main(void)
 	CK(big.st.heur_emu == 1);
 	CK(big.st.emu_insn >= 512ull * large_n);
 	CK(big.st.emu_budget_denied == 0);
-	CK(big.seen.limit == 0);
+	CK(big.seen.limit == 1);
 	free(large);
 
 	/* 4. The host's allowance. 1 Mi is under every floor: the first runs of the tree still

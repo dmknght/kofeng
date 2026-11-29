@@ -547,16 +547,18 @@ static void compose_verdicts(void)
 	CK(strstr(f.name, "F8f3a51c2.V2c61b7e0") != NULL && f.type == (uint8_t)KOF_MALTYPE_COUNT && strchr(f.name, '?') == NULL, "variant level: %s", f.name);
 
 	/* what to call an object, and its target */
-	kof_object_label(0, "UPX", KOF_FMT_ELF, 0, label, sizeof label);
-	CK(!strcmp(label, "UPX"), "packer first");
-	kof_object_label(KOF_ENT_NORMALIZED, "", KOF_FMT_ELF, 0, label, sizeof label);
+	kof_packer_label("UPX", "3.95", label, sizeof label);
+	CK(!strcmp(label, "UPX 3.95"), "a packer is its name and version (kof_packer_label)");
+	kof_object_label(KOF_LEVEL_NORMALIZE, KOF_FMT_ELF, 0, label, sizeof label);
 	CK(!strcmp(label, "Norm"), "normalised view");
-	kof_object_label(0, NULL, KOF_FMT_SCRIPT, 1, label, sizeof label);
+	kof_object_label(0, KOF_FMT_SCRIPT, 1, label, sizeof label);
 	CK(strcmp(label, "Norm") != 0 && label[0], "script language");
-	kof_object_label(0, "Longer-than-two", KOF_FMT_PE, 0, label, 4u);
-	CK(strlen(label) == 3u && !strncmp(label, "Lon", 3), "label cut to its buffer");
-	kof_object_label(0, NULL, KOF_FMT_PE, 0, NULL, 4u);
-	kof_object_label(0, NULL, KOF_FMT_PE, 0, label, 0u);
+	CK(kof_packer_label("Longer-than-two", NULL, label, 4u) == 15 && strlen(label) == 3u && !strncmp(label, "Lon", 3),
+	   "packer text cut to its buffer, the whole length returned");
+	kof_object_label(0, KOF_FMT_MACHO, 0, label, 4u);
+	CK(strlen(label) == 3u && !strncmp(label, "Mac", 3), "label cut to its buffer");
+	kof_object_label(0, KOF_FMT_PE, 0, NULL, 4u);
+	kof_object_label(0, KOF_FMT_PE, 0, label, 0u);
 	{
 		char t[32];
 

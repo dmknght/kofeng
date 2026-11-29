@@ -49,7 +49,14 @@ struct zent {
 	int         share;        /* 1-based: no local header of its own, point at that entry's */
 	const void *extra;        /* a central-directory extra field */
 	uint32_t    extra_len;
+	uint32_t    crc;          /* method other than 0: the CRC-32 of the unpacked bytes; a stored entry's is computed */
 };
+
+/* The CRC-32 both headers state for an entry. */
+static uint32_t zent_crc(const struct zent *e)
+{
+	return e->method ? e->crc : he_crc32(e->data, e->clen);
+}
 
 static void zip_ex(struct he_w *w, const struct zent *e, uint32_t n)
 {
@@ -75,7 +82,7 @@ static void zip_ex(struct he_w *w, const struct zent *e, uint32_t n)
 		he_u16(w, e[i].method);
 		he_u16(w, 0);
 		he_u16(w, 0x21);
-		he_u32(w, 0);
+		he_u32(w, zent_crc(&e[i]));
 		he_u32(w, cs);
 		he_u32(w, e[i].usize);
 		he_u16(w, (uint16_t)nl);
@@ -95,7 +102,7 @@ static void zip_ex(struct he_w *w, const struct zent *e, uint32_t n)
 		he_u16(w, e[i].method);
 		he_u16(w, 0);
 		he_u16(w, 0x21);
-		he_u32(w, 0);
+		he_u32(w, zent_crc(&e[i]));
 		he_u32(w, cs);
 		he_u32(w, e[i].usize);
 		he_u16(w, (uint16_t)nl);
@@ -1359,6 +1366,12 @@ static int kase_cut_zip(void)
 	/* declared at the size it really has: 2.58 MB over a few KB, which the RATIO clamp cuts at 1 MiB */
 	e[3].method = 8; e[3].data = big.p; e[3].clen = (uint32_t)big.n; e[3].usize = (uint32_t)(1u + 258u * 10000u);
 	e[4].method = 8; e[4].data = tiny.p; e[4].clen = (uint32_t)tiny.n; e[4].usize = 1u + 258u * 10u;
+	{                                       /* what `tiny` inflates to: 1 + 258*10 bytes of 'B' */
+		static uint8_t b10[1u + 258u * 10u];
+
+		memset(b10, 'B', sizeof b10);
+		e[4].crc = he_crc32(b10, sizeof b10);
+	}
 	e[5].data = body; e[5].clen = e[5].usize = sizeof body;
 	zip_ex(&z, e, 6);
 	if (scan_guarded(&z, &o, "cut.zip", &r))

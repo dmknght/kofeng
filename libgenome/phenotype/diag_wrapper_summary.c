@@ -603,11 +603,18 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 			 * files that set O_NONBLOCK produced no node for it.
 			 */
 			if (in.op == KGENOME_CELL_CALL) {
-				/* (asked only if the path ends in a call of a wrapper: quiet_before) */
-				if ((in.flags & KGENOME_CELL_F_INDIRECT) || in.target == KGENOME_BROKEN || n_pre == KGENOME_DIAG_WRAPPER_PRE)
+				/* (asked only if the path ends in a call of a wrapper: quiet_before). PHP-D6 (2026-11-17): a call past what the record
+				 * holds is asked NOW instead of making the path "not one job": the record bounds when a callee is asked, never the
+				 * answer (a function calling six quiet helpers before its wrapper lost its wrapper and the caller's node its number:
+				 * tests/lib/genome/diag_graph_bin.c t_more). */
+				if ((in.flags & KGENOME_CELL_F_INDIRECT) || in.target == KGENOME_BROKEN)
 					pre_more = 1;
-				else if (in.target != in.at + in.len)
-					pre[n_pre++] = in.target;
+				else if (in.target != in.at + in.len) {
+					if (n_pre < KGENOME_DIAG_WRAPPER_PRE)
+						pre[n_pre++] = in.target;
+					else if (quiet_fn(c, in.target, 0) != WQ_QUIET)
+						pre_more = 1;
+				}
 				kgenome_diag_wrapper_frame_call_unknown(c, f);
 				continue;
 			}

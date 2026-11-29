@@ -33,6 +33,27 @@
  *         an entry nothing proved, and is MAY.
  *
  * (The nodes of a linked ELF are not a stage: they are the symbol route's, diag_elfimp.c.)
+ *
+ * TEST PLAN (owner 2026-11-26, not built yet): links were wrong one way, then another (LG-DIAM-1 in use_chain_settle,
+ * diag_scan.c, and before it wrappers, roles, partition), and every lineage measurement so far compared the engine with
+ * itself. A wrong link breaks the whole detection chain. Owner, repeated many times: TESTS COVER EVERYTHING - every
+ * stage, every branch, every case below, each one present AND absent; a case that is not covered is not "clean".
+ *   1. Ground truth: small C programs, each declaring the links it must have, compiled by gcc and clang at -O0..-O3/-Os,
+ *      every architecture with a toolchain, ET_REL / ET_DYN / static (and PE where a toolchain exists). Cases: a produced
+ *      pointer into another call; N stores through it (N = 1..8+); a copy to another register; a stack spill; both arms of
+ *      a branch and their join; a loop; a call and a tail call; a libc wrapper; a direct syscall; constants. Precision and
+ *      recall per case class: a missing link and an extra link are both defects.
+ *   2. An independent oracle (a separate def-use, not this solver's code) over the same decode, run on set356 / pe120 /
+ *      apt: every disagreement triaged to a defect of one side.
+ *   3. Invariants on every corpus: a non-head node has a drawn edge; a PROVEN producer dominates its consumer; the
+ *      link set does not depend on function order; two runs give the same set.
+ *   4. Coverage (line AND branch) of diag_scan.c and every diag_lineage*.c: an unexecuted line is a test or dead code.
+ *      Mutation testing of the same files: a surviving mutant is a missing assertion.
+ *   5. Loop: each defect gets a red test, the fix is at the root, the code is audited again, until a round finds none.
+ * Limits: lineage is per function, so the function partition (owner: later) is tested apart (symbol-bearing builds
+ * here). Item 1 is built: tests/lineage_truth (cases.c with the links each case must have, check.py, expect.txt; `make lineage-truth`,
+ * run by `make unit`), so a lineage change is judged against expected links and not against the engine. LG-DIAM-2 (a tail jmp's site was
+ * the next instruction) is fixed by the one site convention, kgenome_diag_hit.at (lgfix1).
  */
 #ifndef KGENOME_DIAG_LINEAGE_H
 #define KGENOME_DIAG_LINEAGE_H
@@ -106,7 +127,11 @@ unsigned kgenome_diag_lineage_plan(unsigned cls);
 #define KGENOME_LINEAGE_W_CELL     0x10000u   /* a global or field this function never wrote: set elsewhere, or initial data */
 #define KGENOME_LINEAGE_W_NOCALLER 0x20000u   /* a parameter of a function with no direct caller: entered through a pointer or from outside */
 #define KGENOME_LINEAGE_W_STATUS   0x40000u   /* the result of a node whose capability hands no handle on (a byte count, a status) */
-#define KGENOME_LINEAGE_W_N        19u
+/* The consumer's site is no instruction any solve decoded: in no function of the table, or not at an instruction start of the function's
+ * decode. NOT "unreached code" (W_UNREACH, a block of a read function no walk reached): no stage reads such a site, and SEED cannot. LGC-8
+ * (lgfix1): both were W_UNREACH, and on the ground truth's .o every input (37 of 37) said "unreached" while its call was never a site. */
+#define KGENOME_LINEAGE_W_NOSITE   0x80000u
+#define KGENOME_LINEAGE_W_N        20u
 
 /* The stage that reads the limit of reason bit number `bit` away, or 0 when none exists (coverage or scope to list; an
  * emulator reading would start there). Data: the table in diag_lineage_chain.c. */

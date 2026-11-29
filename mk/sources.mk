@@ -29,6 +29,32 @@ KOFRIDGE_SRC := libkoforbit/fridge/koffridge.c \
 # The process record builder, shared by both collectors - see kofproc.h.
 KOFPROC_SRC := libkoforbit/proc/kofproc.c
 
+# The one walk that scans what is running, with callbacks (kofprocscan.h): --scan-procs and --ca call it.
+# Its own variable because it names kof_walk_open, which only a host that links a walk can resolve.
+KOFPROCSCAN_SRC := libkoforbit/proc/kofprocscan.c
+
+# The scanner itself, as the fridge knows it (kofself.h): the shared half and the platform half that reads the RUNNING
+# image. Its own variable because it calls kof_fid_of and the engine's hash, which not every fridge user links.
+ifeq ($(NATIVE_OS),windows)
+KOFSELF_SRC := libkoforbit/fridge/kofself.c libkoforbit/grille/wself.c
+else
+KOFSELF_SRC := libkoforbit/fridge/kofself.c libkoforbit/antarc/aself.c
+endif
+
+#
+# COMPROMISE ASSESSMENT (libkoforbit/ca: the model, the pipeline, the anomaly APIs, the report) and its two
+# platform halves: the Linux collectors in antarc (aca_*.c) and the Windows ones in grille (wca_*.c). The
+# Windows startup collectors are host-pure (they ask struct kofw_ca_src), so they build here and are tested
+# against a fake source; the real source and the platform table are Windows only (wca_src_win.c, wca_plat.c).
+CA_SRC      := $(sort $(wildcard libkoforbit/ca/*.c))
+CA_LX_SRC   := $(sort $(wildcard libkoforbit/antarc/aca_*.c))
+CA_W_HOST_SRC := libkoforbit/grille/wca_st.c libkoforbit/grille/wca_st2.c libkoforbit/grille/wca_rows.c
+CA_W_SRC    := $(CA_W_HOST_SRC) libkoforbit/grille/wca_src_win.c libkoforbit/grille/wca_plat.c
+# What the orbit fuzz stage compiles of it (tests/fuzz/orbit/ca.c drives the byte-readable helpers and the report reader).
+CA_FUZZ_SRC := libkoforbit/ca/camodel.c libkoforbit/ca/cautil.c libkoforbit/ca/ca_anom_util.c \
+               libkoforbit/ca/ca_resolve.c libkoforbit/grille/wca_st.c libkoforbit/ca/ca_report.c \
+               libkoforbit/ca/ca_load.c libkoforbit/ca/ca_select.c
+
 #
 # THE PLATFORM HALF OF kof_fid_of, AS A NAME ANY TOOL CAN LINK.
 #

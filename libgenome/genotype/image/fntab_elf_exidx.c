@@ -33,7 +33,7 @@ void kgenome_fntab_exidx(kof_buf file, const struct kgenome_elf_info *e, struct 
 	uint32_t k;
 	int be;
 
-	if (!file.p || !e || !e->valid || !out || e->e_machine != EM_ARM || e->e_type == KGENOME_ELF_REL)
+	if (!file.p || !e || !e->valid || !out || e->e_machine != EM_ARM || kgenome_elf_kind_relocatable(e->kind))
 		return;
 	if (kgenome_fntab_elf_section(e, SHT_ARM_EXIDX, NULL, &k)) {
 		at = e->sec[k].file_off;

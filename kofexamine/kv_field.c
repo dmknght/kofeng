@@ -16,9 +16,16 @@ static void cnd_seq(struct view *v)
 	uint32_t t;
 
 	v->n_cseq = 0;
-	/* Only the Patterns tab has conditions; each is a block of its own. */
-	for (t = 0; v->ed.dr.tab == DT_PATTERNS && t < v->ed.dr.n_cnd; t++) {
+	/* Every tab has the conditions (owner, 2026-11-26: a global panel); each top-level one is a block of its own: its row, its sub
+	 * conditions' rows at every depth (stored right after it in that order, cnd_add_sub), then its verdict row. */
+	for (t = 0; t < v->ed.dr.n_cnd; t++) {
+		uint32_t s2;
+
+		if (v->ed.dr.cnd[t].parent)
+			continue;
 		cseq_put(v, CS_MATCH, t);
+		for (s2 = t + 1u; s2 < v->ed.dr.n_cnd && v->ed.dr.cnd[s2].parent; s2++)
+			cseq_put(v, CS_MATCH, s2);
 		cseq_put(v, CS_COND, t);
 	}
 }
@@ -116,6 +123,7 @@ static void prow_conds(struct view *v)
 	cnd_seq(v);
 	for (i = 0; i < v->n_cseq; i++)
 		prow_add(v);
+	/* then [+ Condition] (a leaf has no row of its own: owner, 2026-11-27) */
 	prow_add(v);
 }
 
@@ -127,7 +135,7 @@ void prow_build(struct view *v)
 	v->n_prow = 0;
 	/*
 	 * IN THE ORDER THE PANEL DRAWS THEM - see the chain in draw_decl(),
-	 * which is fmts, optbtn, opts, tabs, strings or blocks, ranges, matchers, conds. The
+	 * which is gatebar, fmts, optbtn, opts, anoms, tabs, strings or blocks, ranges, matchers, then conds on every tab. The
 	 * head row is not here because it is not scrolled: draw_decl_head takes
 	 * no row number and paints at a fixed line.
 	 *
@@ -136,7 +144,7 @@ void prow_build(struct view *v)
 	 * BE REACHED: g_decl_rows comes out short by exactly that many, and the
 	 * rows that fall off are the ones at the bottom.
 	 *
-	 * That is not hypothetical. The Format row and the [+ Options] button
+	 * That is not hypothetical. The Format row and the [+ Metadata] button
 	 * were added to the draw and not to here, and the panel lost its last
 	 * two rows - which are the Conditions heading and [+ Condition]. The
 	 * draft then could not be finished at all: Save says "Add a condition
@@ -146,21 +154,32 @@ void prow_build(struct view *v)
 	 * it, because the next person to add a row will copy whichever of the
 	 * two lists they read first.
 	 */
+	prow_add(v);        /* the Gate bar (draw_decl_gatebar) */
 	prow_add(v);
 	prow_add(v);
 	for (i = 0; i < (uint32_t)OPT_COUNT; i++)
 		if (v->ed.dr.opt_on[i])
 			prow_add(v);
-	/* The gate's conditions, a row each below the options (draw_decl_opts). */
+	/* The gate's conditions other than the anomalies, a row each below the options (draw_decl_opts); then the [+ Anomalies]
+	 * row and a row an anomaly condition (draw_decl_anoms). */
 	for (i = 0; i < v->ed.dr.n_gate && i < KOF_DIAG_MAX_WHEN; i++)
-		prow_add(v);
+		if (v->ed.dr.gate[i].fact != KOF_FACT_ANOMALY)
+			prow_add(v);
+	prow_add(v);
+	for (i = 0; i < v->ed.dr.n_gate && i < KOF_DIAG_MAX_WHEN; i++)
+		if (v->ed.dr.gate[i].fact == KOF_FACT_ANOMALY)
+			prow_add(v);
 	/* The title bar of tabs: everything above it is shared by every
 	 * diagnose the draft generates, everything below is the open tab's. */
 	prow_add(v);
 	switch (v->ed.dr.tab) {
+	case DT_METADATA:
+		for (i = 0; i < decl_meta_rows(v); i++)
+			prow_add(v);
+		break;
 	case DT_BLOCKS:
 		prow_blocks(v);
-		prow_matchers(v);     /* no conditions: each matcher is a unit of its own */
+		prow_matchers(v);
 		break;
 	case DT_GRAPHS:
 		break;
@@ -168,9 +187,10 @@ void prow_build(struct view *v)
 		prow_strings(v);
 		prow_add(v);      /* the region list, below [+ String] (draw_decl_ranges) */
 		prow_matchers(v);
-		prow_conds(v);
 		break;
 	}
+	/* The conditions are every tab's (owner, 2026-11-26): the last section whatever the tab. */
+	prow_conds(v);
 }
 
 void sec_bar(struct out *o, struct view *v, int row, const char *text)

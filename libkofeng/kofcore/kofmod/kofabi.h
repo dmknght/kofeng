@@ -84,7 +84,9 @@
  * `view_next` at its end, so by the rule above both numbers move - VERSION to 5 (a module that
  * walks with kof_zip_next calls a slot an engine of ABI 4 does not have: the slot past the end of
  * its table is read, and what it holds is not defined) and MIN to 5 (a module of ABI 4 reads the
- * views' version 1 layout).
+ * views' version 1 layout). `norm_patch` (2026-11-19) was appended after `view_next` under the same
+ * owed bump: VERSION 5 covers both slots, so it adds no second number; until then a pack whose module
+ * calls it, loaded by an engine built before the slot, reads past the end of that engine's table.
  *
  * What holds without it, and what a test pins (tests/unit/view_oldpack.c): the version 1 head of
  * each view keeps its offsets and the field that counted the rows reads zero, so a module of ABI 4

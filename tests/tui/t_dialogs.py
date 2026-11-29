@@ -275,6 +275,33 @@ def find_not_found_message_and_no_move():
 
 
 @case(A)
+def find_text_finds_wide_strings():
+    # a text typed in ASCII is found where it is stored as UTF-16LE (odd offset), UTF-16BE and as bytes, and the status line
+    # says which; fails when Find looks for the typed bytes only (the first hit is then the bytes at 0x301, "match 1 of 1")
+    with Viewer(FIX('wide.bin')) as v:
+        v.menu_item('Edit', 'Find...')
+        check(v.has('Find next'), 'Find dialog did not open')
+        v.click(*v.find('[ ] Search whole object'))
+        v.type('Wide Kofeng Marker')
+        v.key('enter')
+        st = v.row(v.rows)
+        check('match 1 of 3' in st and 'UTF-16LE' in st and '36 B' in st and '0x00000101' in st,
+              'first hit is not the UTF-16LE copy: %r' % st)
+        v.click(*v.find('[ Find next ]'))
+        st = v.row(v.rows)
+        check('match 2 of 3' in st and 'UTF-16BE' in st and '0x00000201' in st, 'second hit is not the UTF-16BE copy: %r' % st)
+        v.click(*v.find('[ Find next ]'))
+        st = v.row(v.rows)
+        check('match 3 of 3' in st and 'UTF-16' not in st and '18 B' in st and '0x00000301' in st,
+              'third hit is not the byte copy: %r' % st)
+        # the case rule holds in UTF-16 too
+        v.click(*v.find('[ ] Ignore case'))
+        v.click(*v.find('[ Find next ]'))
+        st = v.row(v.rows)
+        check('match' in st and 'of 3' in st, 'ignore case lost a wide hit: %r' % st)
+
+
+@case(A)
 def find_checkboxes_toggle_and_hex_mode_resets_them():
     with finder() as v:
         v.click(*v.find('[ ] Regex'))

@@ -906,7 +906,7 @@ static void case_containers(void)
 	under_cap(&cabf, 256u + 40u);
 	under_cap(&cabr, 1800u + 40u);
 	under_cap(&chmn, 0u);
-	over_cap(&rtf, 40, 0, "");     /* rtf.c: OBJECTS_FULL -> KOF_UNP_LIMIT            */
+	over_cap(&rtf, 40, 0, "");     /* rtf.c: OBJECTS_FULL -> KOF_BROKEN_LIMIT            */
 }
 
 int main(int argc, char **argv)

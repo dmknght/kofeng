@@ -113,7 +113,7 @@ static void disarm(void)
 
 struct vobj {
 	char     name[96];
-	uint32_t kind, broken;
+	uint32_t kind, level, broken;
 	uint8_t  lang_known, rgn_fmt;   /* what the host was told the object is (NV-1) */
 	uint8_t *bytes;
 	uint64_t len;
@@ -140,6 +140,7 @@ static int vcollect(const char *name, const void *bytes, uint64_t len, const str
 	memset(o, 0, sizeof *o);
 	snprintf(o->name, sizeof o->name, "%s", name ? name : "");
 	o->kind = res->entry_kind;
+	o->level = res->level;
 	o->broken = res->broken;
 	o->lang_known = res->lang_known;
 	o->rgn_fmt = res->region_fmt;
@@ -184,7 +185,7 @@ static const struct vobj *view_of(const struct vres *r)
 	unsigned i;
 
 	for (i = 0; i < r->n; i++)
-		if (r->o[i].kind == KOF_ENT_NORMALIZED)
+		if (r->o[i].level == KOF_LEVEL_NORMALIZE)
 			return &r->o[i];
 	return NULL;
 }
@@ -472,7 +473,7 @@ static struct kof_objsrc *view_child(void)
 	uint8_t info[16] = { 1, 2, 3, 4 };
 	struct kof_src_desc d;
 
-	kof_src_declare_kind(k, KOF_ENT_NORMALIZED);
+	kof_src_declare_level(k, KOF_LEVEL_NORMALIZE, 0, 0);
 	memset(&d, 0, sizeof d);
 	d.fmt = KOF_FMT_ELF;
 	d.info = info;
@@ -494,7 +495,7 @@ static void n7_publish_refused(void)
 		return;
 	old_list = sc->child.list;
 	old_n = sc->child.n;
-	old_views = sc->child.n_views;
+	old_views = sc->child.n_lvl[KOF_LEVEL_NORMALIZE];
 	list[0] = view_child();
 	sc->child.list = list;
 	sc->child.n = 1;
@@ -512,7 +513,7 @@ static void n7_publish_refused(void)
 	kof_src_unref(list[0]);
 	sc->child.list = old_list;
 	sc->child.n = old_n;
-	sc->child.n_views = old_views;
+	sc->child.n_lvl[KOF_LEVEL_NORMALIZE] = old_views;
 	kscan_free(sc);
 #else
 	printf("  (a sanitizer owns calloc: N7 is skipped)\n");
@@ -571,7 +572,7 @@ static int vres_same(const struct vres *a, const struct vres *b)
 
 		unsigned k;
 
-		if (strcmp(x->name, y->name) || x->kind != y->kind || x->broken != y->broken ||
+		if (strcmp(x->name, y->name) || x->kind != y->kind || x->level != y->level || x->broken != y->broken ||
 		    x->lang_known != y->lang_known || x->rgn_fmt != y->rgn_fmt || x->len != y->len ||
 		    (x->len && memcmp(x->bytes, y->bytes, (size_t)x->len)) || x->n_rgn != y->n_rgn)
 			return 0;

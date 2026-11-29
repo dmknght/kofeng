@@ -12,7 +12,7 @@
  * count are the matcher's own (kof_mutation_pct, kof_mutation_matched), not recomputed.
  *
  * WHAT IT DOES NOT SAY: a block that lies across two units reports the one that holds more of it; an object fed whole by its
- * unpacker (from_packer) is one unit; a region the units list leaves out (a header) has no place and `place` is 0.
+ * unpacker (level UNPACK) is one unit; a region the units list leaves out (a header) has no place and `place` is 0.
  */
 
 #include "../kofcore/kofdebug.h"
@@ -194,8 +194,8 @@ void oc_explain_parts(const struct kof_obj_ctx *ctx, uint32_t i, struct kof_diag
 
 		if (sc->diag.xm[i][k].result == KDET_M_NOT_ASKED)
 			continue;
-		if (m->kind == KOF_FORM_M_FIND && m->rule == KOF_FORM_R_AT)
-			continue;               /* a marker at an offset: the matcher's answer is the place; not listed */
+		if (m->kind == KOF_FORM_M_FIND && (m->rule == KOF_FORM_R_AT || kof_form_rule_is_range(m->rule)))
+			continue;               /* a marker at an offset or in a range: the matcher's answer is the place; not listed */
 		for (a = 0; a < m->n; a++) {
 			struct kof_diag_part *part;
 
@@ -280,7 +280,7 @@ void oc_explain_parts(const struct kof_obj_ctx *ctx, uint32_t i, struct kof_diag
 		w.syms = kof_src_syms_of(sc->cur.src, &w.n_syms);
 		if (!b.p)
 			return;
-		if (sc->cur.from_packer) {
+		if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_UNPACK) {
 			(void)unit_cb(&w, KOF_SCAN_ALL, 0, b.n, KGENOME_MUTATION_SIDE_USER, NULL);
 		} else {
 			struct kof_scan_cut cut;

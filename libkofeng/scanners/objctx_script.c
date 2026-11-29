@@ -68,12 +68,17 @@ static int script_pass_open(const struct kof_obj_ctx *ctx,
 		return 0;
 	/*
 	 * A FORM OF A FORM IS THE FORM. Both passes below declare what they
-	 * produce as KOF_ENT_NORMALIZED, and running either on its own output
+	 * produce at the level KOF_LEVEL_NORMALIZE, and running either on its own output
 	 * costs a walk over the object to arrive at bytes that are already in
 	 * the tree - the normalised form of a normalised form is itself, and
 	 * what a folded constant builds its parent already built.
 	 */
-	if (kof_src_kind_of(sc->cur.src) == KOF_ENT_NORMALIZED) {
+	/* KNOWN DEFECT SCR-1 (2026-11-29, M) [sev H]: a view whose decode revealed new code is never formed, walked or searched for islands.
+	 * Trigger: a shell `echo -n '<b64>' | base64 -d | tee f; bash f` whose payload is `<?php eval(base64_decode('...'))`. Effect: the view
+	 * holds the PHP in clear, this gate closes ("a form of a form is the form"), so no island and no next layer (Backdoor.Shell.Agent.z 01067bc1).
+	 * Reproducer: /mnt/games/normtest/fix_scriptbug/w/c4.sh scanned with /mnt/games/normtest/fix_scriptbug/w/unp.c (one NORMALIZE child, islands 0, the inner base64 still encoded).
+	 * Fix: let the pass run on a view whose producer decoded something (kof_exe_decode_res), bounded by the tree's depth and budget. */
+	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE) {
 		KOF_TRACE("[script] gate closed: a form of a form is the form, this is already one\n");
 		return 0;
 	}
@@ -97,7 +102,6 @@ static int script_pass_open(const struct kof_obj_ctx *ctx,
 	}
 	if (!b->p || !b->n)
 		return 0;
-	oc_text_page(sc, ctx);
 	*psc = sc;
 	KOF_TRACE("[script] gate open: %llu byte(s)\n", (unsigned long long)b->n);
 	return 1;
@@ -124,25 +128,6 @@ static void script_declare(struct kof_scanner *sc,
 }
 
 /*
- * A LINE NUMBER, FOR THE LABEL ONLY: 1-based, counting the newlines of the OBJECT's own
- * bytes before `at`. A cheap, local count rather than a shared API - nothing else needs a
- * script's line index today (sym_any.c's kof_script_line_of is a different file's private
- * helper for a different caller) and this is best-effort display text, not a fact anything
- * downstream reads back.
- */
-static uint64_t island_line_of(const uint8_t *p, uint64_t n, uint64_t at)
-{
-	uint64_t i, line = 1;
-
-	if (at > n)
-		at = n;
-	for (i = 0; i < at; i++)
-		if (p[i] == '\n')
-			line++;
-	return line;
-}
-
-/*
  * A CODE ISLAND, AS A REAL CHILD (owner, 2026-11-10: "island phải hiện ngang hàng với
  * normalize... phải là child, phải được tokenize và normalize giống như bình thường" -
  * it must show on a par with the normalised view, as a child, tokenized and normalised
@@ -157,24 +142,23 @@ static uint64_t island_line_of(const uint8_t *p, uint64_t n, uint64_t at)
  * first byte: kof_script_from_code, script_route.c) and its own further fold/form (this same function,
  * called again for the child) FOR FREE: nothing here special-cases it.
  *
- * KIND IS KOF_ENT_SCRIPT ("code meant to run when the file is opened"), NOT
- * KOF_ENT_NORMALIZED: an island is not a transform of the parent's own bytes in
- * place (kex_g_decl_view's whole reason to exist, kofexaminer_blocks.c) and must not
+ * KIND IS KOF_ENT_SCRIPT ("code meant to run when the file is opened"), and its LEVEL
+ * EMBEDDED, NOT NORMALIZE: an island is not a transform of the parent's own bytes in
+ * place (what kofexaminer_blocks.c reads the NORMALIZE level for) and must not
  * be read as one - it is code the program itself assembles and runs, the kind this
  * entry already exists to say.
  *
- * NOT A SCAN TARGET OF ITS OWN (owner, 2026-11-10, second correction: "nó không phải
- * một object con để scan... vẫn được sử dụng làm bằng chứng scan giống như 1 region
- * riêng" - oc_child_evidence_only, read by scan_pipeline.c's DETECT/SIMILAR/ANALYSE/
- * VERDICT guards): FACTS and SCRIPT still run on it (the tokenize/normalise this
- * comment opens with), nothing else does.
+ * A SCAN TARGET LIKE ANY EMBEDDED CHILD (owner, 2026-11-23: an island is an embedded child
+ * like a carved PE, "chỉ là biểu diễn dữ liệu"; this replaced the 2026-11-10 "evidence only"
+ * mark that skipped DETECT/SIMILAR/ANALYSE/VERDICT for it, removed 2026-11-24): every stage
+ * runs on it, as on every other child of its level.
  *
  * THE LABEL (owner, same date, third correction: "không hiển thị island@... mà là
  * tên biến, dòng, ngôn ngữ"; owner, 2026-11-10, fourth correction: keep the "$" and
  * drop the language word) names the call's OWN argument text - diag_scan.h's
  * `name_off`/`name_len`, the honest source span kgenome_dtx_arg_range already found,
  * read from the OBJECT's own bytes, never the resolved value - and the line it was
- * called from (island_line_of, above). The SIGIL is read the same way: a PHP variable
+ * called from (kof_script_line_col, script_route.c: the engine's one line count). The SIGIL is read the same way: a PHP variable
  * token's own span excludes its "$" by this project's own lexer convention
  * (diag_text_private.h's `sigil` field), so the byte right before name_off IS it when
  * there is one - PHP only, like the rest of this feature (script_route.c's own gate).
@@ -184,18 +168,18 @@ static uint64_t island_line_of(const uint8_t *p, uint64_t n, uint64_t at)
  * obj_label's own convention bypassed rather than reused (kofeng/CLAUDE.md #2). A
  * short emit (the ledger refused mid-island) is not silently dropped: oc_scan_limit
  * says so and the object produced so far still becomes the child, exactly as any
- * other producer's short write does (objctx_child_sink.c's oc_emit).
+ * other producer's short write does (objctx_child_sink.c's oc_rebuild_write).
  */
 static void script_island_declare(const struct kof_obj_ctx *ctx, struct kof_scanner *sc,
 				  kof_buf obj, const struct kgenome_diag_text_island *isl)
 {
 	char label[64];
-	uint64_t line = island_line_of(obj.p, obj.n, isl->at);
+	struct kof_line_cur cur = { 0, 0, 0 };
+	uint64_t line, col;
 	const char *sigil = (isl->name_len && isl->name_off && isl->name_off <= obj.n &&
 			     obj.p[isl->name_off - 1u] == '$') ? "$" : "";
 
-	oc_child_kind(ctx, KOF_ENT_SCRIPT);
-	oc_child_evidence_only(ctx);
+	kof_script_line_col(obj.p, obj.n, isl->at, &cur, &line, &col);
 	script_declare(sc, ctx);
 	/*
 	 * WHAT THE CHILD IS, SAID (owner-agreed island design point 5, 2026-11-14): its language (script_declare) and that it is CODE FROM
@@ -210,7 +194,7 @@ static void script_island_declare(const struct kof_obj_ctx *ctx, struct kof_scan
 
 		memset(&isl_info, 0, sizeof isl_info);
 		isl_info.kind = ctx->subtype;
-		oc_child_desc(ctx, KOF_FMT_SCRIPT, ctx->arch, ctx->subtype, 0u, &isl_info, (uint32_t)sizeof isl_info);
+		oc_rebuild_desc(ctx, KOF_FMT_SCRIPT, ctx->arch, ctx->subtype, 0u, &isl_info, (uint32_t)sizeof isl_info);
 	}
 	if (isl->name_len && (uint64_t)isl->name_off + isl->name_len <= obj.n &&
 	    isl->name_len < sizeof label - 24u)
@@ -218,10 +202,24 @@ static void script_island_declare(const struct kof_obj_ctx *ctx, struct kof_scan
 			 (const char *)obj.p + isl->name_off, (unsigned long long)line);
 	else
 		snprintf(label, sizeof label, "eval@L%llu", (unsigned long long)line);
-	oc_note_next(ctx, label);
-	if (oc_emit_all(ctx, isl->data, isl->len) != isl->len)
+	/*
+	 * THE ONE DECLARATION EVERY PRODUCER MAKES (oc_rebuild_host): an island is EMBEDDED, like a carved file
+	 * (owner, 2026-11-23: only the data representation differs), its kind SCRIPT, its name the label above,
+	 * its place the call site in this object (the line and
+	 * column a person reads), and its text one the program COMPUTES (KOF_XF_EVALUATED): the view that stands
+	 * for it (kof_scan_script_forms) and its obfuscation record (sx_script_score, KOF_OBF_ISLAND) read
+	 * "island" off the level and that bit.
+	 */
+	{
+		const struct kof_src_place at = { isl->at, line, col };
+		struct kof_rebuild_id_req id = { sizeof id, KOF_ENT_SCRIPT, 0, 0, 0, { 0, 0 }, 0, 0, label };
+		const struct oc_rebuild_req h = { &id, KOF_LEVEL_EMBEDDED, KOF_XF_EVALUATED | KOF_XF_WRITTEN, 0, &at };
+
+		(void)oc_rebuild_host(ctx, &h);
+	}
+	if (oc_rebuild_write_all(ctx, isl->data, isl->len) != isl->len)
 		oc_scan_limit(sc);
-	oc_child(ctx);
+	oc_rebuild_done(ctx);
 }
 
 /*
@@ -528,6 +526,10 @@ uint32_t kof_scan_script_forms(const struct kof_obj_ctx *ctx, int deep)
 						own[k >> 3] = (uint8_t)(own[k >> 3] | (1u << (k & 7u)));
 			}
 		}
+		/* KNOWN DEFECT SCR-2 (2026-11-29, M) [sev H]: a decoded span is written into the parent's language and its own language is never asked.
+		 * Trigger: base64 in a shell string that decodes to `<?php ...` (the CHILD LEVEL rule base64=norm in place fires; eval=island cannot,
+		 * the shell runs it through a file). Effect: no PHP child or island; script_declare then types the whole view shell. Reproducer:
+		 * /mnt/games/normtest/fix_scriptbug/w/c4.sh with /mnt/games/normtest/fix_scriptbug/w/unp.c. Fix: sniff each decoded span (a php tag, a shebang) and declare it an EMBEDDED child of its own language. */
 		decoded = kof_exe_decode_ex(out, n, &dres);
 		if (decoded && squeeze)
 			n = script_squeeze(out, n, own);
@@ -562,18 +564,23 @@ uint32_t kof_scan_script_forms(const struct kof_obj_ctx *ctx, int deep)
 		n = 0;
 	}
 	if (n) {
-		oc_child_kind(ctx, KOF_ENT_NORMALIZED);
+		/* what it is, its parent's kind: a view is its parent written another way (its level says how) */
+		struct kof_rebuild_id_req id = { sizeof id, kof_src_kind_of(sc->cur.src), 0, 0, 0, { 0, 0 }, 0, 0, NULL };
+		struct oc_rebuild_req h = { &id, KOF_LEVEL_NORMALIZE, KOF_XF_WRITTEN, 0, NULL };
+
 		/*
-		 * AN ISLAND'S OWN FURTHER VIEW IS EVIDENCE TOO (owner, 2026-11-10): this
-		 * function runs again, recursively, on the island child's own bytes (see
-		 * script_island_declare's header comment) - and that further view is no more
-		 * an independent scan target than the island itself was. Checked on the
-		 * CURRENT object (sc->cur.src is this object's own, not the child's: the
-		 * child does not exist yet) - exactly one level of propagation, the only one
-		 * this feature produces.
+		 * AND THE VIEW OF A CARVED, EXECUTED PAYLOAD STANDS FOR IT (owner, 2026-11-18: "chỉ là cái đoạn string lấy
+		 * được kiểu payload được thực thi"; kof_result.stands_for_parent): the current object is an island when it is
+		 * what script_island_declare said, code meant to run (KOF_ENT_SCRIPT) and computed (KOF_XF_EVALUATED) - no other
+		 * producer says both. A file's own view and a PE/ELF view (scan_norm.c) are not touched. Every language the island walk
+		 * serves comes through here, so the rule is not php's. Display only: the island is still scanned and reported.
+		 * Not decided: a KOF_ENT_SCRIPT a container carried (a PDF's JavaScript) is executed too but is not a carved
+		 * string - TODO(owner): whether its view stands for it as well; default no.
+		 * Read off the level and the transform the engine stamped on this object (EMBEDDED, KOF_XF_EVALUATED: script_island_declare), not the kind and the
+		 * evidence mark it was derived from before, 2026-11-23): the same objects, said once.
 		 */
-		if (kof_src_evidence_only_of(sc->cur.src))
-			oc_child_evidence_only(ctx);
+		h.stands_for_parent = (uint8_t)(kof_src_level_of(sc->cur.src) == KOF_LEVEL_EMBEDDED &&
+						 (kof_src_xf_of(sc->cur.src, NULL) & KOF_XF_EVALUATED));
 		/*
 		 * AND IT IS STILL THE SAME LANGUAGE, said rather than left to
 		 * be re-read - see kof_src_declare_lang.
@@ -593,9 +600,12 @@ uint32_t kof_scan_script_forms(const struct kof_obj_ctx *ctx, int deep)
 		 * this reason; so does this.
 		 */
 		script_declare(sc, ctx);
-		if (oc_emit_exact(ctx, out, n)) {
-			oc_child(ctx);
+		(void)oc_rebuild_host(ctx, &h);
+		if (oc_rebuild_write_exact(ctx, out, n)) {
+			oc_rebuild_done(ctx);
 		} else {
+			/* not made: the mark must not pass to the next child (an island declared below) */
+			oc_pend_clear(sc);
 			n = 0;
 		}
 	}

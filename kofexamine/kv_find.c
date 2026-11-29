@@ -5,7 +5,9 @@
 /* ---- search --------------------------------------------------------------- */
 
 /*
- * The pattern as bytes.
+ * The pattern of a HEX search as bytes. A text search does not come here: its
+ * bytes are the field itself, handed to the engine whole (see find_next), so a
+ * text is never cut to this buffer.
  *
  * Hex is read two digits at a time and whitespace between them is ignored, so a
  * pattern pasted out of a hex dump works without editing. An odd digit at the
@@ -17,11 +19,8 @@ static uint32_t find_bytes(const struct view *v, uint8_t *out, uint32_t cap)
 	uint32_t n = 0;
 	const char *p;
 
-	if (!v->find_hex) {
-		for (p = v->find; *p && n < cap; p++)
-			out[n++] = (uint8_t)*p;
-		return n;
-	}
+	if (!v->find_hex)
+		return 0;
 	for (p = v->find; *p && n < cap; ) {
 		int hi, lo;
 
@@ -110,10 +109,9 @@ void find_compile(struct view *v)
 		v->find_rx_bad = 1;
 }
 
-static uint64_t find_next(struct view *v, uint64_t from)
+static uint64_t find_next(struct view *v, uint64_t from, struct kof_tenc_hit *hit)
 {
 	uint8_t pat[64];
-	uint32_t n = find_bytes(v, pat, sizeof pat);
 	/*
 	 * WHAT THE PANE IS SHOWING, which on a symbol row is not the file.
 	 *
@@ -130,8 +128,11 @@ static uint64_t find_next(struct view *v, uint64_t from)
 	 */
 	uint64_t bn = 0;
 	const uint8_t *bp = view_bytes(v, &bn);
+	struct kof_tenc_find_req rq;
 	uint64_t i;
 
+	memset(hit, 0, sizeof *hit);
+	hit->enc = KOF_TENC_BYTES;
 	/*
 	 * A REGEX IS A DIFFERENT WALK OVER THE SAME BYTES.
 	 *
@@ -143,12 +144,21 @@ static uint64_t find_next(struct view *v, uint64_t from)
 	 *
 	 * A pattern that would not compile finds nothing, and the field says
 	 * why - see find_compile.
+	 *
+	 * NOT SEARCHED AS UTF-16: the program is compiled over bytes and
+	 * kof_regex_compile has no form over code units, so a regex finds the
+	 * narrow text only. The next step is a wide program from the compiler
+	 * (a unit per concrete byte), not a second regex here. The walk answers
+	 * yes or no, not where the match ends, so the length the selection is
+	 * given is the pattern's own text, as it always was.
 	 */
 	if (v->find_regex) {
 		kof_buf d = kof_buf_make(bp, bn);
+		size_t tn = strlen(v->find);
 
 		if (!v->find_prog_n || !bp)
 			return KGENOME_BROKEN;
+		hit->len = (uint32_t)(tn < sizeof pat ? tn : sizeof pat);
 		for (i = from; i < bn; i++) {
 			if (!kof_hex_walk_flags(d, i, v->find_prog,
 						v->find_icase
@@ -157,37 +167,45 @@ static uint64_t find_next(struct view *v, uint64_t from)
 			if (v->find_scope == 0 &&
 			    view_unmap(v, i) == KGENOME_BROKEN)
 				continue;
+			hit->at = i;
 			return i;
 		}
 		return KGENOME_BROKEN;
 	}
-	if (!n || !bp || n > bn)
-		return KGENOME_BROKEN;
-	for (i = from; i + n <= bn; i++) {
-		uint32_t k;
-
-		for (k = 0; k < n; k++) {
-			uint8_t a = bp[i + k], b = pat[k];
-
-			/* Only for text: a hex pattern names bytes, and two
-			 * bytes are equal or they are not. */
-			if (v->find_icase && !v->find_hex) {
-				if (a >= 'A' && a <= 'Z')
-					a = (uint8_t)(a - 'A' + 'a');
-				if (b >= 'A' && b <= 'Z')
-					b = (uint8_t)(b - 'A' + 'a');
-			}
-			if (a != b)
-				break;
-		}
-		if (k != n)
-			continue;
+	/*
+	 * A TEXT IS LOOKED FOR AS IT IS STORED, not only as it was typed: as
+	 * its bytes, and as UTF-16LE and UTF-16BE code units - the form a
+	 * Windows binary keeps its strings in. The encoding, the case rule
+	 * (ASCII letters, a UTF-16 unit folded only when its high byte is zero)
+	 * and the walk are the engine's one finder, kof_tenc_find; a text it
+	 * could not encode is reported in `hit->skipped`, never dropped. A hex
+	 * pattern names bytes: searched as bytes, never folded.
+	 *
+	 * TODO(owner): the field takes printable ASCII only (field_key, shared
+	 * by every field), so a non-ASCII text (Vietnamese) cannot be typed or
+	 * pasted into it yet; the finder takes UTF-8 already. Default: left as
+	 * it is, because the editor's caret and backspace count bytes and
+	 * stepping them by code point is a change to every field.
+	 */
+	memset(&rq, 0, sizeof rq);
+	rq.hay = kof_buf_make(bp, bn);
+	if (v->find_hex) {
+		rq.text = pat;
+		rq.text_n = find_bytes(v, pat, sizeof pat);
+		rq.encs = (uint8_t)KOF_TENC_BIT(KOF_TENC_BYTES);
+	} else {
+		rq.text = (const uint8_t *)v->find;
+		rq.text_n = strlen(v->find);
+		rq.encs = (uint8_t)KOF_TENC_ALL;
+		rq.icase = (uint8_t)(v->find_icase != 0);
+	}
+	for (rq.from = from; kof_tenc_find(&rq, hit); rq.from = hit->at + 1u) {
 		/* No exception for a symbol row any more: it has extents like
 		 * any other, so a hit outside the half being looked at is
 		 * skipped the same way. */
-		if (v->find_scope == 0 && view_unmap(v, i) == KGENOME_BROKEN)
+		if (v->find_scope == 0 && view_unmap(v, hit->at) == KGENOME_BROKEN)
 			continue;       /* present, but not in this region */
-		return i;
+		return hit->at;
 	}
 	return KGENOME_BROKEN;
 }
@@ -199,43 +217,52 @@ static uint64_t find_next(struct view *v, uint64_t from)
  * one: the match test is the same in both directions and only one of them has
  * to be right.
  */
-static uint64_t find_prev(struct view *v, uint64_t before)
+static uint64_t find_prev(struct view *v, uint64_t before, struct kof_tenc_hit *best)
 {
-	uint64_t at = 0, best = KGENOME_BROKEN, hit;
+	uint64_t at = 0, b = KGENOME_BROKEN, h;
+	struct kof_tenc_hit cur;
 
 	for (;;) {
-		hit = find_next(v, at);
-		if (hit == KGENOME_BROKEN || hit >= before)
+		h = find_next(v, at, &cur);
+		if (h == KGENOME_BROKEN || h >= before)
 			break;
-		best = hit;
-		at = hit + 1u;
+		b = h;
+		*best = cur;
+		at = h + 1u;
 	}
-	return best;
+	if (b == KGENOME_BROKEN)
+		*best = cur;    /* nothing found: what was not searched still holds */
+	return b;
 }
 
 /* Run the search, wrapping once at whichever end it reaches. */
 void find_run(struct view *v, int back)
 {
 	uint64_t at;
+	struct kof_tenc_hit hit;
 
 	if (back) {
 		uint64_t before = v->find_at == KGENOME_BROKEN ? 0 : v->find_at;
 
-		at = before ? find_prev(v, before) : KGENOME_BROKEN;
+		at = before ? find_prev(v, before, &hit) : KGENOME_BROKEN;
 		if (at == KGENOME_BROKEN) {
 			uint64_t bn = 0;
 
 			(void)view_bytes(v, &bn);
-			at = find_prev(v, bn);                  /* wrap */
+			at = find_prev(v, bn, &hit);            /* wrap */
 		}
 	} else {
 		uint64_t start = v->find_at == KGENOME_BROKEN ? 0
 							  : v->find_at + 1u;
 
-		at = find_next(v, start);
+		at = find_next(v, start, &hit);
 		if (at == KGENOME_BROKEN && start)
-			at = find_next(v, 0);           /* wrap */
+			at = find_next(v, 0, &hit);     /* wrap */
 	}
+	/* What the engine could not search is said with the answer, found or
+	 * not: a text that is not UTF-8 was looked for as its bytes only. */
+	v->find_enc = hit.enc;
+	v->find_skip_why = hit.skipped ? hit.why : NULL;
 	if (at == KGENOME_BROKEN) {
 		/*
 		 * "No match" IS NOT THE ANSWER WHEN THE PATTERN NEVER RAN.
@@ -249,6 +276,10 @@ void find_run(struct view *v, int back)
 		if (v->find_regex && v->find_rx_bad && v->find_rx_err[0])
 			snprintf(v->find_msg, sizeof v->find_msg, "%s",
 				 v->find_rx_err);
+		else if (v->find_skip_why)
+			snprintf(v->find_msg, sizeof v->find_msg,
+				 "No match (not searched as UTF-16: %s)",
+				 v->find_skip_why);
 		else
 			snprintf(v->find_msg, sizeof v->find_msg, "No match");
 		v->find_i = v->find_n = 0;
@@ -266,10 +297,11 @@ void find_run(struct view *v, int back)
 	 */
 	{
 		uint64_t p = 0, h;
+		struct kof_tenc_hit each;
 
 		v->find_i = v->find_n = 0;
 		for (;;) {
-			h = find_next(v, p);
+			h = find_next(v, p, &each);
 			if (h == KGENOME_BROKEN)
 				break;
 			v->find_n++;
@@ -287,12 +319,10 @@ void find_run(struct view *v, int back)
 	{
 		uint64_t r = view_unmap(v, at);
 
+		/* The hit's own length: a UTF-16 hit covers twice the text. */
 		if (r != KGENOME_BROKEN) {
-			uint8_t pat[64];
-			uint32_t n = find_bytes(v, pat, sizeof pat);
-
 			v->sel_a = r;
-			v->sel_b = n ? r + n - 1u : r;
+			v->sel_b = hit.len ? r + hit.len - 1u : r;
 		}
 	}
 }

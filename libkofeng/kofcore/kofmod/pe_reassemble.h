@@ -150,7 +150,7 @@ static int __attribute__((unused)) pei_pad(const struct kof_obj_ctx *ctx, uint64
 	while (n) {
 		unsigned c = n > PEI_CHUNK ? PEI_CHUNK : (unsigned)n;
 
-		if (!kunp_rcstruct_write(z, c))
+		if (!kof_rebuild_write(z, c))
 			return 0;
 		n -= c;
 	}
@@ -160,7 +160,7 @@ static int __attribute__((unused)) pei_pad(const struct kof_obj_ctx *ctx, uint64
 /*
  * Copy a range of the parent into the child being built.
  *
- * THROUGH kunp_rcstruct_write AND NOT kunp_rcstruct_window, which is the obvious call and the
+ * THROUGH kof_rebuild_write AND NOT kof_rebuild_window, which is the obvious call and the
  * wrong one: a window is a child in its own right - c_window pushes it
  * immediately - so mixing the two does not append a range to what is being
  * assembled, it ends the assembly and starts something else. Measured, the
@@ -198,7 +198,7 @@ static int __attribute__((unused)) pei_copy(const struct kof_obj_ctx *ctx, uint6
 		}
 		for (; k < c; k++)
 			b[k] = (uint8_t)kof_u8(off + k);
-		if (!kunp_rcstruct_write(b, c))
+		if (!kof_rebuild_write(b, c))
 			return 0;
 		off += c;
 		len -= c;

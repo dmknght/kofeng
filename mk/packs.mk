@@ -22,7 +22,7 @@
 #                      module here recognises a file and reads the key, the
 #                      count and the offset out of it; the cipher itself is the
 #                      libuncoat's (transform.h), asked for through
-#                      kunp_decrypt - see kofmod/kofdecode.h.
+#                      kuncoat_decrypt - see kofmod/kofdecode.h.
 #
 # What `make check-rules` can tell about this split is one line: every module in
 # unp/, decomp/ and decoders/ declares what it takes out (KOF_TARGET_CONTENT).

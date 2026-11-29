@@ -48,7 +48,7 @@ static void fail(const char *what)
 static uint8_t payload[96];
 
 #define KEEP 16u                  /* objects whose bytes are kept */
-#define KEEP_N 128u               /* ...and how many bytes of each */
+#define KEEP_N 320u               /* ...and how many bytes of each */
 
 struct outcome {
 	uint32_t n_obj;
@@ -291,10 +291,12 @@ int main(int argc, char **argv)
 	 * SEVERAL MODULES, THREE STEPS, ONE OBJECT. "LAYP" at 0 is an UNPACK module's
 	 * sign, "LAYD" at 4 and "LAYE" at 8 are two DECRYPT modules', and all three
 	 * read the same ciphertext with different keys. The steps are a group the
-	 * parent goes through whole: a module that produced a child must not stop
-	 * the next from being asked about the parent - the engine measured that on
-	 * 5 of 38 encoded stagers once - so three children come back, each the
-	 * plaintext its own key makes.
+	 * parent goes through whole: a module that produced a child does not stop
+	 * the next from being asked about the parent. What they produce is ONE layer
+	 * of this object (owner, 2026-11-23: one child a layer a parent; it was three
+	 * children here, one each), and every content is kept IN it: the first made,
+	 * then each later one as a further region behind it (oc_kid_merge) - the
+	 * engine measured once that 5 of 38 encoded stagers needed the second one.
 	 */
 	{
 		static uint8_t ct[96], blob[256], pp[96], pd[96], pe[96];
@@ -311,15 +313,12 @@ int main(int argc, char **argv)
 		}
 		repeat(eng, "three modules", path, blob, 12 + sizeof ct, &o5);
 		printf("  P+D+E on one object: %u objects\n", o5.n_obj);
-		if (o5.n_obj != 4u)
-			fail("one object three modules hold for did not give three "
-			     "children");
-		if (!has_obj(&o5, pp, sizeof pp))
-			fail("the unpack step's child is missing");
-		if (!has_obj(&o5, pd, sizeof pd))
-			fail("the first decrypt module's child is missing");
-		if (!has_obj(&o5, pe, sizeof pe))
-			fail("the second decrypt module's child is missing");
+		if (o5.n_obj != 2u)
+			fail("three productions of one layer did not give one child");
+		else if (o5.obj_n[1] != 3u * sizeof ct || memcmp(o5.obj[1], pp, sizeof pp) ||
+			 (memcmp(o5.obj[1] + 96, pd, 96) || memcmp(o5.obj[1] + 192, pe, 96)) &&
+			 (memcmp(o5.obj[1] + 96, pe, 96) || memcmp(o5.obj[1] + 192, pd, 96)))
+			fail("the one child does not hold all three contents, the unpack step's first");
 	}
 
 	/*

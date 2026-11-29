@@ -35,6 +35,8 @@
 #include <celllysis/mutation_window.h>
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
+#include "../../libkofeng/databases/pack/dbcore.h"   /* KOF_STR_LITERAL */
+#include <kofmod/elf.h>                             /* KOF_PERM_W, KOF_PERM_X */
 
 static int failures;
 
@@ -149,6 +151,68 @@ static const char *const FULL =
 	"KOF_DIAG_FIND(m2, KOF_FIND_MULTI(2), code, s5, s6, s0);\n"
 	"KOF_DIAG_FIND(m3, KOF_FIND_AT(KOF_ANCHOR_ENTRY, -8), s3);\n"
 	"KOF_DIAG_EXPR(m0 && (m1 || !m2) || m3);\n";
+
+/*
+ * FIND IN RANGE (2026-11-25): KOF_FIND_IN_RANGE(mode, anchor, start, end) reads into a RANGE_* matcher - the mode, the
+ * anchor, the start and the span - prints back as itself, and what it cannot say is refused with its reason.
+ */
+static void find_in_range(void)
+{
+	static const char *const SRC =
+		"KOF_DIAG_NAME(rng);\n"
+		"KOF_DEFINE_STR(s1, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		"KOF_DEFINE_STR(s2, \"efgh\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		"KOF_DIAG_FIND(m1, KOF_FIND_IN_RANGE(KOF_FIND_MULTI(2), KOF_ANCHOR_EOF, -32, -16), s1, s2);\n"
+		"KOF_DIAG_FIND(m2, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_BOF, 16, 16), s1);\n"
+		"KOF_DIAG_FIND(m3, KOF_FIND_IN_RANGE(KOF_FIND_ALL, KOF_ANCHOR_ENTRY, -4, 4), s1, s2);\n"
+		"KOF_DIAG_EXPR(m1 && m2 || m3);\n";
+	struct kof_dsrc_view v;
+	struct said s;
+	struct kof_dsrc *r = calloc(1, sizeof *r);
+	char line[1024];
+	uint32_t q, same = 0;
+	int e = load(SRC, &v, &s);
+
+	ok("a range source reads and resolves", e == 0);
+	if (v.form && v.form->n_match == 3u) {
+		const struct kof_form_match *m = v.form->match;
+
+		ok("m1 is RANGE_MULTI(2) from the end, -32 + 16", m[0].rule == KOF_FORM_R_RANGE_MULTI && m[0].thresh == 2u &&
+		   m[0].anchor == KOF_FORM_ANCHOR_EOF && m[0].at == -32 && m[0].span == 16u && m[0].mask == 0u && m[0].n == 2u);
+		ok("m2 is RANGE_ANY of one place", m[1].rule == KOF_FORM_R_RANGE_ANY && m[1].thresh == 0u && m[1].at == 16 &&
+		   m[1].span == 0u);
+		ok("m3 is RANGE_ALL from the Entry-Point, -4 + 8", m[2].rule == KOF_FORM_R_RANGE_ALL &&
+		   m[2].anchor == KOF_FORM_ANCHOR_ENTRY && m[2].at == -4 && m[2].span == 8u);
+	} else {
+		ok("the range form has three matchers", 0);
+	}
+	for (q = 0; r && q < D->n; q++) {
+		size_t n = kof_dsrc_print(&D->item[q], line, sizeof line);
+
+		if (n && kof_dsrc_parse(line, n, r, NULL) == 0 && r->n == 1u && kof_dsrc_same(&D->item[q], &r->item[0]))
+			same++;
+		else
+			printf("    does not read back: %s\n", n ? line : "(no text)");
+	}
+	ok("every range declaration prints and reads back as itself", same == D->n);
+	kof_dsrc_view_free(&v);
+	free(r);
+	ok("an end before the start is refused",
+	   refused("KOF_DEFINE_STR(s1, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		   "KOF_DIAG_FIND(m1, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_BOF, 16, 15), s1);\n", "at or after its start", 0));
+	ok("a range over 4 GiB is refused",
+	   refused("KOF_DEFINE_STR(s1, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		   "KOF_DIAG_FIND(m1, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_BOF, 0, 4294967296), s1);\n", "4 GiB", 0));
+	ok("a mode that is not one is refused",
+	   refused("KOF_DEFINE_STR(s1, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		   "KOF_DIAG_FIND(m1, KOF_FIND_IN_RANGE(KOF_FIND_AT(KOF_ANCHOR_BOF, 0), KOF_ANCHOR_BOF, 0, 4), s1);\n", "the mode", 0));
+	ok("an anchor that is not one is refused",
+	   refused("KOF_DEFINE_STR(s1, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		   "KOF_DIAG_FIND(m1, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_MID, 0, 4), s1);\n", "anchor", 0));
+	ok("MULTI past the markers it lists is refused",
+	   refused("KOF_DEFINE_STR(s1, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		   "KOF_DIAG_FIND(m1, KOF_FIND_IN_RANGE(KOF_FIND_MULTI(2), KOF_ANCHOR_BOF, 0, 4), s1);\n", "cannot ask for more", 0));
+}
 
 static void read_print_back(void)
 {
@@ -554,7 +618,10 @@ static void rules(void)
 		for (k = 0; k < 16u; k++)
 			at += (size_t)snprintf(two + at, sizeof two - at, ", 0x%08xu", k * 31u + 1u);
 		snprintf(two + at, sizeof two - at, ");\nKOF_DIAG_SIMILAR(m1, 60, b0);\nKOF_DIAG_FIND(m0, KOF_FIND_ALL, code, s0);\n");
-		OKF(refused(two, "mixes string matchers and similarity matchers", 0), "strings and blocks in one form");
+		/* FLIPPED 2026-11-26 (owner: one condition over every kind of leaf, "(M1 | H1)"): strings and blocks in one form were
+		 * refused ("mixes string matchers and similarity matchers"); they resolve now, the form is asked at the similarity
+		 * stage, and an older engine refuses the record (its kof_form_check still has the refusal: leaves(), below). */
+		OKF(resolves(two), "strings and blocks in one form resolve");
 	}
 	CASE_REFUSED("KOF_DIAG_FIND(m0, KOF_FIND_ALL, code, s0);\nKOF_DIAG_DECLARE_HEAD(KOF_NUCLEO_ALLOC_EXEC, KOF_FLOWF_WX);\n",
 		     "a graph or a form", 0);
@@ -604,7 +671,8 @@ static void caps(void)
 	uint32_t i;
 
 	/* 64 strings, 65 */
-	for (i = 64; i <= 65u; i++) {
+	/* CHANGED 2026-11-26 (owner: the counts of a condition grow): the bound is the marker index's one byte, 256; it was 64 and 65 */
+	for (i = 256; i <= 257u; i++) {
 		uint32_t k;
 
 		at = (size_t)snprintf(big, sizeof big, "KOF_TARGET_RANGE(code, KOF_SCAN_ELF_CODE);\n");
@@ -622,7 +690,8 @@ static void caps(void)
 			OKF(0 || 1, "64 strings: matcher lists repeat a name, so only the bound on strings is measured below");
 	}
 	/* the matcher lists above repeat names, which is an error of its own; measure the bound with one matcher each */
-	for (i = 64; i <= 65u; i++) {
+	/* CHANGED 2026-11-26 (owner: the counts of a condition grow): the bound is the marker index's one byte, 256; it was 64 and 65 */
+	for (i = 256; i <= 257u; i++) {
 		uint32_t k;
 
 		at = (size_t)snprintf(big, sizeof big, "KOF_TARGET_RANGE(code, KOF_SCAN_ELF_CODE);\n");
@@ -630,13 +699,13 @@ static void caps(void)
 			at += (size_t)snprintf(big + at, sizeof big - at,
 					       "KOF_DEFINE_STR(s%u, \"marker%03u\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n", k, k);
 		at += (size_t)snprintf(big + at, sizeof big - at, "KOF_DIAG_FIND(m0, KOF_FIND_ANY, code, s0);\n");
-		if (i == 64u)
-			OKF(resolves(big), "64 strings are within a diagnose's bound (63 of them unused: said as warnings, not refused)");
+		if (i == 256u)
+			OKF(resolves(big), "256 strings are within a diagnose's bound (255 of them unused: said as warnings, not refused)");
 		else
-			OKF(refused(big, "more declared strings than a diagnose may have", 0), "the 65th string is refused");
+			OKF(refused(big, "more declared strings than a diagnose may have", 0), "the 257th string is refused");
 	}
-	/* 16 names in a matcher, 17 */
-	for (i = 16; i <= 17u; i++) {
+	/* 16, 17 and 255 names in a matcher resolve, 256 do not (the count is one byte; it was 16 and 17) */
+	for (i = 16; i <= 256u; i += i == 17u ? 238u : 1u) {
 		uint32_t k;
 
 		at = (size_t)snprintf(big, sizeof big, "KOF_TARGET_RANGE(code, KOF_SCAN_ELF_CODE);\n");
@@ -647,10 +716,10 @@ static void caps(void)
 		for (k = 0; k < i; k++)
 			at += (size_t)snprintf(big + at, sizeof big - at, ", s%u", k);
 		snprintf(big + at, sizeof big - at, ");\n");
-		if (i == 16u)
-			OKF(resolves(big), "16 markers in one matcher");
+		if (i < 256u)
+			OKF(resolves(big), "%u markers in one matcher", i);
 		else
-			OKF(refused(big, "from one to sixteen markers", 0), "17 markers in one matcher");
+			OKF(refused(big, "from one to 255 markers", 0), "256 markers in one matcher");
 	}
 	/* literal 512, 513 */
 	for (i = 512; i <= 513u; i++) {
@@ -937,6 +1006,399 @@ static void facts(void)
 	ok("a hex marker whose longest run is under four bytes is said", load(t, &v, &s) == 0 && s.n_warn == 1 &&
 	   strstr(s.warns, "anchor under four bytes"));
 	kof_dsrc_view_free(&v);
+	{
+		/*
+		 * EVERY FILE FORMAT OF THE ONE LIST IS A WORD, AND NO EVENT IS (fmt_stub, 2026-11-23): diagsrc reads KOF_TARGET_LIST
+		 * through kof_format_ident and keeps no copy of it. The copy it kept had to be edited for every format (rule 2); Pyc
+		 * and DEX are the first formats added after it went. Each word reads as its value and prints back.
+		 */
+		uint32_t f, n = 0, bad = 0;
+
+		for (f = 0; f < KOF_TARGET_COUNT; f++) {
+			const char *id = kof_format_ident((uint8_t)f);
+			int ev = kof_format_group((uint8_t)f) == KOF_FGRP_EVENT, got, printed = 0;
+			size_t q;
+
+			if (!id)
+				continue;
+			n++;
+			snprintf(t, sizeof t, HEAD "KOF_TARGET_FORMAT(%s);\n%s", id, m);
+			got = load(t, &v, &s) == 0 && v.n_when == 1 && v.when[0].fact == KOF_FACT_FORMAT && v.when[0].val == f;
+			for (q = 0; got && q < D->n; q++) {
+				char ln[600];
+
+				if (kof_dsrc_print(&D->item[q], ln, sizeof ln) && strstr(ln, "KOF_TARGET_FORMAT(") && strstr(ln, id))
+					printed = 1;
+			}
+			if (ev ? got : !(got && printed)) {
+				printf("    format %u (%s): read %d printed %d, an event %d\n", f, id, got, printed, ev);
+				bad++;
+			}
+			kof_dsrc_view_free(&v);
+		}
+		ok("every format of the list reads and prints as itself, no event verb does", n >= 29u && !bad);
+	}
+}
+
+
+/*
+ * THE LEAVES THAT ARE NOT SEARCHES (owner, 2026-11-26: file metadata and anomalies in the condition): KOF_DIAG_FACT and
+ * KOF_DIAG_ANOMALY, read, printed, resolved, written as the wire and read back. RED on the old tree: the reader warns "unknown
+ * declaration" and the expression that names F1 or A1 is refused ("names a matcher that is not declared"), so every case
+ * below fails at its first assertion; and the old decoder refuses the wire (pinned by its properties, the measured
+ * cross-version run is in the package report). What the old tests could not show: (a) no leaf of this kind existed.
+ *
+ *   EXHAUSTIVE   every fact the reader knows x every comparison (none, ==, >, <, >=, <=): the line resolves exactly when the
+ *                engine's check (kof_diag_fact_op_ok) takes the comparison, and a resolved one prints and reads back as itself
+ *                and survives the wire; every anomaly name of every format the same way
+ *   REFUSED      a gate fact (ANOMALY, NUCLEO) as a fact leaf, an unknown fact word, an anomaly name the format lacks, a
+ *                format with no parser, the wrong number of arguments, a name that is not an identifier
+ *   MIXED        one expression over a string, a block, a fact and an anomaly with &&, ||, ! and parentheses
+ *   WIRE         a leaf is a FIND item of 16 bytes (no marker) whose rule is past RANGE_MULTI: what every older decoder
+ *                refuses; a hostile item (a stray byte, a fact over 16 bits, a marker on a leaf) is refused whole
+ *   CHECK        kof_form_check and kof_diag_form_leaves_valid refuse each malformed leaf (the mutants of the new code)
+ */
+static int leaf_resolve(const char *body, struct kof_dsrc_view *v, struct said *s)
+{
+	char t[4000];
+
+	snprintf(t, sizeof t, HEAD "%s", body);
+	return load(t, v, s);
+}
+
+/* A form with one matcher, through the wire and back: 1 when the decoded matcher is the same leaf. */
+static int leaf_wire_same(const struct kof_form *f)
+{
+	size_t n = kof_form_wire_size(f);
+	uint8_t *w = n ? malloc(n) : NULL;
+	struct kof_form *g;
+	const char *why = NULL;
+	int same = 0;
+
+	if (!w || kof_form_wire_write(f, w) != n) {
+		free(w);
+		return 0;
+	}
+	g = kof_form_decode(w, n, &why);
+	if (g && g->n_match == f->n_match) {
+		uint16_t i;
+
+		same = 1;
+		for (i = 0; i < f->n_match; i++)
+			same &= g->match[i].kind == f->match[i].kind && g->match[i].fact == f->match[i].fact &&
+				g->match[i].val == f->match[i].val && g->match[i].n == f->match[i].n;
+		same &= g->n_node == f->n_node && g->n_sim == f->n_sim;
+	}
+	kof_form_free(g);
+	free(w);
+	return same;
+}
+
+static void leaves(void)
+{
+	static const char *const ops[] = { "", " | KOF_FACT_OP_EQ", " | KOF_FACT_OP_GT", " | KOF_FACT_OP_LT", " | KOF_FACT_OP_GE",
+					   " | KOF_FACT_OP_LE" };
+	static const char *const fword[] = { "KOF_FACT_ENTRY_PERM", "KOF_FACT_MAP_PERM", "KOF_FACT_SECTIONS", "KOF_FACT_OBJ_KIND",
+					     "KOF_FACT_FORMAT", "KOF_FACT_FORMAT_SET", "KOF_FACT_SIZE_MIN", "KOF_FACT_ARCH_SET",
+					     "KOF_FACT_SEGMENTS", "KOF_FACT_IMPORTS", "KOF_FACT_EXPORTS", "KOF_FACT_ENTRY_POINT" };
+	struct kof_dsrc_view v;
+	struct said s;
+	char body[1200], ln[400];
+	uint32_t fi, oi, good = 0, refusedn = 0, bad = 0;
+
+	/* EXHAUSTIVE: every fact word x every comparison */
+	for (fi = 0; fi < sizeof fword / sizeof fword[0]; fi++)
+		for (oi = 0; oi < sizeof ops / sizeof ops[0]; oi++) {
+			uint64_t fv = 0;
+			int e, want;
+
+			snprintf(body, sizeof body, "KOF_DIAG_FACT(F1, %s%s, 7);\nKOF_DIAG_EXPR(F1);\n", fword[fi], ops[oi]);
+			/* the value the words make, and whether the engine's check takes the comparison: the oracle */
+			snprintf(ln, sizeof ln, "%s%s", fword[fi], ops[oi]);
+			{
+				struct kof_dsrc *r = calloc(1, sizeof *r);
+				char probe[600];
+
+				snprintf(probe, sizeof probe, "KOF_DIAG_HAS_ATTRB(%s, 7);\n", ln);
+				want = r && kof_dsrc_parse(probe, strlen(probe), r, NULL) == 0 && r->n == 1u;
+				if (want)
+					fv = r->item[0].a;
+				free(r);
+			}
+			e = leaf_resolve(body, &v, &s);
+			if (want ? e != 0 : e == 0) {
+				if (bad++ < 4)
+					printf("    %s%s: resolved %d, the gate's reader takes it %d (%s)\n", fword[fi], ops[oi], e == 0, want, s.first);
+				kof_dsrc_view_free(&v);
+				continue;
+			}
+			if (!want) {
+				refusedn++;
+				OKF(strstr(s.first, "comparison on a fact that takes none") != NULL, "%s%s: refused for its comparison (%s)",
+				    fword[fi], ops[oi], s.first);
+				kof_dsrc_view_free(&v);
+				continue;
+			}
+			good++;
+			if (!v.form || v.form->n_match != 1u || v.form->match[0].kind != KOF_FORM_M_FACT || v.form->match[0].fact != fv ||
+			    v.form->match[0].val != 7u || v.form->n_sim || !leaf_wire_same(v.form) || !kof_diag_form_leaves_valid(v.form)) {
+				if (bad++ < 4)
+					printf("    %s%s: the form is not the leaf\n", fword[fi], ops[oi]);
+			}
+			{
+				/* the item prints and reads back as itself */
+				uint32_t q;
+				int back = 0;
+
+				for (q = 0; q < D->n; q++)
+					if (D->item[q].kind == KDS_FACT_LEAF) {
+						char out[400];
+						struct kof_dsrc *r = calloc(1, sizeof *r);
+
+						back = r && kof_dsrc_print(&D->item[q], out, sizeof out) &&
+						       kof_dsrc_parse(out, strlen(out), r, NULL) == 0 && r->n == 1u &&
+						       kof_dsrc_same(&D->item[q], &r->item[0]);
+						free(r);
+					}
+				if (!back && bad++ < 4)
+					printf("    %s%s: does not print and read back\n", fword[fi], ops[oi]);
+			}
+			kof_dsrc_view_free(&v);
+		}
+	OKF(bad == 0 && good >= 12u + 5u * 5u && refusedn > 0u, "every fact x comparison: %u resolve, %u refused, %u wrong", good, refusedn, bad);
+
+	/* the value is read as KOF_DIAG_HAS_ATTRB's is: words joined by |, a format word, a number in hex */
+	OKF(leaf_resolve("KOF_DIAG_FACT(F1, KOF_FACT_ENTRY_PERM, KOF_PERM_W | KOF_PERM_X);\n", &v, &s) == 0 && v.form &&
+	    v.form->match[0].val == (uint64_t)(KOF_PERM_W | KOF_PERM_X), "a permission mask as words");
+	kof_dsrc_view_free(&v);
+	OKF(leaf_resolve("KOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_PE);\n", &v, &s) == 0 && v.form &&
+	    v.form->match[0].fact == KOF_FACT_FORMAT && v.form->match[0].val == KOF_FMT_PE, "the file format as a fact leaf");
+	kof_dsrc_view_free(&v);
+	{
+		struct kof_dsrc_item it;
+
+		memset(&it, 0, sizeof it);
+		it.kind = KDS_FACT_LEAF;
+		snprintf(it.s1, sizeof it.s1, "F2");
+		it.a = KOF_FACT_FORMAT;
+		it.v = KOF_FMT_ELF;
+		OKF(kof_dsrc_print(&it, ln, sizeof ln) && !strcmp(ln, "KOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_ELF);"),
+		    "the file format prints by its word: %s", ln);
+		it.a = (uint16_t)(KOF_FACT_SECTIONS | KOF_FACT_OP_WORD(KOF_FACT_OP_GT));
+		it.v = 3;
+		OKF(kof_dsrc_print(&it, ln, sizeof ln) && !strcmp(ln, "KOF_DIAG_FACT(F2, KOF_FACT_SECTIONS | KOF_FACT_OP_GT, 3);"),
+		    "a comparison prints joined to its fact: %s", ln);
+		it.a = (uint16_t)(KOF_FACT_SIZE_MIN | KOF_FACT_OP_WORD(KOF_FACT_OP_GE));
+		OKF(kof_dsrc_print(&it, ln, sizeof ln) && !strcmp(ln, "KOF_DIAG_FACT(F2, KOF_FACT_SIZE_MIN, 3);"),
+		    "the fact's own comparison prints as none (one form): %s", ln);
+		it.a = KOF_FACT_ANOMALY;
+		OKF(kof_dsrc_print(&it, ln, sizeof ln) == 0, "a gate fact as a fact leaf has no spelling");
+		it.a = KOF_FACT_COUNT;
+		OKF(kof_dsrc_print(&it, ln, sizeof ln) == 0, "a fact past the list has no spelling");
+	}
+
+	/* REFUSED */
+	OKF(refused("KOF_DIAG_FACT(F1, 9, 1);\n", "anomaly or a nucleo condition", 1), "the anomaly fact by its number");
+	OKF(refused("KOF_DIAG_FACT(F1, 10, 1);\n", "anomaly or a nucleo condition", 1), "the nucleo fact by its number");
+	OKF(refused("KOF_DIAG_FACT(F1, KOF_FACT_NOPE, 1);\n", "not a fact the engine publishes", 1), "an unknown fact word");
+	OKF(refused("KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS, NOPE);\n", "wants a constant", 1), "a value that is no word and no number");
+	OKF(refused("KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS);\n", "KOF_DIAG_FACT(name, fact, value)", 1), "two arguments");
+	OKF(refused("KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS, 1, 2);\n", "KOF_DIAG_FACT(name, fact, value)", 1), "four arguments");
+	OKF(refused("KOF_DIAG_FACT(F-1, KOF_FACT_SECTIONS, 1);\n", "KOF_DIAG_FACT(name, fact, value)", 1), "a name that is no identifier");
+	OKF(refused("KOF_DIAG_ANOMALY(A1, KOF_FMT_ELF);\n", "KOF_DIAG_ANOMALY(name, format, anomaly)", 1), "an anomaly of two arguments");
+	OKF(refused("KOF_DIAG_ANOMALY(A1, KOF_FMT_ELF, NO_SUCH_THING);\n", "has no anomaly named", 1), "an anomaly the ELF parser lacks");
+	OKF(refused("KOF_DIAG_ANOMALY(A1, ELF, SECTAB_MISSING);\n", "one KOF_FMT_* word", 1), "a format that is no KOF_FMT_ word");
+	OKF(refused("KOF_DIAG_ANOMALY(A1, KOF_FMT_ELF | KOF_FMT_PE, SECTAB_MISSING);\n", "one KOF_FMT_* word", 1), "two formats");
+	OKF(refused("KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS, 1);\nKOF_DIAG_FACT(F1, KOF_FACT_SECTIONS, 2);\n",
+		    "matcher with this name is already declared", 2), "a leaf name taken twice");
+	OKF(refused("KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS, 1);\nKOF_DIAG_EXPR(F1 && A9);\n", "matcher that is not declared", 2),
+	    "an expression naming an undeclared leaf");
+
+	/* EXHAUSTIVE: every anomaly name of every format, as a leaf: resolves, prints and reads back, survives the wire */
+	{
+		uint32_t n_parser = 0, i, b, names = 0, abad = 0;
+		const struct kof_parser *pl = kof_parser_list(&n_parser);
+
+		for (i = 0; i < n_parser; i++) {
+			const struct kof_parser *p = &pl[i];
+
+			if (p->format >= KOF_FMT_COUNT || !kof_format_ident(p->format))
+				continue;
+			for (b = 0; b < 64u; b++) {
+				const char *an = p->anomaly_name ? p->anomaly_name(b) : NULL;
+				char out[300];
+				struct kof_dsrc *r;
+				uint32_t q;
+				int fine;
+
+				if (!an || strcmp(an, "?") == 0 || kof_parser_anomaly_bit(p, an) != (int)b)
+					continue;
+				names++;
+				snprintf(body, sizeof body, "KOF_DIAG_ANOMALY(A1, %s, %s);\n", kof_format_ident(p->format), an);
+				fine = leaf_resolve(body, &v, &s) == 0 && v.form && v.form->n_match == 1u &&
+				       v.form->match[0].kind == KOF_FORM_M_ANOMALY && v.form->match[0].fact == 0 &&
+				       v.form->match[0].val == (((uint64_t)p->format << 32) | b) && leaf_wire_same(v.form);
+				kof_dsrc_view_free(&v);
+				r = calloc(1, sizeof *r);
+				for (q = 0; fine && q < D->n; q++)
+					if (D->item[q].kind == KDS_ANOMALY_LEAF)
+						fine = r && kof_dsrc_print(&D->item[q], out, sizeof out) && !strncmp(out, body, strlen(out)) &&
+						       kof_dsrc_parse(out, strlen(out), r, NULL) == 0 && kof_dsrc_same(&D->item[q], &r->item[0]);
+				free(r);
+				if (!fine && abad++ < 3)
+					printf("    anomaly leaf %s: %s\n", body, s.first);
+			}
+		}
+		OKF(names > 100u && abad == 0, "every anomaly name of every format is a leaf: %u names, %u bad", names, abad);
+	}
+
+	/* MIXED: a string, a block, a fact and an anomaly in one expression with every operator */
+	{
+		char blk[2000];
+		size_t at = (size_t)snprintf(blk, sizeof blk, "KOF_TARGET_RANGE(code, KOF_SCAN_ALL);\n"
+					     "KOF_DEFINE_STR(s1, \"abc\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+					     "KOF_MUTATION_BLOCK(b1, KOF_SCAN_ALL");
+		uint32_t k;
+		char tx[200];
+
+		for (k = 0; k < 16u; k++)
+			at += (size_t)snprintf(blk + at, sizeof blk - at, ", 0x%08xu", k * 31u + 1u);
+		snprintf(blk + at, sizeof blk - at, ");\nKOF_DIAG_FIND(M1, KOF_FIND_ANY, code, s1);\nKOF_DIAG_SIMILAR(H1, 70, b1);\n"
+			 "KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS | KOF_FACT_OP_GT, 3);\nKOF_DIAG_ANOMALY(A1, KOF_FMT_ELF, SECTAB_MISSING);\n"
+			 "KOF_DIAG_EXPR((F1 && A1) && (M1 || H1) && !(F1 && !A1));\n");
+		OKF(leaf_resolve(blk, &v, &s) == 0 && v.form, "the four kinds in one expression resolve (%s)", s.first);
+		if (v.form) {
+			OKF(v.form->n_match == 4u && v.form->n_sim == 1u && v.form->match[0].kind == KOF_FORM_M_FIND &&
+			    v.form->match[1].kind == KOF_FORM_M_SIM && v.form->match[2].kind == KOF_FORM_M_FACT &&
+			    v.form->match[3].kind == KOF_FORM_M_ANOMALY, "numbered in the order they are declared, of every kind");
+			kof_form_expr_text(v.form, tx, sizeof tx);
+			OKF(!strcmp(tx, "2 & 3 & (0 | 1) & !(2 & !3)"), "the tree: %s", tx);
+			OKF(leaf_wire_same(v.form), "and it survives the wire");
+		}
+		kof_dsrc_view_free(&v);
+	}
+
+	/* WIRE: what an older decoder refuses, and hostile items */
+	{
+		struct kof_form *f = kof_form_new();
+		uint8_t w[64];
+		size_t n;
+		const char *why;
+		struct kof_form *g;
+
+		struct kof_form_match *m0 = kof_form_add_match(f, 0), *m1 = kof_form_add_match(f, 0);
+
+		m0->kind = KOF_FORM_M_FACT;
+		m0->fact = (uint16_t)(KOF_FACT_SECTIONS | KOF_FACT_OP_WORD(KOF_FACT_OP_LT));
+		m0->val = 0x1122334455667788ull;
+		m1->kind = KOF_FORM_M_ANOMALY;
+		m1->val = ((uint64_t)KOF_FMT_ELF << 32) | 1u;
+		(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, 0, 0);
+		(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, 1, 0);
+		(void)kof_form_add_node(f, KOF_FORM_OP_OR, 0, 1);
+		n = kof_form_wire_size(f);
+		OKF(n == 2u * 19u + 3u + 1u + 9u && kof_form_wire_write(f, w) == n, "two leaves are two 16-byte FIND items (%zu)", n);
+		/* THE PROPERTY AN OLDER DECODER REFUSES: a FIND item under 17 bytes, a rule past RANGE_MULTI, no marker */
+		OKF(w[0] == KOF_FORM_I_FIND && w[1] == 16u && w[2] == 0 && w[3] == KOF_FORM_R_FACT && w[3] > KOF_FORM_R_RANGE_MULTI &&
+		    w[6] == 0, "a fact leaf: FIND, 16 bytes, rule FACT, no marker");
+		OKF(w[19] == KOF_FORM_I_FIND && w[20] == 16u && w[22] == KOF_FORM_R_ANOMALY && w[25] == 0, "an anomaly leaf likewise");
+		OKF(w[7] == (uint8_t)f->match[0].fact && w[8] == (uint8_t)(f->match[0].fact >> 8) && w[11] == 0x88 && w[18] == 0x11,
+		    "the fact in the mask slot, the value in the at slot, little endian");
+		g = kof_form_decode(w, n, &why);
+		OKF(g && g->n_match == 2u && g->match[0].kind == KOF_FORM_M_FACT && g->match[0].val == 0x1122334455667788ull &&
+		    g->match[1].kind == KOF_FORM_M_ANOMALY, "it decodes back");
+		kof_form_free(g);
+		{
+			/* a stray byte in each zero slot of the leaf is refused whole; so is a fact over 16 bits */
+			static const unsigned slot[] = { 4, 5, 6, 9, 10 };
+			uint32_t q;
+
+			for (q = 0; q < sizeof slot / sizeof slot[0]; q++) {
+				uint8_t h[64];
+
+				memcpy(h, w, n);
+				h[3u + slot[q] - 3u] ^= 1u;   /* the item body starts at 3 */
+				g = kof_form_decode(h, n, &why);
+				OKF(g == NULL, "a stray byte at body offset %u of a leaf is refused", slot[q] - 3u);
+				kof_form_free(g);
+			}
+		}
+		{
+			/* the old reading of a FIND of 16 bytes with rule 0 stays refused (it lists no marker) */
+			uint8_t h[64];
+
+			memcpy(h, w, n);
+			h[3] = KOF_FORM_R_ALL;
+			g = kof_form_decode(h, n, &why);
+			OKF(g == NULL, "a FIND of 16 bytes with a searching rule is refused");
+			kof_form_free(g);
+		}
+		/* CHECK: each malformed leaf (the mutants of kof_form_check's new arm) */
+		{
+			struct kof_form_match keep = f->match[0];
+
+			OKF(kof_form_check(f) == NULL, "the two leaves check");
+			f->match[0].n = 1;
+			OKF(kof_form_check(f) != NULL, "a fact leaf that names a marker");
+			f->match[0] = keep; f->match[0].fact = 0;
+			OKF(kof_form_check(f) != NULL, "a fact leaf with no fact");
+			f->match[0] = keep; f->match[0].mask = 1;
+			OKF(kof_form_check(f) != NULL, "a fact leaf with a region");
+			f->match[0] = keep; f->match[0].at = 1;
+			OKF(kof_form_check(f) != NULL, "a fact leaf with an offset");
+			f->match[0] = keep; f->match[0].rule = 1;
+			OKF(kof_form_check(f) != NULL, "a fact leaf with a rule");
+			f->match[0] = keep; f->match[0].thresh = 1;
+			OKF(kof_form_check(f) != NULL, "a fact leaf with a threshold");
+			f->match[0] = keep; f->match[0].anchor = 1;
+			OKF(kof_form_check(f) != NULL, "a fact leaf with an anchor");
+			f->match[0] = keep; f->match[0].span = 1;
+			OKF(kof_form_check(f) != NULL, "a fact leaf with a span");
+			f->match[0] = keep;
+			f->match[1].fact = KOF_FACT_SECTIONS;
+			OKF(kof_form_check(f) != NULL, "an anomaly leaf that names a fact");
+			f->match[1].fact = 0;
+			f->match[0].kind = 7;
+			OKF(kof_form_check(f) != NULL, "a matcher of a kind this build does not know");
+			f->match[0] = keep;
+			/* the leaves' NAMES: the engine's tables */
+			OKF(kof_diag_form_leaves_valid(f) == 1, "the two leaves name what the engine publishes");
+			f->match[0].fact = KOF_FACT_ANOMALY;
+			OKF(kof_diag_form_leaves_valid(f) == 0, "a fact leaf of the anomaly fact");
+			f->match[0].fact = KOF_FACT_NUCLEO;
+			OKF(kof_diag_form_leaves_valid(f) == 0, "a fact leaf of the nucleo fact");
+			f->match[0].fact = KOF_FACT_COUNT;
+			OKF(kof_diag_form_leaves_valid(f) == 0, "a fact past the list");
+			f->match[0].fact = (uint16_t)(KOF_FACT_ENTRY_POINT | KOF_FACT_OP_WORD(KOF_FACT_OP_GT));
+			OKF(kof_diag_form_leaves_valid(f) == 0, "a comparison on a fact that takes none");
+			f->match[0].fact = (uint16_t)(KOF_FACT_SECTIONS | KOF_FACT_OP_WORD(KOF_FACT_OP_COUNT));
+			OKF(kof_diag_form_leaves_valid(f) == 0, "a comparison past the list");
+			f->match[0] = keep;
+			f->match[1].val = ((uint64_t)KOF_FMT_ELF << 32) | 63u;
+			OKF(kof_diag_form_leaves_valid(f) == (kof_diag_gate_valid(KOF_FACT_ANOMALY, f->match[1].val) != 0),
+			    "an anomaly leaf is the gate's own check");
+			f->match[1].val = ((uint64_t)KOF_FMT_ELF << 32) | 64u;
+			OKF(kof_diag_form_leaves_valid(f) == 0, "an anomaly bit past 63");
+			OKF(kof_diag_form_leaves_valid(NULL) == 0, "no form");
+			f->match[1].val = ((uint64_t)KOF_FMT_ELF << 32) | 1u;
+			/* a search that carries a fact or a value is refused: the slots are a leaf's */
+			OKF(kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"abc", 3u) == 0, "a marker for the search");
+			memset(&f->match[0], 0, sizeof f->match[0]);
+			f->match[0].arg = calloc(1, 1);
+			f->match[0].n_cap = 1;
+			f->match[0].kind = KOF_FORM_M_FIND;
+			f->match[0].rule = KOF_FORM_R_ANY;
+			f->match[0].n = 1;
+			f->match[0].mask = 1u;
+			OKF(kof_form_check(f) == NULL, "a plain search beside the anomaly leaf checks");
+			f->match[0].fact = KOF_FACT_SECTIONS;
+			OKF(kof_form_check(f) != NULL, "a FIND that carries a fact");
+			f->match[0].fact = 0;
+			f->match[0].val = 1;
+			OKF(kof_form_check(f) != NULL, "a FIND that carries a value");
+		}
+		kof_form_free(f);
+	}
 }
 
 /* ---- the words ------------------------------------------------------------------------------------ */
@@ -1022,12 +1484,13 @@ static void edges(void)
 	struct kof_dsrc_view v;
 	struct said sd;
 
-	/* a line of more than 160 arguments is not read at all (and says so), one of 20 names is refused by the rule on names */
+	/* a line of more arguments than a declaration can hold (FARG_MAX: 260 since metaid - KOF_META's name, group, object ID, attribute and
+	 * operator before 255 values; was 259, and 160) is not read at all (and says so) */
 	at = (size_t)snprintf(big_text, 60000, "%s KOF_DIAG_FIND(m0, KOF_FIND_ANY, code", base);
-	for (i = 0; i < 161u; i++)
+	for (i = 0; i < 258u; i++)
 		at += (size_t)snprintf(big_text + at, 60000 - at, ", s0");
 	snprintf(big_text + at, 60000 - at, ");\n");
-	OKF(refused(big_text, "not closed on its line", 3), "a call of 164 arguments is refused by the splitter, not cut");
+	OKF(refused(big_text, "not closed on its line", 3), "a call of 261 arguments is refused by the splitter, not cut");
 
 	/* names: underscore and digits are in, a hyphen is out; 63 characters are in, 64 are out */
 	{
@@ -1085,19 +1548,16 @@ static void edges(void)
 	snprintf(b, sizeof b, "%sKOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_BOF, 0)(1), s0);\n", base);
 	OKF(refused(b, "KOF_FIND_AT(anchor, step)", 3), "KOF_FIND_AT followed by more parentheses");
 	snprintf(b, sizeof b, "%sKOF_DIAG_FIND(m0, KOF_FIND_ALL, code);\n", base);
-	OKF(refused(b, "from one to sixteen markers", 3), "a matcher with a range and no marker");
+	OKF(refused(b, "from one to 255 markers", 3), "a matcher with a range and no marker");
 	snprintf(b, sizeof b, "%sKOF_DIAG_SIMILAR(m0, 50);\n", base);
 	OKF(refused(b, "a percentage from 1 to 100", 3), "a similarity matcher with no block");
-	/* an expression of 255 characters is read, 256 is not */
-	for (i = 255; i <= 256u; i++) {
+	/* an expression of 255 characters is read, and of 256, and of 4000 (it was refused at 256: a buffer, not the record's bound) */
+	for (i = 255; i <= 4000u; i += i == 255u ? 1u : 3744u) {
 		at = (size_t)snprintf(big_text, 60000, "%sKOF_DIAG_FIND(m0, KOF_FIND_ANY, code, s0);\nKOF_DIAG_EXPR(m0", base);
 		memset(big_text + at, ' ', i - 8u);
 		at += i - 8u;
 		snprintf(big_text + at, 60000 - at, " || m0);\n");
-		if (i == 255u)
-			OKF(resolves(big_text), "an expression of 255 characters");
-		else
-			OKF(refused(big_text, "under 256 characters", 4), "an expression of 256 characters");
+		OKF(resolves(big_text), "an expression of %u characters", (unsigned)i);
 	}
 	/* the operators are two characters: a single | or & is not one */
 	snprintf(b, sizeof b, "%sKOF_DIAG_FIND(m0, KOF_FIND_ANY, code, s0);\nKOF_DIAG_FIND(m1, KOF_FIND_ANY, code, s0);\nKOF_DIAG_EXPR(m0 | m1);\n", base);
@@ -1193,19 +1653,19 @@ static void edges(void)
 		kof_dsrc_view_free(&v);
 		free(w);
 	}
-	/* more parts than an expression holds: 70 operands are 139 nodes, and the bound is 128 (one-letter names keep it under 256 characters) */
+	/* more parts than an expression holds: 129 operands are 257 nodes, and the bound is 255, the node count's one byte (it was 128) */
 	{
 		size_t o = (size_t)snprintf(big_text, 60000, "%sKOF_DIAG_FIND(a, KOF_FIND_ANY, code, s0);\nKOF_DIAG_EXPR(a", base);
 
-		for (i = 1; i < 70u; i++)
+		for (i = 1; i < 129u; i++)
 			o += (size_t)snprintf(big_text + o, 60000 - o, "&&a");
 		snprintf(big_text + o, 60000 - o, ");\n");
-		OKF(refused(big_text, "over the bound on its parts", 4), "an expression of 139 parts");
+		OKF(refused(big_text, "count's one byte holds (255)", 4), "an expression of 257 parts");
 		o = (size_t)snprintf(big_text, 60000, "%sKOF_DIAG_FIND(a, KOF_FIND_ANY, code, s0);\nKOF_DIAG_EXPR(a", base);
-		for (i = 1; i < 64u; i++)
+		for (i = 1; i < 128u; i++)
 			o += (size_t)snprintf(big_text + o, 60000 - o, "&&a");
 		snprintf(big_text + o, 60000 - o, ");\n");
-		OKF(resolves(big_text), "an expression of 127 parts (64 operands and 63 ands) is within it");
+		OKF(resolves(big_text), "an expression of 255 parts (128 operands and 127 ands) is within it");
 	}
 	/* the bounds an editor's hand-built items can reach and a reader's line cannot: one text pool, no escape to parse */
 	{
@@ -1213,7 +1673,7 @@ static void edges(void)
 		struct kof_dsrc_item *it;
 		struct said s3;
 		struct kof_dsrc_report rep = { on_err, on_warn, &s3 };
-		char names[400];
+		char names[4000];
 		uint32_t k;
 
 		it = &w->item[w->n++];
@@ -1225,7 +1685,7 @@ static void edges(void)
 		it->v = KOF_SCAN_ALL;
 		it->t1 = kof_dsrc_text(w, "KOF_SCAN_ALL", 12u);
 		it->n1 = 12u;
-		for (k = 0; k < 17u; k++) {
+		for (k = 0; k < 256u; k++) {
 			it = &w->item[w->n++];
 			it->kind = KDS_STR;
 			it->a = KDS_STR_PLAIN;
@@ -1237,7 +1697,7 @@ static void edges(void)
 		{
 			size_t o = 0;
 
-			for (k = 0; k < 17u; k++)
+			for (k = 0; k < 256u; k++)
 				o += (size_t)snprintf(names + o, sizeof names - o, "%ss%u", k ? ", " : "", k);
 		}
 		it = &w->item[w->n++];
@@ -1249,7 +1709,7 @@ static void edges(void)
 		it->n1 = (uint32_t)strlen(names);
 		memset(&s3, 0, sizeof s3);
 		memset(&v, 0, sizeof v);
-		OKF(kof_dsrc_resolve(w, &v, &rep) > 0 && strstr(s3.first, "from one to sixteen markers"), "a hand-built matcher of 17 markers: %s", s3.first);
+		OKF(kof_dsrc_resolve(w, &v, &rep) > 0 && strstr(s3.first, "from one to 255 markers"), "a hand-built matcher of 256 markers (was 17): %s", s3.first);
 		kof_dsrc_view_free(&v);
 		/* a literal of no bytes, and one of 513 */
 		w->n = 2;
@@ -1651,6 +2111,7 @@ int main(void)
 	if (!D || !big_text)
 		return 2;
 	read_print_back();
+	find_in_range();
 	lit_round_trip();
 	regex_round_trip();
 	hash_round_trip();
@@ -1662,6 +2123,7 @@ int main(void)
 	words();
 	edges();
 	gate_src();
+	leaves();
 	free(big_text);
 	free(D);
 	if (failures) {

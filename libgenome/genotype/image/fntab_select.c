@@ -154,7 +154,7 @@ void kgenome_fntab_probe(uint32_t format, kof_buf file, const void *info, struct
 
 		if (!e->valid)
 			return;
-		m->elf_rel = e->e_type == KGENOME_ELF_REL;
+		m->elf_rel = (uint8_t)kgenome_elf_kind_relocatable(e->kind);
 		kgenome_elf_shape(e, &sh);
 		m->has_symtab = sh.has_symtab;
 		for (i = 1; i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++)

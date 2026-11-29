@@ -204,6 +204,7 @@ static int is_region_of(const struct kof_parser *fp, uint32_t m)
 struct script_cut {
 	struct kgenome_script_parts own;        /* the product built here, for a context with no live scan */
 	const struct kgenome_script_islands *isl;
+	const struct kgenome_func_set *server_funcs;    /* the server layer's function table, of the same product as `isl` */
 };
 
 static void script_cut_begin(const struct kof_obj_ctx *ctx, kof_buf b, struct script_cut *c)
@@ -211,13 +212,18 @@ static void script_cut_begin(const struct kof_obj_ctx *ctx, kof_buf b, struct sc
 	memset(c, 0, sizeof *c);
 	if (ctx->format != KOF_FMT_SCRIPT || !kof_script_textual_lang(ctx->subtype) || !b.p || !b.n)
 		return;
+	/* The islands and the function table are read from ONE product, the live scan's or the one built here: both feeds and the
+	 * units list take both from here. PHP-CRASH-1 (2026-11-17): the feed asked oc_funcs itself, unguarded, and kofviewer's
+	 * rescore (no live scan) faulted in funcs_of on every php file. */
 	if (kof_scan_of(ctx)) {
 		c->isl = oc_script_islands(ctx);
+		c->server_funcs = oc_funcs(ctx);
 		return;
 	}
 	kof_script_parts_build(ctx, b.p, b.n, KGENOME_SCRIPT_PART_ISLANDS | KGENOME_SCRIPT_PART_CLIENT, &c->own);
 	if (c->own.isl.status == KGENOME_OK)
 		c->isl = &c->own.isl;
+	c->server_funcs = &c->own.funcs;
 }
 
 static void script_cut_end(struct script_cut *c)
@@ -354,7 +360,7 @@ void kof_scan_mutation_units(const struct kof_obj_ctx *ctx, kof_buf b, uint32_t 
 			for (layer = 0; layer < KGENOME_SCRIPT_ISL_LAYERS && !u.stopped; layer++)
 				for (level = 0; level < 2u && !u.stopped; level++) {
 					const struct script_level_req lq = { .isl = sc_cut.isl, .layer = layer, .level = level,
-									     .server_funcs = kof_scan_of(ctx) ? oc_funcs(ctx) : &sc_cut.own.funcs,
+									     .server_funcs = sc_cut.server_funcs,
 									     .skip_same = level == 1u, .fn = obj_unit_cb, .user = &u };
 
 					script_level(ctx, b, cut, &lq);
@@ -407,7 +413,7 @@ void kof_scan_mutation_units(const struct kof_obj_ctx *ctx, kof_buf b, uint32_t 
 }
 
 void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ctx *ctx,
-			  kof_buf b, uint32_t present, int from_packer,
+			  kof_buf b, uint32_t present, uint32_t level,
 			  const struct kof_scan_cut *cut, struct kof_ext_buf *eb)
 {
 	static const struct kof_scan_cut none;
@@ -428,28 +434,28 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
 	f.n_bytes = 0;
 	f.n_nosig = 0;
 	memset(&f.tally, 0, sizeof f.tally);
-	KOF_TRACE("[feed] format %u, %s, %llu byte(s), present %x, from_packer %d\n", (unsigned)ctx->format,
+	KOF_TRACE("[feed] format %u, %s, %llu byte(s), present %x, level %u\n", (unsigned)ctx->format,
 		  has_regions(ctx, fp) ? "parsed regions" : "no regions (one region, ALL)", (unsigned long long)b.n,
-		  (unsigned)present, from_packer);
+		  (unsigned)present, (unsigned)level);
 
 	/*
 	 * WHAT AN UNPACKER PRODUCED IS SCORED WITHOUT THE REGION ANCHOR, through the SAME cut every
 	 * other object uses below.
 	 *
 	 * Which region a blob lands in after a rebuild is a property of the packer, not of the
-	 * malware, so a from_packer object's matches are not anchored to one declared region
+	 * malware, so an UNPACK object's matches are not anchored to one declared region
 	 * (kof_mutation_any_region) - a block built from a non-packed reference still scores on an
 	 * unpacked child whatever region the rebuild put it in. THE CUT ITSELF IS NOT SPECIAL-CASED:
 	 * the has_regions/per-region pass below already reads the object's own format and function
 	 * table when it has them (cut->funcs, from oc_funcs) and falls back to one whole-object pass
 	 * when it does not (most layers: a formatless shellcode body with no header at all). A
-	 * hand-rolled pass here that forced format 0 and no functions on EVERY from_packer object -
+	 * hand-rolled pass here that forced format 0 and no functions on EVERY unpacked object -
 	 * including one that parsed as a real format, msf_xor_00's reconstructed ELF child of rc4_1 -
 	 * cut it a different way than the per-function cut its matching, non-packed reference sample
 	 * (cleartext) was signed with, and it scored 0 against a hash-identical signature (measured;
 	 * see rc4_1 in the sample set, and kofexaminer --blocks against trojan_meter_msf-execution_01).
 	 */
-	if (from_packer)
+	if (level == KOF_LEVEL_UNPACK)
 		kof_mutation_any_region(pc, 1);
 
 	/*
@@ -487,7 +493,7 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
 				uint32_t layer;
 
 				for (layer = 0; layer < KGENOME_SCRIPT_ISL_LAYERS; layer++) {
-					const struct script_level_req lq = { .isl = sc_cut.isl, .server_funcs = oc_funcs(ctx), .layer = layer,
+					const struct script_level_req lq = { .isl = sc_cut.isl, .server_funcs = sc_cut.server_funcs, .layer = layer,
 									     .fn = mutation_feed_unit, .user = &f, .tally = &f.tally };
 
 					script_level(ctx, b, cut, &lq);
@@ -631,7 +637,7 @@ void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t
 }
 
 void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
-			   uint32_t present, int from_packer)
+			   uint32_t present)
 {
 	struct kof_scan_cut cut;
 	kof_buf b;
@@ -656,8 +662,8 @@ void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	b = kof_src_buf(sc->cur.src);
 	/* The regions the feed may credit are `present`, which holds only the regions in kof_engine.scan_mask: a block
 	 * whose region is not in it is never fed (the run1 defect). */
-	KOF_TRACE("[feed] present=%x scan_mask=%x from_packer=%d bytes=%llu\n", (unsigned)present, (unsigned)sc->eng->scan_mask,
-		  from_packer, (unsigned long long)b.n);
+	KOF_TRACE("[feed] present=%x scan_mask=%x level=%u bytes=%llu\n", (unsigned)present, (unsigned)sc->eng->scan_mask,
+		  (unsigned)kof_src_level_of(sc->cur.src), (unsigned long long)b.n);
 	/* What the matcher's state may take is what the object's ledger has left on top of
 	 * what it already holds for this object; it is charged below, once the feed has run. */
 	kof_mutation_limit(&sc->mutation, kof_mutation_held(&sc->mutation) + oc_scan_room(sc));
@@ -665,7 +671,7 @@ void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	sc->st.work_feeds++;
 	KOF_TRACE("[work] similarity feed #%llu of this scanner (objects so far %llu): the object's windows are hashed now\n",
 		  (unsigned long long)sc->st.work_feeds, (unsigned long long)sc->st.objects);
-	kof_scan_mutation_feed(&sc->mutation, ctx, b, present, from_packer, &cut,
+	kof_scan_mutation_feed(&sc->mutation, ctx, b, present, kof_src_level_of(sc->cur.src), &cut,
 			     kof_scan_ext_buf(sc, 1));
 	/* The matcher's counters, read where its bound would be noticed: see
 	 * kof_stats.mutation_trunc_objects. The object in hand is counted too. */
@@ -890,5 +896,5 @@ void sx_need_mutation(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 	KOF_TRACE("[feed] first ask for the similarity counts of this object (format %u, present %x)\n", (unsigned)ctx->format,
 		  (unsigned)sc->cur.present);
 	sc->obj.latch[KOF_OL_MUTATION] = 1;
-	sx_mutation_feed(sc, ctx, sc->cur.present, sc->cur.from_packer);
+	sx_mutation_feed(sc, ctx, sc->cur.present);
 }

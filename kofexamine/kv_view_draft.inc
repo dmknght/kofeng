@@ -101,6 +101,11 @@
 
 
 	int         edit;           /* 0 none, else the code of the box open (see ED_*) */
+	/* THE GROUP THE METADATA TABLE'S ADD MENU IS IN (kv_chooser_meta.inc: the group, then its attributes; the attribute's pick makes the
+	 * leaf). */
+	uint8_t     mpend_group;
+	/* Where a leaf's object ID, operator, value and comment were drawn on its row (draw_decl_meta): -1 when not drawn. */
+	int         mb_id[MAX_GROUP][2], mb_op[MAX_GROUP][2], mb_val[MAX_GROUP][2], mb_nt[MAX_GROUP][2];
 
 
 
@@ -109,7 +114,6 @@
 	int         g_c0, g_c1;
 	int         n_c0, n_c1;     /* the "+ condition" button */
 	int         nw_c0, nw_c1;   /* "New" - empty the panel */
-	int         nt_c0, nt_c1;   /* the module's own note */
 	int         nt_len, nt_room;/* its length and the width it is shown in */
 	int         grp_len[MAX_GROUP], grp_room[MAX_GROUP];
 	int         rng_c0, rng_c1, m_c0, m_c1, s_c0, s_c1, e_c0, e_c1;
@@ -169,7 +173,7 @@
 	 * click_panel_rows, 390 lines - counting rows in the order the draw
 	 * emits them and reaching the controls by a field the draw had left
 	 * behind. Two walks of one shape, and nothing making them agree: adding
-	 * the Format and [+ Options] rows to the draw and not to the other walk
+	 * the Format and [+ Metadata] rows to the draw and not to the other walk
 	 * shifted every click below them by two, and the same drift in
 	 * prow_build cost the panel its Conditions rows outright.
 	 *
@@ -193,6 +197,7 @@
 	 */
 	int       (*grp_it[MAX_GROUP])[2];   /* each cap_str_col pairs, allocated with the strings' columns */
 	int         opt_c0[OPT_COUNT], opt_c1[OPT_COUNT];
+	int         opo_c0[OPT_COUNT], opo_c1[OPT_COUNT];   /* where a numeric option's operator was drawn (draw_decl_opts) */
 
 	/*
 	 * The panel's rows, listed once and used twice.

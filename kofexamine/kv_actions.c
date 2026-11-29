@@ -41,6 +41,7 @@ void editor_attach(struct view *v)
 	v->ed.edit     = &v->edit;
 	v->ed.scratch  = v->probe;
 	v->ed.eng      = v->eng;
+	v->ed.cat      = v->fam ? &v->fam->cat : NULL;
 }
 
 /*
@@ -57,6 +58,11 @@ void editor_attach(struct view *v)
  * wrote. Experiment on real samples before designing anything; nothing here
  * supports it yet.
  */
+/* KNOWN DEFECT UNP-1 (2026-11-29, M) [sev H]: Unpack on a normalised view rescans the view's bytes as a new file.
+ * Trigger: Unpack on a KOF_LEVEL_NORMALIZE row (0afd9f... norm). Effect: the parent's kept header is re-parsed: a view of the view,
+ * SLIB_CODE 35148 -> 9836, UNCLAIMED 2 -> 28186, wrong header and regions, search drops its hits (kv_find.c view_unmap).
+ * Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (unp DB s1 o auto; unp DB o/obj01.bin o2 only).
+ * Fix: refuse the action on a NORMALIZE object (owner: UI), or let kscan_bytes take the object's declared description. */
 void emu_here(struct view *v)
 {
 	struct object *o = cur_obj(v);
@@ -156,6 +162,10 @@ void emu_here(struct view *v)
 	 * button could never show the interpreter's answer on exactly the objects a reader presses it on. ONLY skips
 	 * the static packer modules and runs the interpreter ungated; the reasoning above for AUTO is superseded.
 	 */
+	/* KNOWN DEFECT UNP-3 (2026-11-29, R) [sev H]: the button never applies the static unpacker that already works.
+	 * Trigger: Unpack on a UPX ELF (Mirai e61f27..., eb45cd...). Effect: KOF_EMU_ONLY skips every packer module, so the
+	 * emulator's capture (UNP-2) replaces a static child byte-identical to upx -d. Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (auto vs only).
+	 * Fix: run the static unpack modules first and the emulator only when none opened the object (owner rule). */
 	opt.emu_use = KOF_EMU_ONLY;
 	v->skip_root = 1;
 	/* Everything already in the list belongs to the first pass - see the

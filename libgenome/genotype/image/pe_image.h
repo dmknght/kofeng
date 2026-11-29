@@ -26,6 +26,23 @@ int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 		       struct kgenome_obj *obj);
 
 /*
+ * THE KIND AND THE START POINTS (pe_kind.c, whose header holds both decision tables). The parse calls
+ * kgenome_pe_kind_decide once, at its end, and it fills info->kind and info->starts; obj->subtype is
+ * kgenome_pe_kind_axis(info->kind). kgenome_pe_kind_select is the pure table over the probe, exposed so it can be
+ * tested row by row.
+ */
+struct kgenome_pe_kind_probe {
+	uint8_t valid;              /* MZ and PE\0\0 matched */
+	uint8_t subsystem_native;   /* Subsystem == IMAGE_SUBSYSTEM_NATIVE */
+	uint8_t dll;                /* IMAGE_FILE_DLL in Characteristics */
+	uint8_t clr_ilonly;         /* a CLI header that resolved, with COMIMAGE_FLAGS_ILONLY */
+};
+enum kgenome_pe_kind kgenome_pe_kind_select(const struct kgenome_pe_kind_probe *p);
+unsigned kgenome_pe_kind_axis(unsigned kind);
+const char *kgenome_pe_kind_name(unsigned kind);
+void kgenome_pe_kind_decide(kof_buf file, struct kgenome_pe_info *info);
+
+/*
  * THE IMPORT DIRECTORY, walked on demand - see the note in elf_parse.h for
  * why this is pulled rather than carried in the view, why it reports to a
  * visitor rather than filling an array, and why it answers with names rather

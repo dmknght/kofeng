@@ -17,3 +17,5 @@ kgenome_mutation_pool	pending WP8 (kgenome/mutation, shape S3)
 kgenome_mutation_units	pending WP8 (kgenome/mutation, shape S3)
 kgenome_mutation_signature	pending WP8 (kgenome/mutation, shape S3); prototype 2026-10-30: the one switch, body replaced by step 2
 kgenome_mutation_unit_minhash	pending WP8 (kgenome/mutation, shape S3); prototype 2026-10-30
+kgenome_mutation_sig_word	pending WP8 (kgenome/mutation, shape S3); 2026-11-26: a word for an enum value, no input but the value (all values pinned in tests/lib/genome/api_celllysis.c)
+kgenome_mutation_sig_text	pending WP8 (kgenome/mutation, shape S3); 2026-11-26: formats a value and an id into a caller's buffer (every value and the buffer bounds pinned in tests/lib/genome/api_celllysis.c)

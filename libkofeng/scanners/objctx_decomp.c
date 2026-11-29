@@ -26,7 +26,7 @@ int oc_inflate_sink(void *user, const uint8_t *p, uint32_t n)
 {
 	const struct sink_carry *c = user;
 
-	return oc_emit(c->ctx, p, n);
+	return oc_rebuild_write(c->ctx, p, n);
 }
 
 int oc_expand_sink_fn(void *user, const uint8_t *p, uint32_t n)
@@ -40,7 +40,7 @@ int oc_expand_sink_fn(void *user, const uint8_t *p, uint32_t n)
 	if (n == 0)
 		return 0;              /* the receiver has had enough */
 	e->left -= n;
-	return oc_emit(e->ctx, p, n);
+	return oc_rebuild_write(e->ctx, p, n);
 }
 
 /*
@@ -63,7 +63,7 @@ void oc_stream_note(struct kof_scanner *sc, enum kuncoat_status st,
 		/*
 		 * STOPPED is the sink saying no, and what the sink says no to is
 		 * decided where it says it: the tree's budget and memory stop the
-		 * walk at oc_emit (sticky), the entry's own object cap cuts the
+		 * walk at oc_rebuild_write (sticky), the entry's own object cap cuts the
 		 * entry (oc_entry_cut_close). Making it sticky HERE again would turn
 		 * every entry that hit its own bound back into the end of the walk.
 		 */
@@ -181,6 +181,8 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 	if (!sc->cur.src)
 		return 0;
 	oc_entry_begin(sc);             /* a decode is an entry: the last one's cut is over */
+	oc_rebuild_mark(sc, KOF_XF_DECODED, method, &off);
+	oc_pend_crc(ctx, off, len, 1);  /* what a zip states about this member's bytes */
 	b = kof_src_buf(sc->cur.src);
 	/*
 	 * Clipped to what the object holds, not refused.
@@ -194,7 +196,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 	len = kof_clip_len(b.n, off, len);
 	if (!len)
 		return 0;
-	members = method == KOF_UNP_DEFLATE && oc_is_gzip_first(ctx, off);
+	members = method == KUNCOAT_METHOD_DEFLATE && oc_is_gzip_first(ctx, off);
 	KOF_TRACE("[decomp] unpack method=%u off=%llu len=%llu out_hint=%llu gzip_members=%d\n", (unsigned)method,
 		  (unsigned long long)off, (unsigned long long)len, (unsigned long long)out_hint, members);
 
@@ -203,15 +205,15 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 	 * the window rather than by a second decoder - see zlib_hdr_len, which
 	 * is where the header is checked.
 	 */
-	if (method == KOF_UNP_ZLIB) {
+	if (method == KUNCOAT_METHOD_ZLIB) {
 		uint64_t h = zlib_hdr_len(b.p + off, len);
 
 		off += h;
 		len -= h;
-		method = KOF_UNP_DEFLATE;
+		method = KUNCOAT_METHOD_DEFLATE;
 	}
 
-	if (method == KOF_UNP_DEFLATE) {
+	if (method == KUNCOAT_METHOD_DEFLATE) {
 		if (!sc->cache.inf) {
 			sc->cache.inf = malloc(sizeof *sc->cache.inf);
 			if (!sc->cache.inf) {
@@ -233,12 +235,12 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 		return produced;
 	}
 
-	if (method == KOF_UNP_HEXTEXT)
+	if (method == KUNCOAT_METHOD_HEXTEXT)
 		return oc_unpack_hextext(ctx, b, off, len);
-	if (method == KOF_UNP_ASCII85 || method == KOF_UNP_ASCIIHEX ||
-	    method == KOF_UNP_RUNLENGTH)
+	if (method == KUNCOAT_METHOD_ASCII85 || method == KUNCOAT_METHOD_ASCIIHEX ||
+	    method == KUNCOAT_METHOD_RUNLENGTH)
 		return oc_unpack_textcode(ctx, method, b, off, len);
-	if (method == KOF_UNP_LZW) {
+	if (method == KUNCOAT_METHOD_LZW) {
 		struct expand_sink snk = { 0 };
 		enum kuncoat_status st;
 		uint64_t got = 0;
@@ -263,7 +265,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 		return got;
 	}
 
-	if (method == KOF_UNP_BZIP2) {
+	if (method == KUNCOAT_METHOD_BZIP2) {
 		struct expand_sink snk = { 0 };
 		enum kuncoat_status st;
 		uint64_t got = 0;
@@ -290,7 +292,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 		return got;
 	}
 
-	if (method >= KOF_UNP_LZHUF_ARJ && method <= KOF_UNP_LZHUF_LH7) {
+	if (method >= KUNCOAT_METHOD_LZHUF_ARJ && method <= KUNCOAT_METHOD_LZHUF_LH7) {
 		struct expand_sink snk = { 0 };
 		enum kuncoat_status st;
 		uint64_t got = 0;
@@ -315,7 +317,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 		snk.left = expand_limit(len, out_hint);
 		st = kuncoat_lzhuf_decode(sc->cache.lzh,
 				      (enum kuncoat_lzhuf_variant)
-					      (method - KOF_UNP_LZHUF_ARJ),
+					      (method - KUNCOAT_METHOD_LZHUF_ARJ),
 				      b.p + off, len, out_hint,
 				      oc_expand_sink_fn, &snk, &got);
 		/* Truncation is not an error, for the reason the DEFLATE path

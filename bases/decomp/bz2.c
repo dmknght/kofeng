@@ -56,7 +56,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * apart that way: the level digit in the header states the block size
 	 * the decoder has to know before it reads a bit, and what follows is
 	 * not byte aligned. So the range is the whole object - see
-	 * KOF_UNP_BZIP2.
+	 * KUNCOAT_METHOD_BZIP2.
 	 *
 	 * The length is an upper bound rather than a fact, since bzip2 states
 	 * no compressed size anywhere. The decoder stops at its own end marker,
@@ -64,8 +64,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * second stream concatenated behind the first, which is why the bound
 	 * is the object and not the first stream.
 	 */
-	if (!kof_unpack_at(KOF_UNP_BZIP2, 0, ctx->obj_size, 0))
+	if (!kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_BZIP2, .off = 0, .len = ctx->obj_size, .out_hint = 0 }))
 		return;
 
-	kunp_rcstruct_done();
+	kof_rebuild_done();
 }

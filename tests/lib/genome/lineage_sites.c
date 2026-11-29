@@ -1296,6 +1296,11 @@ static void t_truth_wrapper_job(void)
 	       "truth-job: the call of h, a socket wrapper with a helper after it that enters no kernel, is the socket");
 	EXPECT(node_at(&r, c_k, NULL) && node_at(&r, c_k, NULL)->cap == KGENOME_NUCLEO_NET_OPEN,
 	       "truth-job: the call of k, a socket wrapper whose failure arm calls a function that never comes back, is the socket");
+	/* lgdraw: a wrapper's node names the system call it is (the wrapper route's callee) */
+	EXPECT(node_at(&r, g_use, NULL) && kgenome_diag_hit_call(node_at(&r, g_use, NULL)) &&
+	       !strcmp(kgenome_diag_hit_call(node_at(&r, g_use, NULL)), "connect"), "truth-job: the call of use is named connect");
+	EXPECT(node_at(&r, c_h, NULL) && kgenome_diag_hit_call(node_at(&r, c_h, NULL)) &&
+	       !strcmp(kgenome_diag_hit_call(node_at(&r, c_h, NULL)), "socket"), "truth-job: the call of h is named socket");
 	kgenome_diag_scan_free(r.s);
 }
 
@@ -1852,9 +1857,84 @@ static void t_use_chain(void)
 	}
 }
 
+/*
+ * LGDRAW (owner 2026-11-26): a node names the ORIGINAL call (kgenome_diag_hit_call) and an input names the PARAMETER of the call it feeds
+ * (kgenome_diag_hit_param). On the stager, by each route alone and together: the static sweep (diag_site.c), the emulate route (diag_emu.c, its
+ * own nodes when the sweep does not run; its node folded into the sweep's when both run), and the jump (no name, its target no parameter).
+ * The parameter: connect's descriptor is argument 0, read's descriptor 0 and buffer 1, the number of a system call and the jump's target are
+ * none. Why new: the facts did not exist (the box showed the nucleo only, a row the role only).
+ */
+static const char *call_at(const struct rscan *r, uint64_t at)
+{
+	const struct kgenome_diag_hit *h = node_at(r, at, NULL);
+
+	return h ? kgenome_diag_hit_call(h) : "(no node)";
+}
+
+static int param_at(const struct rscan *r, uint64_t cat, uint64_t pat, unsigned role)
+{
+	uint32_t ci, pi, k;
+
+	if (!node_at(r, cat, &ci) || !node_at(r, pat, &pi))
+		return -2;
+	for (k = 0; k < kgenome_diag_in_count(r->s, ci); k++) {
+		const struct kgenome_diag_in *x = kgenome_diag_in_at(r->s, ci, k);
+
+		if (x && x->from == pi && x->role == role)
+			return (int)kgenome_diag_hit_param(node_at(r, cat, NULL), x->role);
+	}
+	return -1;
+}
+
+static void t_call_names(void)
+{
+	static const struct { unsigned run; const char *what; } runs[] = {
+		{ KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_LINEAGE, "sweep" },
+		{ KGENOME_DIAG_RUN_EMULATE, "emulate alone" },
+		{ KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_EMULATE | KGENOME_DIAG_RUN_LINEAGE, "sweep+emulate" },
+	};
+	static struct rawelf e;
+	struct stager_at o;
+	struct rscan r;
+	unsigned q;
+
+	build_stager(&e, &o);
+	for (q = 0; q < sizeof runs / sizeof runs[0]; q++) {
+		const char *w = runs[q].what, *n;
+
+		CK(re_scan_run(&r, &e, runs[q].run));
+		if (!r.s)
+			continue;
+		n = call_at(&r, o.sock);
+		EXPECT(n && !strcmp(n, "socket"), "names (%s): the socket node is named socket (%s)", w, n ? n : "NULL");
+		n = call_at(&r, o.conn);
+		EXPECT(n && !strcmp(n, "connect"), "names (%s): connect (%s)", w, n ? n : "NULL");
+		n = call_at(&r, o.mmap);
+		EXPECT(n && !strcmp(n, "mmap"), "names (%s): mmap (%s)", w, n ? n : "NULL");
+		if (q != 1u) {          /* the emulate route alone makes no node of the jump: kept to the routes that do */
+			n = call_at(&r, o.jmp);
+			EXPECT(n == NULL, "names (%s): a jump through a register has no name (%s)", w, n ? n : "NULL");
+			EXPECT(param_at(&r, o.jmp, o.mmap, KGENOME_DIAG_ROLE_TARGET) == (int)KGENOME_DIAG_PARAM_NONE,
+			       "params (%s): the jump's target is no parameter (%d)", w, param_at(&r, o.jmp, o.mmap, KGENOME_DIAG_ROLE_TARGET));
+		}
+		EXPECT(param_at(&r, o.conn, o.sock, KGENOME_DIAG_ROLE_FD) == 0, "params (%s): connect's fd is argument 0 (%d)", w,
+		       param_at(&r, o.conn, o.sock, KGENOME_DIAG_ROLE_FD));
+		if (q == 0u) {
+			EXPECT(param_at(&r, o.read, o.sock, KGENOME_DIAG_ROLE_FD) == 0, "params (%s): read's fd is argument 0 (%d)", w,
+			       param_at(&r, o.read, o.sock, KGENOME_DIAG_ROLE_FD));
+			EXPECT(param_at(&r, o.read, o.mmap, KGENOME_DIAG_ROLE_BUFFER) == 1, "params (%s): read's buffer is argument 1 (%d)", w,
+			       param_at(&r, o.read, o.mmap, KGENOME_DIAG_ROLE_BUFFER));
+			EXPECT(param_at(&r, o.read, o.conn, KGENOME_DIAG_ROLE_NUMBER) == (int)KGENOME_DIAG_PARAM_NONE,
+			       "params (%s): the number is no parameter (%d)", w, param_at(&r, o.read, o.conn, KGENOME_DIAG_ROLE_NUMBER));
+		}
+		kgenome_diag_scan_free(r.s);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	hk_args(argc, argv);
+	t_call_names();
 	t_use_chain();
 	t_written_exec();
 	t_cap_on_handle_vocab();

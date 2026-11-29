@@ -346,7 +346,7 @@ void draw_prop(struct out *o, struct view *v)
 	pg.tab_n = (int)dash_tabs(v, cur_obj(v), lab);
 	for (i = 0; i < (unsigned)pg.tab_n; i++)
 		pg.tab[i] = lab[i];
-	pg.tab_sel = v->prop_inf ? v->prop_pg - PROP_PG_INF_DATA : v->prop_pg;
+	pg.tab_sel = dash_page_tab(v, cur_obj(v));
 	pg.line = g_prop;
 	pg.n = g_n_prop;
 	pg.fixed = v->prop_fixed;

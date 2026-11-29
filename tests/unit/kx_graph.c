@@ -1250,6 +1250,64 @@ static void ordered_shape(void)
 	kv_graph_free(&g);
 }
 
+/*
+ * THE ID ON THE TOP BORDER (kv_graph_in.id, lgdraw 2026-11-26): node 0 "L0" (shorter than its text), node 1 an id longer than its text (the box
+ * widens to hold it with a border cell after it), node 2 NULL and node 3 "" (a plain border), node 4 an id past KV_GRAPH_LINE_MAX (drawn to the
+ * line's width less one). The id is drawn from the corner's second cell, never over a corner; with no `id` callback every border is plain.
+ */
+static const char *const bid[5] = { "L0", "L1-a-long-id-for-a-small-box", NULL, "",
+				    "L4-0123456789012345678901234567890123456789012345678901234567890" };
+static const char *id_cb(void *user, uint32_t node)
+{
+	(void)user;
+	return node < 5u ? bid[node] : NULL;
+}
+
+static void border_id(void)
+{
+	static struct tg t;
+	struct kv_graph_in in;
+	struct kv_graph g;
+	uint32_t i;
+	int pass;
+
+	for (pass = 0; pass < 2; pass++) {
+		memset(&t, 0, sizeof t);
+		t.n = 5;
+		add(&t, 0, 1, C0, L0);
+		add(&t, 1, 2, C0, L0);
+		add(&t, 2, 3, C0, L0);
+		add(&t, 3, 4, C0, L0);
+		in_of(&in, &t);
+		in.id = pass ? id_cb : NULL;
+		CK(kv_graph_layout(&in, &g) == 0);
+		for (i = 0; i < 5u && g.n_box == 5u; i++) {
+			const struct kv_graph_box *b = box_of(&g, i);
+			char row[512], want[128];
+			size_t n;
+
+			CK(b != NULL);
+			if (!b)
+				continue;
+			n = kv_graph_window(&g, (uint32_t)b->y, (uint32_t)b->x, b->w, &(struct kv_graph_style){ .ascii = 1 }, row, sizeof row);
+			row[n] = 0;
+			CK(n == b->w && row[0] == '.' && row[b->w - 1u] == '.');       /* the corners stay (the plain set's top corners) */
+			if (!pass || !bid[i] || !bid[i][0]) {
+				CK(strspn(row + 1, "-") == b->w - 2u);                    /* a plain border */
+			} else {
+				size_t l = strlen(bid[i]) < KV_GRAPH_LINE_MAX - 1u ? strlen(bid[i]) : KV_GRAPH_LINE_MAX - 1u;
+
+				snprintf(want, sizeof want, "%.*s", (int)l, bid[i]);
+				CK(row[1] == '-' && !strncmp(row + 2, want, l));            /* after the corner and one dash */
+				CKM(b->w >= l + 4u && row[2u + l] == '-', "node %u w %u l %zu row %s", (unsigned)i, (unsigned)b->w, l, row);   /* the box holds it with a border cell after it */
+				if (i == 1u || i == 4u)         /* the id is wider than the text: the box is as wide as the id (cut to the line) needs, no wider */
+					CKM(b->w == l + 5u, "node %u w %u l %zu", (unsigned)i, (unsigned)b->w, l);
+			}
+		}
+		kv_graph_free(&g);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 3 && !strcmp(argv[1], "--dump"))
@@ -1270,6 +1328,7 @@ int main(int argc, char **argv)
 		dump_k = -2;
 	lineage_order();
 	ordered_shape();
+	border_id();
 	if (fails) {
 		printf("kx_graph: %d failure(s)\n", fails);
 		return 1;

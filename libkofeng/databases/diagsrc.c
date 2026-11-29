@@ -64,17 +64,19 @@
 	X(KOF_FACT_ENTRY_PERM) X(KOF_FACT_MAP_PERM) \
 	X(KOF_FACT_SECTIONS)   X(KOF_FACT_OBJ_KIND) \
 	X(KOF_FACT_FORMAT)     X(KOF_FACT_FORMAT_SET) \
-	X(KOF_FACT_SIZE_MIN)   X(KOF_FACT_ARCH_SET)
+	X(KOF_FACT_SIZE_MIN)   X(KOF_FACT_ARCH_SET) \
+	X(KOF_FACT_SEGMENTS)   X(KOF_FACT_IMPORTS) \
+	X(KOF_FACT_EXPORTS)    X(KOF_FACT_ENTRY_POINT)
+
+/* THE COMPARISON OF A NUMERIC FACT (kof_diag_op, detectors/linkage/kofdiag.h), joined to the fact with `|`:
+ * KOF_DIAG_HAS_ATTRB(KOF_FACT_SECTIONS | KOF_FACT_OP_GT, 3). The word's value is the operator in the fact word's top bits. */
+#define KOF_FACT_OPS(X) \
+	X(KOF_FACT_OP_EQ) X(KOF_FACT_OP_GT) X(KOF_FACT_OP_LT) \
+	X(KOF_FACT_OP_GE) X(KOF_FACT_OP_LE)
 
 #define KOF_WHEN_VALUES(X) \
 	X(KOF_PERM_R) X(KOF_PERM_W) X(KOF_PERM_X) \
-	X(KOF_PE_PERM_R) X(KOF_PE_PERM_W) X(KOF_PE_PERM_X) \
-	X(KOF_FMT_UNKNOWN) X(KOF_FMT_ELF) X(KOF_FMT_PE) X(KOF_FMT_MACHO) \
-	X(KOF_FMT_SCRIPT) X(KOF_FMT_TEXT) X(KOF_FMT_GZIP) X(KOF_FMT_DOCOLE) \
-	X(KOF_FMT_ZIP) X(KOF_FMT_DOCZIP) X(KOF_FMT_TAR) X(KOF_FMT_7Z) \
-	X(KOF_FMT_RAR) X(KOF_FMT_XZ) X(KOF_FMT_RTF) X(KOF_FMT_PDF) \
-	X(KOF_FMT_IMAGE) X(KOF_FMT_FONT) X(KOF_FMT_BZIP2) X(KOF_FMT_CHM) \
-	X(KOF_FMT_CAB) X(KOF_FMT_LHA) X(KOF_FMT_ARJ) X(KOF_FMT_LNK) X(KOF_FMT_REG)
+	X(KOF_PE_PERM_R) X(KOF_PE_PERM_W) X(KOF_PE_PERM_X)
 
 
 static const struct { const char *w; uint64_t v; } when_word[] = {
@@ -82,7 +84,39 @@ static const struct { const char *w; uint64_t v; } when_word[] = {
 	KOF_FACT_IDENTS(KDS_WHEN_ROW)
 	KOF_WHEN_VALUES(KDS_WHEN_ROW)
 #undef KDS_WHEN_ROW
+#define KDS_OP_ROW(id) { #id, (uint64_t)KOF_FACT_OP_WORD(id) },
+	KOF_FACT_OPS(KDS_OP_ROW)
+#undef KDS_OP_ROW
 };
+
+/*
+ * A FILE FORMAT'S WORD, from the ONE list of formats (KOF_TARGET_LIST, kofobjfmt.h, through
+ * kof_format_ident): every KOF_FMT_ identifier, and not an event verb (KOF_EVT_*), which a
+ * condition never compared against. This list used to be typed out here a second time, and a
+ * format added to the header (LNK, REG; Pyc, DEX) had to be added again or a diagnose could not
+ * name it (rule 2: one list).
+ */
+static int kds_format_of_word(const char *tok, uint64_t *v)
+{
+	uint32_t f;
+
+	for (f = 0; f < KOF_TARGET_COUNT; f++) {
+		const char *id = kof_format_ident((uint8_t)f);
+
+		if (id && kof_format_group((uint8_t)f) != KOF_FGRP_EVENT && strcmp(tok, id) == 0) {
+			*v = f;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static const char *kds_word_of_format(uint64_t v)
+{
+	if (v >= KOF_TARGET_COUNT || kof_format_group((uint8_t)v) == KOF_FGRP_EVENT)
+		return NULL;
+	return kof_format_ident((uint8_t)v);
+}
 
 /*
  * A SUBTYPE'S OWN WORDS, in a table of its own and not folded into when_word[]
@@ -229,6 +263,14 @@ int kof_dsrc_when_value(const char *w, uint64_t *out)
 		if (i < N_WHEN) {
 			v |= when_word[i].v;
 			continue;
+		}
+		{
+			uint64_t fv;
+
+			if (kds_format_of_word(tok, &fv)) {
+				v |= fv;
+				continue;
+			}
 		}
 		/* A subtype word (KOF_ELF_/KOF_PE_/KOF_SCRIPT_ - subtype_word[]
 		 * above, not when_word[]): the two tables are apart so a format's
@@ -466,7 +508,7 @@ void kof_dsrc_reads(const char *text, size_t n,
 int kof_dsrc_same(const struct kof_dsrc_item *a, const struct kof_dsrc_item *b)
 {
 	return a->kind == b->kind && a->a == b->a && a->b == b->b &&
-	       a->v == b->v && !strcmp(a->s1, b->s1) && !strcmp(a->s2, b->s2) &&
+	       a->v == b->v && a->v2 == b->v2 && !strcmp(a->s1, b->s1) && !strcmp(a->s2, b->s2) &&
 	       kof_dsrc_form_item_same(a, b);
 }
 
@@ -509,9 +551,10 @@ static size_t words_of(uint64_t v, unsigned fact, uint8_t fmt_hint, char *out, s
 		o = 0;
 		any = 0;
 	} else if (fact == (unsigned)KOF_FACT_FORMAT) {
-		for (i = 0; i < N_WHEN; i++)
-			if (when_word[i].v == v && !strncmp(when_word[i].w, "KOF_FMT_", 8))
-				return (size_t)snprintf(out, cap, "%s", when_word[i].w);
+		const char *fw = kds_word_of_format(v);
+
+		if (fw)
+			return (size_t)snprintf(out, cap, "%s", fw);
 	} else if (fact == (unsigned)KOF_FACT_OBJ_KIND) {
 		/*
 		 * A subtype's own word depends on WHICH format it belongs to
@@ -535,6 +578,46 @@ static size_t words_of(uint64_t v, unsigned fact, uint8_t fmt_hint, char *out, s
 	}
 	return (size_t)snprintf(out, cap, v < 10u ? "%llu" : "0x%llx",
 				(unsigned long long)v);
+}
+
+size_t kof_dsrc_fact_words(uint16_t fact, uint64_t val, char *out, size_t cap)
+{
+	char w1[KOF_DSRC_WORDS_LEN];
+	size_t k, fw = N_WHEN, ow = N_WHEN;
+	uint16_t base = kof_diag_fact_base(fact);
+	unsigned op = kof_diag_fact_op(kof_diag_fact_canon(fact));
+	int n;
+
+	for (k = 0; k < N_WHEN; k++)
+		if (when_word[k].v == base &&
+		    !strncmp(when_word[k].w, "KOF_FACT_", 9))
+			fw = k;
+		else if (op && when_word[k].v == KOF_FACT_OP_WORD(op))
+			ow = k;
+	if (fw == N_WHEN || (op && ow == N_WHEN))
+		return 0;
+	words_of(val, base, 0, w1, sizeof w1);
+	/* The comparison only when it is not the fact's own: the one form (kof_diag_fact_canon) has one spelling. */
+	n = op ? snprintf(out, cap, "%s | %s, %s", when_word[fw].w, when_word[ow].w, w1)
+	       : snprintf(out, cap, "%s, %s", when_word[fw].w, w1);
+	return n > 0 && (size_t)n < cap ? (size_t)n : 0;
+}
+
+size_t kof_dsrc_anomaly_words(uint16_t fmt, uint16_t bit, char *out, size_t cap)
+{
+	/* Written from the value, by the engine's names: an item the reader would refuse is not written (0). */
+	const struct kof_parser *fp = kof_parser_of((uint8_t)fmt);
+	char w1[KOF_DSRC_WORDS_LEN];
+	int n;
+
+	if (fmt > 0xffu || bit > 63u ||
+	    !kof_diag_gate_valid((uint16_t)KOF_FACT_ANOMALY, ((uint64_t)fmt << 32) | bit))
+		return 0;
+	words_of(fmt, (unsigned)KOF_FACT_FORMAT, 0, w1, sizeof w1);
+	if (strncmp(w1, "KOF_FMT_", 8u))
+		return 0;
+	n = snprintf(out, cap, "%s, %s", w1, fp->anomaly_name(bit));
+	return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }
 
 size_t kof_dsrc_print(const struct kof_dsrc_item *it, char *out, size_t cap)
@@ -619,20 +702,11 @@ size_t kof_dsrc_print(const struct kof_dsrc_item *it, char *out, size_t cap)
 		words_of(it->v, (unsigned)KOF_FACT_OBJ_KIND, (uint8_t)it->b, w1, sizeof w1);
 		n = snprintf(out, cap, "KOF_TARGET_SUBTYPE(%s);", w1);
 		break;
-	case KDS_ATTRB: {
-		size_t k, fw = N_WHEN;
-
-		for (k = 0; k < N_WHEN; k++)
-			if (when_word[k].v == it->a &&
-			    !strncmp(when_word[k].w, "KOF_FACT_", 9))
-				fw = k;
-		if (fw == N_WHEN)
+	case KDS_ATTRB:
+		if (!kof_dsrc_fact_words(it->a, it->v, w1, sizeof w1))
 			return 0;
-		words_of(it->v, it->a, 0, w1, sizeof w1);
-		n = snprintf(out, cap, "KOF_DIAG_HAS_ATTRB(%s, %s);",
-			     when_word[fw].w, w1);
+		n = snprintf(out, cap, "KOF_DIAG_HAS_ATTRB(%s);", w1);
 		break;
-	}
 	case KDS_SYMBOL:
 		n = snprintf(out, cap, "KOF_DIAG_DECLARE_SYMBOL(%s, \"%s\");",
 			     it->s1, it->s2);
@@ -681,19 +755,11 @@ size_t kof_dsrc_print(const struct kof_dsrc_item *it, char *out, size_t cap)
 			return 0;
 		n = snprintf(out, cap, "KOF_DIAG_DECLARE_SEQUENCE(%s, %s);", c1, c2);
 		break;
-	case KDS_ANOMALY: {
-		/* Written from the value, by the engine's names: an item the reader would refuse is not written (0). */
-		const struct kof_parser *fp = kof_parser_of((uint8_t)it->a);
-
-		if (it->a > 0xffu || it->b > 63u ||
-		    !kof_diag_gate_valid((uint16_t)KOF_FACT_ANOMALY, ((uint64_t)it->a << 32) | it->b))
+	case KDS_ANOMALY:
+		if (!kof_dsrc_anomaly_words(it->a, it->b, w1, sizeof w1))
 			return 0;
-		words_of(it->a, (unsigned)KOF_FACT_FORMAT, 0, w1, sizeof w1);
-		if (strncmp(w1, "KOF_FMT_", 8u))
-			return 0;
-		n = snprintf(out, cap, "KOF_DIAG_HAS_ANOMALY(%s, %s);", w1, fp->anomaly_name(it->b));
+		n = snprintf(out, cap, "KOF_DIAG_HAS_ANOMALY(%s);", w1);
 		break;
-	}
 	case KDS_NUCLEO:
 		if (!kof_diag_gate_valid((uint16_t)KOF_FACT_NUCLEO, it->a) || !(c1 = kof_dsrc_cap_word(it->a)))
 			return 0;

@@ -826,6 +826,76 @@ unsigned kgenome_emu_win_export_argc(unsigned flat)
  * HKLM). An environment with an empty registry says ERROR_FILE_NOT_FOUND (2). Closing and flushing a key
  * that was never opened is not an error here.
  */
+/*
+ * A LISTED EXPORT WITH NO MODEL OF ITS OWN THAT STILL HAS AN ANSWER (THM-6). Every such name answered 0 and
+ * wrote nothing (kgenome_emu_win_export_answer), which is a wrong answer for two kinds:
+ *
+ *   - a Zw* name is the same function as its Nt* name in ntdll, so it is answered by the Nt* model
+ *     (ZwQueryInformationProcess was "success" over whatever the buffer held, for every class);
+ *   - a call that answers through an out-parameter writes it, with what a process with no debugger
+ *     and no WOW64 layer is told: CheckRemoteDebuggerPresent (FALSE, success), IsWow64Process (FALSE,
+ *     success: this machine is native, as ProcessWow64Information says), GetThreadContext (the debug
+ *     registers zero, success - CONTEXT.Dr0..Dr3, Dr6, Dr7 at 0x48..0x70 on amd64, 0x04..0x18 on i386).
+ *     They returned FALSE - "the call failed" - with the caller's buffer as it was.
+ *
+ * Sets *mine to 0 for a name that is not one of these; the caller then answers it as unmodelled.
+ */
+uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *stop_out, int *mine)
+{
+	const struct kgenome_emu_win_name *w = kgenome_emu_win_export_at(flat, NULL);
+	const unsigned ptr = e->bits == 32 ? 4u : 8u;
+	uint64_t v = 0, p;
+	unsigned i;
+
+	*mine = 0;
+	*stop_out = 0;
+	if (!w || !w->name)
+		return 0;
+	/* the machine's own answers: the module list, the process list, the directory, a file, the token (THM6), the Zw
+	 * twin of a name answered here included */
+	v = kgenome_emu_win_query_do(e, w->name, mine);
+	if (*mine)
+		return v;
+	if (w->name[0] == 'Z' && w->name[1] == 'w') {
+		for (i = 0; i < KGENOME_EMU_WIN_API_COUNT; i++) {
+			const char *nm = kgenome_emu_win_api_name(i);
+
+			if (nm && nm[0] == 'N' && nm[1] == 't' && !strcmp(nm + 2, w->name + 2)) {
+				*mine = 1;
+				return kgenome_emu_winapi_do(e, i, stop_out);
+			}
+		}
+		return 0;
+	}
+	if (!strcmp(w->name, "RtlInitializeCriticalSection") || !strcmp(w->name, "InitializeCriticalSectionEx")) {
+		*mine = 1;
+		kgenome_emu_win_cs_init(e);
+		return w->name[0] == 'R' ? 0u : 1u;     /* STATUS_SUCCESS; TRUE */
+	}
+	if (!strcmp(w->name, "CheckRemoteDebuggerPresent") || !strcmp(w->name, "IsWow64Process")) {
+		*mine = 1;
+		p = kgenome_emu_win_arg(e, 1);
+		return p && kgenome_emu_mem_wr(e, p, &v, 4u) ? 1u : 0u;
+	}
+	if (!strcmp(w->name, "GetThreadContext")) {
+		static const unsigned dr64[6] = { 0x48u, 0x50u, 0x58u, 0x60u, 0x68u, 0x70u };
+		static const unsigned dr32[6] = { 0x04u, 0x08u, 0x0cu, 0x10u, 0x14u, 0x18u };
+		const unsigned *dr = ptr == 8u ? dr64 : dr32;
+
+		*mine = 1;
+		p = kgenome_emu_win_arg(e, 1);
+		if (!p)
+			return 0;
+		for (i = 0; i < 6u; i++)
+			if (!kgenome_emu_mem_wr(e, p + dr[i], &v, ptr))
+				return 0;
+		return 1;
+	}
+	return 0;
+}
+
+/* A Zw* alias, and the calls that answer through an out-parameter, are answered before this, by
+ * kgenome_emu_win_export_do (emu_winapi.c, THM-6). */
 uint64_t kgenome_emu_win_export_answer(unsigned flat)
 {
 	unsigned mod = 0;

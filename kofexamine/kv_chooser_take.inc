@@ -140,9 +140,9 @@ static void at_warn_if_multi(struct view *v)
 	}
 
 	for (g = 0; g < v->ed.dr.n_grp; g++)
-		if (grp_is_at(v->ed.dr.grp[g].rule)) {
+		if (grp_is_at(&v->ed.dr.grp[g])) {
 			say_note(&v->ed,
-				 "find_at is one offset - it means a "
+				 "An offset is one place - it means a "
 				 "different place in each of %d formats",
 				 n_fmt);
 			return;
@@ -150,25 +150,6 @@ static void at_warn_if_multi(struct view *v)
 }
 
 
-/* What picking the highlighted item does. */
-/*
- * WHICH RULE A ROW OF THE KIND MENU MEANS.
- *
- * The menu used to be the rule list itself - row 0 was find_all, row 1
- * find_any, row 2 find_multi - so the row index WAS the value and two places
- * wrote `q->rule = c->sel`. The three searches are one row now, and the number
- * chooses between them afterwards, so the two are no longer the same thing and
- * the mapping is stated once.
- *
- * A new find_str starts as "every one of them": it is the strictest reading,
- * it is what a matcher with one marker in it means either way, and it FOLLOWS
- * the markers - adding another tightens the rule rather than leaving a number
- * behind. See grp_thresh_eff, which answers `count` for it.
- */
-static int ch_rule_of_row(int row)
-{
-	return row == 1 ? 3 : 0;        /* find_at, else find_str */
-}
 
 static int64_t at_anchor_val(uint8_t anchor, uint64_t entry, uint64_t size)
 {
@@ -186,49 +167,33 @@ static struct group *ch_take_group(struct view *v)
 	return v->ch.arg < v->ed.dr.n_grp ? &v->ed.dr.grp[v->ch.arg] : NULL;
 }
 
-static void ch_take_hfam(struct view *v)
+static void ch_take_ufam(struct view *v)
 {
 	struct chooser *c = &v->ch;
 
-	decl_pick_family(v, (uint32_t)c->sel);
+	unit_pick_family(v, c->arg, (uint32_t)c->sel);
 	return;
 }
 
-static void ch_take_hvar(struct view *v)
+static void ch_take_uvar(struct view *v)
 {
 	struct chooser *c = &v->ch;
 
-	decl_pick_variant(v, c->verb[c->sel]);
+	unit_pick_variant(v, c->arg, c->verb[c->sel]);
 	return;
 }
 
-static void ch_take_utype_utag(struct view *v)
+static void ch_take_utag(struct view *v)
 {
 	struct chooser *c = &v->ch;
+	char *fam, *var, *tag, *note;
 
-	uint32_t i = c->arg & 0xffffu;
-	uint8_t *ut = NULL;
-	char *tag = NULL;
-
-	if (c->arg & CH_UNIT_GRP) {
-		if (i < v->ed.dr.n_grp) {
-			ut = &v->ed.dr.grp[i].utype;
-			tag = v->ed.dr.grp[i].tag;
-		}
-	} else if (i < v->ed.dr.n_cnd) {
-		ut = &v->ed.dr.cnd[i].utype;
-		tag = v->ed.dr.cnd[i].tag;
-	}
-	if (!ut)
+	if (!unit_fields(v, c->arg, &fam, &var, &tag, &note))
 		return;
-	if (c->what == CH_UTYPE) {
-		*ut = (uint8_t)(c->verb[c->sel] + 1u);
-	} else if (c->verb[c->sel] && v->tag &&
-		   (uint32_t)c->verb[c->sel] - 1u < v->tag->cat.n) {
+	if (c->verb[c->sel] && v->tag && (uint32_t)c->verb[c->sel] - 1u < v->tag->cat.n)
 		snprintf(tag, KOF_NAME_MAX + 1, "%s", v->tag->cat.tag[c->verb[c->sel] - 1u].name);
-	} else {
+	else
 		tag[0] = 0;
-	}
 	return;
 }
 
@@ -247,10 +212,8 @@ static void ch_take_fmt_cat(struct view *v)
 		    !(ch_fmt_cat_mask(ci) & ~v->ed.dr.fmt_mask))
 			continue;
 		if ((int)n == c->sel) {
-			up.open = 1;
 			ch_open_beside(v, ch_fmt_cat_langs(ci) ? CH_FMT_LANG
 						     : CH_FMT_ADD, ci, &up);
-			v->ch_up = up;
 			return;
 		}
 		n++;
@@ -300,11 +263,9 @@ static void ch_take_fmt(struct view *v)
 		    !(ch_fmt_cat_mask(ci) & ~v->ed.dr.fmt_mask))
 			continue;
 		if ((int)n == c->sel) {
-			up.open = 1;
 			ch_open_beside(v, ch_fmt_cat_langs(ci) ? CH_FMT_SW_LANG
 						     : CH_FMT_SW,
 				FMT_SW_PACK(ci, c->arg), &up);
-			v->ch_up = up;
 			return;
 		}
 		n++;
@@ -456,16 +417,6 @@ static void ch_take_opt(struct view *v)
 	struct object *ob = cur_obj(v);
 	int seen = 0, k;
 
-	/* A gate row opens its list beside it, the way every other two-level menu here does (ch_take_fmt_cat). */
-	if (c->sel >= 0 && c->sel < c->n && (c->verb[c->sel] == CH_OPT_V_ANOM || c->verb[c->sel] == CH_OPT_V_NUC)) {
-		struct chooser up = *c;
-
-		up.open = 1;
-		ch_open_beside(v, c->verb[c->sel] == CH_OPT_V_ANOM ? CH_GATE_ANOM : CH_GATE_NUC, 0, &up);
-		v->ch_up = up;
-		return;
-	}
-
 	for (k = 0; k < OPT_COUNT; k++) {
 		/*
 		 * THE SAME QUESTION THE LIST ASKED - see ch_opt_offerable.
@@ -486,13 +437,35 @@ static void ch_take_opt(struct view *v)
 		/* Chosen from the menu, so it is the draft's from
 		 * here on - see kof_draft.opt_auto. */
 		v->ed.dr.opt_auto[k] = 0;
-		v->ed.dr.opt_val[k] = k == OPT_SIZE_MIN ? ob->buf.n :
-				k == OPT_SIZE_MAX ? ob->buf.n * 2u :
-				k == OPT_ARCH ? ob->ctx.arch
-					      : ob->ctx.subtype;
+		/* The size and the metadata are seeded with the engine's value of the fact (draft_opt_value), the one the gate
+		 * compares, and with the fact's own comparison (>= for the size, == for a count; none for the others). */
+		if (draft_opt_fact(k)) {
+			uint64_t val = 0;
+
+			v->ed.dr.opt_val[k] = draft_opt_value(ob, k, &val) ? val : 0u;
+			v->ed.dr.opt_op[k] = (uint8_t)kof_diag_fact_native_op(draft_opt_fact(k));
+			break;
+		}
+		v->ed.dr.opt_val[k] = k == OPT_ARCH ? ob->ctx.arch : ob->ctx.subtype;
 		break;
 	}
 	return;
+}
+
+/* The operator picked: the row-th of ch_open_op's list, for the option (as the fact's comparison word) or the leaf. */
+static void ch_take_op(struct view *v)
+{
+	struct chooser *c = &v->ch;
+	uint8_t ops[KOF_MO_COUNT];
+	unsigned cur = KOF_MO_COUNT, n = op_rows(v, c->arg, ops, &cur);
+	uint32_t i = CH_PAIR_M(c->arg);
+
+	if (c->sel < 0 || (unsigned)c->sel >= n)
+		return;
+	if (CH_PAIR_C(c->arg) == CH_OP_OPTION)
+		v->ed.dr.opt_op[i] = (uint8_t)kof_meta_fact_op(ops[c->sel]);
+	else
+		v->ed.dr.mb[i].cl.op = ops[c->sel];
 }
 
 /* The row-th offer, the list walked again rather than remembered so the two cannot disagree; the draft refuses what it
@@ -501,8 +474,7 @@ static void ch_take_gate(struct view *v)
 {
 	struct chooser *c = &v->ch;
 	struct kof_diag_when w[CH_ITEMS];
-	uint32_t n = ch_gate_offers(v, c->what == CH_GATE_ANOM ? (uint16_t)KOF_FACT_ANOMALY : (uint16_t)KOF_FACT_NUCLEO, w,
-				    CH_ITEMS);
+	uint32_t n = ch_gate_offers(v, (uint16_t)KOF_FACT_ANOMALY, w, CH_ITEMS);
 
 	if (c->sel >= 0 && (uint32_t)c->sel < n && (uint32_t)c->sel < CH_ITEMS)
 		(void)draft_gate_add(&v->ed, w[c->sel].fact, w[c->sel].val);
@@ -607,18 +579,14 @@ static void ch_take_range2(struct view *v)
 		} else if (rb > 1u) {
 			struct chooser up = *c;
 
-			up.open = 1;
 			ch_open_beside(v, CH_RANGE_EXT, cur, &up);
-			v->ch_up = up;
 		}
 		return;
 	}
 	if (verb == 1) {                /* drop one region */
 		struct chooser up = *c;
 
-		up.open = 1;
 		ch_open_beside(v, CH_RANGE_DROP, cur, &up);
-		v->ch_up = up;
 		return;
 	}
 	/* verb 2: remove the whole range, matcher and all. */
@@ -700,39 +668,6 @@ static void ch_take_range_pick(struct view *v)
 	return;
 }
 
-static void ch_take_cmatch(struct view *v)
-{
-	struct chooser *c = &v->ch;
-
-	struct cond *cc;
-	uint32_t i, n = 0;
-
-	if (c->arg >= v->ed.dr.n_cnd)
-		return;
-	cc = &v->ed.dr.cnd[c->arg];
-	for (i = 0; i < v->ed.dr.n_grp; i++) {
-		size_t l;
-
-		if (!cmatch_ok(v, c->arg, i))
-			continue;
-		if ((int)n++ != c->sel)
-			continue;
-		/*
-		 * Appended with & rather than replacing the text: the
-		 * expression is the author's, and a second matcher
-		 * usually narrows a condition. Anything else - an |, a
-		 * parenthesis - is still typed into the box, which is
-		 * why the box stays.
-		 */
-		l = strlen(cc->expr);
-		snprintf(cc->expr + l, sizeof cc->expr - l, "%s%u",
-			 l ? (cc->op ? "|" : "&") : "",
-			 grp_loc(&v->ed, i));
-		break;
-	}
-	return;
-}
-
 static void ch_take_cmatch2(struct view *v)
 {
 	struct chooser *c = &v->ch;
@@ -746,7 +681,7 @@ static void ch_take_cmatch2(struct view *v)
 	int verb = (c->sel >= 0 && c->sel < c->n)
 		 ? (int)c->verb[c->sel] : 2;
 
-	if (ci >= v->ed.dr.n_cnd || m >= v->ed.dr.n_grp)
+	if (ci >= v->ed.dr.n_cnd || m >= LEAF_SLOTS)
 		return;
 	if (verb == 0) {
 		cnd_negate_matcher(&v->ed, &v->ed.dr.cnd[ci], m);
@@ -755,12 +690,23 @@ static void ch_take_cmatch2(struct view *v)
 	if (verb == 1) {
 		struct chooser up = *c;
 
-		up.open = 1;
 		ch_open_beside(v, CH_CSWAP, c->arg, &up);
-		v->ch_up = up;
 		return;
 	}
 	cnd_drop_matcher(&v->ed, &v->ed.dr.cnd[ci], m);
+	/* An anomaly no condition names any more has nowhere to be seen or removed from: it goes off the draft. A matcher stays (the
+	 * Matchers section shows it), and so does a metadata block (the Metadata table shows it). */
+	{
+		uint8_t lk;
+		uint32_t ln, k;
+
+		if (!kofeditor_leaf_of(&v->ed, m, &lk, &ln) || lk != LEAF_A)
+			return;
+		for (k = 0; k < v->ed.dr.n_cnd && !cnd_uses(&v->ed, &v->ed.dr.cnd[k], m); k++)
+			;
+		if (k == v->ed.dr.n_cnd)
+			draft_aleaf_remove(&v->ed, ln - 1u);
+	}
 	return;
 }
 
@@ -769,59 +715,38 @@ static void ch_take_cswap(struct view *v)
 	struct chooser *c = &v->ch;
 
 	uint32_t ci = CH_PAIR_C(c->arg), m = CH_PAIR_M(c->arg);
-	uint32_t i, n = 0;
+	uint32_t i, n = 0, slots[LEAF_SLOTS], ns = kofeditor_leaf_order(&v->ed, slots, LEAF_SLOTS);
 
-	if (ci >= v->ed.dr.n_cnd || m >= v->ed.dr.n_grp)
+	if (ci >= v->ed.dr.n_cnd || m >= LEAF_SLOTS)
 		return;
 	/* The same walk the list was built from, so row N names the
-	 * matcher printed on row N even if the draft changed shape
+	 * leaf printed on row N even if the draft changed shape
 	 * while the menu was open. */
-	for (i = 0; i < v->ed.dr.n_grp; i++) {
-		if (!cmatch_ok(v, ci, i))
+	for (i = 0; i < ns; i++) {
+		if (!cmatch_ok(v, ci, slots[i]))
 			continue;
 		if ((int)n++ != c->sel)
 			continue;
-		cnd_swap_matcher(&v->ed, ci, m, i);
+		cnd_swap_matcher(&v->ed, ci, m, slots[i]);
 		break;
 	}
 	return;
 }
 
-static void ch_take_rule(struct view *v)
+/* The mode picked for matcher c->arg (ch_open_grp_mode's rows). Find at least starts at the threshold it had when that is
+ * one the matcher can reach, else at 1. */
+static void ch_take_grp_mode(struct view *v)
 {
 	struct chooser *c = &v->ch;
-	struct group *q;
+	struct group *q = ch_take_group(v);
+	uint32_t n;
 
-	if (c->arg == MAX_GROUP) {
-		/* A new condition: the rule is chosen before there is anything
-		 * in it, which is the order somebody thinks in. */
-		if (v->ed.dr.n_grp >= MAX_GROUP) {
-			say_err(&v->ed, "No room for another matcher");
-			return;
-		}
-		grp_add(&v->ed);
-		if (!v->ed.dr.n_grp)
-			return;
-		q = &v->ed.dr.grp[v->ed.dr.n_grp - 1u];
-		/* Through ch_rule_of_row rather than writing c->sel into
-		 * `rule`: this used to do that, and the row number is not the
-		 * rule. */
-		q->rule = ch_rule_of_row(c->sel);
-		/* Nothing in it yet, so there is no marker to seed from - the
-		 * offset arrives with the first one. See grp_seed_at. */
+	if (!q || c->sel < 0 || (uint32_t)c->sel >= GRP_MODE_N)
 		return;
-	}
-	q = ch_take_group(v);
-	if (!q)
-		return;
-	q->rule = ch_rule_of_row(c->sel);
-	/* Chosen now, from whatever marker the matcher already holds -
-	 * see grp_seed_at. Switching away and back does not lose it,
-	 * because it is only ever written here and by the offset menu. */
-	if (grp_is_at(c->sel)) {
-		grp_seed_at(&v->ed, c->arg);
-		at_warn_if_multi(v);
-	}
+	q->rule = grp_mode_rule((uint32_t)c->sel);
+	n = grp_count(&v->ed, c->arg);
+	if (q->rule == 2 && (q->thresh < 1u || q->thresh > n))
+		q->thresh = 1u;
 }
 
 static void ch_take_marker(struct view *v)
@@ -839,63 +764,47 @@ static void ch_take_marker(struct view *v)
 			continue;
 		if ((int)n++ != c->sel)
 			continue;
-		v->ed.dr.decl[i].grp |= 1u << c->arg;
-		/* An AT matcher built rule-first has no offset until it
-		 * has a marker; this is when it gets one. */
-		if (grp_is_at(v->ed.dr.grp[c->arg].rule))
+		/* A matcher whose offset was set before it had a string
+		 * has none to seed from until its first; this is when it
+		 * gets one. A later string leaves the offset alone. */
+		if (grp_is_at(&v->ed.dr.grp[c->arg]) && !grp_count(&v->ed, c->arg)) {
+			v->ed.dr.decl[i].grp |= 1u << c->arg;
 			grp_seed_at(&v->ed, c->arg);
+		}
+		v->ed.dr.decl[i].grp |= 1u << c->arg;
 		break;
 	}
 }
 
+/* Find at least: the number picked, 1 to the matcher's strings (ch_open_thresh's rows); the mode stays what it is. */
 static void ch_take_thresh(struct view *v)
+{
+	struct chooser *c = &v->ch;
+	struct group *q = ch_take_group(v);
+
+	if (!q || c->sel < 0)
+		return;
+	q->thresh = (uint32_t)c->sel + 1u;
+}
+
+/* "Find at" / "Find in range": which of the two, or Remove offset (the matcher searches its region again). */
+static void ch_take_find_at(struct view *v)
 {
 	struct chooser *c = &v->ch;
 	struct group *q = ch_take_group(v);
 
 	if (!q)
 		return;
-	/* The list starts at 1 - see CH_THRESH where it is built. */
-	uint32_t want = (uint32_t)c->sel + 1u;
-	uint32_t n = grp_count(&v->ed, c->arg);
-
-	/*
-	 * THE NUMBER CHOOSES THE CALL BACK.
-	 *
-	 * This is the whole of the merge: one row in the kind menu, and
-	 * the threshold decides which of the three the generator writes
-	 * - so a rule still comes out as kof_find_str_all, _any or
-	 * _multi, an old rule still reads back unchanged, and the
-	 * short-circuit && and || give is kept exactly where it applies.
-	 *
-	 * `all` is a SENTINEL and not the number n: it follows the
-	 * markers, so adding one keeps the rule meaning all of them.
-	 */
-	/*
-	 * ONE MARKER IS "any", NOT "all", AND THE ORDER SAYS SO.
-	 *
-	 * With one marker the two calls test the same thing, so the
-	 * choice is about what the generated source READS as -
-	 * `kof_find_str_all(rng, s0)` is a plural about a single thing.
-	 * The threshold menu offers exactly one row in that case, so
-	 * nothing is being taken away from the author either: there is
-	 * no second answer for this test to be overriding.
-	 *
-	 * It costs the sentinel in that one case. `all` follows the
-	 * markers - adding one keeps the rule meaning all of them -
-	 * and a group that went from one marker to two now reads ">=
-	 * 1" instead of "all 2". That is the right way round: the
-	 * author who adds a second marker is deciding something, and
-	 * the panel shows them what the rule currently says rather
-	 * than changing it under them.
-	 */
-	if (want <= 1u)
-		q->rule = 1;            /* >= 1  -> find_any */
-	else if (n && want >= n)
-		q->rule = 0;            /* == n  -> find_all */
-	else {
-		q->rule = 2;            /* >= N  -> find_multi */
-		q->thresh = want;
+	if (c->sel == 0) {
+		q->at_range = 0;
+	} else if (c->sel == 1) {
+		/* A range starts as the one place the offset names (start == end); the author widens it. */
+		if (!q->at_range)
+			q->at_end = q->at_off;
+		q->at_range = 1;
+	} else if (c->sel == 2) {
+		q->at_on = 0;
+		q->at_range = 0;
 	}
 }
 
@@ -940,8 +849,10 @@ static void ch_take_atoff(struct view *v)
 	 * a step from the anchor it was typed against, and converting
 	 * it would overrule what they wrote. See group.at_auto.
 	 */
-	if (q->at_auto)
+	if (q->at_auto) {
 		q->at_off = base_old + q->at_off - base_new;
+		q->at_end = base_old + q->at_end - base_new;     /* a range's end is the same kind of step */
+	}
 	q->at_anchor = (uint8_t)c->sel;
 	/* And the sign belongs to the new anchor - see
 	 * grp_at_fix_sign. A no-op on the converted path; the
@@ -970,4 +881,86 @@ static void ch_take_range(struct view *v)
 	/* Choosing the region is the other moment the correspondence
 	 * can break - see at_warn_if_multi. */
 	at_warn_if_multi(v);
+}
+
+
+/*
+ * A LEAF TAKEN FROM [+ Add] GOES INTO THE CONDITION WHOSE BUTTON WAS PRESSED, at its insertion point, with the join a new leaf gets
+ * (cnd_append_leaf). One it names already, or one its text has no room for, is said, never dropped unseen.
+ */
+static void add_join(struct view *v, uint32_t ci, uint32_t slot)
+{
+	char name[24], lab[16];
+	uint8_t k;
+	uint32_t n;
+
+	if (ci >= v->ed.dr.n_cnd || cnd_append_leaf(&v->ed, ci, slot) || !kofeditor_leaf_of(&v->ed, slot, &k, &n))
+		return;
+	kofeditor_leaf_name(k, n, name, sizeof name);
+	cnd_label(&v->ed, ci, lab, sizeof lab);
+	if (cnd_uses(&v->ed, &v->ed.dr.cnd[ci], slot))
+		say_note(&v->ed, "%s is in condition %s already", name, lab);
+	else
+		say_err(&v->ed, "%s is made; condition %s has no room for it", name, lab);
+}
+
+/* A row of a condition's [+ Add] menu: a leaf kind opens its list beside it, the others act on the condition. */
+static void ch_take_cadd(struct view *v)
+{
+	struct chooser *c = &v->ch;
+	struct chooser up = *c;
+	uint32_t ci = c->arg;
+	unsigned verb = c->sel >= 0 && c->sel < c->n ? c->verb[c->sel] : 255u;
+
+	if (ci >= v->ed.dr.n_cnd || verb == 255u)
+		return;
+	v->ed.dr.cur_cnd = ci;
+	switch (verb) {
+	case CADD_G:
+		if (!cnd_open_group(&v->ed, ci))
+			say_err(&v->ed, "%s", "the condition has no room for another group");
+		return;
+	case CADD_C:
+		(void)cnd_close_group(&v->ed, ci);
+		return;
+	case CADD_S:
+		if (cnd_add_sub(&v->ed, ci) < 0)
+			say_err(&v->ed, "%s", "the draft has no room for another condition");
+		return;
+	default:
+		break;
+	}
+	ch_open_beside(v, CH_CADD_LEAF, CH_PAIR(ci, verb), &up);
+}
+
+/* One kind's list: the row-th of the walk the list was built from (cadd_rows) - a leaf goes in (a metadata block is one: the table makes
+ * it), a string makes a new matcher (grp_add starts it as Find any), an anomaly an anomaly leaf. */
+static void ch_take_cadd_leaf(struct view *v)
+{
+	struct chooser *c = &v->ch;
+	struct cadd_row rows[CH_ITEMS], *r;
+	uint32_t ci = CH_PAIR_C(c->arg), kind = CH_PAIR_M(c->arg), n = cadd_rows(v, ci, kind, rows, CH_ITEMS), g;
+	int idx = -1;
+
+	if (c->sel < 0 || (uint32_t)c->sel >= n || (uint32_t)c->sel >= CH_ITEMS)
+		return;
+	r = &rows[c->sel];
+	switch (r->what) {
+	case CR_LEAF:
+		add_join(v, ci, r->v);
+		return;
+	case CR_STR:
+		if (v->ed.dr.n_grp >= MAX_GROUP)
+			return;
+		grp_add(&v->ed);
+		g = v->ed.dr.n_grp - 1u;
+		v->ed.dr.decl[r->v].grp |= 1u << g;
+		add_join(v, ci, g);
+		return;
+	default:
+		idx = draft_aleaf_add(&v->ed, r->w.val);
+		if (idx >= 0)
+			add_join(v, ci, LEAF_SLOT_A((uint32_t)idx));
+		return;
+	}
 }

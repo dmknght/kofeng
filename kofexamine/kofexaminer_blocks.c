@@ -44,8 +44,7 @@
  * scanner and the viewer make - and its library is already moved out.
  */
 int kex_g_blocks, kex_g_hashes, kex_g_scfind;
-int kex_g_decl_view;           /* the object on hand is a normalised view */
-int kex_g_decl_evidence;       /* evidence for another object's verdict, not a scan target of its own */
+int kex_g_decl_level;          /* the object on hand's level (kof_result.level): KOF_LEVEL_NORMALIZE is a normalised view */
 const char *kex_g_root_path;   /* the file a recovered object came from */
 
 struct blk_ctx {
@@ -105,30 +104,13 @@ static int blk_unit(void *user, uint32_t region, uint64_t off, uint64_t len,
 	char sym[64];
 
 	sym[0] = 0;
-	/*
-	 * The ONE spelling (funcs.h's own header: "the blocks table's row ... say a function this
-	 * way"): its symbol, a script's own declared name, or `fcn_<offset>` - not a second "(no
-	 * symbol)" fallback text that disagreed with the CFG dialog and the viewer's own blocks table
-	 * (kv_mutation.c) for the exact same unnamed function.
-	 *
-	 * A script's own REMAINDER unit (owner, 2026-11-06: "for the script case, name a block with
-	 * no function as block_<line_number>") has `first` NULL - by_function already emitted the
-	 * real functions, this piece is what mutation_units.c's script_remainder() cuts from what is
-	 * left between them, never an entry of the function table - so a throwaway KGENOME_FN_SCRIPT
-	 * entry is built from the unit's own (off, len) HERE, for naming only: `nb`/`nosig` above and
-	 * below still read the real `first` (NULL), unchanged, so this does not turn the row into a
-	 * signed function unit, only names it.
-	 */
-	if (first)
-		(void)kof_func_name(first, c->syms, c->syms_n, c->buf.p, c->buf.n, sym, sizeof sym);
-	else if (c->ctx->format == KOF_FMT_SCRIPT) {
-		struct kgenome_func blk;
+	/* The row's name is the engine's one decision (kof_unit_name, funcs.h): a function's name, a script piece's block_<line>,
+	 * or the function that holds a piece of code - the hashed piece, which had none (MTN-NAME-1). It does not make the row a
+	 * function row: `first` is passed on as it came. */
+	{
+		const struct kof_unit_name_req nq = { c->fs, first, off, len, c->ctx->format, c->syms, c->syms_n, c->buf.p, c->buf.n };
 
-		memset(&blk, 0, sizeof blk);
-		blk.off = off;
-		blk.len = len;
-		blk.kind = KGENOME_FN_SCRIPT;
-		(void)kof_func_name(&blk, NULL, 0, c->buf.p, c->buf.n, sym, sizeof sym);
+		(void)kof_unit_name(&nq, sym, sizeof sym);
 	}
 	nb = kgenome_mutation_unit_minhash(first, c->buf.p + off, len, block);
 	c->units++;
@@ -181,9 +163,13 @@ static int blk_unit(void *user, uint32_t region, uint64_t off, uint64_t len,
 		return 0;
 	}
 	printf("  windows=%u", np);
-	if (nb >= kgenome_mutation_block_min(region))
-		printf("  block_id=%08x\n      block", kof_mutation_fold(block, nb));
-	else
+	if (nb >= kgenome_mutation_block_min(region)) {
+		char ht[16];
+
+		/* the block's hash with its kind, the viewer's one spelling (kgenome_mutation_sig_text; the engine's kind of this unit) */
+		(void)kgenome_mutation_sig_text(kgenome_mutation_signature(first), kof_mutation_fold(block, nb), ht, sizeof ht);
+		printf("  block_id=%s\n      block", ht);
+	} else
 		printf("  block_id=-  (under %u windows: no block)\n      block",
 		       kgenome_mutation_block_min(region));
 	for (k = 0; k < nb; k++)
@@ -231,7 +217,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 		 * object's entry (kof_script_from_code; this tool's context says it when the engine's
 		 * result did, kof_script_mark_code), so this tool asks the one call the scan feed asks.
 		 *
-		 * CHECKED BEFORE kex_g_decl_view (KXA-17, 2026-11-10 - the branch below is the
+		 * CHECKED BEFORE the view's level (KXA-17, 2026-11-10 - the branch below is the
 		 * image-only remap and never finds a script's functions: a script's normalised view is
 		 * not padding-collapsed like a binary's, it is reformatted - the form pass rewrites
 		 * comments, spacing and decoded literals inside a function's own body, so the view's
@@ -246,7 +232,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 		 * (what the parent's EXTENT became in the view, past this) is the next algorithm, open.
 		 */
 		kof_script_funcs_build(ctx, buf.p, buf.n, &fs);
-	} else if (kex_g_decl_view && kex_g_root_path) {
+	} else if (kex_g_decl_level == KOF_LEVEL_NORMALIZE && kex_g_root_path) {
 		/* The parent's functions, found again in this object's bytes. */
 		/* KNOWN DEFECT KXA-16 (2026-10-28, R) [sev M]: kex_print_blocks reads the whole root file a second time with fseek/ftell (long) and malloc(n), no cap, though the caller holds
 		 * the bytes in buf (two paths for one job). Trigger: a root file of several GB, or one that changed after the scan. Effect: a huge
@@ -285,7 +271,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 		kof_genome_obj(ctx, &gobj);
 		kgenome_diag_funcs_of(&gobj, buf.p, buf.n, &fs);
 	}
-	if (!kex_g_decl_view && ctx->format == KOF_FMT_ELF && ctx->file_header) {
+	if (kex_g_decl_level != KOF_LEVEL_NORMALIZE && ctx->format == KOF_FMT_ELF && ctx->file_header) {
 		kgenome_true_find_object(buf, ctx->file_header, &lib);
 		have_lib = 1;
 	}
@@ -300,7 +286,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 	}
 	printf("  blocks    %s%s%s  (unit = what the matcher reads; block = its %u "
 	       "smallest window hashes%s)\n", kex_C_NOTE,
-	       kex_g_decl_view ? "of a normalised view" : "of the object", kex_C_OFF,
+	       kex_g_decl_level == KOF_LEVEL_NORMALIZE ? "of a normalised view" : "of the object", kex_C_OFF,
 	       KGENOME_MUTATION_MINHASH_K, kex_g_hashes ? "; pool = all of them" : "");
 	{
 		/* The size of THIS array, not the engine's usual one: the resolve is told how

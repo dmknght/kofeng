@@ -30,7 +30,7 @@
  *     header's own five-bit checksum.
  *
  * Together those leave roughly one arbitrary pair in a thousand, and the
- * inflate behind them is the real test: kof_unpack_deflate returns zero for a
+ * inflate behind them is the real test: kuncoat_decompress returns zero for a
  * stream that does not decode, and a child is only closed when it produced
  * something.
  */
@@ -74,16 +74,16 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * does not need to be: DEFLATE says where it ends, and the four bytes
 	 * after it are simply never read.
 	 */
-	if (!kof_unpack_deflate(2, ctx->obj_size - 2u))
+	if (!kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_DEFLATE, .off = 2, .len = ctx->obj_size - 2u }))
 		return;
 	/*
 	 * Every other module in this directory tests this and this one did
-	 * not. kunp_rcstruct_done() answering zero is the host refusing the child -
+	 * not. kof_rebuild_done() answering zero is the host refusing the child -
 	 * the object budget is spent - and a module that ignores it reports
 	 * an archive it opened as one that held nothing.
 	 */
-	if (!kunp_rcstruct_done())
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_LIMIT);
+	if (!kof_rebuild_done())
+		KOF_REBUILD_BROKEN(KOF_BROKEN_LIMIT);
 
 	/*
 	 * ONE STREAM, AND THE REST IS LEFT WHERE IT IS.
@@ -92,7 +92,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * Python bundle whose overlay holds 10.9 MB and whose first stream is
 	 * 291 bytes of marshalled bytecode - and this opens only the first of
 	 * them. That is a limit of the primitive and not a choice:
-	 * kof_unpack_deflate answers with the bytes it PRODUCED, so there is no
+	 * kuncoat_decompress answers with the bytes it PRODUCED, so there is no
 	 * way from here to learn where the stream it read ended, and stepping
 	 * forward by a guess would be searching for headers again.
 	 *

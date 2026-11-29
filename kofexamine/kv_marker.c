@@ -2,6 +2,22 @@
 #include "kv.h"
 
 
+/*
+ * The engine's "not finished" for the row in front of the reader: the object's own, or, for a view that
+ * stands for its parent (kof_result.stands_for_parent), the parent's when the view's own is none - the
+ * parent has no row of its own to say it on (owner, 2026-11-18: only the view of an executed payload is shown).
+ */
+static uint32_t row_broken(const struct view *v, const struct object *ob)
+{
+	const struct object *up[MAX_OBJ];
+	uint32_t n;
+
+	if (ob->broken || !ob->heur.stands_for_parent)
+		return ob->broken;
+	n = obj_ancestors(v, ob, up, MAX_OBJ);
+	return n ? up[n - 1u]->broken : 0u;
+}
+
 void draw_marker_line(struct out *o, struct view *v)
 {
 	struct object *ob = cur_obj(v);
@@ -34,7 +50,7 @@ void draw_marker_line(struct out *o, struct view *v)
 	 * found - the left hand end, where it has been, because it is a property
 	 * of the object rather than of what is being done to it.
 	 *
-	 * The version earns its place beside the name: "UPX.ELF" says a packer
+	 * The version earns its place beside the name: "UPX" says a packer
 	 * was recognised, and the version is what decides whether the layout the
 	 * module walked is the one this file actually uses. When they disagree
 	 * the recovered bytes are short and nothing else on the screen says why.
@@ -62,19 +78,20 @@ void draw_marker_line(struct out *o, struct view *v)
 		 * every unpack module declares it. The name table this used to
 		 * consult was a guess that would misclassify the twelfth module.
 		 *
-		 * TWO FIELDS, because the name beside an object means two
-		 * different things depending on which object it is. On the file
-		 * itself it is the module that OPENED it, and opened_by_packer says
-		 * whether that module was a packer. On a child it is the module
-		 * that PRODUCED it, and from_packer says the same thing about
-		 * that. Either one being true means the name here is a packer's.
+		 * ONE FIELD: the name beside an object is the module that OPENED
+		 * that object (kof_result.opened_by, on every object alike), and
+		 * opened_by_packer is the engine saying a packer opened it.
+		 * its level (UNPACK) is about the object's PRODUCER, a different module,
+		 * and colouring this name by it painted a zip's "Deflate" red
+		 * because the zip had come out of UPX.
 		 */
-		const char *pcol =
-			(ob->heur.from_packer || ob->heur.opened_by_packer)
-			? A_BAD : A_WARN;
+		const char *pcol = ob->heur.opened_by_packer ? A_BAD : A_WARN;
 
-		/* One field - see where it is filled. */
-		out_fmt(o, "%s%s" A_OFF, pcol, ob->packer);
+		/* The engine's text for its two values (kof_packer_label). */
+		char pk[96];
+
+		kof_packer_label(ob->packer, ob->packer_ver, pk, sizeof pk);
+		out_fmt(o, "%s%s" A_OFF, pcol, pk);
 		out_str(o, A_DIM "  |  " A_OFF);
 	} else {
 		/*
@@ -85,9 +102,9 @@ void draw_marker_line(struct out *o, struct view *v)
 		 */
 		char label[48];
 
-		kof_object_label(ob->entry_kind, NULL, ob->ctx.format,
+		kof_object_label(ob->level, ob->ctx.format,
 				 ob->ctx.subtype, label, sizeof label);
-		out_fmt(o, "%s%s" A_OFF, ob->entry_kind == KOF_ENT_NORMALIZED
+		out_fmt(o, "%s%s" A_OFF, ob->level == KOF_LEVEL_NORMALIZE
 					? A_ID : "", label);
 		out_str(o, A_DIM "  |  " A_OFF);
 	}
@@ -239,20 +256,29 @@ void draw_marker_line(struct out *o, struct view *v)
 				 (unsigned long long)(lo - ls + 1u),
 				 (unsigned long long)view_map(v, lo, 0));
 		} else if (v->find_n && v->find_i)
+			/* A hit in UTF-16 names its encoding, in the engine's word
+			 * (kof_tenc_name); a text the engine could not search as
+			 * UTF-16 says so with its reason. */
 			snprintf(right, sizeof right,
-				 "match %u of %u   %llu B   offset 0x%08llx "
-				 "(region: 0x%08llx)",
+				 "match %u of %u%s%s   %llu B   offset 0x%08llx "
+				 "(region: 0x%08llx)%s%s%s",
 				 v->find_i, v->find_n,
+				 v->find_enc != KOF_TENC_BYTES ? "   " : "",
+				 v->find_enc != KOF_TENC_BYTES
+				 ? kof_tenc_name((enum kof_tenc)v->find_enc) : "",
 				 (unsigned long long)(hi - lo + 1u),
 				 (unsigned long long)view_map(v, lo, 0),
-				 (unsigned long long)lo);
+				 (unsigned long long)lo,
+				 v->find_skip_why ? "   (not searched as UTF-16: " : "",
+				 v->find_skip_why ? v->find_skip_why : "",
+				 v->find_skip_why ? ")" : "");
 		else
 			snprintf(right, sizeof right,
 				 "%llu B   offset 0x%08llx (region: 0x%08llx)",
 				 (unsigned long long)(hi - lo + 1u),
 				 (unsigned long long)view_map(v, lo, 0),
 				 (unsigned long long)lo);
-	} else if (ob->broken) {
+	} else if (row_broken(v, ob)) {
 		/*
 		 * The engine did not finish this object, said here because
 		 * nothing else on the screen would say it.
@@ -271,7 +297,7 @@ void draw_marker_line(struct out *o, struct view *v)
 		 * a coincidence.
 		 */
 		snprintf(right, sizeof right, "not finished: %s",
-			 kverdict_broken_name(ob->broken));
+			 kverdict_broken_name(row_broken(v, ob)));
 		rcol = A_BAD;
 	} else {
 		right[0] = 0;

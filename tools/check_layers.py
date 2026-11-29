@@ -406,6 +406,7 @@ EXEMPT = {
         'tools/genotype/arm_index_gen.c -> libgenome/genotype/arm32/arm32_private.h': 'the generator of the ARM and AArch64 decoders\' derived tables: it is the lib\'s own table builder, run by `make genotype-arm-index`, and reads the rows the lib keeps private',
         'tools/genotype/arm_index_gen.c -> libgenome/genotype/arm32/thumb_ids.h': 'the generator of the ARM and AArch64 decoders\' derived tables: it is the lib\'s own table builder, run by `make genotype-arm-index`, and reads the rows the lib keeps private',
         'tools/genotype/arm_index_gen.c -> libgenome/genotype/arm64/arm64_private.h': 'the generator of the ARM and AArch64 decoders\' derived tables: it is the lib\'s own table builder, run by `make genotype-arm-index`, and reads the rows the lib keeps private',
+        'tools/obfmodel/obf_model_gen.c -> libgenome/phenotype/diag_text_obf_private.h': 'the generator of the obfuscation scores\' model tables: it fits them on the lib\'s own features and 3-grams (run by `make obf-model`, the corpus is not in the tree), and writes the table layout the lib keeps private',
     },
     'function length': {
         'bases/unp/mpress_pe.c: kof_unpack': 'a module: pack bytes depend on the line numbers of bases/ (CLAUDE.md 12)',
@@ -422,6 +423,9 @@ EXEMPT = {
     },
     'parameter count': {
         'libgenome/genotype/image/elf_rebuild.h: kgenome_elf_write_hdr': 'the old form kofexamine calls; moves to the struct form in its upgrade',
+    },
+    'packer name and version': {
+        'libkofeng/scanners/scan_unpack.c: (d) kof_db_content compared with a literal': 'sx_unp_is_interpreter: the generic module (bases/unp/emu_generic_00.c) is the interpreter\'s receiver and no declared fact other than its content word says so; a flag or a step of its own is new module data (TODO(owner) at the function)',
     },
     'getenv in tests': {
         'tests/unit/budget.c: getenv(KOF_BUDGET_TRACE)': 'a trace switch of the test itself',
@@ -789,7 +793,7 @@ def param_count_violations():
 SIZE_C, SIZE_H = 1500, 1000
 SIZE_TREES = ('libkofeng', 'libgenome', 'libkoforbit', 'libuncoat', 'kofscanner', 'kofwatcher',
               'ksigbuilder', 'tools')
-SIZE_EXEMPT = re.compile(r'(^|/)(x86_tab\.c|x86_ids\.h|kofcontent\.h)$')
+SIZE_EXEMPT = re.compile(r'(^|/)(x86_tab\.c|x86_ids\.h|kofcontent\.h|diag_text_obf_model\.c)$')
 
 def size_violations():
     out = {}
@@ -890,6 +894,74 @@ def tests_getenv_violations():
     return out
 
 
+# ---- THE PACKER'S NAME AND VERSION -------------------------------------------------
+#
+# One packer had two names ("UPX.ELF" and "Unpack:ELF?UPX"): four naming sources and a runtime condition chose
+# between them. The engine now reports TWO values - kof_result.opened_by, the opening module's KOF_TARGET_CONTENT,
+# and kof_result.packer_build, the version the module read from the binary - and one function makes a screen's
+# text of them (kof_packer_label, verdictor/verdict.c). These passes keep it that way:
+#   (a) a module passes the version alone: no kof_rebuild_build("...") literal with ':' or '?' under bases/;
+#   (b) a tool does not parse or compare the two values: no str*cmp / strstr / sscanf on opened_by, packer_build,
+#       ->packer or .packer in kofexamine/ and kofscanner/;
+#   (c) the retired carriers do not come back: mod_tag, unwrap_name, pend_build_of in the engine and the tools;
+#   (d) no code compares a module's declared content (kof_db_content) with a string literal - a name is not an
+#       identity;
+#   (e) the text is made only by kof_packer_label: no call in a tool joins the name (opened_by, ->packer, .packer)
+#       and the version (packer_build, packer_ver) in one formatting or concatenating call.
+PN_BUILD_LIT = re.compile(r'\bkof_rebuild_build\s*\(\s*"([^"\n]*)"')
+PN_TOOL_CMP = re.compile(r'\b(?:str\w*cmp|strstr|strcasestr|sscanf|memcmp)\s*\(([^;]*?)\)\s*[;)=!<>&|?]', re.S)
+PN_FIELD = re.compile(r'\bopened_by\b(?!_packer)|\bpacker_build\b|->packer\b|\.packer\b|\bpacker_ver\b')
+PN_RETIRED = re.compile(r'\b(mod_tag|mod_tag_of|unwrap_name|pend_build_of)\b')
+PN_CONTENT_CMP = re.compile(r'\b(?:str\w*cmp|memcmp)\s*\([^;]*\bkof_db_content\s*\([^;]*"[^"\n]*"', re.S)
+PN_CONTENT_VAR = re.compile(r'\b(\w+)\s*=\s*kof_db_content\s*\(')
+PN_JOIN_CALL = re.compile(r'\b(?:v?s?n?printf|fprintf|strn?cat|out_fmt|prop_add)\s*\(([^;]*)\)\s*;', re.S)
+PN_NAME = re.compile(r'\bopened_by\b(?!_packer)|->packer\b|\.packer\b')
+PN_VER = re.compile(r'\bpacker_build\b|\bpacker_ver\b')
+PN_CODE_DIRS = ('libkofeng', 'libgenome', 'libuncoat', 'kofexamine', 'kofscanner', 'kofwatcher', 'libkoforbit', 'ksigbuilder')
+PN_TOOL_DIRS = ('kofexamine', 'kofscanner', 'kofwatcher', 'libkoforbit')
+
+def _pn_text(src):
+    try:
+        return _strip_comments(open(src, encoding='utf-8', errors='replace').read())
+    except OSError:
+        return ''
+
+def _pn_line(text, at):
+    return text.count('\n', 0, at) + 1
+
+def packer_name_violations():
+    out = {}
+    for src in sorted(sources('bases')):
+        text = _pn_text(src)
+        for m in PN_BUILD_LIT.finditer(text):
+            if ':' in m.group(1) or '?' in m.group(1):
+                out[f'{src}:{_pn_line(text, m.start())}: (a) build "{m.group(1)}"'] = 'the version alone: the name is KOF_TARGET_CONTENT, the format the object\'s'
+    for d in ('kofexamine', 'kofscanner'):
+        for src in sorted(sources(d)):
+            text = _pn_text(src)
+            for m in PN_TOOL_CMP.finditer(text):
+                if PN_FIELD.search(m.group(1)):
+                    out[f'{src}:{_pn_line(text, m.start())}: (b) compares a packer value'] = 'a tool shows the two values; it does not parse or compare them'
+    for d in PN_CODE_DIRS:
+        for src in sorted(sources(d)):
+            text = _pn_text(src)
+            for m in PN_RETIRED.finditer(text):
+                out[f'{src}:{_pn_line(text, m.start())}: (c) {m.group(1)}'] = 'a retired naming carrier'
+            for m in PN_CONTENT_CMP.finditer(text):
+                out[f'{src}: (d) kof_db_content compared with a literal'] = 'a declared name is not an identity'
+            for v in set(PN_CONTENT_VAR.findall(text)):
+                for m in re.finditer(r'\b(?:str\w*cmp|memcmp)\s*\([^;]*\b' + re.escape(v) + r'\b[^;]*"[^"\n]*"|'
+                                     r'\b(?:str\w*cmp|memcmp)\s*\(\s*"[^"\n]*"\s*,\s*' + re.escape(v) + r'\b', text):
+                    out[f'{src}: (d) kof_db_content compared with a literal'] = 'a declared name is not an identity'
+    for d in PN_TOOL_DIRS:
+        for src in sorted(sources(d)):
+            text = _pn_text(src)
+            for m in PN_JOIN_CALL.finditer(text):
+                if PN_NAME.search(m.group(1)) and PN_VER.search(m.group(1)):
+                    out[f'{src}:{_pn_line(text, m.start())}: (e) joins name and version'] = 'the text is kof_packer_label\'s'
+    return out
+
+
 # ---- FUZZ COVERAGE ----------------------------------------------------------------
 #
 # Every public function of the lib surfaces - the umbrellas <kgenome.h> and <uncoat.h> with the part headers they
@@ -909,6 +981,44 @@ FUZZ_CORE = {'kofcore.h', 'range.h', 'rangelist.h', 'heapsort.h', 'kofcmp.h', 'k
 FUZZ_TOOL_HEADERS = ('kofexamine/kofinspect.h', 'kofexamine/codec_ui.h', 'kofexamine/kofscfind.h')
 FUZZ_NOT_FN = {'if', 'while', 'for', 'sizeof', 'defined', 'switch', 'return', '__attribute__'}
 FUZZ_COVERS = re.compile(r'\.covers\s*=\s*((?:"[^"\n]*"\s*)+)')
+
+# ---- ONE DECLARATION OF A CHILD: THE RETIRED NAMES -----------------------------------
+#
+# Owner, 2026-11-23: a child (of any level: container, embedded, normalize, unpack) is declared and rebuilt
+# through ONE API, kof_rebuild_* (kofmod/kofchild.h), and the algorithms that make its bytes carry
+# libuncoat's prefix (kuncoat_decompress*, kuncoat_decrypt*, kuncoat_decode_chain); the emulator's asks are
+# kgenome_emu_ask_*. The names they replaced must not come back, in a module, the engine, a test, a tool or a
+# disabled source: one spelling is one source. This file is the one place that spells them, and is not read.
+# KOF_ENT_NORMALIZED and the counters n_views / n_carved went with them: a view is a LEVEL (KOF_LEVEL_NORMALIZE), counted
+# where the level is stamped (sc->child.n_lvl).
+# 2026-11-24 (owner: "mấy cái chưa chuẩn hóa thì chuẩn hóa đi"): the method ids are libuncoat's (KUNCOAT_METHOD_*, enum
+# kuncoat_method, decompressors/method.h) and a rebuild's reason is the host's enum kof_broken (kofmod/kofbroken.h), so the
+# KOF_UNP_* / kof_unp_* spellings are retired; an object a packer produced is its level (KOF_LEVEL_UNPACK), so a
+# `from_packer` copy of it is retired; an island is an EMBEDDED child scanned like any other, so `evidence_only` is retired.
+RETIRED_CHILD = re.compile(r'\b(?:kunp_\w+|KUNP_\w+|kof_unpack_(?:at|deflate|zlib)|'
+                           r'oc_(?:child|emit|emit_exact|emit_all|window|name_next|note_next|child_kind|child_format|'
+                           r'child_entry|child_island|child_evidence_only|child_desc|produced_read|produced_poke|'
+                           r'incomplete|supersede|packer_build|emu_take|opened_already|child_want|emu_watch)|'
+                           r'kof_src_(?:declare_)?island(?:_of)?|KOF_ENT_NORMALIZED|n_views|n_carved|'
+                           r'KOF_UNP_\w+|kof_unp_\w+|\w*from_packer|\w*evidence_only)\b')
+RETIRED_CHILD_DIRS = ('bases', 'libkofeng', 'libgenome', 'libuncoat', 'kofexamine', 'kofscanner', 'kofwatcher',
+                      'libkoforbit', 'ksigbuilder', 'tests', 'tools', 'docs/disabled', 'mk')
+
+def retired_child_violations():
+    out = {}
+    for d in RETIRED_CHILD_DIRS:
+        for top, _, files in os.walk(d):
+            for f in files:
+                if not f.endswith(('.c', '.h', '.py', '.mk', '.txt')) or f == 'check_layers.py':
+                    continue
+                src = slash(os.path.join(top, f))
+                try:
+                    text = open(src, encoding='utf-8', errors='replace').read()
+                except OSError:
+                    continue
+                for m in RETIRED_CHILD.finditer(text):
+                    out[f'{src}:{text.count(chr(10), 0, m.start()) + 1}: {m.group(0)}'] = 'a retired name of the child API (kof_rebuild_*, kuncoat_*, KUNCOAT_METHOD_*, KOF_BROKEN_*, kof_result.level, kgenome_emu_ask_*)'
+    return out
 
 def fuzz_headers():
     seen, stack, out = set(), [t for t in FUZZ_TOPS if os.path.exists(t)], []
@@ -1273,6 +1383,10 @@ def layers_main():
                  'a public function has no fuzz adapter row and no EXEMPT entry, or a table is stale (tests/fuzz/README.txt):')
     rc |= ratchet('make on Windows', make_windows_violations(),
                  'a recipe or $(shell) that a cmd.exe build on Windows reaches uses a POSIX-only construct (mk/shell.mk: MKDIR/RMRF/RM/COPY/EXEC/DEVNULL/$(PYTHON); or fence the target):')
+    rc |= ratchet('packer name and version', packer_name_violations(),
+                 'the packer is two engine values and one text (kof_packer_label); a module passes the version alone, a tool neither parses nor joins them:', EXEMPT['packer name and version'])
+    rc |= ratchet('retired child API names', retired_child_violations(),
+                 'a retired name of the child declaration API is back (one spelling, one source):')
     rc |= known_defect_main()
     return rc
 

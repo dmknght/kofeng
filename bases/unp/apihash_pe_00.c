@@ -20,7 +20,7 @@
  * module is for: deciding that the object is one it applies to, and reporting
  * what was found.
  *
- * THE REPORT IS THE OBJECT'S SYMBOLS. kunp_sym_import puts each name where an
+ * THE REPORT IS THE OBJECT'S SYMBOLS. kof_syms_import puts each name where an
  * import the author had written would be, so everything that reads imports - a
  * rule on them, a similarity over them, the result a tool shows - sees the
  * program the way it would if the author had used the import table.
@@ -44,6 +44,6 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	char dll[16], fn[48];
 	uint32_t i;
 
-	for (i = 0; kunp_api_resolved(i, dll, sizeof dll, fn, sizeof fn); i++)
-		kunp_sym_import(dll, fn);
+	for (i = 0; kof_syms_api_resolved(i, dll, sizeof dll, fn, sizeof fn); i++)
+		kof_syms_import(dll, fn);
 }

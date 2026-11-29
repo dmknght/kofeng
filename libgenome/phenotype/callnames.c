@@ -146,7 +146,7 @@ int kgenome_callnames_applicable(const struct kgenome_obj *obj)
 	if (obj->arch != KGENOME_ARCH_X86 && obj->arch != KGENOME_ARCH_X86_64)
 		return 0;
 	if (obj->format == KGENOME_FMT_ELF)
-		return kgenome_obj_elf(obj)->valid && kgenome_obj_elf(obj)->e_type != KGENOME_ELF_REL;
+		return kgenome_obj_elf(obj)->valid && !kgenome_elf_kind_relocatable(kgenome_obj_elf(obj)->kind);
 	return obj->format == KGENOME_FMT_PE && kgenome_obj_pe(obj)->valid;
 }
 

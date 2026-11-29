@@ -28,6 +28,15 @@
  * child (unchanged from the first RED/GREEN pair above), but AFTER the normalised view in
  * declaration order and with NO verdict of its own.
  *
+ * UPDATED (owner, 2026-11-23: an island is an EMBEDDED child like a carved PE, "chỉ là biểu diễn
+ * dữ liệu"; the "evidence only" mark removed 2026-11-24): the island goes through the same pipeline
+ * as every other child of its level, DETECT included. RED on the code before (measured: the module's
+ * note on the file's view, none on the island): HOHO3's island carries the test string in its own bytes
+ * (the file does not: the two halves are separate literals) and the test module NormViewScript
+ * (tests/sigs/norm_view_script.c, in build/test/databases-sigs) never ran on it - DETECT returned at once
+ * for an evidence-only object. GREEN after: the module's note is the island's too. Its verdict is whatever
+ * its own diseases make; the old "no verdict" row is gone with the mark.
+ *
  * Fixture: tests/lib/genome/diag_text_islands.c's own HOHO constant (hoho.php's real shape,
  * trimmed to what the evaluator needs) - reused rather than re-derived: that file already proves
  * the LIBRARY resolves it to one island of exactly `function x($t,$k){return $t^$k;}` (33 bytes);
@@ -40,6 +49,7 @@
 #include "../../libkofeng/kofeng.h"
 #include "../../libkofeng/kofcore/kofmod/kofsig.h"
 #include "../../libkofeng/kofcore/kofmod/script.h"
+#include "notes.h"
 
 static int failures;
 
@@ -64,7 +74,7 @@ static const char ISLAND_BODY[] = "function x($t,$k){return $t^$k;}";
  * shape (STATUS.md's Merge 172) - never arrived: ctx->format stayed KOF_FMT_UNKNOWN the moment the
  * island became the scanner's own current object (sx_identify has no "<?php" to read a tagless
  * fragment's format from), so sx_script_forms refused it outright; fixed by declaring the
- * island's own image description too (oc_child_desc, objctx_script.c) and telling the form pass
+ * island's own image description too (oc_rebuild_desc, objctx_script.c) and telling the form pass
  * the island's body is a tagless FRAGMENT (oc_script_form_req.fragment) the same way the
  * function-finder already does, so php's own tag/island lexer reads it as code rather than as
  * markup with nothing in it to reformat.
@@ -78,6 +88,41 @@ static const char ISLAND_BODY[] = "function x($t,$k){return $t^$k;}";
 	"$s=$l('',$U);"
 
 static const char ISLAND2_BODY[] = "$aa=11;$bb=22;$cc=33;$dd=44;$ee=55;";
+
+/* The island computes the test string from two literals the file holds apart: the file never carries it. */
+#define HOHO3 \
+	"<?php\n" \
+	"$l=str_replace('k','','ckrekatek_fuknkkction');" \
+	"$a='$z=\"NormScriptHE';" \
+	"$b='X-77d5e8\";';" \
+	"$U=$a.$b;" \
+	"$s=$l('',$U);"
+
+static const char ISLAND3_BODY[] = "$z=\"NormScriptHEX-77d5e8\";";
+
+struct seen3 {
+	int objects, island_found, island_detected, root_detected;
+};
+
+static int on_object3(const char *name, const void *bytes, uint64_t len,
+		      const struct kof_result *res, void *user)
+{
+	struct seen3 *s = user;
+	struct note_list got;
+
+	(void)name;
+	notes_here(&got);
+	s->objects++;
+	if (s->objects == 1 && notes_has(&got, "NormViewScript"))
+		s->root_detected++;
+	if (bytes && len == sizeof ISLAND3_BODY - 1u && memcmp(bytes, ISLAND3_BODY, (size_t)len) == 0 &&
+	    res->level == KOF_LEVEL_EMBEDDED && (res->xf & KOF_XF_EVALUATED)) {
+		s->island_found++;
+		if (notes_has(&got, "NormViewScript"))
+			s->island_detected++;
+	}
+	return 0;
+}
 
 struct seen2 {
 	int      objects;
@@ -101,11 +146,11 @@ static int on_object2(const char *name, const void *bytes, uint64_t len,
 		return 0;
 	}
 	/*
-	 * The root's own normalised view is KOF_ENT_NORMALIZED too and arrives first (slot 0), but
+	 * The root's own normalised view is KOF_LEVEL_NORMALIZE too and arrives first (slot 0), but
 	 * its bytes are the obfuscated source ("$l=str_replace(...)"), never "$aa=" - told apart by
 	 * content, the only thing an on_object callback is given.
 	 */
-	if (res->entry_kind == KOF_ENT_NORMALIZED && bytes && len >= 3 &&
+	if (res->level == KOF_LEVEL_NORMALIZE && bytes && len >= 3 &&
 	    !memcmp(bytes, "$aa", 3) && len < sizeof s->grandchild_bytes) {
 		s->grandchild_found++;
 		s->grandchild_len = len;
@@ -119,7 +164,6 @@ struct seen {
 	int      objects;
 	int      island_found;
 	int      island_order;         /* s->objects at the moment the island arrived */
-	int      island_has_verdict;
 	uint8_t  island_subtype;
 	uint8_t  island_lang_known;
 	char     island_name[160];
@@ -133,16 +177,16 @@ static int on_object(const char *name, const void *bytes, uint64_t len,
 	struct seen *s = user;
 
 	s->objects++;
+	/* an island is an EMBEDDED child whose text the program computes (owner, 2026-11-23): the engine's stamp, read here */
 	if (bytes && len == sizeof ISLAND_BODY - 1u &&
 	    memcmp(bytes, ISLAND_BODY, (size_t)len) == 0 &&
-	    res->entry_kind == KOF_ENT_SCRIPT) {
+	    res->entry_kind == KOF_ENT_SCRIPT && res->level == KOF_LEVEL_EMBEDDED && (res->xf & KOF_XF_EVALUATED)) {
 		s->island_found++;
 		s->island_order = s->objects;
-		s->island_has_verdict = res->has_verdict;
 		s->island_subtype = res->subtype;
 		s->island_lang_known = res->lang_known;
 		snprintf(s->island_name, sizeof s->island_name, "%s", name ? name : "");
-	} else if (res->entry_kind == KOF_ENT_NORMALIZED) {
+	} else if (res->level == KOF_LEVEL_NORMALIZE) {
 		s->view_found++;
 		s->view_order = s->objects;
 	}
@@ -194,9 +238,6 @@ int main(void)
 		CK(strstr(s.island_name, KOF_OBJ_SEP) != NULL,
 		   "island child's own name ('%s') has no " KOF_OBJ_SEP " child separator - this is "
 		   "not a real child of the object tree", s.island_name);
-		CK(!s.island_has_verdict,
-		   "island child has its own verdict (has_verdict=1) - it must not be an "
-		   "independent scan target, only evidence (owner, 2026-11-10)");
 		CK(strstr(s.island_name, "island@0x") == NULL,
 		   "island child's name ('%s') still uses the old island@0x<hex> label - it must "
 		   "name the variable, the line and the language instead (owner, 2026-11-10)",
@@ -211,7 +252,7 @@ int main(void)
 		   "label must not carry it too (owner, 2026-11-10; kofeng/CLAUDE.md #2)",
 		   s.island_name);
 		CK(s.view_found == 1,
-		   "expected exactly one normalised view (entry_kind KOF_ENT_NORMALIZED) beside "
+		   "expected exactly one normalised view (level KOF_LEVEL_NORMALIZE) beside "
 		   "the island, got %d", s.view_found);
 		if (s.view_found == 1)
 			CK(s.view_order < s.island_order,
@@ -234,12 +275,35 @@ int main(void)
 		   "(of %d object(s) scanned)", s2.island_found, s2.objects);
 		CK(s2.grandchild_found == 1,
 		   "the island's own further view (ISL-1) did not arrive: expected one more "
-		   "KOF_ENT_NORMALIZED child starting \"$aa=\", got %d", s2.grandchild_found);
+		   "KOF_LEVEL_NORMALIZE child starting \"$aa=\", got %d", s2.grandchild_found);
 		if (s2.grandchild_found == 1)
 			CK(strstr(s2.grandchild_bytes, "$aa=11;\n$bb=22;") != NULL &&
 			   strstr(s2.grandchild_bytes, "$cc=33;\n$dd=44;") != NULL,
 			   "the island's own further view is not reflowed one statement per line: %s",
 			   s2.grandchild_bytes);
+	}
+
+	/* An island reaches DETECT like any other child of its level (2026-11-24), with the test modules' database. */
+	{
+		struct kof_engine *e3 = keng_open("build/test/databases-sigs");
+		struct kof_scanner *s3c = e3 ? kscan_new(e3) : NULL;
+		struct seen3 s3;
+
+		memset(&s3, 0, sizeof s3);
+		CK(s3c != NULL, "no scanner over build/test/databases-sigs (make unit builds it)");
+		notes_watch(s3c);
+		rc = s3c ? kscan_bytes(s3c, HOHO3, strlen(HOHO3), "hoho3_min.php", &opt, on_object3, &s3) : 0;
+		if (rc <= 0)
+			CK(0, "HOHO3 was not scanned at all (rc=%d)", rc);
+		CK(s3.island_found == 1, "expected one island child \"%s\", got %d (of %d object(s))", ISLAND3_BODY,
+		   s3.island_found, s3.objects);
+		CK(s3.root_detected == 0, "the file itself holds the test string: the fixture does not test the island");
+		CK(s3.island_detected == 1, "the island did not reach DETECT: no NormViewScript note on it (%d)",
+		   s3.island_detected);
+		if (s3c)
+			kscan_free(s3c);
+		if (e3)
+			keng_close(e3);
 	}
 
 	kscan_free(sc);

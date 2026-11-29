@@ -57,18 +57,6 @@
 
 struct procscan {
 	struct run       *r;
-	kof_scanner      *sc;
-	/*
-	 * THE SAME SET THE FILE SWEEP USES - see fidset.h.
-	 *
-	 * It was a koffridge here and nothing at all on the file path, so the
-	 * two sweeps cached by different rules with different failure modes and
-	 * only one of them was ever exercised. One mechanism now, asked through
-	 * the engine, so a fault in it is a fault in both and gets found.
-	 */
-	struct kof_fidset *fs;
-	struct kof_scan_option *opt;
-	struct cache_hook hook;
 
 	uint64_t files_scanned, files_cached;
 	uint64_t chunks, chunk_bytes;
@@ -77,9 +65,6 @@ struct procscan {
 	 * and a modified module are different findings. */
 	uint64_t patches, patch_bytes;
 };
-
-/* One file behind a mapping: scan it only if this sweep has not already
- * answered for it. */
 
 /*
  * THE TWO ANSWERS THE ENGINE ASKS FOR - see cache_seen in kofeng.h.
@@ -190,273 +175,168 @@ void ksn_fid_drop(void *user, const char *path)
 }
 
 /*
- * ONE FILE BEHIND A MAPPING.
- *
- * WHAT THIS USED TO BE was a second implementation of the cache - identify,
- * look up, decide, scan, store - written here because the engine had no way to
- * ask. It has one now, and the whole of that logic is in scan_file where the
- * walk already meets every file. So this is the engine's own path with the same
- * two callbacks the file sweep uses, and there is no second copy left to drift.
- *
- * The counters still live here because they are the report's, not the engine's:
- * `cached` comes back through kof_stats, and this only has to add it up.
+ * WHAT THIS FILE COUNTS, and nothing else: the walk and its scans are kof_procscan_run's (libkoforbit/proc/
+ * kofprocscan.h), the one routine `--scan-procs` and `--ca` share. These callbacks add up what the summary
+ * prints. A file served from the cache and a file scanned are told apart by the engine's own count
+ * (kof_stats.cached), which the routine reads back and hands over as `cached`.
  */
-static void ps_file(struct procscan *p, const char *path)
+static void ps_after(void *user, const struct kof_walk_item *it, int cached)
 {
-	uint64_t before_cached = 0;
-	const struct kof_stats *st;
+	struct procscan *p = user;
 
-	if (!p || !path || !path[0])
+	if (it->kind == KOF_WALK_FILE) {
+		if (cached)
+			p->files_cached++;
+		else
+			p->files_scanned++;
 		return;
-	st = kscan_stats(p->sc);
-	if (st)
-		before_cached = st->cached;
-	(void)kscan_path(p->sc, path, p->opt, ksn_on_object, p->r);
-	st = kscan_stats(p->sc);
-	if (st && st->cached != before_cached)
-		p->files_cached++;
-	else
-		p->files_scanned++;
+	}
+	/*
+	 * A modified run and an unbacked one are different findings, and counted apart: adding the first to
+	 * the second's counter made turning --modified on read as though the unbacked count had gone from 98 to
+	 * 649, caused by nothing changing in the process at all. Counted here and not in the walk's stats:
+	 * kof_walk_api.stats carries the four numbers every platform has.
+	 */
+	if (it->label && strcmp(it->label, "MEM_PATCH") == 0) {
+		p->patches++;
+		p->patch_bytes += it->len;
+	} else {
+		p->chunks++;
+		p->chunk_bytes += it->len;
+	}
+}
+
+static int ps_object(const char *name, const void *bytes, uint64_t len, const struct kof_result *res, void *user)
+{
+	struct procscan *p = user;
+
+	return ksn_on_object(name, bytes, len, res, p->r);
+}
+
+/*
+ * THE VERDICT CACHE OF A PROCESS SWEEP, opened before the walk and written back after it. Shared by
+ * --scan-procs and --ca (kofscan_ca.c), which hand the same option to the same walk.
+ *
+ * NO CACHE IS A STATE, NOT A FAILURE. The sweep runs either way; it simply opens every file. Returning an
+ * error because a cache could not be opened would make a missing cache directory stop a scan.
+ */
+void ksn_cache_begin(struct ksn_cache *k, struct run *r, struct kof_scan_option *opt,
+		     const struct ksn_procs_cache *c)
+{
+	memset(k, 0, sizeof *k);
+	k->c = *c;
+	if (!c->path)
+		return;
+	k->fs = kof_fidset_open(c->db_stamp, ksn_engine_stamp());
+	if (!k->fs)
+		return;
+	{
+		struct kof_fidset_stat fst;
+
+		(void)kof_fidset_load(k->fs, c->path);
+		kof_fidset_stats(k->fs, &fst);
+		/*
+		 * LOADED EVEN WHEN IT IS NOT TRUSTED, and that is what --no-cache means here. Not trusting it is
+		 * `seen` and `keep` staying unset: nothing is skipped on its word and nothing new is written down.
+		 * What remains is `drop` - a file this run finds something in must not be left behind in a set the
+		 * NEXT run will believe, and the set has to be in hand to take it out of.
+		 */
+		if (c->trust) {
+			char when[64];
+
+			ksn_cache_age(fst.made, when, sizeof when);
+			fprintf(stderr, "cache: %llu entr%s loaded%s\n", (unsigned long long)fst.mapped,
+				fst.mapped == 1u ? "y" : "ies", when);
+			opt->cache_seen = ksn_fid_seen;
+			opt->cache_keep = ksn_fid_keep;
+		}
+		opt->cache_drop = ksn_fid_drop;
+		/* The bundle lives as long as the option does - see struct cache_hook for why the run is in it. */
+		k->hook.fs = k->fs;
+		k->hook.r  = r;
+		opt->cache_user = &k->hook;
+	}
+}
+
+/* An untrusted run writes the set back ONLY to take something out of it - see ksn_cache_begin. */
+void ksn_cache_save(struct ksn_cache *k)
+{
+	struct kof_fidset_stat fst;
+
+	if (!k->fs || !k->c.path)
+		return;
+	kof_fidset_stats(k->fs, &fst);
+	if ((k->c.trust || fst.dropped) && !kof_fidset_save(k->fs, k->c.path))
+		fprintf(stderr, "cache: could not be written to %s\n", k->c.path);
+	if (fst.dropped)
+		fprintf(stderr, "cache: %llu entr%s dropped - found something in a file the cache called clean\n",
+			(unsigned long long)fst.dropped, fst.dropped == 1u ? "y" : "ies");
+}
+
+void ksn_cache_line(const struct ksn_cache *k)
+{
+	struct kof_fidset_stat fst;
+
+	if (!k->fs)
+		return;
+	kof_fidset_stats(k->fs, &fst);
+	printf("cache     %llu known, %llu added, %llu dropped, %llu hit, %llu miss\n",
+	       (unsigned long long)fst.mapped, (unsigned long long)fst.added, (unsigned long long)fst.dropped,
+	       (unsigned long long)fst.hit, (unsigned long long)fst.miss);
+}
+
+/*
+ * CLEARED BEFORE THE SET IS FREED, and `opt` is the CALLER'S - it outlives this function and is reused by
+ * whatever runs next. Leaving the pointers behind would hand a freed set to the following scan, which is the
+ * one shape of use-after-free that would not crash.
+ */
+void ksn_cache_end(struct ksn_cache *k, struct kof_scan_option *opt)
+{
+	opt->cache_seen = NULL;
+	opt->cache_keep = NULL;
+	opt->cache_drop = NULL;
+	opt->cache_user = NULL;
+	kof_fidset_close(k->fs);
+	k->fs = NULL;
 }
 
 /* Returns 0, or a KOF_ERR_*. */
 int ksn_scan_procs(const struct ksn_procs_req *rq)
 {
-	struct run *r = rq->r;
-	kof_scanner *sc = rq->sc;
-	struct kof_scan_option *opt = rq->opt;
-	const uint64_t db_stamp = rq->cache.db_stamp;
-	const char *cache_path = rq->cache.path;
-	const int trust = rq->cache.trust;
-	const uint32_t *pids = rq->pick.pids;
-	const uint32_t n_pids = rq->pick.n_pids;
-	const int compare_modules = rq->pick.compare_modules;
 	struct procscan p;
-	struct kof_walk_api *w;
-	struct kof_walk_option wo;
-	struct kof_proc_build b;
-	struct kof_walk_item it;
-	unsigned char rec[KOF_PROC_REC_MAX];
-	uint64_t procs = 0, refused = 0, regions = 0, bytes = 0;
-	char line[160];
-	/* Filled from the walk BEFORE it is closed - see there. */
-	char note[256];
-	int err = 0;
+	struct ksn_cache cache;
+	struct kof_procscan_req rq_walk;
+	struct kof_procscan_res wres;
 
 	memset(&p, 0, sizeof p);
-	note[0] = 0;
-	p.r = r;
-	p.sc = sc;
-	p.opt = opt;
-	/*
-	 * NO CACHE IS A STATE, NOT A FAILURE. The sweep runs either way; it
-	 * simply opens every file. Returning an error because a cache could not
-	 * be opened would make a missing cache directory stop a scan.
-	 */
-	if (cache_path) {
-		p.fs = kof_fidset_open(db_stamp, ksn_engine_stamp());
-		if (p.fs) {
-			struct kof_fidset_stat fst;
+	p.r = rq->r;
+	ksn_cache_begin(&cache, rq->r, rq->opt, &rq->cache);
 
-			(void)kof_fidset_load(p.fs, cache_path);
-			kof_fidset_stats(p.fs, &fst);
-			/*
-			 * LOADED EVEN WHEN IT IS NOT TRUSTED, and that is what
-			 * --no-cache means here.
-			 *
-			 * Not trusting it is `seen` and `keep` staying unset:
-			 * nothing is skipped on its word and nothing new is
-			 * written down. What remains is `drop` - a file this
-			 * run finds something in must not be left behind in a
-			 * set the NEXT run will believe, and the set has to be
-			 * in hand to take it out of.
-			 */
-			if (trust) {
-				char when[64];
+	memset(&rq_walk, 0, sizeof rq_walk);
+	rq_walk.sc = rq->sc;
+	rq_walk.opt = rq->opt;
+	rq_walk.walk.pids = rq->pick.pids;
+	rq_walk.walk.n_pids = rq->pick.n_pids;
+	rq_walk.walk.compare_modules = rq->pick.compare_modules;
+	rq_walk.cb.user = &p;
+	rq_walk.cb.after_item = ps_after;
+	rq_walk.cb.on_object = ps_object;
+	rq_walk.self = rq->self;
 
-				ksn_cache_age(fst.made, when, sizeof when);
-				fprintf(stderr, "cache: %llu entr%s loaded%s\n",
-					(unsigned long long)fst.mapped,
-					fst.mapped == 1u ? "y" : "ies", when);
-				opt->cache_seen = ksn_fid_seen;
-				opt->cache_keep = ksn_fid_keep;
-			}
-			opt->cache_drop = ksn_fid_drop;
-			/* The bundle lives as long as the option does - see
-			 * struct cache_hook for why the run is in it. */
-			p.hook.fs = p.fs;
-			p.hook.r  = r;
-			opt->cache_user = &p.hook;
-		}
-	}
-
-	memset(&wo, 0, sizeof wo);
-	wo.pids = pids;
-	wo.n_pids = n_pids;
-	wo.compare_modules = compare_modules;
-
-	w = kof_walk_open(&wo, &err);
-	if (!w) {
-		/* The option still points at what is about to be freed, and it
-		 * is the caller's struct - it outlives this function. */
-		opt->cache_seen = NULL;
-		opt->cache_keep = NULL;
-		opt->cache_drop = NULL;
-		opt->cache_user = NULL;
-		kof_fidset_close(p.fs);
-		fprintf(stderr, "cannot walk the process table (%d)\n", err);
+	if (kof_procscan_run(&rq_walk, &wres) != 0) {
+		ksn_cache_end(&cache, rq->opt);
+		fprintf(stderr, "cannot walk the process table (%d)\n", wres.err);
 		return KOF_ERR_OPEN;
 	}
-
-	while (w->next_proc(w->self, &b)) {
-		char who[256];
-		uint32_t n;
-
-		snprintf(who, sizeof who, "pid:%u/%s", b.pid,
-			 b.comm && b.comm[0] ? b.comm : "?");
-
-		/*
-		 * THE PROCESS ITSELF IS AN OBJECT, and the rules about one
-		 * live in the database like every other rule - see
-		 * kofmod/proc.h. That is what makes "a shell holding one
-		 * socket on both ends of its stdio" a finding somebody can add
-		 * without rebuilding the scanner.
-		 */
-		n = kof_proc_build_rec(&b, rec, sizeof rec);
-		if (n) {
-			struct kof_scan_option po = *opt;
-
-			po.as_format = KOF_EVT_PROC;
-			(void)kscan_bytes(sc, rec, n, who, &po,
-					     ksn_on_object, r);
-		}
-
-		while (w->next_item(w->self, &it)) {
-			if (it.kind == KOF_WALK_FILE) {
-				ps_file(&p, it.path);
-			} else if (it.kind == KOF_WALK_BYTES) {
-				struct kof_scan_option bo = *opt;
-				char nm[320];
-
-				/*
-				 * THE WORD AS WELL AS THE ADDRESS.
-				 *
-				 * This named findings by address alone, which
-				 * is what kof_walk_item.label exists to fix:
-				 * "powershell.exe//00007ffdbf644690" says
-				 * where and never what, so a reader has to go
-				 * and work out what lives there - and a report
-				 * a week later has lost the chance entirely,
-				 * because that address means nothing once the
-				 * process is gone.
-				 *
-				 * The address STAYS. It is what a finding is
-				 * reported against and what a second tool
-				 * would be pointed at; the word is what makes
-				 * the line readable, not a replacement for it.
-				 */
-				if (it.label && it.label[0])
-					snprintf(nm, sizeof nm,
-						 "%s//%s@%016llx", who,
-						 it.label,
-						 (unsigned long long)it.addr);
-				else
-					snprintf(nm, sizeof nm, "%s//%016llx",
-						 who,
-						 (unsigned long long)it.addr);
-				/*
-				 * WHAT THE WALK KNOWS AND THE BYTES DO NOT -
-				 * copied straight across, never interpreted
-				 * here. On Linux nothing is declared and this
-				 * is three zero assignments; on Windows it is
-				 * what stops every region of a loader-mapped
-				 * PE resolving to another section's bytes.
-				 * See kof_walk_item.as_format.
-				 */
-				if (it.as_format) {
-					bo.as_format   = it.as_format;
-					bo.as_view     = it.as_view;
-					bo.as_view_len = it.as_view_len;
-				}
-				(void)kscan_bytes(sc, it.p, it.len, nm,
-						     &bo, ksn_on_object, r);
-				/*
-				 * COUNTED HERE AND NOT IN THE WALK'S STATS.
-				 *
-				 * kof_walk_api.stats carries four numbers every
-				 * platform has. "How many modules differ from
-				 * their file" is not one of them today - Linux
-				 * measured its EXEC pages 0% different - and
-				 * widening a neutral signature for one
-				 * platform's concept is how a neutral header
-				 * stops being one. The label is already in the
-				 * item, so the host can count what it cares
-				 * about without anything being added anywhere.
-				 *
-				 * AND IT IS AN "ELSE", WHICH IT WAS NOT.
-				 *
-				 * A modified run is image memory that differs
-				 * from its file; unbacked memory is memory no
-				 * file holds at all. Adding the first to the
-				 * second's counter made turning --modified on
-				 * read as though the unbacked count had gone
-				 * from 98 to 649 - a six-fold jump in the one
-				 * number on that summary that is closest to an
-				 * alarm, caused by nothing changing in the
-				 * process at all.
-				 */
-				if (it.label &&
-				    strcmp(it.label, "MEM_PATCH") == 0) {
-					p.patches++;
-					p.patch_bytes += it.len;
-				} else {
-					p.chunks++;
-					p.chunk_bytes += it.len;
-				}
-			}
-		}
-	}
-
-	if (w->stats)
-		w->stats(w->self, &procs, &refused, &regions, &bytes);
-	/*
-	 * TAKEN BEFORE close, like the stats above it.
-	 *
-	 * This was read from the summary further down, after the walk had been
-	 * closed and freed - a use-after-free that did not crash and did not
-	 * print either, because the freed struct happened to read back as a
-	 * walk with the comparison turned off. A silent wrong answer out of
-	 * freed memory is the worst shape this could have taken: it looked
-	 * exactly like a collector with nothing to ksn_say.
-	 */
-	if (w->describe)
-		(void)w->describe(w->self, note, sizeof note);
-	w->close(w->self);
-
-	if (p.fs && cache_path) {
-		struct kof_fidset_stat fst;
-
-		/* An untrusted run writes the set back ONLY to take something
-		 * out of it - see the load above. */
-		kof_fidset_stats(p.fs, &fst);
-		if ((trust || fst.dropped) &&
-		    !kof_fidset_save(p.fs, cache_path))
-			fprintf(stderr, "cache: could not be written to %s\n",
-				cache_path);
-		if (fst.dropped)
-			fprintf(stderr, "cache: %llu entr%s dropped - found "
-				"something in a file the cache called clean\n",
-				(unsigned long long)fst.dropped,
-				fst.dropped == 1u ? "y" : "ies");
-	}
+	ksn_cache_save(&cache);
 
 	printf("\n--- processes ---\n");
-	printf("walked    %llu process(es)", (unsigned long long)procs);
-	if (refused)
-		printf(", %llu refused", (unsigned long long)refused);
+	printf("walked    %llu process(es)", (unsigned long long)wres.procs);
+	if (wres.refused)
+		printf(", %llu refused", (unsigned long long)wres.refused);
 	printf("\n");
 	printf("regions   %llu, %.2f MB read out of them\n",
-	       (unsigned long long)regions, (double)bytes / 1048576.0);
+	       (unsigned long long)wres.regions, (double)wres.bytes / 1048576.0);
 	printf("modules   %llu scanned, %llu clean from cache",
 	       (unsigned long long)p.files_scanned,
 	       (unsigned long long)p.files_cached);
@@ -493,34 +373,13 @@ int ksn_scan_procs(const struct ksn_procs_req *rq)
 	 * that could NOT be compared appears - a number that existed and
 	 * reached nobody until there was a line for it.
 	 */
-	if (note[0])
-		printf("%s\n", note);
-	if (p.fs) {
-		struct kof_fidset_stat fst;
-
-		kof_fidset_stats(p.fs, &fst);
-		snprintf(line, sizeof line,
-			 "cache     %llu known, %llu added, %llu dropped, "
-			 "%llu hit, %llu miss",
-			 (unsigned long long)fst.mapped,
-			 (unsigned long long)fst.added,
-			 (unsigned long long)fst.dropped,
-			 (unsigned long long)fst.hit,
-			 (unsigned long long)fst.miss);
-		printf("%s\n", line);
-	}
-
-	/*
-	 * CLEARED BEFORE THE SET IS FREED, and `opt` is the CALLER'S - it
-	 * outlives this function and is reused by whatever runs next. Leaving
-	 * the pointers behind would hand a freed set to the following scan,
-	 * which is the one shape of use-after-free that would not crash: the
-	 * lookup would read whatever the allocator put there and answer yes or
-	 * no from it.
-	 */
-	opt->cache_seen = NULL;
-	opt->cache_keep = NULL;
-	opt->cache_user = NULL;
-	kof_fidset_close(p.fs);
+	if (wres.note[0])
+		printf("%s\n", wres.note);
+	/* The scanner itself, which the routine did not scan: said, never silent. */
+	if (wres.self_procs || wres.self_files)
+		printf("self      %llu process(es), %llu mapped file(s) not scanned: the scanner itself\n",
+		       (unsigned long long)wres.self_procs, (unsigned long long)wres.self_files);
+	ksn_cache_line(&cache);
+	ksn_cache_end(&cache, rq->opt);
 	return 0;
 }

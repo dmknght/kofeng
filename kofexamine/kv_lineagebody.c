@@ -21,7 +21,6 @@
 #define LGV_INDEX_ENT 8u
 #define LGV_WHEEL_ROWS 3u
 #define LGV_WHEEL_COLS 8u
-#define LGV_BOX 4u              /* "[x] ": the tick box and its gap, before a link's row */
 
 static void list_add(char ***l, uint32_t *n, const char *fmt, ...)
 {
@@ -56,6 +55,7 @@ void kv_lineagebody_free(struct kv_lineage_body *b)
 	kv_graph_free(&b->g);
 	kgenome_gv_free(&b->gv, NULL);
 	list_free(&b->xl, &b->n_xl);
+	free(b->tl);
 	free(b->tick);
 	free(b->lit);
 	memset(b, 0, sizeof *b);
@@ -66,6 +66,14 @@ static const char *box_text(void *user, uint32_t node, uint32_t i)
 	struct kv_lineage_body *u = user;
 
 	return kgenome_gv_box_line(&u->gv, node, i, u->scratch, sizeof u->scratch);
+}
+
+/* the engine's id of the node, which the drawing writes on the box's top border */
+static const char *box_id(void *user, uint32_t node)
+{
+	const struct kv_lineage_body *u = user;
+
+	return node < u->gv.n_node && u->gv.node[node].id[0] ? u->gv.node[node].id : NULL;
 }
 
 static uint8_t box_mark(void *user, uint32_t node, int32_t line)
@@ -140,6 +148,39 @@ static void note_left_out(struct kv_lineage_body *u)
 	}
 }
 
+/* A row of the table: the tick box (a link drawn as an edge has one; a link with no edge - its producer is outside the function, or the stack - has
+ * nothing to light), then the engine's cells of the link, as they are. */
+static void tab_cell(void *user, uint32_t row, const char **out)
+{
+	const struct kv_lineage_body *u = user;
+	uint32_t c;
+
+	out[0] = u->gv.note[row].link ? (u->tick[row] ? "[x]" : "[ ]") : " - ";
+	for (c = 0; c < u->gv.n_note_col && c < KGENOME_GV_COLS && 1u + c < KV_TAB_COLS; c++)
+		out[1u + c] = u->gv.note[row].cell[c];
+}
+
+/* The table's spec: the tick column (sticky: it stays while the engine's columns slide), the engine's columns, the natural widths. */
+static void tab_spec(struct kv_lineage_body *u)
+{
+	struct kv_tab_spec *t = &u->spec;
+	uint32_t c;
+
+	memset(t, 0, sizeof *t);
+	t->n_col = 1u;
+	t->col[0] = "";
+	for (c = 0; c < u->gv.n_note_col && c < KGENOME_GV_COLS && 1u + c < KV_TAB_COLS; c++)
+		t->col[t->n_col++] = u->gv.note_col[c];
+	t->n_row = u->gv.n_note;
+	t->n_sticky = 1u;
+	t->flex = -1;
+	t->cell = tab_cell;
+	t->user = u;
+	kv_tab_measure(t);
+	for (c = 0, u->t_nat = 0; c < t->n_col; c++)
+		u->t_nat += (uint32_t)t->width[c] + 1u;
+}
+
 void kv_lineagebody_make(struct kv_lineage_body *u, const struct kof_lineageview_req *rq)
 {
 	struct kv_graph_in in;
@@ -157,6 +198,7 @@ void kv_lineagebody_make(struct kv_lineage_body *u, const struct kof_lineageview
 	in.edge = e;
 	in.text = box_text;
 	in.mark = box_mark;
+	in.id = box_id;
 	in.user = u;
 	/* KNOWN DEFECT LV-D1 (2026-11-17, M) [sev M]: kv_lineagebody_make lays every unlinked node in one rank and caps the canvas at LGV_MAX_COLS (1600), so kv_graph_layout
 	 * shrinks the prefix and drops boxes (counted, index of the first 64). Trigger: a function with more than about 70 unlinked nodes. Effect: 54 of 19,673 set356 functions;
@@ -170,6 +212,7 @@ void kv_lineagebody_make(struct kv_lineage_body *u, const struct kof_lineageview
 		(void)kv_graph_layout(&in, &u->g);
 	free(e);
 	note_left_out(u);
+	tab_spec(u);
 }
 
 /* The rows of the top pane's content (the drawing, then what it left out) and of the table (the links). */
@@ -178,13 +221,48 @@ static uint32_t pane_rows(const struct kv_lineage_body *u)
 	return u->g.height + u->n_xl;
 }
 
+/* The table's own rows: the heading (the engine's names of the columns), then one row per link. */
+static uint32_t table_rows(const struct kv_lineage_body *u)
+{
+	return 1u + u->gv.n_note;
+}
+
 /*
  * THE SPLIT of a room of `room` rows: one rule row between the panes; each pane gets what it holds when both fit, the table at most half when
  * the drawing needs more and the drawing at most half when the table does; when both need more than half, halves (the owner's layout).
  */
-void kv_lineagebody_size(struct kv_lineage_body *u, uint32_t room, uint32_t *n_row, uint32_t *n_col)
+/* This frame's window of the table, rendered by the one table renderer into the lines the rows copy: the heading (held while the rows scroll), then
+ * the rows from t_off, sideways from t_hoff (clamped by the renderer and kept as it clamped it). `cols` is the pane's width, the margin included. */
+static void tab_window(struct kv_lineage_body *u, uint32_t lines, uint32_t cols)
 {
-	const uint32_t want_t = pane_rows(u), want_b = u->gv.n_note ? u->gv.n_note : 1u;
+	struct kv_tab_in in;
+
+	u->n_tl = 0;
+	memset(&u->tg, 0, sizeof u->tg);
+	if (!lines || cols < 2u)
+		return;
+	if (lines > u->cap_tl) {
+		char (*nl)[KV_TAB_LINE] = realloc(u->tl, (size_t)lines * sizeof *nl);
+
+		if (!nl)
+			return;                 /* no lines: the pane shows nothing, a press finds no row */
+		u->tl = nl;
+		u->cap_tl = lines;
+	}
+	memset(&in, 0, sizeof in);
+	in.row0 = u->t_off;
+	in.rows = lines - 1u;          /* (the heading is one of the `lines`: kv_tab_render stops at that count either way) */
+	in.hoff = u->t_hoff;
+	in.width = (int)cols - 1;
+	in.margin = 0;
+	in.heading = 1;
+	u->n_tl = kv_tab_render(&u->spec, &in, u->tl, lines, &u->tg, NULL);
+	u->t_hoff = u->tg.hoff;
+}
+
+void kv_lineagebody_size(struct kv_lineage_body *u, uint32_t room, uint32_t cols, uint32_t *n_row, uint32_t *n_col)
+{
+	const uint32_t want_t = pane_rows(u), want_b = table_rows(u);
 	const uint32_t avail = room > 1u ? room - 1u : 0u, half = avail / 2u;
 	uint32_t top;
 
@@ -202,6 +280,7 @@ void kv_lineagebody_size(struct kv_lineage_body *u, uint32_t room, uint32_t *n_r
 		u->g_off = want_t > top ? want_t - top : 0u;
 	if (u->t_off + (avail - top) > want_b)
 		u->t_off = want_b > avail - top ? want_b - (avail - top) : 0u;
+	tab_window(u, avail - top, cols);
 	*n_row = room;
 	*n_col = 0;
 }
@@ -237,25 +316,15 @@ void kv_lineagebody_row(const void *user, uint32_t row, uint32_t hoff, uint32_t 
 			put_text(u->xl[r - gh], u->g_hoff, ncols - 1u, out + 1, cap - 1u);
 		}
 	} else if (row == u->top) {
-		char rule[160];
-		const uint32_t shown = u->room > u->top + 1u ? u->room - u->top - 1u : 0u;
+		/* the rule between the panes: one border across the pane (owner 2026-11-26: a long border, not a title in dashes) */
+		uint32_t c, w = ncols - 1u < cap - 2u ? ncols - 1u : (uint32_t)cap - 2u;
 
-		/* the rule between the panes: the engine's title of the rows, and which of them the pane shows when it does not show all */
-		if (u->gv.n_note > shown && shown)
-			snprintf(rule, sizeof rule, "-- %s (rows %u-%u) --", u->gv.note_title, (unsigned)u->t_off + 1u,
-				 (unsigned)(u->t_off + shown < u->gv.n_note ? u->t_off + shown : u->gv.n_note));
-		else
-			snprintf(rule, sizeof rule, "-- %s --", u->gv.note_title[0] ? u->gv.note_title : "links: none");
-		put_text(rule, 0, ncols - 1u, out + 1, cap - 1u);
-	} else {
-		const uint32_t r = u->t_off + (row - u->top - 1u);
-		char line[KGENOME_GV_NOTE + 8u];
-
-		if (r >= u->gv.n_note)
-			return;
-		/* a link drawn as an edge has a tick box; one with no edge (its producer is outside the function, or the stack) has nothing to light */
-		snprintf(line, sizeof line, "%s%s", u->gv.note[r].link ? (u->tick[r] ? "[x] " : "[ ] ") : " -  ", u->gv.note[r].text);
-		put_text(line, u->t_hoff, ncols - 1u, out + 1, cap - 1u);
+		for (c = 0; c < w; c++)
+			out[1u + c] = '-';
+		out[1u + w] = 0;
+	} else if (row - u->top - 1u < u->n_tl) {
+		/* the table: the line kv_tab_render made for this row of the pane (the heading first) */
+		snprintf(out + 1, cap - 1u, "%s", u->tl[row - u->top - 1u]);
 	}
 }
 
@@ -270,21 +339,22 @@ void kv_lineagebody_wheel(struct kv_lineage_body *u, uint32_t row, int up, int s
 		at = side ? &u->t_hoff : &u->t_off;
 	else
 		return;
-	*at = up ? (*at > d ? *at - d : 0u) : *at + d;   /* down: clamped by kv_lineagebody_size, sideways by the text running out */
+	*at = up ? (*at > d ? *at - d : 0u) : *at + d;   /* down: clamped by kv_lineagebody_size; the table sideways by its renderer (geo.hmax) */
 	if (side && row < u->top && u->g_hoff > (u->g.width > 8u ? u->g.width - 8u : 0u))
 		u->g_hoff = u->g.width > 8u ? u->g.width - 8u : 0u;
-	if (side && row > u->top && u->t_hoff > KGENOME_GV_NOTE)
-		u->t_hoff = KGENOME_GV_NOTE;
 }
 
 int kv_lineagebody_press(struct kv_lineage_body *u, uint32_t row, int col)
 {
 	uint32_t r;
+	int k;
 
-	if (row <= u->top || col < 1 || col > (int)LGV_BOX - 1 || u->t_hoff)
+	/* read against the geometry the table was rendered with (kv_tab_hit): a row's tick column (column 0, sticky: there at every sideways offset);
+	 * the heading, a gap, a margin or another column is no press on a box */
+	if (row <= u->top || kv_tab_hit(&u->tg, (int)(row - u->top - 1u), col - 1, &r, &k) != 2 || k != 0)
 		return 0;
-	r = u->t_off + (row - u->top - 1u);
-	if (r >= u->gv.n_note || !u->gv.note[r].link || u->gv.note[r].link > u->gv.n_edge)
+	r += u->tg.row0;
+	if (!u->gv.note[r].link || u->gv.note[r].link > u->gv.n_edge)      /* (r is a row the renderer produced: below n_note) */
 		return 0;
 	u->tick[r] = (uint8_t)!u->tick[r];
 	u->lit[u->gv.note[r].link - 1u] = u->tick[r];

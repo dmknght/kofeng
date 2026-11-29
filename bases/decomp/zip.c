@@ -86,14 +86,14 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 
 		/* What this entry is called, for the report. The name is in the
 		 * archive; the host reads it and makes it safe to print. */
-		kunp_rcstruct_name(e->name_off, e->name_len);
+		kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
 
 		if (e->method == KOF_ZIP_M_STORE) {
 			/*
 			 * Free: the child is a view of bytes that already exist.
 			 *
 			 * What bounds the windows of an archive is the host's, for
-			 * every container alike (oc_window: the tree may offer the
+			 * every container alike (oc_rebuild_window: the tree may offer the
 			 * root plus its produced-bytes budget as windows, and says
 			 * Limit past it). It was a second bound HERE - the windows
 			 * together at most twice the archive - which refused an
@@ -106,7 +106,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			 * allowance) the next ask is answered at once, so going on
 			 * costs one table row each and the report is the host's.
 			 */
-			if (kunp_rcstruct_window(e->data_off, e->csize))
+			if (kof_rebuild_window(e->data_off, e->csize))
 				opened++;
 			continue;
 		}
@@ -120,10 +120,10 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * the coding is the only thing that differs.
 		 */
 		if (e->method == KOF_ZIP_M_BZIP2) {
-			if (kof_unpack_at(KOF_UNP_BZIP2, e->data_off, e->csize,
-					  e->usize) == 0)
+			if (kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_BZIP2, .off = e->data_off, .len = e->csize, .out_hint =
+					  e->usize }) == 0)
 				continue;
-			if (!kunp_rcstruct_done())
+			if (!kof_rebuild_done())
 				break;
 			opened++;
 			continue;
@@ -148,8 +148,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * padding, and the host cuts it short rather than inflating a
 		 * megabyte of it per megabyte of nothing.
 		 */
-		if (kof_unpack_at(KOF_UNP_DEFLATE, e->data_off, e->csize,
-				  e->usize) == 0) {
+		if (kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_DEFLATE, .off = e->data_off, .len = e->csize, .out_hint =
+				  e->usize }) == 0) {
 			/* Either the stream is not deflate at all, or a limit bound.
 			 * The host records which; carrying on to the next entry is
 			 * right in both cases, because one bad entry says nothing
@@ -160,7 +160,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		}
 		/* 0 here is the TREE's bound (quota, budget, memory): the host
 		 * will take no more, and has said so. */
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			break;
 		opened++;
 	}
@@ -176,7 +176,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * encrypted archive.
 	 */
 	if (z->n_encrypted)
-		kunp_rcstruct_broken(KOF_UNP_ENCRYPTED);
+		kof_rebuild_broken(KOF_BROKEN_ENCRYPTED);
 	else if (unsupported)
-		kunp_rcstruct_broken(KOF_UNP_UNSUPPORTED);
+		kof_rebuild_broken(KOF_BROKEN_UNSUPPORTED);
 }

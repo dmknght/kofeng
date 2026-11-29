@@ -65,6 +65,8 @@
 	int         find_scope;     /* 0 this region, 1 the whole object */
 	uint64_t    find_at;        /* the last hit, in file offsets */
 	uint32_t    find_i, find_n; /* which hit it is, and how many there are */
+	uint8_t     find_enc;       /* enum kof_tenc the last hit was found in (kof_tenc_find) */
+	const char *find_skip_why;  /* the engine's reason a text was not searched as UTF-16, or NULL */
 	uint32_t    find_off;       /* how far the field is scrolled */
 	uint32_t    goto_off;       /* the same, for the Go to field */
 	int         g_txt[2], g_mode[2], g_go[2], g_cancel[2];
@@ -90,6 +92,5 @@
 	int         f_txt[2], f_mode[2], f_rx[2], f_ic[2], f_all[2];
 	int         f_next[2], f_back[2], f_cancel[2];
 
-	char        num[24];        /* the size being typed */
-	int         num_fresh;      /* nothing typed into it yet */
+	char        num[24];        /* the size being typed (field_key; opened selected: field_open_selected) */
 	int         row_cnd, row_str;

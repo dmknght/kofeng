@@ -50,39 +50,35 @@ static int ch_open_atoff(struct view *v, struct chooser *c, uint32_t arg)
 	return 1;
 }
 
-/* find_str or find_at. */
-static int ch_open_rule(struct view *v, struct chooser *c, uint32_t arg)
+/*
+ * "FIND AT" / "FIND IN RANGE": the two, and taking the offset away (owner, 2026-11-25: "find at và find in range"; "remove
+ * offset chuyển qua click vào find at"). A range's string counts when its match starts in [start, end] (the engine's
+ * RANGE rule, pack/diagform.h).
+ */
+static int ch_open_find_at(struct view *v, struct chooser *c, uint32_t arg)
 {
-	(void)v; (void)arg;
+	/* (owner, 2026-11-25: "find at và find in range"): the two, then taking the offset away; the current one is marked. */
+	ch_add(c, "Find at");
+	ch_add(c, "Find in range");
+	ch_add(c, "Remove offset");
+	if (arg < v->ed.dr.n_grp)
+		c->sel = v->ed.dr.grp[arg].at_range ? 1 : 0;
+	return 1;
+}
 
-	/*
-	 * ONE ROW FOR THE THREE SEARCHES, because they are one question
-	 * asked with three thresholds.
-	 *
-	 * find_all is "every one of them", find_any is "at least one"
-	 * and find_multi is "at least N" - the same fold over the same
-	 * markers in the same range, differing only in the number. Three
-	 * rows made the reader choose a SPELLING before choosing the
-	 * number, and then offered the number separately with 1 and the
-	 * maximum missing from it, because those two had rows of their
-	 * own. So the kind is one row and the number is the whole
-	 * choice.
-	 *
-	 * WHAT IS GENERATED DOES NOT CHANGE - see grp_rule_of_thresh:
-	 * the number picks the call back, so a rule still comes out as
-	 * kof_find_str_all, _any or _multi, an old rule still reads
-	 * back, and the short-circuit that && and || give is still
-	 * there where it applies.
-	 *
-	 * THESE TWO ARE THE STRING MATCHERS. A similarity matcher is
-	 * not a kind to choose here: ticking a block makes its find_sim
-	 * and unticking drops it - see blk_set_picked.
-	 */
-	ch_add(c, "find_str");
-	/* Last, because it is the one that is not a search: it compares
-	 * at one offset, and it is the only rule that constrains the
-	 * matcher to a single marker. */
-	ch_add(c, "find_at (offset)");
+/* A string matcher's mode (owner, 2026-11-25: "Find any. Click vào có chọn find_any, find_all và find_multi"): the three, in
+ * the order grp_mode_word spells them; the current one is marked. */
+static int ch_open_grp_mode(struct view *v, struct chooser *c, uint32_t arg)
+{
+	uint32_t k;
+
+	if (arg >= v->ed.dr.n_grp)
+		return 0;
+	for (k = 0; k < GRP_MODE_N; k++) {
+		ch_add(c, grp_mode_word(grp_mode_rule(k)));
+		if (v->ed.dr.grp[arg].rule == grp_mode_rule(k))
+			c->sel = (int)k;
+	}
 	return 1;
 }
 
@@ -250,8 +246,8 @@ static int ch_open_range_pick(struct view *v, struct chooser *c, uint32_t arg)
 	return 1;
 }
 
-/* The header's family. */
-static int ch_open_hfam(struct view *v, struct chooser *c, uint32_t arg)
+/* A unit's family (arg: the unit, CH_UNIT_GRP for a block matcher). */
+static int ch_open_ufam(struct view *v, struct chooser *c, uint32_t arg)
 {
 	uint32_t i;
 
@@ -269,17 +265,16 @@ static int ch_open_hfam(struct view *v, struct chooser *c, uint32_t arg)
 	return 1;
 }
 
-/* The header's variant. */
-static int ch_open_hvar(struct view *v, struct chooser *c, uint32_t arg)
+/* A unit's variant (arg: the unit). */
+static int ch_open_uvar(struct view *v, struct chooser *c, uint32_t arg)
 {
 	uint32_t i;
-
-	(void)arg;
+	char *fam, *var, *tag, *note;
 
 	/* Only the chosen family's variants; each row is the name the catalog composed (the types are the unit's to choose, not shown here). */
 	int created;
 	struct kv_fam_ui *u = fam_ensure(v, &created);
-	int32_t f = u ? kv_fam_find_family(&u->cat, v->ed.dr.family) : -1;
+	int32_t f = u && unit_fields(v, arg, &fam, &var, &tag, &note) ? kv_fam_find_family(&u->cat, fam) : -1;
 
 	if (f < 0)
 		return 0;
@@ -292,23 +287,6 @@ static int ch_open_hvar(struct view *v, struct chooser *c, uint32_t arg)
 		kv_fam_cells(&u->cat, &r, nm, sizeof nm, ty, sizeof ty, cm, sizeof cm);
 		ch_add_verb(c, nm + KV_FAM_INDENT, i);
 	}
-	if (!c->n)
-		return 0;
-	return 1;
-}
-
-/* A unit's type. */
-static int ch_open_utype(struct view *v, struct chooser *c, uint32_t arg)
-{
-	uint32_t i;
-
-	(void)arg;
-
-	uint32_t mask = decl_var_types(v);
-
-	for (i = 0; i < kof_famcat_type_count(); i++)
-		if (mask & (1u << kof_famcat_type_value(i)))
-			ch_add_verb(c, kof_famcat_type_name(i), kof_famcat_type_value(i));
 	if (!c->n)
 		return 0;
 	return 1;
@@ -334,6 +312,12 @@ static int ch_open_utag(struct view *v, struct chooser *c, uint32_t arg)
 	return 1;
 }
 
+/* A marker as a row of a list that offers it: its number in the strings table, its kind and its region (CH_MARKER, CH_CADD_LEAF). */
+static void marker_row(const struct view *v, uint32_t i, char *t, size_t cap)
+{
+	snprintf(t, cap, "%u  %s  %s", i + 1u, v->ed.dr.decl[i].hex ? "hex" : "str", v->ed.dr.decl[i].rgn);
+}
+
 /* An unused marker for a matcher. */
 static int ch_open_marker(struct view *v, struct chooser *c, uint32_t arg)
 {
@@ -353,35 +337,7 @@ static int ch_open_marker(struct view *v, struct chooser *c, uint32_t arg)
 			continue;
 		if (!rng_holds(grp_mask(&v->ed, arg), v->ed.dr.decl[i].mask))
 			continue;
-		snprintf(t, sizeof t, "%u  %s  %s", i + 1u,
-			 v->ed.dr.decl[i].hex ? "hex" : "str",
-			 v->ed.dr.decl[i].rgn);
-		ch_add(c, t);
-	}
-	if (!c->n)
-		return 0;
-	return 1;
-}
-
-/* A matcher for a condition. */
-static int ch_open_cmatch(struct view *v, struct chooser *c, uint32_t arg)
-{
-	uint32_t i;
-
-	/*
-	 * The matchers this condition does not already name.
-	 *
-	 * Same shape as picking a marker for a matcher, one level up:
-	 * a condition is written over matchers the way a matcher is
-	 * written over markers, and offering one that is already in
-	 * the expression would produce "1&1".
-	 */
-	char t[CH_W];
-
-	for (i = 0; i < v->ed.dr.n_grp; i++) {
-		if (!cmatch_ok(v, arg, i))
-			continue;
-		grp_label(&v->ed, i, t, sizeof t);
+		marker_row(v, i, t, sizeof t);
 		ch_add(c, t);
 	}
 	if (!c->n)
@@ -405,13 +361,16 @@ static int ch_open_cmatch2(struct view *v, struct chooser *c, uint32_t arg)
 	 */
 	uint32_t ci = CH_PAIR_C(arg), m = CH_PAIR_M(arg);
 	struct cond *cc;
-	char t[CH_W];
+	char t[CH_W], name[24];
+	uint8_t lk;
+	uint32_t ln;
 
-	if (ci >= v->ed.dr.n_cnd || m >= v->ed.dr.n_grp)
+	if (ci >= v->ed.dr.n_cnd || !kofeditor_leaf_of(&v->ed, m, &lk, &ln))
 		return 0;
 	cc = &v->ed.dr.cnd[ci];
 	if (!cnd_uses(&v->ed, cc, m))
 		return 0;
+	kofeditor_leaf_name(lk, ln, name, sizeof name);
 	/*
 	 * ONE VERB FOR BOTH DIRECTIONS, in the notation the row is
 	 * already showing.
@@ -423,23 +382,22 @@ static int ch_open_cmatch2(struct view *v, struct chooser *c, uint32_t arg)
 	 * instead - "must be absent" - makes them translate between two
 	 * vocabularies for it, and the "!" is the one on screen.
 	 */
-	snprintf(t, sizeof t, cnd_neg(&v->ed, cc, m)
-		 ? "Invert !%u to %u"
-		 : "Invert %u to !%u", grp_loc(&v->ed, m),
-		 grp_loc(&v->ed, m));
-	ch_add_verb(c, t, 0);
+	/* "Not" (owner, 2026-11-27: "click lên toán tử thì đổi thành not ... menu khi click lên pattern hay là block hash trong condition
+	 * dùng chung menu đưa ra logical này"): the one negation item of the one leaf menu, a toggle - the "!" on the row says which way
+	 * it stands, and the first leaf can be negated like any other. */
+	ch_add_verb(c, "Not", 0);
 	/*
 	 * Only while there is another matcher to switch TO. A row that
 	 * opens an empty list is a row that appears to do nothing, and
 	 * the same predicate answers here and where the pick is carried
 	 * out - see ch_opt_offerable for why that matters.
 	 */
-	for (i = 0; i < v->ed.dr.n_grp; i++)
+	for (i = 0; i < LEAF_SLOTS; i++)
 		if (cmatch_ok(v, ci, i))
 			break;
-	if (i < v->ed.dr.n_grp)
-		ch_add_verb_sub(c, "Switch to another matcher", 1);
-	snprintf(t, sizeof t, "Remove matcher %u", grp_loc(&v->ed, m));
+	if (i < LEAF_SLOTS)
+		ch_add_verb_sub(c, "Switch matcher", 1);
+	snprintf(t, sizeof t, "Remove matcher %s", name);
 	ch_add_verb(c, t, 2);
 	return 1;
 }
@@ -451,7 +409,7 @@ static int ch_open_cswap(struct view *v, struct chooser *c, uint32_t arg)
 
 	/*
 	 * The matchers this condition could hold instead - which is
-	 * the same list CH_CMATCH offers, for the same reason: one
+	 * the same leaves a condition's [+ Add] offers, for the same reason: one
 	 * already in the expression would produce "1&1", and one the
 	 * gate above already tested has been decided before control
 	 * gets here.
@@ -462,13 +420,14 @@ static int ch_open_cswap(struct view *v, struct chooser *c, uint32_t arg)
 	 */
 	uint32_t ci = CH_PAIR_C(arg);
 	char t[CH_W];
+	uint32_t slots[LEAF_SLOTS], n = kofeditor_leaf_order(&v->ed, slots, LEAF_SLOTS);
 
 	if (ci >= v->ed.dr.n_cnd)
 		return 0;
-	for (i = 0; i < v->ed.dr.n_grp; i++) {
-		if (!cmatch_ok(v, ci, i))
+	for (i = 0; i < n; i++) {
+		if (!cmatch_ok(v, ci, slots[i]))
 			continue;
-		grp_label(&v->ed, i, t, sizeof t);
+		leaf_text(v, slots[i], t, sizeof t);
 		ch_add(c, t);
 	}
 	if (!c->n)
@@ -653,26 +612,62 @@ static int ch_open_opt(struct view *v, struct chooser *c, uint32_t arg)
 
 	/* Only the ones this object can answer for, and only the ones
 	 * not already there: a list that offers what it will refuse is
-	 * a list that lies about itself. */
-	if (ch_opt_offerable(v, OPT_SIZE_MIN))
-		ch_add(c, opt_word[OPT_SIZE_MIN]);
-	if (ch_opt_offerable(v, OPT_SIZE_MAX))
-		ch_add(c, opt_word[OPT_SIZE_MAX]);
-	/* Which of these two the object can answer for is decided in
-	 * ch_opt_offerable, for this list and for the taker both. */
-	if (ch_opt_offerable(v, OPT_ARCH))
-		ch_add(c, opt_word[OPT_ARCH]);
-	if (ch_opt_offerable(v, OPT_SUBTYPE))
-		ch_add(c, opt_word[OPT_SUBTYPE]);
-	/* THE GATE (owner, 2026-11-17): each row opens the engine's list beside it, and is offered while that list has a
-	 * condition the draft does not state yet (ch_gate_offers). */
-	if (ch_gate_offers(v, KOF_FACT_ANOMALY, NULL, 0))
-		ch_add_verb_sub(c, gate_word(KOF_FACT_ANOMALY), CH_OPT_V_ANOM);
-	if (ch_gate_offers(v, KOF_FACT_NUCLEO, NULL, 0))
-		ch_add_verb_sub(c, gate_word(KOF_FACT_NUCLEO), CH_OPT_V_NUC);
+	 * a list that lies about itself. Which ones the object can answer
+	 * for is decided in ch_opt_offerable, for this list and for the
+	 * taker both, and both walk enum opt_kind in its order. */
+	{
+		int k;
+
+		for (k = 0; k < OPT_COUNT; k++)
+			if (ch_opt_offerable(v, k))
+				ch_add(c, opt_word[k]);
+	}
+	/* NO NUCLEO ROW (owner, 2026-11-25: "Nucleo thì nên cho + Nucleo riêng ... Tạm thời không cho thêm nucleo"): the panel
+	 * adds no nucleo condition for now; one a loaded draft states is still drawn. The anomalies are [+ Anomalies]'. */
 	if (!c->n)
 		return 0;
 	return 1;
+}
+
+/*
+ * THE ONE OPERATOR LIST (owner, 2026-11-29: "dùng chung API tạo toán tử nếu được"; "toán tử không để trong []. Tham khảo cách trình bày của
+ * condition"): the engine's operators of a data type (kof_meta_ops), spelled as the row reads them (draft_mclause_op_word), the current one marked. A
+ * Gate option row is a number (its comparison is a fact's word: kof_meta_op_of_fact / kof_meta_fact_op, the engine's one table); a
+ * Metadata leaf's are its attribute's type's. `arg` is CH_PAIR(CH_OP_OPTION or CH_OP_LEAF, the row).
+ */
+static unsigned op_rows(const struct view *v, uint32_t arg, uint8_t *ops, unsigned *cur)
+{
+	uint32_t who = CH_PAIR_C(arg), i = CH_PAIR_M(arg);
+	const struct kof_meta_attr *a;
+
+	if (who == CH_OP_OPTION && i < (uint32_t)OPT_COUNT && v->ed.dr.opt_op[i]) {
+		*cur = kof_meta_op_of_fact(v->ed.dr.opt_op[i]);
+		return kof_meta_ops(KOF_MT_NUM, ops, KOF_MO_COUNT);
+	}
+	/* an operator with no other to switch to (is, has) opens no list (owner 2026-11-29: "Loại bỏ cái clickable với menu của toán tử is
+	 * ... tương tự với has") */
+	if (who == CH_OP_LEAF && i < v->ed.dr.n_mb && draft_mclause_op_choosable(&v->ed.dr.mb[i].cl) &&
+	    (a = kof_meta_attr(v->ed.dr.mb[i].cl.attr)) != NULL) {
+		*cur = v->ed.dr.mb[i].cl.op;
+		return kof_meta_ops(a->type, ops, KOF_MO_COUNT);
+	}
+	return 0;
+}
+
+static int ch_open_op(struct view *v, struct chooser *c, uint32_t arg)
+{
+	uint8_t ops[KOF_MO_COUNT];
+	unsigned cur = KOF_MO_COUNT, n = op_rows(v, arg, ops, &cur), k;
+
+	c->sel = 0;
+	for (k = 0; k < n; k++) {
+		/* a leaf's operator as its row reads it (all of / any of for flags: draft_mclause_op_word), an option's the engine's sign */
+		ch_add(c, CH_PAIR_C(arg) == CH_OP_LEAF ? draft_mclause_op_word(&v->ed.dr.mb[CH_PAIR_M(arg)].cl, ops[k])
+						      : kof_meta_op_name(ops[k]));
+		if (cur == ops[k])
+			c->sel = (int)k;
+	}
+	return n > 0;
 }
 
 /* The engine's offers for the gate, one row each in the words a person reads them by (draft_gate_text). */
@@ -682,7 +677,7 @@ static int ch_open_gate(struct view *v, struct chooser *c, uint32_t arg)
 	uint32_t n, k;
 
 	(void)arg;
-	n = ch_gate_offers(v, c->what == CH_GATE_ANOM ? (uint16_t)KOF_FACT_ANOMALY : (uint16_t)KOF_FACT_NUCLEO, w, CH_ITEMS);
+	n = ch_gate_offers(v, (uint16_t)KOF_FACT_ANOMALY, w, CH_ITEMS);
 	for (k = 0; k < n && k < CH_ITEMS; k++) {
 		char t[CH_W];
 
@@ -760,60 +755,177 @@ static int ch_open_attr(struct view *v, struct chooser *c, uint32_t arg)
 	return 1;
 }
 
-/* How many markers must be present. */
+/* How many of the matcher's strings Find at least asks for: 1 to their count, the number alone (owner, 2026-11-25:
+ * "hiển thị cái threshold và cái menu select (không hiển thị of <number> nữa)"); the current one is marked. */
 static int ch_open_thresh(struct view *v, struct chooser *c, uint32_t arg)
 {
 	uint32_t i;
-
 	char t[CH_W];
 	uint32_t n = arg < v->ed.dr.n_grp ? grp_count(&v->ed, arg) : 0;
 
-	/*
-	 * WHERE THE LIST STARTS DEPENDS ON WHETHER THE CALL IS SHARED.
-	 *
-	 * On its own, ">= 1" is find_any spelled the long way and n is
-	 * find_all - both already have their own entry in the rule
-	 * list, so offering them here would be two ways to say one
-	 * thing.
-	 *
-	 * Sharing a call changes that. "at least three, otherwise at
-	 * least one" is a real pair of thresholds over ONE scan, and
-	 * writing the weaker half as a second find_any matcher would
-	 * scan the same markers in the same region again - the cost
-	 * this shape exists to remove. So when another matcher asks the
-	 * same thing, 1 becomes a threshold like any other.
-	 */
-	/*
-	 * EVERY NUMBER, INCLUDING 1 AND THE MAXIMUM.
-	 *
-	 * They used to be left out because find_any and find_all had
-	 * rows of their own in the kind menu, and offering them here as
-	 * well would have been two ways to say one thing. The kind menu
-	 * is one row now - see where it is built - so this list is the
-	 * whole choice, and the two ends of it are the two spellings
-	 * that were taken away.
-	 *
-	 * THE TOP READS "==" BECAUSE IT MEANS SOMETHING ELSE. Every
-	 * other row is a floor that a bigger file can clear with room
-	 * to spare; the top one is "all of them", and it FOLLOWS the
-	 * marker list - add another marker and it still means all of
-	 * them, where ">= 4" would have been left behind. Writing it as
-	 * a number would hide that difference behind a value that
-	 * happens to be equal today.
-	 */
-	/* Up to AND INCLUDING n: the old bound stopped one short
-	 * because the top value was find_all's row, and that row is
-	 * gone. Left as it was, the list could never offer "all of
-	 * them" - and for a matcher with one marker it offered
-	 * nothing at all. */
 	for (i = 1u; i <= n; i++) {
-		if (i == n)
-			snprintf(t, sizeof t, "== %u", i);
-		else
-			snprintf(t, sizeof t, ">= %u", i);
+		snprintf(t, sizeof t, "%u", i);
 		ch_add(c, t);
+		if (v->ed.dr.grp[arg].thresh == i)
+			c->sel = (int)(i - 1u);
 	}
 	if (!c->n)
 		return 0;
 	return 1;
+}
+
+
+/*
+ * [+ Add] OF ONE CONDITION (owner, 2026-11-27: "nút + matcher đổi tên ... sẽ gồm các menu là Pattern matchers, Mutation blocks, Lineage
+ * (lineage add sau, để đấy không hiện), File metadata, Sub group, Sub condition"): one row per kind, in that order. A leaf kind opens ONE
+ * list (CH_CADD_LEAF) of the leaves of that kind the draft has and this condition does not name, then the new ones the object offers
+ * (a string no matcher uses makes a new matcher); its rows are built by cadd_rows and printed by cadd_text,
+ * for the list and for the take alike. What is taken goes in at the condition's insertion point (cnd_append_leaf). "Sub group" opens
+ * a "(" and its ")" at once, "Close group" (while the point is inside one) moves the point past the nearest ")", "Sub condition" makes
+ * the next sub condition of this condition (1.1, 1.2; under 1.1, 1.1.1: cnd_label).
+ *
+ * TODO(owner): the Lineage row. It waits for the lineage work (owner, 2026-11-27: "lineage add sau, để đấy không hiện"): the verb is here
+ * (CADD_L) and cadd_shown answers 0 for it; no lineage leaf exists yet. Default implemented: the row is not drawn.
+ * Anomalies stay a row of their own (owner, 2026-11-29: "anomalies có thể trực tiếp trong condition thì cảm giác nó tường minh hơn").
+ * "Metadata" lists the Metadata table's blocks (F1...) as "Pattern matchers" lists the string matchers: a block is made in the table
+ * (owner, 2026-11-29: "Xong add các thành phần thì xóa cái Filemetadata trong menu add của conditions"), never here.
+ */
+#define CADD_M 0u
+#define CADD_H 1u
+#define CADD_L 2u
+#define CADD_F 3u
+#define CADD_A 4u
+#define CADD_G 5u
+#define CADD_C 6u
+#define CADD_S 7u
+
+/* One row of a CH_CADD_LEAF list: a leaf the draft has (its slot), or something the object offers that would become one. */
+enum cadd_what { CR_LEAF = 0, CR_STR, CR_ANOM };
+struct cadd_row {
+	uint8_t  what;
+	uint32_t v;               /* the slot, or the string's index */
+	struct kof_diag_when w;   /* an anomaly the engine raised (CR_ANOM) */
+};
+
+/*
+ * THE ROWS OF ONE KIND'S LIST FOR CONDITION `ci`, the one walk the list is drawn from and the take is carried out by (so row N is
+ * what was printed on row N): the leaves of `kind` the condition does not name (cmatch_ok), in the order a condition writes them,
+ * then what the object offers. Returns the count, which may pass `cap` (only `cap` are filled).
+ */
+static uint32_t cadd_rows(struct view *v, uint32_t ci, uint32_t kind, struct cadd_row *rows, uint32_t cap)
+{
+	uint32_t slots[LEAF_SLOTS], ns = kofeditor_leaf_order(&v->ed, slots, LEAF_SLOTS), i, n = 0;
+	uint8_t want = kind == CADD_M ? LEAF_M : kind == CADD_H ? LEAF_H : kind == CADD_F ? LEAF_F : LEAF_A;
+#define PUT(W, V) do { if (n < cap) { rows[n].what = (W); rows[n].v = (V); } n++; } while (0)
+
+	if (ci >= v->ed.dr.n_cnd)
+		return 0;
+	for (i = 0; i < ns; i++) {
+		uint8_t k;
+		uint32_t num;
+
+		if (!kofeditor_leaf_of(&v->ed, slots[i], &k, &num) || k != want || !cmatch_ok(v, ci, slots[i]))
+			continue;
+		PUT(CR_LEAF, slots[i]);
+	}
+	if (kind == CADD_M && v->ed.dr.n_grp < MAX_GROUP)
+		for (i = 0; i < v->ed.dr.n_decl; i++)
+			if (!v->ed.dr.decl[i].grp)
+				PUT(CR_STR, i);
+	if (kind == CADD_A) {
+		struct kof_diag_when w[CH_ITEMS];
+		uint32_t m = ch_aleaf_offers(v, w, CH_ITEMS), k;
+
+		for (k = 0; k < m && k < CH_ITEMS; k++) {
+			if (n < cap)
+				rows[n].w = w[k];
+			PUT(CR_ANOM, k);
+		}
+	}
+#undef PUT
+	return n;
+}
+
+/* A row as the list prints it: a leaf as the leaf rows print it (leaf_text), a string as the strings table numbers it (marker_row),
+ * a metadata item by its word, the file format by its word, an anomaly by its name (draft_gate_text). */
+static void cadd_text(const struct view *v, const struct cadd_row *r, char *t, size_t cap)
+{
+	t[0] = 0;
+	switch (r->what) {
+	case CR_LEAF:
+		leaf_text(v, r->v, t, cap);
+		/* an anomaly is listed by what it is (its name), not by the leaf name it holds; a metadata block by its name and sentence, as
+		 * the table numbers it (the list holds blocks only: an item to make one is the table's) */
+		if (t[0] == 'A' && strstr(t, "  "))
+			memmove(t, strstr(t, "  ") + 2, strlen(strstr(t, "  ") + 2) + 1u);
+		break;
+	case CR_STR:  marker_row(v, r->v, t, cap); break;
+	default:      if (!draft_gate_text(&r->w, t, cap)) t[0] = 0; break;
+	}
+}
+
+/* Whether the menu shows the row of `kind` for condition `ci`. A kind with nothing to offer has no row, except Mutation blocks, which
+ * is shown while the object has a block table: with nothing to list its press says why (ch_open_cadd_leaf). */
+static int cadd_shown(struct view *v, uint32_t ci, uint32_t kind)
+{
+	struct cadd_row r[1];
+
+	if (kind == CADD_L)
+		return 0;
+	if (kind == CADD_H && blk_section_shown(v))
+		return 1;
+	return cadd_rows(v, ci, kind, r, 1) > 0;
+}
+
+static int ch_open_cadd(struct view *v, struct chooser *c, uint32_t arg)
+{
+	uint32_t ci = arg;
+
+	if (ci >= v->ed.dr.n_cnd)
+		return 0;
+	if (cadd_shown(v, ci, CADD_M))
+		ch_add_verb_sub(c, "Pattern matchers", CADD_M);
+	if (cadd_shown(v, ci, CADD_H))
+		ch_add_verb_sub(c, "Mutation blocks", CADD_H);
+	if (cadd_shown(v, ci, CADD_L))
+		ch_add_verb_sub(c, "Lineage", CADD_L);
+	if (cadd_shown(v, ci, CADD_F))
+		ch_add_verb_sub(c, "Metadata", CADD_F);
+	if (cadd_shown(v, ci, CADD_A))
+		ch_add_verb_sub(c, "Anomalies", CADD_A);
+	ch_add_verb(c, "Sub group", CADD_G);
+	if (cnd_open_depth(&v->ed, ci))
+		ch_add_verb(c, "Close group", CADD_C);
+	if (v->ed.dr.n_cnd < MAX_GROUP)
+		ch_add_verb(c, "Sub condition", CADD_S);
+	return c->n > 0;
+}
+
+/*
+ * One kind's list (arg: CH_PAIR(condition, kind)). The File metadata list that was here is the Metadata table's add menu now
+ * (kv_chooser_meta.inc), made "more powerful" as the owner asked on 2026-11-27.
+ */
+static int ch_open_cadd_leaf(struct view *v, struct chooser *c, uint32_t arg)
+{
+	struct cadd_row rows[CH_ITEMS];
+	uint32_t ci = CH_PAIR_C(arg), kind = CH_PAIR_M(arg), n = cadd_rows(v, ci, kind, rows, CH_ITEMS), i;
+	char t[CH_W];
+
+	for (i = 0; i < n && i < CH_ITEMS; i++) {
+		cadd_text(v, &rows[i], t, sizeof t);
+		ch_add(c, t);
+	}
+	if (n > CH_ITEMS)
+		c->more += (int)(n - CH_ITEMS);
+	/* Nothing to list: the chooser's own empty form - no list, the status line says why (as the tag chooser with no tag). */
+	if (!c->n && kind == CADD_H) {
+		uint32_t slots[LEAF_SLOTS], ns = kofeditor_leaf_order(&v->ed, slots, LEAF_SLOTS), k2, any = 0;
+		uint8_t lk;
+		uint32_t ln;
+
+		for (k2 = 0; k2 < ns; k2++)
+			any |= kofeditor_leaf_of(&v->ed, slots[k2], &lk, &ln) && lk == LEAF_H;
+		say_note(&v->ed, "%s", any ? "every ticked block is in this condition already" : "no block is ticked: tick one in the Blocks tab");
+	}
+	return c->n > 0;
 }

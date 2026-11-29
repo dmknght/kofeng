@@ -159,11 +159,14 @@ static inline const char *kof_anchor_expr(int anchor)
 }
 
 /* And the short word a person picks it by, which has to fit in a table cell
- * beside the matcher rather than on a line of its own. */
+ * beside the matcher rather than on a line of its own. Display only: a source
+ * spells an anchor KOF_ANCHOR_* (the reader and printer) and a module reads
+ * kof_anchor_expr, so the words follow the panel (owner, 2026-11-25: "File-Start,
+ * File-End và Entry-Point"). */
 static inline const char *kof_anchor_word(int anchor)
 {
-	return anchor == KOF_ANCHOR_ENTRY ? "entry"
-	     : anchor == KOF_ANCHOR_EOF   ? "eof" : "bof";
+	return anchor == KOF_ANCHOR_ENTRY ? "Entry-Point"
+	     : anchor == KOF_ANCHOR_EOF   ? "File-End" : "File-Start";
 }
 
 /*

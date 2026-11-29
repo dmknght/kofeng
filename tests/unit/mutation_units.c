@@ -1023,6 +1023,66 @@ static void eval_island_functions(void)
 	}
 }
 
+/*
+ * MTN-NAME-1 (owner, 2026-11-25: "fix luôn bug có hash thì không hiển thị tên trong mutation"). A piece of an executable's
+ * code cut by its bytes (first == NULL) is the unit that carries a hash, and the blocks table and --blocks named it nothing:
+ * each caller decided the name itself, and neither looked at the function that holds the piece. RED on the old code
+ * (measured end to end: the Delphi PE of the defect, kofexaminer --blocks, 1124 hashed CODE units, 0 with func=; 1124 of
+ * 1124 after). Missed because the tests had (a) no line executed: the naming lived in the two tools and no unit test reached
+ * it. kof_unit_name is the one decision now; this pins each of its cases on a constructed table.
+ */
+static void unit_names(void)
+{
+	static const uint8_t php[] = "<?php\n$a = 1;\n$b = 2;\n";
+	struct kgenome_func v[2];
+	struct kgenome_func_set fs;
+	char nm[64], want[64];
+	struct kof_unit_name_req rq;
+
+	memset(v, 0, sizeof v);
+	memset(&fs, 0, sizeof fs);
+	v[0].off = 0x100;
+	v[0].len = 0x80;
+	v[1].off = 0x200;
+	v[1].len = 0x100;
+	fs.v = v;
+	fs.n = 2;
+	memset(&rq, 0, sizeof rq);
+	rq.fs = &fs;
+	rq.format = KOF_FMT_ELF;
+	/* a piece inside the second function, cut by its bytes: the function's name (RED before: empty) */
+	rq.off = 0x240;
+	rq.len = 0x20;
+	kof_fcn_name(0x200, want, sizeof want);
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a hashed piece is named by the function that holds it");
+	/* its first byte decides: a piece at the function's start, and one at its last byte */
+	rq.off = 0x200;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece at the function's first byte");
+	rq.off = 0x2ff;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece at the function's last byte");
+	/* between the functions and past the last one: no function holds it, no name */
+	rq.off = 0x180;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "a piece no function holds has no name");
+	rq.off = 0x300;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "a piece one past the last function has no name");
+	rq.fs = NULL;
+	rq.off = 0x240;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "no table, no name");
+	/* a function's own unit: its own name, whatever the table says */
+	rq.fs = &fs;
+	rq.first = &v[0];
+	kof_fcn_name(0x100, want, sizeof want);
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a function unit is its function's name");
+	/* a script's piece between its functions: block_<line> (the line its offset sits on) */
+	rq.first = NULL;
+	rq.fs = NULL;
+	rq.format = KOF_FMT_SCRIPT;
+	rq.data = php;
+	rq.data_n = sizeof php - 1u;
+	rq.off = 15;                    /* "$b" on line 3 */
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, "block_3"), "a script piece is block_<line>");
+}
+
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -1035,6 +1095,7 @@ int main(void)
 	script_functions();
 	script_block_naming();
 	eval_island_functions();
+	unit_names();
 	if (failures) {
 		printf("mutation units: %d failure(s)\n", failures);
 		return 1;

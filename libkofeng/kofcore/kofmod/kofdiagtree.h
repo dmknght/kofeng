@@ -369,12 +369,12 @@ enum kof_diag_fact {
 	/* THE FORMAT IS ONE OF A SET: a bit per KOF_FMT_* value. KOF_FACT_FORMAT is equality with one format; the reader used to OR several
 	 * words' numbers into one value that names no format, so a diagnose for several formats has this fact (the reader writes it). */
 	KOF_FACT_FORMAT_SET,
-	/* THE OBJECT IS AT LEAST THIS MANY BYTES (a signature's KOF_TARGET_SIZE_MIN as a condition); no maximum, by design (kofsig.h). */
+	/* THE OBJECT'S SIZE: at least this many bytes, or the comparison the condition names (KOF_FACT_OP_*, kofdiag.h kof_diag_op). */
 	KOF_FACT_SIZE_MIN,
 	/* THE ARCHITECTURE IS ONE OF A SET (KOF_TARGET_ARCH): a bit per KOF_ARCH_* value; one past bit 63 is in no set. */
 	KOF_FACT_ARCH_SET,
 	KOF_FACT_ANOMALY, KOF_FACT_NUCLEO,   /* THE GATE OF A SIGNATURE: YES, NO or UNKNOWN - scanners/objctx_diag_gate.c */
-	KOF_FACT_COUNT
+	KOF_FACT_SEGMENTS, KOF_FACT_IMPORTS, KOF_FACT_EXPORTS, KOF_FACT_ENTRY_POINT, KOF_FACT_COUNT   /* appended 2026-11-25: the file's metadata, equality like SECTIONS, valued by kof_diag_fact_value (detectors/linkage/kofdiag.h) */
 };
 
 /*
@@ -530,14 +530,14 @@ struct kof_diag {
  *     KOF_DIAG_FIND(m1, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 236), s3)     kof_find_str_at at BOF, the entry point or EOF, plus a step
  *     KOF_DIAG_SIMILAR(m2, 60, b0)                      kof_mutation_score >= 60 for every block it lists
  *     KOF_DIAG_EXPR(m0 && !m1 || (m2 && m0))            the old `if`; absent, every matcher anded
- *
- * KOF_TARGET_FORMAT / _SUBTYPE and KOF_DIAG_HAS_ATTRB(KOF_FACT_SIZE_MIN | KOF_FACT_ARCH_SET, v) say which objects it is asked of. A
- * form needs no head; a diagnose is a graph or a form, and a form's matchers are all strings (detect stage) or all blocks
- * (similarity stage). The macros expand to nothing, like every other declaration here.
+ *     KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS | KOF_FACT_OP_GT, 3), KOF_DIAG_ANOMALY(A1, KOF_FMT_ELF, SECTAB_MISSING): gate conditions as leaves
+ * TARGET_FORMAT/_SUBTYPE/HAS_ATTRB gate it; no head; a form with a block is asked at the similarity stage (strings too), else at detect. Empty macros.
  */
 #define KOF_DIAG_FIND(...)
 #define KOF_DIAG_SIMILAR(...)
 #define KOF_DIAG_EXPR(...)
+#define KOF_DIAG_FACT(...)
+#define KOF_DIAG_ANOMALY(...)
 /*
  * WHAT THE DIAGNOSE BELONGS TO, by NAME (a researcher reads the source; ksigbuilder resolves
  * the names to ids from the Pathogens and Syndromes catalogs). All four or none.
@@ -648,7 +648,7 @@ struct kof_diag {
  * is left is still legal. KOF_DIAG_DECLARE_SEQUENCE is written the same way for the
  * same reason.
  */
-#define KOF_DIAG_HAS_ATTRB(fact, value)
+#define KOF_DIAG_HAS_ATTRB(fact, value)      /* a numeric fact may carry a comparison: KOF_FACT_SECTIONS | KOF_FACT_OP_GT */
 #define KOF_DIAG_HAS_ANOMALY(format, name)   /* KOF_DIAG_HAS_ANOMALY(KOF_FMT_ELF, SECTAB_MISSING): the gate, objctx_diag_gate.c */
 #define KOF_DIAG_HAS_NUCLEO(cap)             /* KOF_DIAG_HAS_NUCLEO(KOF_NUCLEO_ALLOC_EXEC): a form's only, objctx_diag_gate.c */
 

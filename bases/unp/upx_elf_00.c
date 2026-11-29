@@ -83,7 +83,7 @@ KOF_DEFINE_STR(upx_id, "$Id: UPX ", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);
 
 static void upx_elf_say_build(const struct kof_obj_ctx *ctx)
 {
-	char b[8u + UPX_VER_MAX + 1u];
+	char b[UPX_VER_MAX + 1u];
 	uint64_t at;
 	unsigned k;
 
@@ -91,8 +91,6 @@ static void upx_elf_say_build(const struct kof_obj_ctx *ctx)
 	if (at == KOF_BROKEN)
 		return;
 	at += UPX_ID_SKIP;
-	b[0] = 'E'; b[1] = 'L'; b[2] = 'F'; b[3] = ':';
-	b[4] = 'U'; b[5] = 'P'; b[6] = 'X'; b[7] = ' ';
 	for (k = 0; k < UPX_VER_MAX; k++) {
 		uint8_t c;
 
@@ -101,14 +99,15 @@ static void upx_elf_say_build(const struct kof_obj_ctx *ctx)
 		c = kof_u8(at + k);
 		if (c != '.' && (c < '0' || c > '9'))
 			break;
-		b[8u + k] = (char)c;
+		b[k] = (char)c;
 	}
 	/* "3.95" is four; anything under three is not a release and is more
-	 * likely the string having been cut. */
+	 * likely the string having been cut. The version alone: the name is
+	 * this module's KOF_TARGET_CONTENT, the format the object's. */
 	if (k < 3u)
 		return;
-	b[8u + k] = 0;
-	kunp_rcstruct_build(b);
+	b[k] = 0;
+	kof_rebuild_build(b);
 }
 
 /*
@@ -326,7 +325,7 @@ static void upx_unfilter_words(const struct kof_obj_ctx *ctx, uint64_t base,
 
 		if (want > UPX_UF_WIN)
 			want = UPX_UF_WIN;
-		have = kunp_rcstruct_read(base + pos, w, want) & ~3u;
+		have = kof_rebuild_read(base + pos, w, want) & ~3u;
 		if (have == 0)
 			break;
 		for (i = 0; i < have; i += 4) {
@@ -385,7 +384,7 @@ static void upx_unfilter_words(const struct kof_obj_ctx *ctx, uint64_t base,
 			}
 			changed = 1;
 		}
-		if (changed && !kunp_rcstruct_poke(base + pos, w, have))
+		if (changed && !kof_rebuild_poke(base + pos, w, have))
 			return;
 		pos += have;
 	}
@@ -407,7 +406,7 @@ static void upx_unfilter(const struct kof_obj_ctx *ctx, uint64_t base,
 
 		if (want > UPX_UF_WIN)
 			want = UPX_UF_WIN;
-		have = kunp_rcstruct_read(base + pos, w, want);
+		have = kof_rebuild_read(base + pos, w, want);
 		if (have < 6u)
 			break;
 		while (i + 6u <= have) {
@@ -449,7 +448,7 @@ static void upx_unfilter(const struct kof_obj_ctx *ctx, uint64_t base,
 			changed = 1;
 			i = ic + 5u;
 		}
-		if (changed && !kunp_rcstruct_poke(base + pos, w, have))
+		if (changed && !kof_rebuild_poke(base + pos, w, have))
 			return;
 		if (i == 0)
 			break;          /* nothing advanced: do not spin */
@@ -1040,8 +1039,8 @@ static uint64_t upx_copy_stored(const struct kof_obj_ctx *ctx, uint64_t off,
 
 		while (n < sizeof buf && k < len)
 			buf[n++] = kof_u8(off + k++);
-		if (!kunp_rcstruct_write(buf, n)) {
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		if (!kof_rebuild_write(buf, n)) {
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 			break;
 		}
 		got += n;
@@ -1161,7 +1160,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			 * shows up in a scan's numbers and one that never does.
 			 */
 			kof_debug("UPX.ELF.unknown_shape", (fmt << 8) | ver);
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+			KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 		}
 		kof_debug("UPX.ELF.shape", (unsigned)shape);
 	}
@@ -1237,10 +1236,10 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 					for (got_hdr = 0; got_hdr < sz_unc0; got_hdr++)
 						hdr[got_hdr] = kof_u8(at + B_INFO_LEN + got_hdr);
 				} else
-					got_hdr = kunp_static_peek(decoder,
-								  at + B_INFO_LEN + skip,
-								  sz_cpr - skip, hdr,
-								  (uint32_t)sz_unc0);
+					got_hdr = kuncoat_decompress_peek(&(struct kuncoat_decompress_req){ .method = decoder, .off =
+								  at + B_INFO_LEN + skip, .len =
+								  sz_cpr - skip, .buf = hdr, .cap =
+								  (uint32_t)sz_unc0 });
 				upx_layout_of(hdr, got_hdr, &L);
 				if (upx_magic_tampered(hdr, got_hdr,
 						       sz_unc0)) {
@@ -1255,7 +1254,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 					 * trust this child should be told so
 					 * rather than handed a clean-looking
 					 * ELF that this module assembled. */
-					kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+					kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 				}
 			}
 		}
@@ -1365,7 +1364,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			if (!stored && !upx_method_of(method) &&
 			    method != UPX_M_LZMA)
 				break;
-			kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+			kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 			if (have < UPX_MIN_CUT)
 				break;
 			/*
@@ -1392,7 +1391,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * blocks behind it are real output worth keeping.
 		 */
 		if (blocks >= UPX_MAX_BLOCKS) {
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 			break;
 		}
 
@@ -1405,7 +1404,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			if (decoder == 0) {
 				/* Recorded and NOT returned: the blocks already
 				 * decoded are real output and are kept. */
-				kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+				kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 				break;
 			}
 			skip = UPX_LZMA_SKIP;
@@ -1418,7 +1417,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			 * layout it is the old answer, the end of the chain.
 			 */
 			if (got < upx_layout_end(&L))
-				kunp_rcstruct_broken(KOF_UNP_UNSUPPORTED);
+				kof_rebuild_broken(KOF_BROKEN_UNSUPPORTED);
 			break;
 		}
 
@@ -1431,14 +1430,14 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * sz_unc - with three of them put back.
 		 */
 		if (blocks == 0 && hdr_len && hdr_len == sz_unc) {
-			n = kunp_rcstruct_write(hdr, hdr_len) ? hdr_len : 0;
+			n = kof_rebuild_write(hdr, hdr_len) ? hdr_len : 0;
 			if (!n)
-				kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		} else if (stored) {
 			n = upx_copy_stored(ctx, at + B_INFO_LEN, sz_cpr);
 		} else {
-			n = kof_unpack_at(decoder, at + B_INFO_LEN + skip,
-					  sz_cpr - skip, sz_unc);
+			n = kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = decoder, .off = at + B_INFO_LEN + skip, .len =
+					  sz_cpr - skip, .out_hint = sz_unc });
 		}
 		/*
 		 * THIS block's output, not the running total.
@@ -1476,7 +1475,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 				 * anything newer. The bytes are real and are
 				 * kept; what is not true of them is that the
 				 * branches point anywhere. */
-				kunp_rcstruct_broken(KOF_UNP_UNSUPPORTED);
+				kof_rebuild_broken(KOF_BROKEN_UNSUPPORTED);
 		}
 		got += n;
 		blocks++;
@@ -1504,8 +1503,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 
 				for (k = 0; k < step; k++)
 					zero[k] = 0;
-				if (!kunp_rcstruct_write(zero, step)) {
-					kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				if (!kof_rebuild_write(zero, step)) {
+					kof_rebuild_broken(KOF_BROKEN_LIMIT);
 					break;
 				}
 				got += step;
@@ -1590,8 +1589,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 				 * recovered file came out longer than the
 				 * original it was rebuilding.
 				 */
-				got += kof_unpack_at(t_dec, t_off, t_len,
-						     t_unc);
+				got += kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = t_dec, .off = t_off, .len = t_len, .out_hint =
+						     t_unc });
 			}
 		}
 	}
@@ -1623,13 +1622,13 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * scan must never give about a packed sample.
 	 */
 	if (blocks) {
-		if (!kunp_rcstruct_done())
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		if (!kof_rebuild_done())
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	} else
 		/* Opened it and recovered nothing. The block chain did not begin
 		 * where this module looks, which on this corpus is a damaged file
 		 * far more often than a layout nobody has met. */
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 }
 
 /*

@@ -78,15 +78,15 @@ static const struct eps_row kkr_rows[] = {
 	 * 89 45 04 89 45 54 50 C7 45 10 */
 	{ { 0xbd,0,0,0,0, 0xc7,0x45,0x00, 0,0,0,0, 0xb8,0,0,0,0,
 	    0x89,0x45,0x04, 0x89,0x45,0x54, 0x50, 0xc7,0x45,0x10 },
-	  0x0001ef1eu, 28, "PE:kkrunchy 0.23 alpha 2" },
+	  0x0001ef1eu, 28, "0.23 alpha 2" },
 	/* the same with 89 45 58 */
 	{ { 0xbd,0,0,0,0, 0xc7,0x45,0x00, 0,0,0,0, 0xb8,0,0,0,0,
 	    0x89,0x45,0x04, 0x89,0x45,0x58, 0x50, 0xc7,0x45,0x10 },
-	  0x0001ef1eu, 28, "PE:kkrunchy 0.23 alpha 3-4" },
+	  0x0001ef1eu, 28, "0.23 alpha 3-4" },
 	/* BD ?? ?? ?? ?? C7 45 00 ?? ?? ?? ?? FF 4D 08 C6 45 0C 05 */
 	{ { 0xbd,0,0,0,0, 0xc7,0x45,0x00, 0,0,0,0,
 	    0xff,0x4d,0x08, 0xc6,0x45,0x0c,0x05 },
-	  0x00000f1eu, 19, "PE:kkrunchy 0.23 alpha 1" }
+	  0x00000f1eu, 19, "0.23 alpha 1" }
 };
 
 #define KKR_ROWS (sizeof kkr_rows / sizeof kkr_rows[0])
@@ -156,7 +156,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	if (r < 0)
 		return;
 
-	kunp_rcstruct_build(kkr_rows[r].name);
+	kof_rebuild_build(kkr_rows[r].name);
 	kof_debug("kkrunchy.PE.build", (uint32_t)r);
 
 	/*
@@ -167,12 +167,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * OEP_CONTEXT uses and the one this engine took from it.
 	 */
 	{
-		uint32_t made = eh_fold(ctx, kunp_emu_run(KKR_VOUCH_LEVEL));
+		uint32_t made = eh_fold(ctx, kgenome_emu_ask_run(KKR_VOUCH_LEVEL));
 
 		kof_debug("kkrunchy.PE.emu", made);
 		if (made)
 			return;
 	}
 
-	KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+	KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 }

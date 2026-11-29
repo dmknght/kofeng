@@ -559,6 +559,8 @@ static int route_stop(struct route *R)
 	default:
 		break;
 	}
+	if (h && !h->callee)            /* the system call's name, as the static route spells it */
+		h->callee = kgenome_nucleo_sys_name(R->bits, (uint32_t)nr);
 
 	route_link_args(R, h, cap, arg);
 	ret = route_force(R, cap, arg, ret);
@@ -681,9 +683,10 @@ void kgenome_diag_run_emulate(struct kgenome_diag_scan *s,
 	/*
 	 * A RELOCATABLE OBJECT TAKES THE OTHER PATH ENTIRELY - there is no
 	 * entry point to start from and no syscall to stop at. See
-	 * kgenome_diag_emu_run_rel_gaps.
+	 * kgenome_diag_emu_run_rel_gaps. By its kind (elf_kind.c), not by an
+	 * empty program header table, which a stripped executable also has.
 	 */
-	if (!ei->seg_count) {
+	if (kgenome_elf_kind_relocatable(ei->kind)) {
 		kgenome_diag_emu_run_rel_gaps(s, obj, base, size);
 		return;
 	}

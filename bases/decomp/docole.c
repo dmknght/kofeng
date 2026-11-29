@@ -106,7 +106,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * decoder this build could later grow.
 	 */
 	if (o->encrypted)
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_ENCRYPTED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_ENCRYPTED);
 
 	/*
 	 * Structure that lost bytes, said BEFORE anything is gathered.
@@ -121,7 +121,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			    KOF_DOCOLE_ANOM_STREAM_PAST_EOF |
 			    KOF_DOCOLE_ANOM_FAT_CYCLE |
 			    KOF_DOCOLE_ANOM_DIR_CYCLE))
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 
 	/*
 	 * Held against what the region COVERS, never against what the directory
@@ -158,9 +158,9 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			continue;
 
 		if (e->flags & KOF_DOCOLE_ENT_OVBA) {
-			kunp_rcstruct_name(e->name_off, e->name_len);
-			if (kunp_static_entry(KOF_UNP_OVBA, cur - 1u, 0)) {
-				if (!kunp_rcstruct_done())
+			kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
+			if (kuncoat_decompress_entry(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_OVBA, .index = cur - 1u, .out_hint = 0 })) {
+				if (!kof_rebuild_done())
 					break;   /* the host will take no more */
 				opened++;
 				continue;
@@ -177,9 +177,9 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * budget and it is the only way anything sees them.
 		 */
 		if (e->run_bytes && e->n_runs == 1u) {
-			kunp_rcstruct_name(e->name_off, e->name_len);
+			kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = e->name_off, .name_len = e->name_len });
 			/* A refusal is this stream's, not the table's end (see tar.c). */
-			if (kunp_rcstruct_window(e->first_off, e->run_bytes))
+			if (kof_rebuild_window(e->first_off, e->run_bytes))
 				opened++;
 		}
 	}
@@ -190,12 +190,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * (kof_parser_cut_bits). */
 
 	if (o->region_bytes[KOF_DOCOLE_CLS_DATA]) {
-		got = kunp_static_gather(KOF_SCAN_DOCOLE_CONTENT_DATA, GATHER_CAP);
+		got = kof_rebuild_gather(KOF_SCAN_DOCOLE_CONTENT_DATA, GATHER_CAP);
 		/* Recorded rather than returned: the size check below has its
 		 * own reason to report and both are worth saying. */
-		if (got && !kunp_rcstruct_done())
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		if (got && !kof_rebuild_done())
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		if (got < o->region_bytes[KOF_DOCOLE_CLS_DATA])
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	}
 }

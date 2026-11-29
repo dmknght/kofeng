@@ -89,13 +89,38 @@ def str_rows(v):
     return [y for y in panel(v) if re.match(r'\s+\d+\. (str|hex|rx)\b', v.row(y))]
 
 
+def matcher_rows(v):
+    """[(number, y)] of the string matchers' first rows: `  M1  Region: <region>  <string ids> [+]` (owner 2026-11-25; the leaf name
+    M1 since 2026-11-26, it was `  1.`)."""
+    out = []
+    for y in panel(v):
+        m = re.match(r'\s+M(\d+)\s+Region: ', v.row(y))
+        if m:
+            out.append((int(m.group(1)), y))
+    return out
+
+
 def add_matcher(v, kind='find_str'):
+    """[+ Matcher] adds a string matcher at once (Find any, no menu). 'find_at (offset)', the old kind, is now that matcher
+    with its [+ Offset] pressed."""
     p = prow(v, '[+ Matcher]')
     check(p, '[+ Matcher] not found')
     v.click(p[0], p[1])
-    q = v.find(kind, rows=(p[1] + 1, v.rows - 1))
-    check(q, 'matcher kind %r not offered' % kind)
-    v.click(*q)
+    if 'find_at' in kind:
+        rows = matcher_rows(v)
+        check(rows, 'no matcher row after [+ Matcher]')
+        y = rows[-1][1] + 1
+        check('[+ Offset]' in v.row(y), 'no [+ Offset] under the new matcher: %r' % v.row(y)[:70])
+        v.click(v.row(y).index('[+ Offset]') + 3, y)
+
+
+def matcher_add_string(v, n=1, s=1):
+    """The [+] of matcher `n`'s first row, then string `s` from the list it opens."""
+    y = [y for k, y in matcher_rows(v) if k == n][0]
+    v.click(v.row(y).index('[+]') + 1, y)
+    p = v.find('  %d  str' % s)
+    check(p, 'string %d not offered to matcher %d' % (s, n))
+    v.click(p[0] + 4, p[1])
 
 
 def tall(path, rows=70, cols=200, **kw):
@@ -152,7 +177,7 @@ def tick_blocks(v, n=1):
     top = max(i for i, l in enumerate(v.lines) if l.startswith('-') and '=' in l)
     for _ in range(60):
         for y in panel(v):
-            m = re.match(r'\s+\[ \]\s+0x[0-9a-f]{8}\s+([0-9a-f]{8})', v.row(y))
+            m = re.match(r'\s+\[ \]\s+0x[0-9a-f]{8}\s+M:([0-9a-f]{8})', v.row(y))   # the hash's kind first (owner 2026-11-26)
             if m and len(got) < n:
                 v.click(v.row(y).index('[ ]') + 2, y)
                 got.append(m.group(1))
@@ -167,15 +192,16 @@ def tick_blocks(v, n=1):
     return got
 
 
-# The first row of a Blocks-tab matcher: `  1.  cv_loop: a8beb9fc  Threshold: ...`; a data block has no name and no `: `.
-SIM_ROW = r'\s+\d+\.\s+(?:\S+: )?[0-9a-f]{8}\s+(?:\+\d+\s+)?Threshold'
+# The first row of a Blocks-tab matcher: `  H1  cv_loop: M:a8beb9fc  Threshold: ...` (the leaf name H1 and the hash's kind M: since 2026-11-26,
+# it was `  1.  cv_loop: a8beb9fc`); a data block has no name and no `: `.
+SIM_ROW = r'\s+H\d+\s+(?:\S+: )?[MC]:[0-9a-f]{8}\s+(?:\+\d+\s+)?Threshold'
 
 
 def sim_rows(v):
     """The block matchers listed on the panel: [(number, hash, threshold)]."""
     out = []
     for y in panel(v):
-        m = re.match(r'\s+(\d+)\.\s+(?:\S+: )?([0-9a-f]{8})\b.*Threshold: >= \[\s*(\d+)\]%', v.row(y))
+        m = re.match(r'\s+H(\d+)\s+(?:\S+: )?[MC]:([0-9a-f]{8})\b.*Threshold: >= \[\s*(\d+)\]%', v.row(y))
         if m:
             out.append((int(m.group(1)), m.group(2), int(m.group(3))))
     return out
@@ -195,19 +221,49 @@ def str_condition(v):
     """One string, one find_str over it, one condition naming it."""
     add_string(v, 'GCC: (Debian')
     add_matcher(v, 'find_str')
-    y = [y for y in panel(v) if 'Markers: none yet' in v.row(y)][0]
-    v.click(v.row(y).index('[+ String]') + 3, y)
-    x, yy = v.find('  1  str')
-    v.click(x + 4, yy)
+    matcher_add_string(v, 1, 1)
     click_in_panel(v, '[+ Condition]')
-    y = [y for y in panel(v) if 'Matchers: None' in v.row(y)][0]
-    v.click(v.row(y).index('[+ Matcher]') + 3, y)
-    p = v.find('find_str', rows=(y, y + 5))
-    check(p, 'matcher not offered in the condition')
-    v.click(*p)
+    cond_add(v, 'Pattern matchers', 'M1  find_str')
 
 
-# ------------------------------------------------------- header: the Pathogens catalog, units: the tag catalog
+def cond_add(v, item, sub=None, n=1):
+    """Condition n's [+ Add] (owner, 2026-11-27: one per condition, at its insertion point) > `item` > the first row of its list holding
+    `sub` (none for Sub group, Close group, Sub condition)."""
+    y = cond_first_row(v, n)
+    check(y, 'condition %d not drawn' % n)
+    x0 = v.row(y).index('[+ Add]')
+    v.click(x0 + 3, y)
+    p = find_right_of(v, item, x0 - 2, y)
+    check(p, '%r not in condition %d\'s [+ Add] menu' % (item, n))
+    v.click(p[0] + 1, p[1])
+    if sub is not None:
+        q = find_right_of(v, sub, p[0] - 2, y)
+        check(q, '%r not in the %s list' % (sub, item))
+        v.click(q[0] + 1, q[1])
+
+
+def find_right_of(v, s, x0, y, span=16):
+    """(x, y) of the start of `s` in a menu opened from row y: the first occurrence at or right of column x0 within `span` rows of y
+    (the panel's own rows to the left - the Gate's File metadata row, a table's hash - are not the menu's)."""
+    for yy in list(range(y, min(v.rows, y + span))) + list(range(y - 1, max(1, y - span), -1)):
+        j = v.row(yy).find(s, max(0, x0))
+        if j >= 0:
+            return (j + 1, yy)
+    return None
+
+
+def cond_first_row(v, n=1):
+    """The first row of condition n: `n.    Matchers: ...` (scrolled into view)."""
+    prow_scroll(v, ' Conditions')
+    for _ in range(6):
+        for y in panel(v):
+            if re.match(r'\s*%d\.\s+Matchers:' % n, v.row(y)):
+                return y
+        v.wheel(60, grip(v) + 4, n=2)
+    return None
+
+
+# ------------------------------------------------------- units: the Pathogens catalog (family, variant) and the tag catalog
 _PD = [None]
 
 CATALOG = {
@@ -267,21 +323,20 @@ def head(v):
     return v.row(head_row(v))
 
 
-def pick_head(v, cell, item):
-    """Click a header cell (`Family [`... text) and take `item` of the list that opens under it."""
-    click_in_panel(v, cell)
-    pick_menu_item(v, item, rows=(grip(v) + 2, v.rows))
+def set_family(v, name, nth=0):
+    """The nth unit's Family cell (owner, 2026-11-27: each condition and block matcher unit has its own; it was the header's) > `name`."""
+    pick_unit_cell(v, 'Family:', name, nth)
 
 
-def set_family(v, name):
-    click_in_panel(v, '[ ? ]' if 'Family [ ? ]' in head(v) else '[ %s ]' % re.search(r'Family \[ (\S+) \]', head(v)).group(1))
-    pick_menu_item(v, name, rows=(grip(v) + 2, v.rows))
+def set_variant(v, name_in_list, nth=0):
+    """The nth unit's Variant cell > the row holding `name_in_list` (its family's variants)."""
+    pick_unit_cell(v, 'Variant:', name_in_list, nth)
 
 
-def set_variant(v, name_in_list):
-    m = re.search(r'Variant \[ (\S+) \]', head(v))
-    click_in_panel(v, 'Variant [ %s ]' % m.group(1))
-    pick_menu_item(v, name_in_list, rows=(grip(v) + 2, v.rows))
+def verdict_row(v, nth=0):
+    """The text of the nth unit's verdict cells row (`Family: X   Variant: A   Tag: t`)."""
+    p = prow_scroll(v, 'Family:', nth)
+    return v.row(p[1])
 
 
 def add_syndromes(v, *names):
@@ -299,9 +354,11 @@ def add_syndromes(v, *names):
 
 
 def open_unit_cell(v, label, nth=0):
-    """Click the VALUE of the nth `Type:` / `Tag:` cell of the panel (v.find answers the centre of the label) and return the screen row."""
+    """Click the VALUE of the nth `Family:` / `Variant:` / `Tag:` cell of the panel (v.find answers the centre of the label) and return the
+    screen row."""
     p = prow_scroll(v, label, nth)
-    v.click(p[0] + len(label) // 2 + 2, p[1])
+    # the value's first column (one past the label and its space): a one-letter value ("?") is one column wide
+    v.click(p[0] - len(label) // 2 + len(label) + 1, p[1])
     return p[1]
 
 

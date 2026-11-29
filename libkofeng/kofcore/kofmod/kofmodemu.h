@@ -22,13 +22,13 @@ enum kof_eng_want {
 /*
  * Declare what the next child needs and from what --heur level up.
  *
- *     kunp_emu_want(KOF_ENG_USE_EMU, 2);
- *     kunp_static_decode(...);
- *     kunp_rcstruct_done();
+ *     kof_rebuild_want(KOF_ENG_USE_EMU, 2);
+ *     kuncoat_decompress(...);
+ *     kof_rebuild_done();
  *
  * See child_want for why this is said rather than worked out later.
  */
-#define kunp_emu_want(w, lvl)                                             \
+#define kof_rebuild_want(w, lvl)                                             \
 	((void)((ctx)->content->child_want ?                                \
 		((ctx)->content->child_want((ctx), (uint32_t)(w),           \
 					    (uint32_t)(lvl)), 0) : 0))
@@ -37,7 +37,7 @@ enum kof_eng_want {
  * Tell the interpreter where this object's program will be.
  *
  *     for (each section that is not the packer's own)
- *             kunp_emu_oep_range(sec->mem_rva, sec->mem_size);
+ *             kof_rebuild_oep_range(sec->mem_rva, sec->mem_size);
  *
  * Named for what it declares rather than for what reads it: kof_emu_watch is
  * already the interpreter's own single-address watch, and two spellings one
@@ -49,40 +49,40 @@ enum kof_eng_want {
 /*
  * A register of the machine the last run left, or 0.
  *
- *     sp = kunp_emu_reg(KUNP_REG_SP);
- *     if (kunp_emu_read(sp, b, 4u) == 4u)
+ *     sp = kgenome_emu_ask_reg(KGENOME_EMU_ASK_REG_SP);
+ *     if (kgenome_emu_ask_read(sp, b, 4u) == 4u)
  *             ...                     -- where the RET was going
  *
  * See `emu_reg` for the numbering and for how long the answer is good for.
  */
-#define KUNP_REG_AX 0u
-#define KUNP_REG_CX 1u
-#define KUNP_REG_DX 2u
-#define KUNP_REG_BX 3u
-#define KUNP_REG_SP 4u
-#define KUNP_REG_BP 5u
-#define KUNP_REG_SI 6u
-#define KUNP_REG_DI 7u
+#define KGENOME_EMU_ASK_REG_AX 0u
+#define KGENOME_EMU_ASK_REG_CX 1u
+#define KGENOME_EMU_ASK_REG_DX 2u
+#define KGENOME_EMU_ASK_REG_BX 3u
+#define KGENOME_EMU_ASK_REG_SP 4u
+#define KGENOME_EMU_ASK_REG_BP 5u
+#define KGENOME_EMU_ASK_REG_SI 6u
+#define KGENOME_EMU_ASK_REG_DI 7u
 /*
  * AND WHERE THE MACHINE IS. Not a general purpose register and numbered past
  * them on purpose: a module that paused a run stands at an instruction it
  * named, and everything it wants to check - what surrounds that instruction,
  * what it is part of - is relative to this.
  */
-#define KUNP_REG_IP 16u
+#define KGENOME_EMU_ASK_REG_IP 16u
 
-#define kunp_emu_reg(gpr)                                                   \
+#define kgenome_emu_ask_reg(gpr)                                                   \
 	((ctx)->content->emu_reg                                            \
 	 ? (ctx)->content->emu_reg((ctx), (uint32_t)(gpr)) : (uint64_t)0)
 
 /* Bytes of the guest's memory at a virtual address. Answers how many were
  * read, which is 0 for an address the run never mapped. */
-#define kunp_emu_read(va, out, n)                                           \
+#define kgenome_emu_ask_read(va, out, n)                                           \
 	((ctx)->content->emu_read                                           \
 	 ? (ctx)->content->emu_read((ctx), (uint64_t)(va), (out),           \
 				    (uint32_t)(n)) : 0u)
 
-#define kunp_emu_oep_range(rva, len)                                            \
+#define kof_rebuild_oep_range(rva, len)                                            \
 	((void)((ctx)->content->emu_watch ?                                 \
 		((ctx)->content->emu_watch((ctx), (uint64_t)(rva),          \
 					   (uint64_t)(len)), 0) : 0))
@@ -91,22 +91,24 @@ enum kof_eng_want {
 #define KOF_EMU_RGN_IMAGE   0u
 #define KOF_EMU_RGN_EXEC    1u
 #define KOF_EMU_RGN_WRITTEN 2u
+#define KOF_EMU_RGN_FILE    3u   /* a forced run's child, a complete file the engine built (routine v2) */
+#define KOF_EMU_RGN_HOSTFILE 4u  /* an executable a forced run built in memory: the host's EMBEDDED child */
 
-#define kunp_emu_run(vouch_level)                                          \
+#define kgenome_emu_ask_run(vouch_level)                                          \
 	((ctx)->content->emu_run                                           \
 	 ? (ctx)->content->emu_run((ctx), (uint32_t)(vouch_level)) : 0u)
 
 /*
  * Pause the run on an instruction, and carry on - see `emu_watch_insn`.
  *
- *     kunp_emu_watch_insn(ret, 1, 1);        // a one-byte C3
- *     n = kunp_emu_run(2);
+ *     kgenome_emu_ask_watch_insn(ret, 1, 1);        // a one-byte C3
+ *     n = kgenome_emu_ask_run(2);
  *     while (!n && still_paused) {   // 0 from run or resume = paused
  *             ...read the machine, decide...
- *             n = kunp_emu_resume();
+ *             n = kgenome_emu_ask_resume();
  *     }
  */
-#define kunp_emu_watch_insn(bytes, n, len)                                 \
+#define kgenome_emu_ask_watch_insn(bytes, n, len)                                 \
 	((ctx)->content->emu_watch_insn                                    \
 	 ? (ctx)->content->emu_watch_insn((ctx), (bytes), (uint32_t)(n),   \
 					  (uint32_t)(len)) : (void)0)
@@ -118,61 +120,61 @@ enum kof_eng_want {
 /*
  * ---- CHANGING A PAUSED MACHINE - see `emu_set_reg` ------------------------
  *
- *     if (!kunp_emu_reg(KUNP_REG_AX)) {
- *             kunp_emu_set_reg(KUNP_REG_AX, 1);   // what the call would have
- *             kunp_emu_set_ip(after);             // returned, had it worked
+ *     if (!kgenome_emu_ask_reg(KGENOME_EMU_ASK_REG_AX)) {
+ *             kgenome_emu_ask_set_reg(KGENOME_EMU_ASK_REG_AX, 1);   // what the call would have
+ *             kgenome_emu_ask_set_ip(after);             // returned, had it worked
  *     }
- *     n = kunp_emu_resume();
+ *     n = kgenome_emu_ask_resume();
  *
- * KUNP_REG_IP works through kunp_emu_set_reg too, and means the same thing as
- * kunp_emu_set_ip.
+ * KGENOME_EMU_ASK_REG_IP works through kgenome_emu_ask_set_reg too, and means the same thing as
+ * kgenome_emu_ask_set_ip.
  */
-#define kunp_emu_set_reg(gpr, value)                                       \
+#define kgenome_emu_ask_set_reg(gpr, value)                                       \
 	((ctx)->content->emu_set_reg                                       \
 	 ? (ctx)->content->emu_set_reg((ctx), (uint32_t)(gpr),             \
 				       (uint64_t)(value)) : (void)0)
 
-#define kunp_emu_set_ip(va)                                                \
+#define kgenome_emu_ask_set_ip(va)                                                \
 	((ctx)->content->emu_set_ip                                        \
 	 ? (ctx)->content->emu_set_ip((ctx), (uint64_t)(va)) : (void)0)
 
-#define kunp_emu_write(va, bytes, n)                                       \
+#define kgenome_emu_ask_write(va, bytes, n)                                       \
 	((ctx)->content->emu_write                                         \
 	 ? (ctx)->content->emu_write((ctx), (uint64_t)(va), (bytes),       \
 				     (uint32_t)(n)) : 0u)
 
-/* Run in slices - see `emu_slice`. Set once, before kunp_emu_run. */
-#define kunp_emu_slice(n)                                                  \
+/* Run in slices - see `emu_slice`. Set once, before kgenome_emu_ask_run. */
+#define kgenome_emu_ask_slice(n)                                                  \
 	((ctx)->content->emu_slice                                         \
 	 ? (ctx)->content->emu_slice((ctx), (uint64_t)(n)) : (void)0)
 
-#define kunp_emu_stop()                                                    \
+#define kgenome_emu_ask_stop()                                                    \
 	((ctx)->content->emu_stop ? (ctx)->content->emu_stop((ctx)) : 0u)
 
-#define kunp_emu_resume()                                                  \
+#define kgenome_emu_ask_resume()                                                  \
 	((ctx)->content->emu_resume ? (ctx)->content->emu_resume((ctx)) : 0u)
 
 /*
- * Declare, before kunp_emu_run - see `emu_api_returns` and `emu_patch`.
+ * Declare, before kgenome_emu_ask_run - see `emu_api_returns` and `emu_patch`.
  *
- *     kunp_emu_api_returns("IsDebuggerPresent", 0);
- *     kunp_emu_patch(check, nop, 2u);        // `check` and `nop` are 2 bytes
- *     n = kunp_emu_run(2);
+ *     kgenome_emu_ask_api_returns("IsDebuggerPresent", 0);
+ *     kgenome_emu_ask_patch(check, nop, 2u);        // `check` and `nop` are 2 bytes
+ *     n = kgenome_emu_ask_run(2);
  */
-#define kunp_emu_api_returns(name, ret)                                    \
+#define kgenome_emu_ask_api_returns(name, ret)                                    \
 	((ctx)->content->emu_api_returns                                   \
 	 ? (ctx)->content->emu_api_returns((ctx), (name), (uint64_t)(ret)) : 0u)
 
-#define kunp_emu_patch(find, rep, n)                                       \
+#define kgenome_emu_ask_patch(find, rep, n)                                       \
 	((ctx)->content->emu_patch                                         \
 	 ? (ctx)->content->emu_patch((ctx), (find), (rep), (uint32_t)(n)) : 0u)
 
-#define kunp_emu_region(i, va, len, kind)                               \
+#define kgenome_emu_ask_region(i, va, len, kind)                               \
 	((ctx)->content->emu_region                                        \
 	 ? (ctx)->content->emu_region((ctx), (uint32_t)(i), (va), (len),   \
 				      (kind)) : 0)
 
-#define kunp_emu_take(i)                                                \
+#define kof_rebuild_take(i)                                                \
 	((ctx)->content->emu_take                                          \
 	 ? (ctx)->content->emu_take((ctx), (uint32_t)(i)) : 0)
 
@@ -204,9 +206,9 @@ enum kof_eng_want {
 
 /*
  * Read from a gathered region's SNAPSHOT - see `emu_region_read`. This and not
- * kunp_emu_read is what a module looks at once its run has ENDED.
+ * kgenome_emu_ask_read is what a module looks at once its run has ENDED.
  */
-#define kunp_emu_region_read(i, off, out, n)                               \
+#define kgenome_emu_ask_region_read(i, off, out, n)                               \
 	((ctx)->content->emu_region_read                                   \
 	 ? (ctx)->content->emu_region_read((ctx), (uint32_t)(i),           \
 					   (uint64_t)(off), (out),         \

@@ -62,15 +62,13 @@ unsigned oc_diag_servable(const struct kof_obj_ctx *ctx)
 		return KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_APIHASH;
 	if (ctx->format == KOF_FMT_ELF) {
 		const struct kgenome_elf_info *ei = kof_elf(ctx);
-		uint32_t i;
 
 		if (!ei || !ei->valid)
 			return 0;
-		if (ei->e_type == KGENOME_ELF_REL)
+		/* By the object's kind (elf_kind.c): an object file or a module, or one that asks for an interpreter, has
+		 * its calls named by symbols; a static program is served by the syscall route too. */
+		if (kgenome_elf_kind_relocatable(ei->kind) || kgenome_elf_kind_interp(ei->kind))
 			return KGENOME_DIAG_RUN_SYMBOL;
-		for (i = 0; i < ei->seg_count && i < KGENOME_ELF_MAX_SEGMENTS; i++)
-			if (ei->seg[i].type == 3u)
-				return KGENOME_DIAG_RUN_SYMBOL;
 		return KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_SYSCALL;
 	}
 	return 0;

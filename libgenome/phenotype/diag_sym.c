@@ -96,7 +96,7 @@ static void note_symref(struct kgenome_diag_orgs *w, const struct kgenome_elf_re
 }
 
 struct relsite {
-	uint64_t at;            /* what a decoder computes as the target */
+	uint64_t at;            /* the branch instruction's first byte (kgenome_diag_rcall.at) */
 	uint16_t cap;
 	/*
 	 * The vocabulary's id for the name, not the string - see
@@ -108,6 +108,7 @@ struct relsite {
 	 */
 	uint16_t name;
 	uint8_t  argrole[6];    /* which input each argument register is */
+	uint8_t  op, len;       /* the branch instruction (kgenome_diag_rcall.op, .len) */
 };
 
 /*
@@ -150,6 +151,8 @@ static void gather(struct relgather *g, const struct kgenome_diag_rcall *rc)
 	g->site[g->n].at = at;
 	g->site[g->n].cap = cap;
 	g->site[g->n].name = rc->name;
+	g->site[g->n].op = rc->op;
+	g->site[g->n].len = rc->len;
 	for (i = 0; i < 6u; i++)
 		g->site[g->n].argrole[i] = kgenome_nucleo_call_role(cap, rc->name, i);
 	g->n++;
@@ -230,7 +233,7 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 		return;
 	/* A LINKED object has no relocation table to read its calls from: its imports are the GOT's
 	 * slots, and its half of this route (x86-64 and i386) is in diag_elfimp.c. */
-	if (ei->e_type != KGENOME_ELF_REL) {
+	if (!kgenome_elf_kind_relocatable(ei->kind)) {
 		kgenome_diag_run_elf_symbol(s, obj, base, size);
 		return;
 	}
@@ -297,6 +300,8 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 		h = kgenome_diag_hit_add(s, off, sites[i].cap, 0);
 		if (!h)
 			continue;       /* full: the rest keep their 0xffff */
+		if (sites[i].op)
+			kgenome_diag_hit_site(h, off, sites[i].op, 0, sites[i].len);
 		h->row = sites[i].name;
 		node_of[i] = (uint16_t)(s->n_hit - 1u);
 	}
@@ -369,12 +374,12 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 			}
 
 			/*
-			 * A CALL OR A TAIL JUMP TO AN IMPORT. The decoder
-			 * computes the address of the NEXT instruction for an
-			 * unlinked branch, because the displacement is a hole
-			 * - and that is the address the relocation table
-			 * reports, which is how the two are compared without
-			 * either knowing the encoding.
+			 * A CALL OR A TAIL JUMP TO AN IMPORT: the site is the
+			 * branch instruction's first byte (kgenome_diag_relcalls
+			 * decoded it once), the same convention as every other
+			 * route's node (kgenome_diag_hit.at). It was compared
+			 * through the hole's target, the NEXT instruction, and
+			 * the node sat there (LGC-1, lgfix1).
 			 */
 			if (in.op != KGENOME_CELL_CALL && in.op != KGENOME_CELL_JMP) {
 				kgenome_diag_org_step(&w, &in);
@@ -430,7 +435,7 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 				note_symref(&w, rt, &in);
 				continue;
 			}
-			tva = in.target;        /* an offset, both sides */
+			tva = in.at;            /* a file offset, both sides */
 			{
 				/* the first site at this address that has a node */
 				uint32_t a0 = 0, a1 = g.n;

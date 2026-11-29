@@ -59,4 +59,29 @@ int kof_func_name(const struct kgenome_func *f, const uint8_t *blk, uint32_t n,
 /* The made-up name alone, for an address that is a call target and not an entry of the function table. */
 void kof_fcn_name(uint64_t off, char *out, size_t cap);
 
+/*
+ * THE NAME OF A MUTATION UNIT (a row of the blocks table, a unit of kofexaminer --blocks): ONE decision, which both used to
+ * make for themselves. `first` is the function the unit was cut from (kgenome_mutation_units), or NULL for a piece cut by
+ * its bytes:
+ *   - a function's unit is the function's name (kof_func_name);
+ *   - a script's piece between its functions is `block_<line>` (a throwaway KGENOME_FN_SCRIPT entry, as kof_func_name says);
+ *   - a piece of an executable's code is named by the function of the table that holds its first byte (kgenome_funcs_at).
+ *     That piece is the one that carries a hash today (function units are unsigned), and it had no name (defect
+ *     MTN-NAME-1; owner, 2026-11-25: "fix luôn bug có hash thì không hiển thị tên trong mutation"). TODO(owner): a piece
+ *     that spans two functions is named by the first; the alternative is a name of its kind.
+ * Anything else has no name (out empty, 0). Returns kof_func_name's answer when a function named it: 1 a real name, 0 a
+ * made-up one.
+ */
+struct kof_unit_name_req {
+	const struct kgenome_func_set *fs;      /* the object's function table, or NULL */
+	const struct kgenome_func     *first;   /* the unit's function, or NULL */
+	uint64_t                       off, len; /* the unit */
+	uint8_t                        format;   /* KOF_FMT_* of the object */
+	const uint8_t                 *sym;      /* the object's symbol block (KSYM), or NULL */
+	uint32_t                       sym_n;
+	const uint8_t                 *data;     /* the object's bytes */
+	uint64_t                       data_n;
+};
+int kof_unit_name(const struct kof_unit_name_req *rq, char *out, size_t cap);
+
 #endif /* KOFENG_BINARIES_FUNCS_H */

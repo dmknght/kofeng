@@ -60,9 +60,6 @@
  */
 #define KOF_FMT_DECLARED_RAW 0xffu
 
-/* Room for a module's own name - "VMProtect.PE" and the like. */
-#define KOF_MOD_TAG 48
-
 /* How many regions one run may report, and what each one is. */
 /*
  * How many interpreter runs one TREE (a top-level object and what it holds) will
@@ -79,6 +76,15 @@
  * every ask in silence.
  */
 #define KOF_SCAN_EMU_MAX 512u
+
+/*
+ * THE WORK A TREE'S METADATA OBJECT IDS MAY DO (kof_scan_ledger.meta_work_left, objctx_diag_form.c): a step is one node of a form's
+ * expression evaluated over one 64-bit word of objects, and a form with k IDs of groups of n objects tries up to n^(k-1) assignments. A
+ * DoS bound and nothing else: a form that would pass it answers no and the object says Limit (oc_scan_limit, limit_hits). 16 Mi steps is
+ * about 50 ms (agent-reported: a scan of tests/unit/diag_metaid.c's file that spends it took 42 to 71 ms; not a corpus figure); a real rule of two or three IDs over a few dozen sections costs
+ * thousands. Per tree, given again with the rest of a top-level object's budget (kof_scan_budget), so a child does not restart it.
+ */
+#define KOF_SCAN_META_WORK (16ull << 20)
 
 /* How many of a tree's first interpreter runs keep their floor when the tree's
  * instruction allowance (kof_scan_ledger.emu_insn_left) is spent: the root's and the first
@@ -182,9 +188,27 @@ enum kof_obj_latch {
  * was hidden, which is a layer of packing a heuristic may weigh. A container's
  * members, and what a carve found, are not.
  */
+/*
+ * THE LEVEL OF A CHILD A MODULE PRODUCES IS ITS DECLARED STEP - the one mapping from the
+ * step a module declares (KOF_ANALYZE_STEP, required by the build) to the level its children
+ * carry (enum kof_child_level, kofentry.h). RECOVER produces nothing, and so has no level:
+ * a child it makes is refused (oc_kid_push), as is one a detector makes (no step at all).
+ */
+static inline uint32_t kof_level_of_step(uint32_t step)
+{
+	switch (step) {
+	case KOF_ANALYZE_UNWRAP:  return KOF_LEVEL_CONTAINER;
+	case KOF_ANALYZE_UNPACK:
+	case KOF_ANALYZE_DECRYPT: return KOF_LEVEL_UNPACK;
+	case KOF_ANALYZE_CARVE:   return KOF_LEVEL_EMBEDDED;
+	case KOF_ANALYZE_NORMZ:   return KOF_LEVEL_NORMALIZE;
+	default:                  return KOF_LEVEL_NONE;
+	}
+}
+
 static inline int kof_step_hides_program(uint32_t step)
 {
-	return step == KOF_ANALYZE_UNPACK || step == KOF_ANALYZE_DECRYPT;
+	return kof_level_of_step(step) == KOF_LEVEL_UNPACK;
 }
 
 /*

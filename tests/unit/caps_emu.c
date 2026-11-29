@@ -57,6 +57,9 @@ static uint8_t code[1u << 21];
  */
 enum pre_kind { PRE_COUNTED, PRE_MEMCOUNT };
 
+static const uint8_t *fx_pay;   /* the plain payload of the last fixture made (decoder_reads_payload) */
+static unsigned fx_pn;
+
 static unsigned encoded(unsigned n_getpid, unsigned delay, enum pre_kind kind)
 {
 	static uint8_t pay[1u << 16];
@@ -96,15 +99,48 @@ static unsigned encoded(unsigned n_getpid, unsigned delay, enum pre_kind kind)
 		code[n++] = 0xff; code[n++] = 0x4c; code[n++] = 0x24; code[n++] = 0xf8; /* dec dword [rsp-8] */
 		code[n++] = 0x75; code[n++] = 0xfa;                /* jnz -6        */
 	}
-	code[n++] = 0x48; code[n++] = 0x8d; code[n++] = 0x35;  /* lea rsi,[rip+15] */
-	put32(code, n, 15); n += 4;
+	/* PHP-D4 (2026-11-17): the displacement was 15, two bytes past the payload (the decoder after the lea is 5+3+3+2 = 13 bytes), so the
+	 * payload's first instruction ran ENCODED. It passed while the emulate route placed an exec node at the arrival: the undecoded
+	 * `xor edi,edi` left a pointer in rdi, mmap took it as a hint inside the image, and the decoder's own fall into its payload
+	 * looked like a jump into the mapping. decoder_reads_payload() checks the fixture against its own bytes. */
+	code[n++] = 0x48; code[n++] = 0x8d; code[n++] = 0x35;  /* lea rsi,[rip+13] */
+	put32(code, n, 13); n += 4;
 	code[n++] = 0xb9; put32(code, n, pn); n += 4;          /* mov ecx,len   */
 	code[n++] = 0x80; code[n++] = 0x36; code[n++] = (uint8_t)key; /* xor [rsi],key */
 	code[n++] = 0x48; code[n++] = 0xff; code[n++] = 0xc6;  /* inc rsi       */
 	code[n++] = 0xe2; code[n++] = (uint8_t)-8;             /* loop          */
 	for (k = 0; k < pn; k++)
 		code[n++] = pay[k] ^ (uint8_t)key;
+	fx_pay = pay;
+	fx_pn = pn;
 	return n;
+}
+
+/*
+ * THE FIXTURE AGAINST ITS OWN BYTES: the decoder is read back out of `code` (the lea's displacement, the count, the key) and run here,
+ * and what it leaves where execution falls through the `loop` must be the payload, byte for byte. An oracle of the fixture, not of the
+ * engine: a fixture whose decoder misses its payload tests nothing the comment above says.
+ */
+static int decoder_reads_payload(unsigned n)
+{
+	static uint8_t img2[1u << 21];
+	unsigned at, k, lea = n, start, cnt, key, fall;
+
+	for (at = 0; at + 7u <= n; at++)
+		if (code[at] == 0x48 && code[at + 1u] == 0x8d && code[at + 2u] == 0x35) {
+			lea = at;
+			break;
+		}
+	if (lea == n || lea + 20u > n || code[lea + 7u] != 0xb9 || code[lea + 12u] != 0x80 || code[lea + 18u] != 0xe2)
+		return 0;
+	start = lea + 7u + (unsigned)(code[lea + 3u] | code[lea + 4u] << 8 | code[lea + 5u] << 16 | (unsigned)code[lea + 6u] << 24);
+	cnt = (unsigned)(code[lea + 8u] | code[lea + 9u] << 8 | code[lea + 10u] << 16 | (unsigned)code[lea + 11u] << 24);
+	key = code[lea + 14u];
+	fall = lea + 20u;
+	memcpy(img2, code, n);
+	for (k = 0; k < cnt && start + k < sizeof img2; k++)
+		img2[start + k] ^= (uint8_t)key;
+	return fall + fx_pn <= n && !memcmp(img2 + fall, fx_pay, fx_pn);
 }
 
 struct got { int match; enum kgenome_status st; unsigned nodes; int static_match; };
@@ -203,6 +239,9 @@ static void insn(void)
 
 int main(void)
 {
+	CK(decoder_reads_payload(encoded(0, 0, PRE_COUNTED)));
+	CK(decoder_reads_payload(encoded(3, 1000, PRE_COUNTED)));
+	CK(decoder_reads_payload(encoded(0, 1000, PRE_MEMCOUNT)));
 	stops();
 	insn();
 	printf("caps emu: %u known miss(es) recorded, %s\n", km_known(),

@@ -52,19 +52,28 @@ static void hit_fold(struct view *v, uint32_t which)
 
 static void hit_plg_tick(struct view *v, uint32_t i)
 {
+	(void)blk_tick(v, i);
+}
+
+/*
+ * THE TICK OF BLOCK ROW `i`, the one toggle (the Blocks tab's box): ticking makes its block matcher - the H leaf a condition's
+ * [+ Add] offers under Mutation blocks - and unticking drops it (blk_set_picked); a refusal is said. 1 when the tick changed.
+ */
+int blk_tick(struct view *v, uint32_t i)
+{
 	if (mtn_foreign(v)) {
 		say_err(&v->ed, "These blocks are not in this object");
-		return;
+		return 0;
 	}
-	/* A function row has no signature (mtn_block.nosig: KGENOME_MUTATION_SIG_NONE) and no keys: a rule made of it would carry no hash, so it is not offered for
+	/* A function row has no signature (mtn_block.sig: KGENOME_MUTATION_SIG_NONE) and no keys: a rule made of it would carry no hash, so it is not offered for
 	 * ticking, and the status line says the engine's one reason. The reason a CFG-signed unit was left unsigned (below the floor, undecodable, ...) was said here:
 	 * DISABLED by the owner 2026-11-15 with CFG signing; to re-enable, take this #if 0 out and drop the line before it. */
-	if (i < v->ed.dr.n_blk && v->ed.dr.blk[i].nosig && !v->ed.dr.blk[i].picked) {
+	if (i < v->ed.dr.n_blk && v->ed.dr.blk[i].sig == KGENOME_MUTATION_SIG_NONE && !v->ed.dr.blk[i].picked) {
 		say_err(&v->ed, "%s", "This function has no similarity signature (" KGENOME_MUTATION_SIG_NONE_WHY "): it cannot be ticked");
-		return;
+		return 0;
 	}
 #if 0 /* DISABLED by the owner 2026-11-15 (CFG) */
-	if (i < v->ed.dr.n_blk && v->ed.dr.blk[i].nosig && !v->ed.dr.blk[i].picked) {
+	if (i < v->ed.dr.n_blk && v->ed.dr.blk[i].sig == KGENOME_MUTATION_SIG_NONE && !v->ed.dr.blk[i].picked) {
 		char why[160];
 
 		snprintf(why, sizeof why, "This function has no similarity signature (%s%s): it cannot be ticked",
@@ -74,8 +83,10 @@ static void hit_plg_tick(struct view *v, uint32_t i)
 		return;
 	}
 #endif /* DISABLED by the owner 2026-11-15 (CFG) */
-	if (i < v->ed.dr.n_blk)
-		blk_set_picked(&v->ed, i, !v->ed.dr.blk[i].picked);
+	if (i >= v->ed.dr.n_blk)
+		return 0;
+	blk_set_picked(&v->ed, i, !v->ed.dr.blk[i].picked);
+	return 1;
 }
 
 /*
@@ -177,6 +188,10 @@ static uint32_t mtn_n_picked(const struct view *v)
  * frame of the catalog dialogs, the graph laid out by kv_graph.c). Nothing here lays out or computes anything of the graph; a function the engine cannot make a graph of
  * gets the engine's own sentence in the dialog.
  */
+/* KNOWN DEFECT KV-FN-1 (2026-11-26, Inference) [sev M]: pressing some functions shows sem_destroy, then NOPs.
+ * Trigger: s00ae, seen by the owner, not reproduced here; the sink is a guess. Effect: the dialog shows another function's code (sem_destroy) and padding.
+ * Reproducer: open the s00ae copy in /mnt/games/normtest/perf_viewer, press function names in the Blocks table.
+ * Fix: check fn_off/fn_len against the engine's function table (function partition, owner: later) and the dialog's decode start. */
 static void hit_plg_cfg(struct view *v, uint32_t i)
 {
 	struct object *o = cur_obj(v);
@@ -260,7 +275,7 @@ int at_digit(int c)
  */
 void at_off_edit_open(struct view *v, uint32_t g)
 {
-	if (g >= v->ed.dr.n_grp || !grp_is_at(v->ed.dr.grp[g].rule))
+	if (g >= v->ed.dr.n_grp || !grp_is_at(&v->ed.dr.grp[g]))
 		return;
 	v->edit = ED_AT_OFF + (int)g;
 	snprintf(v->at_buf, sizeof v->at_buf, "0x%llx",
@@ -286,26 +301,22 @@ void at_off_edit_open(struct view *v, uint32_t g)
 	fsel_set(v, v->caret > 2u ? 2u : 0u, v->caret);
 }
 
-/* The Tag cell of a unit (a condition, or a block matcher with CH_UNIT_GRP) opens the list of the Syndromes catalog's tags. */
-void hit_unit_tag(struct view *v, uint32_t unit)
+/* The END of a range (Find in range), in the same box and by the same rule as the start's step (at_off_edit_open). */
+void at_end_edit_open(struct view *v, uint32_t g)
 {
-	if (unit & CH_UNIT_GRP) {
-		if ((unit & 0xffffu) >= v->ed.dr.n_grp)
-			return;
-		v->ed.dr.cur_grp = unit & 0xffffu;
-	} else {
-		if (unit >= v->ed.dr.n_cnd)
-			return;
-		v->ed.dr.cur_cnd = unit;
-	}
-	ch_open(v, CH_UTAG, unit, g_my, g_mx);
+	if (g >= v->ed.dr.n_grp || !grp_is_at(&v->ed.dr.grp[g]) || !v->ed.dr.grp[g].at_range)
+		return;
+	v->edit = ED_AT_END + (int)g;
+	snprintf(v->at_buf, sizeof v->at_buf, "0x%llx", grp_at_mag(v->ed.dr.grp[g].at_end));
+	v->at_buf_off = 0;
+	v->edit_prev = v->edit;
+	v->caret = (uint32_t)strlen(v->at_buf);
+	fsel_set(v, v->caret > 2u ? 2u : 0u, v->caret);
 }
 
-/* The Type cell: the header variant's types; greyed (does nothing) while the header has no variant. */
-void hit_unit_type(struct view *v, uint32_t unit)
+/* A UNIT'S VERDICT CELL WAS PRESSED: the unit becomes the one in hand and its list opens (`what`: CH_UFAM, CH_UVAR or CH_UTAG). */
+static void unit_cell_open(struct view *v, uint32_t unit, int what)
 {
-	if (!decl_var_types(v))
-		return;
 	if (unit & CH_UNIT_GRP) {
 		if ((unit & 0xffffu) >= v->ed.dr.n_grp)
 			return;
@@ -315,7 +326,25 @@ void hit_unit_type(struct view *v, uint32_t unit)
 			return;
 		v->ed.dr.cur_cnd = unit;
 	}
-	ch_open(v, CH_UTYPE, unit, g_my, g_mx);
+	ch_open(v, what, unit, g_my, g_mx);
+}
+
+/* The Family cell of a unit (a condition, or a block matcher with CH_UNIT_GRP) opens the Pathogens catalog's families. */
+void hit_unit_family(struct view *v, uint32_t unit)
+{
+	unit_cell_open(v, unit, CH_UFAM);
+}
+
+/* The Variant cell: the unit's family's variants; greyed (no zone is registered) until a family is chosen. */
+void hit_unit_variant(struct view *v, uint32_t unit)
+{
+	unit_cell_open(v, unit, CH_UVAR);
+}
+
+/* The Tag cell opens the list of the Syndromes catalog's tags. */
+void hit_unit_tag(struct view *v, uint32_t unit)
+{
+	unit_cell_open(v, unit, CH_UTAG);
 }
 
 /* Clicking the threshold puts the caret in it - see the note where it is
@@ -351,9 +380,7 @@ void hit_grp_pct(struct view *v, uint32_t g)
 	snprintf(v->grp_pct_buf, sizeof v->grp_pct_buf, "%u",
 		 v->ed.dr.grp[g].pct);
 	v->grp_pct_off = 0;
-	v->edit_prev = v->edit;
-	v->caret = (uint32_t)strlen(v->grp_pct_buf);
-	fsel_set(v, 0, v->caret);
+	field_open_selected(v, v->edit, v->grp_pct_buf);
 }
 
 /*
@@ -477,7 +504,7 @@ int draw_decl_blocks(struct out *o, struct view *v, int r)
 		char cols[160], sum[48];
 
 		snprintf(cols, sizeof cols,
-			 " use  %-10s  %-8s  %-*s  %6s  %-6s%s",
+			 " use  %-10s  %-10s  %-*s  %6s  %-6s%s",
 			 "offset", "hash", (int)MTN_SYM_COL, "name", "size", "region",
 			 mtn_kept_any(v) || blk_any_decided(v, dd, ndd) ? "  score" : "");
 		snprintf(sum, sizeof sum, " %u block(s), %u ticked",
@@ -575,11 +602,14 @@ int draw_decl_blocks(struct out *o, struct view *v, int r)
 		c0 = 1 + (int)o->col_hint;
 		if (b->lit)
 			out_str(o, mtn_colour[b->colour % MTN_COLOURS]);
-		/* A function unit has no signature (mtn_block.nosig): a dash, never a zero that reads as a hash. */
-		if (b->nosig)
-			out_str(o, "-       ");
-		else
-			out_fmt(o, "%08x", b->id);
+		/* THE HASH WITH ITS KIND (owner, 2026-11-26): M:<hash> for a window sketch, C:<hash> for a CFG sketch, and a dash for a function
+		 * unit with no signature (mtn_block.sig), never a zero that reads as a hash - the engine's one spelling (kgenome_mutation_sig_text). */
+		{
+			char ht[16];
+
+			(void)kgenome_mutation_sig_text(b->sig, b->id, ht, sizeof ht);
+			out_fmt(o, "%-10s", ht);
+		}
 		if (b->lit)
 			out_str(o, A_OFF);
 		hit_add(v, y, c0, (int)o->col_hint, hit_plg_light, i);
@@ -601,6 +631,10 @@ int draw_decl_blocks(struct out *o, struct view *v, int r)
 			c0 = 1 + (int)o->col_hint;
 			out_fmt(o, A_DIM "%-*.*s" A_OFF, (int)MTN_SYM_COL, (int)MTN_SYM_COL, b->sym);
 			if (fn_row && nlen)
+			/* KNOWN DEFECT FNC-1 (2026-11-29, M) [sev M]: a code piece named after its holding function has no press target.
+			 * Trigger: FIS filedata_1: 1124 of 2116 named rows are pieces (first NULL) named fcn_<holder> by kof_unit_name (MTN-NAME-1),
+			 * and the hit is added only when fn_len != 0. Effect: pressing the name does nothing. Reproducer: /mnt/games/normtest/fix_unpbug/w/fnc.c.
+			 * Fix: give a named piece its holder's extent (kgenome_funcs_at) as fn_off/fn_len, or draw the name in another style (owner). */
 				hit_add(v, y, c0, c0 + nlen - 1, hit_plg_cfg, i);
 		}
 		/*

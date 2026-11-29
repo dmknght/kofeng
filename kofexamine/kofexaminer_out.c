@@ -41,24 +41,6 @@
  * terminal is: this tool's output is piped into grep and diffed against itself,
  * and escape sequences in either is a bug rather than a preference.
  */
-/*
- * The format of the object most recently described.
- *
- * Read when a recovered object is announced, to say whether what produced it was
- * a packer or an opener - and the two are not the same news. A zip yielding its
- * entries is a zip doing its job; an ELF that had to be unpacked before anything
- * could be read is a packed executable, which is worth looking at whatever came
- * out of it.
- *
- * The engine cannot answer this - decomp and unp modules compile to one pack
- * kind and it does not tell them apart, which the Makefile says in as many words
- * - so it is derived from the object rather than asked of the module. And it is
- * the PARENT's format that decides, which is what this holds: a recovered object
- * is announced before it is itself examined, so at that moment this is still the
- * format of the thing it came out of.
- */
-uint8_t kex_g_parent_format;
-
 const char *kex_C_OFF  = "";
 const char *kex_C_NAME = "";
 const char *kex_C_BAD  = "";

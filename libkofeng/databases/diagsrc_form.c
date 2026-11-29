@@ -16,8 +16,18 @@
  *
  *     KOF_DIAG_FIND(m0, KOF_FIND_ANY, code, s0, s1);         kof_find_str_any / _all / KOF_FIND_MULTI(n): kof_find_str_multi >= n
  *     KOF_DIAG_FIND(m1, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 236), s2);      kof_find_str_at(ctx->entry_off + 236, s2)
+ *     KOF_DIAG_FIND(m3, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_BOF, 16, 64), s0, s1);   a match of s0 or s1 STARTS in
+ *                                                             [16, 64] (ALL, ANY or MULTI(n) over the markers: RANGE_*)
  *     KOF_DIAG_SIMILAR(m2, 60, b0);                           kof_mutation_score(b0) >= 60
  *     KOF_DIAG_EXPR(m0 && !m1 || m2);                         the condition of the old `if`: && || ! and parentheses
+ *
+ * and the leaves that are not searches (owner, 2026-11-26: the file metadata and the anomalies in the condition), a gate
+ * condition with a name, its arguments those of KOF_DIAG_HAS_ATTRB and KOF_DIAG_HAS_ANOMALY and read by their reader:
+ *
+ *     KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS | KOF_FACT_OP_GT, 3);    the object has more than three section headers
+ *     KOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_ELF);             the object is an ELF
+ *     KOF_DIAG_ANOMALY(A1, KOF_FMT_ELF, SECTAB_MISSING);           the ELF's parse raised that anomaly
+ *     KOF_META(F3, elf_section, flags, has, EXECINSTR);           a metadata query, one comparison (diagsrc_form_meta.c)
  *
  * ONE DECLARATION A LINE (the patcher edits by line), the expression optional (absent: every matcher, ANDed).
  * THE READERS OF THE ARGUMENTS ARE THE BUILDER'S, MOVED HERE: the region table, the six escapes of a literal and the
@@ -304,7 +314,10 @@ struct farg {
 	size_t      n;
 };
 
-#define FARG_MAX 160
+/* The arguments a form declaration may have: a matcher's name, its rule, its range and every name it lists (KOF_FORM_MAX_ARG, a
+ * one-byte count) - the field width, not a count of its own. A block's hashes are one argument each: KOF_FORM_HASH_MAX (128) and two
+ * are under it. */
+#define FARG_MAX (KOF_FORM_MAX_ARG + 5)     /* + 5: KOF_META's name, group, object ID, attribute and operator before 255 values */
 
 /*
  * THE ARGUMENTS OF THE CALL THAT STARTS AT `p`, as spans of the line: split at the commas of the top level, a string
@@ -464,27 +477,24 @@ long kof_dsrc_lit_unescape(const char *in, size_t n, uint8_t *out, size_t cap, c
 	return (long)o;
 }
 
-/* An ASCII literal as UTF-16LE: one byte and a zero for each. REFUSED, NOT ENCODED WRONG - above 0x7F the real encoding
- * is another number of bytes with other values, and a marker that is not the text the author wrote never fires. The one
- * widening, for the builder's module path and for a diagnose. -1 with a reason, else the length written. */
+/* An ASCII literal as UTF-16LE: one byte and a zero for each. A byte above 0x7F is REFUSED here, as it always was (the
+ * rule of a pattern literal, unchanged): accepting a UTF-8 literal would change what a built pattern means, and that
+ * is not this function's decision. The encoding itself is core's one encoder, kof_tenc_encode, which the viewer's
+ * Find asks too. -1 with a reason, else the length written. */
 long kof_dsrc_widen(const uint8_t *in, size_t n, uint8_t *out, size_t cap, const char **why)
 {
 	size_t i;
+	long w;
 
 	for (i = 0; i < n; i++)
 		if (in[i] >= 0x80u) {
 			*why = "a wide pattern must be ASCII: a byte above 0x7F is not one UTF-16 unit";
 			return -1;
 		}
-	if (n * 2u > cap) {
-		*why = "wide pattern too long once widened";
-		return -1;
-	}
-	for (i = 0; i < n; i++) {
-		out[i * 2u] = in[i];
-		out[i * 2u + 1u] = 0;
-	}
-	return (long)(n * 2u);
+	w = kof_tenc_encode(in, n, KOF_TENC_UTF16LE, out, cap, why);
+	if (w < 0)
+		*why = "wide pattern too long once widened";   /* the one refusal ASCII text can meet */
+	return w;
 }
 
 /* Only the two escapes C forces on a regex are undone; every other sequence belongs to the regex. */
@@ -739,7 +749,7 @@ static void read_find(const struct fcx *x, const struct farg *a, int na)
 	struct kof_dsrc_item *it;
 	char names[KOF_FORM_MAX_ARG * (KOF_DSRC_NAME_LEN + 2u) + 8u];
 	unsigned rule, th = 0;
-	long long step = 0;
+	long long step = 0, end = 0;
 	int first = 3;
 	const struct farg *r = &a[1];
 	char range[KOF_DSRC_NAME_LEN] = "";
@@ -785,11 +795,57 @@ static void read_find(const struct fcx *x, const struct farg *a, int na)
 			ferr(x, "the step of KOF_FIND_AT is a whole number");
 			return;
 		}
+	} else if (r->n > 18u && !memcmp(r->p, "KOF_FIND_IN_RANGE(", 18u) && r->p[r->n - 1u] == ')') {
+		/* KOF_FIND_IN_RANGE(mode, anchor, start, end): the mode is KOF_FIND_ALL, KOF_FIND_ANY or KOF_FIND_MULTI(n); a
+		 * string counts when its match starts in [start, end] from the anchor (pack/diagform.h, RANGE_*). */
+		struct farg in[4];
+		const char *after;
+		int ni = fargs(r->p, in, 4, &after);
+		long long v, e;
+		unsigned an;
+
+		if (ni != 4 || after != r->p + r->n) {
+			ferr(x, "KOF_FIND_IN_RANGE(mode, anchor, start, end)");
+			return;
+		}
+		if (word_is(&in[0], "KOF_FIND_ALL"))
+			rule = KOF_FORM_R_RANGE_ALL;
+		else if (word_is(&in[0], "KOF_FIND_ANY"))
+			rule = KOF_FORM_R_RANGE_ANY;
+		else if (in[0].n > 15u && !memcmp(in[0].p, "KOF_FIND_MULTI(", 15u) && in[0].p[in[0].n - 1u] == ')' &&
+			 read_int(in[0].p + 15, in[0].n - 16u, &v) && v >= 1 && v <= 255) {
+			rule = KOF_FORM_R_RANGE_MULTI;
+			th = (unsigned)v;
+		} else {
+			ferr(x, "the mode of KOF_FIND_IN_RANGE is KOF_FIND_ALL, KOF_FIND_ANY or KOF_FIND_MULTI(n), n from 1 to 255");
+			return;
+		}
+		if (word_is(&in[1], "KOF_ANCHOR_BOF"))
+			an = KOF_FORM_ANCHOR_BOF;
+		else if (word_is(&in[1], "KOF_ANCHOR_ENTRY"))
+			an = KOF_FORM_ANCHOR_ENTRY;
+		else if (word_is(&in[1], "KOF_ANCHOR_EOF"))
+			an = KOF_FORM_ANCHOR_EOF;
+		else {
+			ferr(x, "the anchor is KOF_ANCHOR_BOF, KOF_ANCHOR_ENTRY or KOF_ANCHOR_EOF");
+			return;
+		}
+		if (!read_int(in[2].p, in[2].n, &step) || !read_int(in[3].p, in[3].n, &e)) {
+			ferr(x, "the start and the end of KOF_FIND_IN_RANGE are whole numbers");
+			return;
+		}
+		if (e < step || (unsigned long long)(e - step) > 0xffffffffull) {
+			ferr(x, "the end of KOF_FIND_IN_RANGE is at or after its start, and at most 4 GiB past it");
+			return;
+		}
+		th = an | (th << 8);
+		end = e;
 	} else {
-		ferr(x, "the rule is KOF_FIND_ALL, KOF_FIND_ANY, KOF_FIND_MULTI(n) or KOF_FIND_AT(anchor, step)");
+		ferr(x, "the rule is KOF_FIND_ALL, KOF_FIND_ANY, KOF_FIND_MULTI(n), KOF_FIND_AT(anchor, step) or "
+			"KOF_FIND_IN_RANGE(mode, anchor, start, end)");
 		return;
 	}
-	if (rule == KOF_FORM_R_AT) {
+	if (rule == KOF_FORM_R_AT || kof_form_rule_is_range(rule)) {
 		first = 2;                         /* an AT matcher names no range: it compares at one place */
 	} else {
 		if (!ident_ok(&a[2])) {
@@ -799,7 +855,7 @@ static void read_find(const struct fcx *x, const struct farg *a, int na)
 		copy_name(range, &a[2]);
 	}
 	if (na - first < 1 || na - first > (int)KOF_FORM_MAX_ARG) {
-		ferr(x, "a matcher lists from one to sixteen markers");
+		ferr(x, "a matcher lists from one to 255 markers (its count is one byte)");
 		return;
 	}
 	if (!join_names(x, a, first, na, names, sizeof names))
@@ -811,6 +867,7 @@ static void read_find(const struct fcx *x, const struct farg *a, int na)
 	it->a = (uint16_t)rule;
 	it->b = (uint16_t)th;
 	it->v = (uint64_t)step;
+	it->v2 = (uint64_t)end;
 	if (!ftext(x, &it->t1, &it->n1, names, strlen(names)))
 		return;
 	x->d->n++;
@@ -827,7 +884,7 @@ static void read_similar(const struct fcx *x, const struct farg *a, int na)
 		return;
 	}
 	if (na - 2 > (int)KOF_FORM_MAX_ARG) {
-		ferr(x, "a matcher lists from one to sixteen blocks");
+		ferr(x, "a matcher lists from one to 255 blocks (its count is one byte)");
 		return;
 	}
 	if (!join_names(x, a, 2, na, names, sizeof names))
@@ -842,22 +899,118 @@ static void read_similar(const struct fcx *x, const struct farg *a, int na)
 	x->d->n++;
 }
 
+/* The expression is read into the text pool as long as it is (owner, 2026-11-26: a condition's elements are not a fixed table; it
+ * was a buffer of 256 characters): what bounds it is the pool (KOF_DSRC_POOL), refused with ftext's sentence when full, and the
+ * nodes it makes (KOF_FORM_MAX_NODE, the wire's one-byte count). */
 static void read_expr(const struct fcx *x, const struct farg *a, int na)
 {
 	struct kof_dsrc_item *it;
-	char buf[256];
 
-	if (na != 1 || a[0].n >= sizeof buf) {
-		ferr(x, "KOF_DIAG_EXPR(expression): one expression over matcher names, no comma, under 256 characters");
+	if (na != 1 || !a[0].n) {
+		ferr(x, "KOF_DIAG_EXPR(expression): one expression over matcher names, no comma");
 		return;
 	}
-	memcpy(buf, a[0].p, a[0].n);
-	buf[a[0].n] = 0;
 	if (!(it = fitem(x, KDS_EXPR)))
 		return;
-	if (!ftext(x, &it->t1, &it->n1, buf, a[0].n))
+	if (!ftext(x, &it->t1, &it->n1, a[0].p, a[0].n))
 		return;
 	x->d->n++;
+}
+
+/* An argument as a terminated word, or 0 (said) when it is longer than a declaration's words. */
+static int fword(const struct fcx *x, const struct farg *a, char *out, size_t cap)
+{
+	if (a->n >= cap) {
+		ferr(x, "an argument is longer than a declaration may hold");
+		return 0;
+	}
+	memcpy(out, a->p, a->n);
+	out[a->n] = 0;
+	return 1;
+}
+
+/* KOF_DIAG_FACT(name, fact [| op], value): KOF_DIAG_HAS_ATTRB's two arguments behind a name, read by its reader. */
+static void read_fact(const struct fcx *x, const struct farg *a, int na)
+{
+	struct kof_dsrc_item *it;
+	char fw[KOF_DSRC_WORDS_LEN], vw[KOF_DSRC_WORDS_LEN], why[160];
+	uint16_t fact = 0;
+	uint64_t val = 0;
+
+	if (na != 3 || !ident_ok(&a[0])) {
+		ferr(x, "KOF_DIAG_FACT(name, fact, value)");
+		return;
+	}
+	if (!fword(x, &a[1], fw, sizeof fw) || !fword(x, &a[2], vw, sizeof vw))
+		return;
+	if (!kof_dsrc_fact_read(fw, vw, &fact, &val, why, sizeof why)) {
+		ferr(x, why);
+		return;
+	}
+	if (!(it = fitem(x, KDS_FACT_LEAF)))
+		return;
+	copy_name(it->s1, &a[0]);
+	it->a = fact;
+	it->v = val;
+	x->d->n++;
+}
+
+/* KOF_DIAG_ANOMALY(name, format, anomaly): KOF_DIAG_HAS_ANOMALY's two arguments behind a name, read by its reader. */
+static void read_anomaly(const struct fcx *x, const struct farg *a, int na)
+{
+	struct kof_dsrc_item *it;
+	char fw[KOF_DSRC_WORDS_LEN], nw[KOF_DSRC_WORDS_LEN], why[160];
+	uint16_t fmt = 0, bit = 0;
+
+	if (na != 3 || !ident_ok(&a[0])) {
+		ferr(x, "KOF_DIAG_ANOMALY(name, format, anomaly)");
+		return;
+	}
+	if (!fword(x, &a[1], fw, sizeof fw) || !fword(x, &a[2], nw, sizeof nw))
+		return;
+	if (!kof_dsrc_anomaly_read(fw, nw, &fmt, &bit, why, sizeof why)) {
+		ferr(x, why);
+		return;
+	}
+	if (!(it = fitem(x, KDS_ANOMALY_LEAF)))
+		return;
+	copy_name(it->s1, &a[0]);
+	it->a = fmt;
+	it->b = bit;
+	x->d->n++;
+}
+
+/* KOF_META(name, group, [id N,] attribute, operator, value...): the leaf read by its reader (diagsrc_form_meta.c) into the query's bytes (t2), the
+ * same bytes the form's wire carries. */
+static void read_meta(const struct fcx *x, const struct farg *a, int na)
+{
+	struct kof_dsrc_item *it;
+	const char *p[FARG_MAX];
+	size_t n[FARG_MAX];
+	uint8_t *bytes = NULL;
+	size_t bn = 0;
+	const char *why;
+	int k;
+
+	if (na < 5 || !ident_ok(&a[0])) {
+		ferr(x, "KOF_META(name, group, [id N,] attribute, operator, value, ...): one comparison");
+		return;
+	}
+	for (k = 1; k < na; k++) {
+		p[k - 1] = a[k].p;
+		n[k - 1] = a[k].n;
+	}
+	if ((why = kof_dsrc_meta_read(p, n, na - 1, &bytes, &bn)) != NULL) {
+		ferr(x, why);
+		return;
+	}
+	if ((it = fitem(x, KDS_META_LEAF)) != NULL) {
+		copy_name(it->s1, &a[0]);
+		it->a = bytes[0];           /* the group */
+		if (ftext(x, &it->t2, &it->n2, (const char *)bytes, bn))
+			x->d->n++;
+	}
+	free(bytes);
 }
 
 int kof_dsrc_form_line(struct kof_dsrc *d, const struct kof_dsrc_report *r, int *errs, unsigned lineno, const char *line)
@@ -866,7 +1019,8 @@ int kof_dsrc_form_line(struct kof_dsrc *d, const struct kof_dsrc_report *r, int 
 		{ "KOF_DEFINE_HEXSTR(", 1 }, { "KOF_DEFINE_REGEX(", 2 }, { "KOF_DEFINE_STR_WIDE(", 3 },
 		{ "KOF_DEFINE_STR(", 4 }, { "KOF_TARGET_RANGE(", 5 }, { "KOF_MUTATION_BLOCK_LIB(", 6 },
 		{ "KOF_MUTATION_BLOCK(", 7 }, { "KOF_DIAG_FIND(", 8 }, { "KOF_DIAG_SIMILAR(", 9 },
-		{ "KOF_DIAG_EXPR(", 10 }
+		{ "KOF_DIAG_EXPR(", 10 }, { "KOF_DIAG_FACT(", 11 }, { "KOF_DIAG_ANOMALY(", 12 }, { "KOF_DIAG_META(", 13 },
+		{ "KOF_META(", 14 }
 	};
 	struct fcx x;
 	struct farg a[FARG_MAX];
@@ -902,6 +1056,15 @@ int kof_dsrc_form_line(struct kof_dsrc *d, const struct kof_dsrc_report *r, int 
 	case 7: read_block(&x, a, na, 0); break;
 	case 8: read_find(&x, a, na); break;
 	case 9: read_similar(&x, a, na); break;
+	case 11: read_fact(&x, a, na); break;
+	case 12: read_anomaly(&x, a, na); break;
+	case 13:
+		/* THE DECLARED BLOCK IS GONE (owner, 2026-11-29: "Metadata là query ... phải dùng macro để gọi kết quả"; "metadata chỉ nên là leaf
+		 * condition"): a source that still has one is refused with what to write instead, never read as something else. */
+		ferr(&x, "KOF_DIAG_META (a metadata block of clauses) was replaced by KOF_META, one comparison a leaf: write each clause as a "
+		     "KOF_META leaf and join them in KOF_DIAG_EXPR");
+		break;
+	case 14: read_meta(&x, a, na); break;
 	default: {
 		/* Past the closing parenthesis only the end of the statement may follow: a surplus ")" is not read as m1. */
 		const char *t = after;
@@ -921,9 +1084,7 @@ int kof_dsrc_form_line(struct kof_dsrc *d, const struct kof_dsrc_report *r, int 
 /* ---- writing --------------------------------------------------------------- */
 
 /* One line of text, appended to `out` at *o; 0 when it does not fit. */
-static int put(char *out, size_t cap, size_t *o, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
-
-static int put(char *out, size_t cap, size_t *o, const char *fmt, ...)
+int kof_dsrc_put(char *out, size_t cap, size_t *o, const char *fmt, ...)
 {
 	va_list ap;
 	int n;
@@ -952,7 +1113,7 @@ size_t kof_dsrc_form_print(const struct kof_dsrc_item *it, char *out, size_t cap
 
 	switch (it->kind) {
 	case KDS_RANGE:
-		if (!it->t1 || !put(out, cap, &o, "KOF_TARGET_RANGE(%s, %s);", it->s1, it->t1))
+		if (!it->t1 || !kof_dsrc_put(out, cap, &o, "KOF_TARGET_RANGE(%s, %s);", it->s1, it->t1))
 			return 0;
 		return o;
 	case KDS_STR: {
@@ -981,28 +1142,28 @@ size_t kof_dsrc_form_print(const struct kof_dsrc_item *it, char *out, size_t cap
 			memcpy(esc, it->t1, it->n1);
 			esc[it->n1] = 0;
 		}
-		if (!put(out, cap, &o, "%s(%s, \"%s\"", macro[it->a], it->s1, esc))
+		if (!kof_dsrc_put(out, cap, &o, "%s(%s, \"%s\"", macro[it->a], it->s1, esc))
 			return 0;
 		if ((it->a == KDS_STR_PLAIN || it->a == KDS_STR_WIDE || (it->b & KDS_OPT_GIVEN)) &&
-		    !put(out, cap, &o, ", %s, %s", case_word(it->b), word_word(it->b)))
+		    !kof_dsrc_put(out, cap, &o, ", %s, %s", case_word(it->b), word_word(it->b)))
 			return 0;
-		if (!put(out, cap, &o, ");"))
+		if (!kof_dsrc_put(out, cap, &o, ");"))
 			return 0;
 		return o;
 	}
 	case KDS_BLOCK: {
 		if (!it->t1 || !it->t2 || (it->n2 & 3u) || it->b > 1u ||
-		    !put(out, cap, &o, "%s(%s, %s", it->b ? "KOF_MUTATION_BLOCK_LIB" : "KOF_MUTATION_BLOCK", it->s1,
+		    !kof_dsrc_put(out, cap, &o, "%s(%s, %s", it->b ? "KOF_MUTATION_BLOCK_LIB" : "KOF_MUTATION_BLOCK", it->s1,
 			 it->t1))
 			return 0;
 		for (k = 0; k < it->n2 / 4u; k++) {
 			uint32_t h;
 
 			memcpy(&h, it->t2 + 4u * k, 4u);
-			if (!put(out, cap, &o, ", 0x%08xu", (unsigned)h))
+			if (!kof_dsrc_put(out, cap, &o, ", 0x%08xu", (unsigned)h))
 				return 0;
 		}
-		if (!put(out, cap, &o, ");"))
+		if (!kof_dsrc_put(out, cap, &o, ");"))
 			return 0;
 		return o;
 	}
@@ -1022,24 +1183,51 @@ size_t kof_dsrc_form_print(const struct kof_dsrc_item *it, char *out, size_t cap
 				 it->b == KOF_FORM_ANCHOR_ENTRY ? "KOF_ANCHOR_ENTRY"
 				 : it->b == KOF_FORM_ANCHOR_EOF ? "KOF_ANCHOR_EOF" : "KOF_ANCHOR_BOF",
 				 (long long)(int64_t)it->v);
-		else
+		else if (kof_form_rule_is_range(it->a) && (it->b & 0xffu) <= KOF_FORM_ANCHOR_EOF) {
+			char mode[32];
+			unsigned an = it->b & 0xffu;
+
+			if (it->a == KOF_FORM_R_RANGE_MULTI)
+				snprintf(mode, sizeof mode, "KOF_FIND_MULTI(%u)", (unsigned)(it->b >> 8));
+			else
+				snprintf(mode, sizeof mode, "%s", it->a == KOF_FORM_R_RANGE_ALL ? "KOF_FIND_ALL" : "KOF_FIND_ANY");
+			snprintf(rule, sizeof rule, "KOF_FIND_IN_RANGE(%s, %s, %lld, %lld)", mode,
+				 an == KOF_FORM_ANCHOR_ENTRY ? "KOF_ANCHOR_ENTRY" : an == KOF_FORM_ANCHOR_EOF ? "KOF_ANCHOR_EOF"
+				 : "KOF_ANCHOR_BOF", (long long)(int64_t)it->v, (long long)(int64_t)it->v2);
+		} else
 			return 0;
-		if (it->a == KOF_FORM_R_AT) {
-			if (!put(out, cap, &o, "KOF_DIAG_FIND(%s, %s, %s);", it->s1, rule, it->t1))
+		if (it->a == KOF_FORM_R_AT || kof_form_rule_is_range(it->a)) {
+			if (!kof_dsrc_put(out, cap, &o, "KOF_DIAG_FIND(%s, %s, %s);", it->s1, rule, it->t1))
 				return 0;
-		} else if (!put(out, cap, &o, "KOF_DIAG_FIND(%s, %s, %s, %s);", it->s1, rule, it->s2, it->t1)) {
+		} else if (!kof_dsrc_put(out, cap, &o, "KOF_DIAG_FIND(%s, %s, %s, %s);", it->s1, rule, it->s2, it->t1)) {
 			return 0;
 		}
 		return o;
 	}
 	case KDS_SIMILAR:
-		if (!it->t1 || !put(out, cap, &o, "KOF_DIAG_SIMILAR(%s, %u, %s);", it->s1, (unsigned)it->a, it->t1))
+		if (!it->t1 || !kof_dsrc_put(out, cap, &o, "KOF_DIAG_SIMILAR(%s, %u, %s);", it->s1, (unsigned)it->a, it->t1))
 			return 0;
 		return o;
 	case KDS_EXPR:
-		if (!it->t1 || !put(out, cap, &o, "KOF_DIAG_EXPR(%s);", it->t1))
+		if (!it->t1 || !kof_dsrc_put(out, cap, &o, "KOF_DIAG_EXPR(%s);", it->t1))
 			return 0;
 		return o;
+	case KDS_FACT_LEAF: {
+		char w[KOF_DSRC_WORDS_LEN];
+
+		if (!kof_dsrc_fact_words(it->a, it->v, w, sizeof w) || !kof_dsrc_put(out, cap, &o, "KOF_DIAG_FACT(%s, %s);", it->s1, w))
+			return 0;
+		return o;
+	}
+	case KDS_ANOMALY_LEAF: {
+		char w[KOF_DSRC_WORDS_LEN];
+
+		if (!kof_dsrc_anomaly_words(it->a, it->b, w, sizeof w) || !kof_dsrc_put(out, cap, &o, "KOF_DIAG_ANOMALY(%s, %s);", it->s1, w))
+			return 0;
+		return o;
+	}
+	case KDS_META_LEAF:
+		return kof_dsrc_meta_print(it->s1, (const uint8_t *)it->t2, it->n2, out, cap);
 	default:
 		return 0;
 	}

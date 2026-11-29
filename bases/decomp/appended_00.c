@@ -170,7 +170,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * Same rule emu_generic_00.c follows for the same reason: the general
 	 * mechanism runs where the specific ones declined.
 	 */
-	if (kunp_opened_already())
+	if (kof_rebuild_opened())
 		return;
 
 	off = u.widest_off;
@@ -215,7 +215,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * about yields a shorter child rather than a read past the end - the
 	 * same rule overlay.c relies on.
 	 */
-	kunp_rcstruct_window(off, len);
+	kof_rebuild_window(off, len);
 }
 
 /*

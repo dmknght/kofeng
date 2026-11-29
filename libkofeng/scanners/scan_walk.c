@@ -209,14 +209,12 @@ struct layer {
 	 * program was wrapped to be hidden and must count none of the containers.
 	 */
 	uint32_t           pdepth;
-	int                from_packer;  /* its producer was a packer */
 	/* And what that producer DECLARED has to be done to it, with the
 	 * lowest --heur level the ask is honoured at. See child_want in
 	 * kofsig.h for why a declaration beats anything inferred later. */
 	uint32_t           want, want_level;
 	/* And where its producer said the program will be - see pend_xw. */
-	uint32_t           n_xw;
-	uint64_t           xw[KGENOME_EMU_EXEC_WATCH][2];
+	struct kof_scan_xw xw;
 	/*
 	 * The family its producer decodes, inherited as a prediction, or NULL.
 	 *
@@ -272,9 +270,14 @@ static void tree_scan_object(struct walk *w, const struct layer *cur,
 	 */
 	res->entry_of = kof_src_entry_of(src);
 	res->entry_kind = kof_src_kind_of(src);
-	/* And whether it is evidence rather than a scan target of its own - see
-	 * kof_result.evidence_only. */
-	res->evidence_only = (uint8_t)kof_src_evidence_only_of(src);
+	/* And how it came from its parent, what was done to its bytes and who made them - the engine's stamp
+	 * (oc_kid_push), read off the source and nowhere else. */
+	res->level = (uint8_t)kof_src_level_of(src);
+	res->xf = kof_src_xf_of(src, &res->xf_method);
+	res->made_by = kof_src_made_by(src);
+	/* And whether it stands for its parent in a tree a person reads - see
+	 * kof_result.stands_for_parent. */
+	res->stands_for_parent = (uint8_t)kof_src_stands_for_parent_of(src);
 	w->sc->cur.src = src;
 	/*
 	 * And the regions, if the producer named any - the one object
@@ -302,14 +305,10 @@ static void tree_scan_object(struct walk *w, const struct layer *cur,
 	kof_scan_kids_reset(w->sc);
 	w->sc->cur.want = cur->want;
 	w->sc->cur.want_level = cur->want_level;
-	w->sc->cur.n_xw = cur->n_xw;
-	for (uint32_t q = 0; q < cur->n_xw; q++) {
-		w->sc->cur.xw[q].rva = cur->xw[q][0];
-		w->sc->cur.xw[q].len = cur->xw[q][1];
-	}
+	w->sc->cur.xw = cur->xw;
 	w->sc->cur.derived_by = cur->derived_by;
 	sx_scan_object(w->sc, kof_src_buf(src), w->opt, res, cur->pdepth,
-		    cur->from_packer, cur->inherit_predict, kof_src_fmt_of(src));
+		    cur->inherit_predict, kof_src_fmt_of(src));
 	/*
 	 * A FILE THAT WAS NOT READ IN FULL: it ended before the size the system reported
 	 * (truncated while it was read) or a read failed - DAMAGED - or it was larger than
@@ -532,12 +531,10 @@ static void tree_report(struct walk *w, const struct layer *cur,
 		 * see kof_result.syms. */
 		res->syms = kof_src_syms_of(cur->src, &res->n_syms);
 		res->fixed = kof_src_fixed_of(cur->src, &res->n_fixed);
-		/* The module that opened THIS object, recorded by the
-		 * engine where it produced a child - see opened_by. */
-		res->opened_by = w->sc->obj.open.opened_by[0] ? w->sc->obj.open.opened_by
-						    : 0;
-		/* And which build of it, when the module settled one -
-		 * see kof_result.packer_build. */
+		/* The packer of THIS object as two values - the name the
+		 * module that opened it declared, and the version it read
+		 * from the file - see kof_result.opened_by. */
+		res->opened_by = kof_db_content(w->sc->eng, w->sc->obj.open.opened_by);
 		res->packer_build = w->sc->obj.open.packer_build[0]
 				 ? w->sc->obj.open.packer_build : 0;
 		/*
@@ -666,26 +663,17 @@ static void tree_take_kids(struct walk *w, struct layer_stack *sk,
 			}
 			sk->v[sk->n].src = kof_src_ref(w->sc->child.list[i]);
 			sk->v[sk->n].depth = cur->depth + 1;
-			sk->v[sk->n].from_packer = w->sc->child.packer &&
-					       w->sc->child.packer[i];
+			/* a packer layer is a child of level UNPACK: read off the source, the one carrier */
 			sk->v[sk->n].pdepth = cur->pdepth +
-				(sk->v[sk->n].from_packer ? 1u : 0u);
+				(kof_src_level_of(w->sc->child.list[i]) == KOF_LEVEL_UNPACK ? 1u : 0u);
 			sk->v[sk->n].want = w->sc->child.want
 					? w->sc->child.want[i] : 0u;
 			sk->v[sk->n].want_level = w->sc->child.want_level
 					? w->sc->child.want_level[i] : 0u;
-			sk->v[sk->n].n_xw = w->sc->child.n_xw
-					? w->sc->child.n_xw[i] : 0u;
-			if (sk->v[sk->n].n_xw > KGENOME_EMU_EXEC_WATCH)
-				sk->v[sk->n].n_xw = KGENOME_EMU_EXEC_WATCH;
-			for (uint32_t q = 0; q < sk->v[sk->n].n_xw; q++) {
-				const uint64_t *sx = w->sc->child.xw +
-					(size_t)i * KGENOME_EMU_EXEC_WATCH *
-					2u + (size_t)q * 2u;
-
-				sk->v[sk->n].xw[q][0] = sx[0];
-				sk->v[sk->n].xw[q][1] = sx[1];
-			}
+			if (w->sc->child.xw)
+				sk->v[sk->n].xw = w->sc->child.xw[i];
+			else
+				memset(&sk->v[sk->n].xw, 0, sizeof sk->v[sk->n].xw);
 			sk->v[sk->n].inherit_predict =
 				w->sc->child.family ? w->sc->child.family[i]
 						  : NULL;
@@ -755,6 +743,9 @@ static void scan_tree_body(struct walk *w, struct kof_objsrc *root, const char *
 		struct kof_result res;
 
 		tree_scan_object(w, &cur, &res);
+		/* KNOWN DEFECT RSN-1 (2026-11-22, M) [sev M]: tree_mark_refused runs only when `broken` is 0 (here and in its own checks), and tree_take_kids refuses a child past the depth allowance whatever it holds.
+		 * Trigger: an object that reads DAMAGED (a zip with a member past the end) at depth 64 whose members are past the allowance. Effect: they are not walked and limit_hits does not move: a silent cut.
+		 * Reproducer: tests/unit/reason_cross_stage.c (row "RSN-1 depth + damage" 0, pinned). Fix: call it always; count each refusal (limit_hits, once) whatever `broken` holds, set `broken` only when it is 0. */
 		if (!res.broken)
 			tree_mark_refused(w, &sk, &cur, &res);
 		tree_report(w, &cur, &res);
@@ -1088,6 +1079,10 @@ void sx_read_dir(struct walk *w, const char *dir, uint32_t depth)
  * delivered in part keeps its count and the cut is counted in limit_hits, as every other
  * budget that ends a tree early is. Measured by silent_oom_sweep (OOM_WALK_ROOT).
  */
+/* KNOWN DEFECT ADDMENU-D1 (2026-11-26, M) [sev L]: a file the host's verdict cache skipped is answered as one that did not open.
+ * Trigger: a single file whose verdict the cache holds (0 objects, the file opened fine). Effect: `none` (KOF_ERR_OPEN) is returned and
+ * kofscanner prints "cannot scan <file>" for a file it did not need to scan. Reproducer: kofscanner --db D --scan-files F twice (the
+ * second run: "cached 1 file(s) unchanged since the last scan" and "cannot scan F"). Fix: count the files the host skipped, answer 0. */
 static int walk_result(struct walk *w, int none)
 {
 	if (w->out_of_memory) {

@@ -27,6 +27,7 @@
 
 #include "../../kofexamine/kofeditor.h"
 #include "../../libkofeng/databases/diagsrc.h"
+#include "../../libkofeng/detectors/linkage/kofdiag.h"
 #include "../../libkofeng/kofcore/kofplatform.h"
 #include "known_miss.h"
 #include <kofmod/elf.h>
@@ -34,6 +35,7 @@
 
 static int fails, verbose, strict;
 static struct kof_editor E;
+#include "draft_cat.h"   /* the catalog a unit's family and variant name (dc_unit) */
 static char dir[300];
 
 #define CK(cond) do { \
@@ -197,7 +199,9 @@ static uint32_t matcher(int rule, uint32_t thresh, uint32_t mask)
 
 	memset(q, 0, sizeof *q);
 	q->kind = (uint8_t)GRP_KIND_STR;
-	q->rule = rule;
+	/* 3 is "Find any at an offset" (group.at_on): the offset is a property of a matcher now, not a fourth rule. */
+	q->rule = rule == 3 ? 1 : rule;
+	q->at_on = (uint8_t)(rule == 3);
 	q->thresh = thresh;
 	q->mask = mask;
 	return E.dr.n_grp++;
@@ -209,7 +213,7 @@ static struct cond *condition(const char *expr, uint8_t type, const char *tag)
 
 	memset(c, 0, sizeof *c);
 	snprintf(c->expr, sizeof c->expr, "%s", expr);
-	c->utype = (uint8_t)(type + 1u);
+	dc_unit(c->family, c->variant, type);
 	snprintf(c->tag, sizeof c->tag, "%s", tag);
 	return c;
 }
@@ -227,8 +231,7 @@ static void free_draft(void)
 static void header(void)
 {
 	free_draft();
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
+	dc_init(&E);
 	E.dr.fmt_mask = 1u << KOF_FMT_ELF;
 }
 
@@ -309,9 +312,9 @@ static void names_and_ids(void)
 
 	/* The same prefix in two spellings is one prefix: both are written, neither replaces the other. */
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "Flood");
-	condition("2", KOF_MALTYPE_BOTNET, "flood");
-	condition("3", KOF_MALTYPE_BOTNET, "flood_2");
+	condition("M1", KOF_MALTYPE_BOTNET, "Flood");
+	condition("M2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M3", KOF_MALTYPE_BOTNET, "flood_2");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 3);
 	CK(exists("botnet_mirai_flood_01.c") && exists("botnet_mirai_flood_02.c") && exists("botnet_mirai_flood_2_01.c"));
@@ -330,8 +333,8 @@ static void names_and_ids(void)
 	/* A hand-written file on the way: the new units go round it, and it is not touched. */
 	put("botnet_mirai_flood_02.c", "mine\n");
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
-	condition("2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 2 && exists("botnet_mirai_flood_01.c") && exists("botnet_mirai_flood_03.c"));
 	CK(same_as("botnet_mirai_flood_02.c", "mine\n"));
@@ -344,7 +347,7 @@ static void names_and_ids(void)
 		char leaf[64];
 
 		for (k = 0; k < MAX_GROUP; k++)
-			condition(k & 1u ? "2" : "1", KOF_MALTYPE_BOTNET, "flood");
+			condition(k & 1u ? "M2" : "M1", KOF_MALTYPE_BOTNET, "flood");
 		/* every second one is the same as the first: the draft has two distinct units, four times */
 		rc = gen(msg, sizeof msg);
 		CK(rc == (int)MAX_GROUP);
@@ -365,7 +368,7 @@ static void identical_units(void)
 
 	/* Run twice: the second writes nothing and says why. */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
 	rc = gen(msg, sizeof msg);
@@ -398,7 +401,7 @@ static void identical_units(void)
 	/* A different FORMAT or SUBTYPE or minimum size is a different diagnose too: the file the tree has targets
 	 * something else. */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
 	E.dr.fmt_mask = 1u << KOF_FMT_PE;
@@ -410,18 +413,18 @@ static void identical_units(void)
 	clean();
 
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
-	E.dr.opt_on[OPT_SIZE_MIN] = 1;
-	E.dr.opt_val[OPT_SIZE_MIN] = 4096;
+	E.dr.opt_on[OPT_SIZE] = 1;
+	E.dr.opt_val[OPT_SIZE] = 4096;
 	draft_links_reset(&E);   /* models a reopened draft: Save links what it wrote, and an edit of a linked unit is 'modified, not saved' */
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && count_files() == 2u);
 	clean();
 
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
 	E.dr.opt_on[OPT_ARCH] = 1;
@@ -433,10 +436,11 @@ static void identical_units(void)
 
 	/* A different VARIANT is a different diagnose. */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_B");
+	/* (2026-11-27: the variant is the unit's; another variant of the family is another type here, draft_cat.h) */
+	snprintf(E.dr.cnd[0].variant, sizeof E.dr.cnd[0].variant, "%s", dc_variant(KOF_MALTYPE_ROOTKIT));
 	draft_links_reset(&E);   /* models a reopened draft: Save links what it wrote, and an edit of a linked unit is 'modified, not saved' */
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && count_files() == 2u);
@@ -446,8 +450,8 @@ static void identical_units(void)
 	 * the next run writes nothing. Pinned as it is; whether two diagnoses that say the same belong in one tree is the
 	 * owner's call (report: open question Q-1). */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 2 && count_files() == 2u);
 	rc = gen(msg, sizeof msg);
@@ -456,10 +460,10 @@ static void identical_units(void)
 
 	/* Matchers in a different ORDER inside one condition ("1&2" against "2&1") say the same thing. */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "2&1");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "M2&M1");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 0 || rc == 1);                    /* either answer is honest; it must not crash or replace */
 	CK(count_files() <= 2u);
@@ -476,7 +480,7 @@ static void directory_attacks(void)
 
 	/* A file that exists and cannot be read is a TAKEN number, not a free one: the unit goes to the next. */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	put("botnet_mirai_flood_01.c", "locked\n");
 	{
 		char path[500];
@@ -526,8 +530,8 @@ static void directory_attacks(void)
 
 	/* Two units of a prefix with ONE hole left: the second is refused and NOTHING is written (all or nothing). */
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
-	condition("2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M2", KOF_MALTYPE_BOTNET, "flood");
 	for (k = 1; k <= 99u; k++) {
 		snprintf(leaf, sizeof leaf, "botnet_mirai_flood_%02u.c", k);
 		if (k != 7u)
@@ -551,8 +555,8 @@ static void reorder_after_removal(void)
 	int rc;
 
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");        /* A: alpha */
-	condition("2", KOF_MALTYPE_BOTNET, "flood");        /* B: beta */
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");        /* A: alpha */
+	condition("M2", KOF_MALTYPE_BOTNET, "flood");        /* B: beta */
 	rc = gen(msg, sizeof msg);
 	CK(rc == 2);
 	/* A goes: its file is DELETED by Save (the unit was loaded-by-save, so the link says which file). B is now the first unit of its prefix and would
@@ -561,7 +565,7 @@ static void reorder_after_removal(void)
 	rc = gen(msg, sizeof msg);
 	CK(rc == 0 && strstr(msg, "Deleted 1 file") != NULL && !exists("botnet_mirai_flood_01.c") && exists("botnet_mirai_flood_02.c") && count_files() == 1u);
 	/* C is new (gamma): it takes the first free number, _01 (A's file is gone), and B keeps _02 - never B renamed to what its position says. */
-	condition("3", KOF_MALTYPE_BOTNET, "flood");
+	condition("M3", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && exists("botnet_mirai_flood_01.c") && exists("botnet_mirai_flood_02.c") && count_files() == 2u);
 	{
@@ -609,7 +613,7 @@ static void name_versus_file(void)
 
 	/* a hand-written file holds _01: Generate writes the unit to _02, and the panel's name for it must be that file */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	put("botnet_mirai_flood_01.c", "mine\n");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && exists("botnet_mirai_flood_02.c"));
@@ -620,8 +624,8 @@ static void name_versus_file(void)
 
 	/* a write that fails part way (the file-size limit makes fclose fail, as a full disk does): nothing is left behind */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
-	condition("1&3", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M3", KOF_MALTYPE_BOTNET, "flood");
 	{
 		struct rlimit lo, was;
 
@@ -646,21 +650,22 @@ static void foreign_matchers(void)
 	int rc;
 	static struct mtn_block blk[1];
 
-	/* Two string matchers and a block matcher: the block matcher has no number a condition can write. */
+	/* Three string matchers and a block matcher (2026-11-26: the block matcher is leaf H1 and a condition may name it; it was a
+	 * matcher with no number a condition could write): M4 is a leaf the draft does not have. */
 	base3();
 	E.dr.blk = blk;
 	E.dr.n_blk = 1;
 	E.dr.grp[E.dr.n_grp].kind = (uint8_t)GRP_KIND_SIM;
-	E.dr.grp[E.dr.n_grp].utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1);
+	dc_unit(E.dr.grp[E.dr.n_grp].family, E.dr.grp[E.dr.n_grp].variant, KOF_MALTYPE_BOTNET);
 	snprintf(E.dr.grp[E.dr.n_grp].tag, sizeof E.dr.grp[0].tag, "sim");
 	E.dr.n_grp++;
-	condition("4", KOF_MALTYPE_BOTNET, "flood");
+	condition("M4", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
-	CK(rc < 0 && strstr(msg, "not on this tab") != NULL && count_files() == 0u);
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "0");
+	CK(rc < 0 && strstr(msg, "a leaf the draft does not have") != NULL && count_files() == 0u);
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "M0");
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && count_files() == 0u);
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "1&99999999999999999999");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "M1&M99999999999999999999");
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && count_files() == 0u);
 	/* A matcher with no marker, and a matcher whose threshold nothing can reach. */
@@ -674,7 +679,7 @@ static void foreign_matchers(void)
 		for (i = 0; i < E.dr.n_decl; i++)
 			E.dr.decl[i].grp = 0;
 	}
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "1");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "M1");
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "no marker") != NULL && count_files() == 0u);
 	E.dr.grp[0].rule = 2;
@@ -713,7 +718,7 @@ static void regions_and_markers(void)
 	use(1, g);
 	g = matcher(1, 0, CODE);
 	use(0, g);
-	condition("1&2&3", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2&M3", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
 	CK(parse_file("botnet_mirai_flood_01.c", &d) == 0);
@@ -737,14 +742,15 @@ static void regions_and_markers(void)
 	CK(count_items(&d, KDS_STR) == 2u);
 	clean();
 
-	/* an AT matcher names no range, whatever region its marker was found in; an AT over two markers is refused */
+	/* a matcher at an offset names no range, whatever region its marker was found in; over two strings it is one AT per
+	 * string joined by its mode, and Find at least N with 1 < N < count is refused (no engine call for it) */
 	header();
 	decl_text("MZ", 2u)->mask = CODE;
 	g = matcher(3, 0, 0);
 	use(0, g);
 	E.dr.grp[g].at_anchor = KOF_ANCHOR_BOF;
 	E.dr.grp[g].at_off = 0;
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
 	CK(parse_file("botnet_mirai_flood_01.c", &d) == 0);
@@ -765,7 +771,7 @@ static void regions_and_markers(void)
 			use(0, g);
 			E.dr.grp[g].at_anchor = (uint8_t)at[k].anchor;
 			E.dr.grp[g].at_off = at[k].off;
-			condition("1", KOF_MALTYPE_BOTNET, "flood");
+			condition("M1", KOF_MALTYPE_BOTNET, "flood");
 			rc = gen(msg, sizeof msg);
 			CK(rc == 1);
 			CK(parse_file("botnet_mirai_flood_01.c", &d) == 0);
@@ -780,9 +786,42 @@ static void regions_and_markers(void)
 	g = matcher(3, 0, 0);
 	use(0, g);
 	use(1, g);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
-	CK(rc < 0 && strstr(msg, "ONE marker") != NULL && count_files() == 0u);
+	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
+	/* several strings at an offset: ONE matcher, the engine's RANGE rule of one place (2026-11-25), its mode the matcher's */
+	CK(count_items(&d, KDS_RANGE) == 0u && count_items(&d, KDS_FIND) == 1u);
+	s = item_of(&d, KDS_FIND, 0);
+	CK(s && !strcmp(s->s1, "M1") && s->a == (unsigned)KOF_FORM_R_RANGE_ANY && s->b == (unsigned)KOF_ANCHOR_BOF &&
+	   s->v == 0u && s->v2 == 0u && s->t1 && !strcmp(s->t1, "s1, s2"));
+	clean();
+	E.dr.grp[g].rule = 0;                           /* Find all */
+	rc = gen(msg, sizeof msg);
+	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
+	s = item_of(&d, KDS_FIND, 0);
+	CK(s && s->a == (unsigned)KOF_FORM_R_RANGE_ALL);
+	clean();
+	decl_text("ZZ", 2u);
+	use(2, g);
+	E.dr.grp[g].rule = 2;                           /* Find at least 2 of 3 at an offset: RANGE_MULTI(2), no longer refused */
+	E.dr.grp[g].thresh = 2;
+	rc = gen(msg, sizeof msg);
+	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
+	s = item_of(&d, KDS_FIND, 0);
+	CK(s && s->a == (unsigned)KOF_FORM_R_RANGE_MULTI && (s->b >> 8) == 2u && (s->b & 0xffu) == (unsigned)KOF_ANCHOR_BOF);
+	clean();
+	/* Find in range: [16, 48] from the start, the end its own step */
+	E.dr.grp[g].at_range = 1;
+	E.dr.grp[g].at_off = 16;
+	E.dr.grp[g].at_end = 48;
+	rc = gen(msg, sizeof msg);
+	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
+	s = item_of(&d, KDS_FIND, 0);
+	CK(s && s->a == (unsigned)KOF_FORM_R_RANGE_MULTI && s->v == 16u && s->v2 == 48u);
+	clean();
+	E.dr.grp[g].at_end = 15;                        /* an end before the start is refused, nothing written */
+	rc = gen(msg, sizeof msg);
+	CK(rc < 0 && strstr(msg, "before its start") != NULL && count_files() == 0u);
 	clean();
 
 	/* options: wide + case, a whole word, a token; and the bytes a literal cannot spell */
@@ -806,7 +845,7 @@ static void regions_and_markers(void)
 		for (i = 0; i < E.dr.n_decl; i++)
 			use(i, g);
 	}
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
 	CK(parse_file("botnet_mirai_flood_01.c", &d) == 0);
@@ -844,7 +883,7 @@ static void regions_and_markers(void)
 			}
 			g = matcher(1, 0, KOF_SCAN_ALL);
 			use(0, g);
-			condition("1", KOF_MALTYPE_BOTNET, "flood");
+			condition("M1", KOF_MALTYPE_BOTNET, "flood");
 			rc = gen(msg, sizeof msg);
 			if (!(rc < 0 && count_files() == 0u))
 				printf("  note: %s -> rc %d\n", bad[k].what, rc);
@@ -861,7 +900,7 @@ static void regions_and_markers(void)
 			decl_text(big, 513u);
 			g = matcher(1, 0, KOF_SCAN_ALL);
 			use(0, g);
-			condition("1", KOF_MALTYPE_BOTNET, "flood");
+			condition("M1", KOF_MALTYPE_BOTNET, "flood");
 			rc = gen(msg, sizeof msg);
 			CK(rc < 0 && count_files() == 0u);
 			E.dr.decl[0].nbytes = E.dr.decl[0].len = 512u;
@@ -888,7 +927,7 @@ static void caps_of_a_unit(void)
 	g = matcher(2, 2, KOF_SCAN_ALL);
 	use(0, g);
 	use(1, g);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0 && count_items(&d, KDS_STR) == 2u);
 	clean();
@@ -898,12 +937,13 @@ static void caps_of_a_unit(void)
 	decl_text("", 0u);
 	g = matcher(1, 0, KOF_SCAN_ALL);
 	use(0, g);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "empty marker") != NULL && count_files() == 0u);
 	clean();
 
-	/* 16 markers in a matcher are the most there is; 17 are refused (a draft holds 32) */
+	/* 16 and 17 markers in a matcher are both written (2026-11-26: a matcher's markers grow, the bound is its one-byte count, 255,
+	 * pinned by diag_form_generate; 17 were refused before) */
 	for (k = 16; k <= 17; k++) {
 		header();
 		for (i = 0; i < k; i++) {
@@ -915,12 +955,9 @@ static void caps_of_a_unit(void)
 		g = matcher(1, 0, KOF_SCAN_ALL);
 		for (i = 0; i < k; i++)
 			use(i, g);
-		condition("1", KOF_MALTYPE_BOTNET, "flood");
+		condition("M1", KOF_MALTYPE_BOTNET, "flood");
 		rc = gen(msg, sizeof msg);
-		if (k == 16u)
-			CK(rc == 1);
-		else
-			CK(rc < 0 && strstr(msg, "more than sixteen") != NULL && count_files() == 0u);
+		CK(rc == 1);
 		clean();
 	}
 
@@ -939,7 +976,7 @@ static void caps_of_a_unit(void)
 		for (k = 0; k < 10u; k++)
 			use(g * 10u + k, g);
 	}
-	condition("1&2&3&4", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2&M3&M4", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(E.dr.n_decl == 40u);
 	CK(rc == 1);
@@ -961,7 +998,7 @@ static void caps_of_a_unit(void)
 			use(i, g);
 		}
 	}
-	condition("1&2&3&4&5&6&7&8", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2&M3&M4&M5&M6&M7&M8", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	if (rc == 1) {
 		CK(parse_file("botnet_mirai_flood_01.c", &d) == 0 && count_items(&d, KDS_RANGE) == 8u && count_items(&d, KDS_FIND) == 8u);
@@ -985,19 +1022,20 @@ static void caps_of_a_unit(void)
 		for (k = 0; k < 4u; k++)
 			use(i * 4u + k, g);
 	}
-	condition("1&2&3&4&5&6&7&8", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2&M3&M4&M5&M6&M7&M8", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0 && count_items(&d, KDS_STR) == 32u);
 	if (rc != 1)
 		printf("  note: 32 big markers -> %d %s\n", rc, msg);
 	clean();
 
-	/* a unit type outside the list is refused or written in a form that reads back, never a crash */
+	/* a variant the catalog does not have gives no type, and the unit is refused with that reason, never a crash (2026-11-27: the type
+	 * is the variant's, kof_famcat_variant_type; a type outside the list could be set by hand before) */
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
-	E.dr.cnd[0].utype = 250;
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
+	snprintf(E.dr.cnd[0].variant, sizeof E.dr.cnd[0].variant, "%s", "Mirai_none");
 	rc = gen(msg, sizeof msg);
-	CK(rc == 1 ? parse_file("malware_mirai_flood_01.c", &d) == 0 || count_files() == 1u : count_files() == 0u);
+	CK(rc < 0 && strstr(msg, "its variant gives no type") != NULL && count_files() == 0u);
 	clean();
 }
 
@@ -1006,20 +1044,20 @@ static void caps_of_a_unit(void)
 static void expression_forms(void)
 {
 	static const struct { const char *expr; const char *want; } good[] = {
-		{ "1&2", "m1 && m2" },
-		{ "1&&2", "m1 && m2" },
-		{ "1|2", "m1 || m2" },
-		{ "1||2", "m1 || m2" },
-		{ "1 & 2", "m1 && m2" },
-		{ "!1", "!m1" },
-		{ "! 1", "!m1" },
-		{ "!1&2", "!m1 && m2" },
-		{ "(1|2)&!3", "(m1 || m2) && !m3" },
-		{ "!(1&2)", "!(m1 && m2)" },
-		{ "((1))", "((m1))" },
-		{ "007", "m7" },
+		{ "M1&M2", "M1 && M2" },
+		{ "M1&&M2", "M1 && M2" },
+		{ "M1|M2", "M1 || M2" },
+		{ "M1||M2", "M1 || M2" },
+		{ "M1 & M2", "M1 && M2" },
+		{ "!M1", "!M1" },
+		{ "! M1", "!M1" },
+		{ "!M1&M2", "!M1 && M2" },
+		{ "(M1|M2)&!M3", "(M1 || M2) && !M3" },
+		{ "!(M1&M2)", "!(M1 && M2)" },
+		{ "((M1))", "((M1))" },
+		{ "M007", "M7" },
 	};
-	static const char *const bad[] = { "", "&", "1&", "&1", "()", "(1", "1)", "1 2", "1&|2", "!", "a", "1&x", "1.5", "4", "12345", "1)(2" };
+	static const char *const bad[] = { "", "&", "M1&", "&M1", "()", "(M1", "M1)", "M1 M2", "M1&|M2", "!", "a", "M1&x", "M1.5", "M4", "M12345", "M1)(M2" };
 	char msg[300];
 	unsigned k;
 	int rc;
@@ -1029,7 +1067,7 @@ static void expression_forms(void)
 
 		base3();
 		/* matcher 7 does not exist: "007" is meant as a number that names no matcher, so use a draft of seven */
-		if (!strcmp(good[k].expr, "007")) {
+		if (!strcmp(good[k].expr, "M007")) {
 			uint32_t g;
 
 			while (E.dr.n_grp < 7u) {
@@ -1055,9 +1093,9 @@ static void expression_forms(void)
 		condition(bad[k], KOF_MALTYPE_BOTNET, "flood");
 		rc = gen(msg, sizeof msg);
 		/* the writer says it (not only the reader, which refuses the file after it is written) */
-		if (!strcmp(bad[k], "1)") || !strcmp(bad[k], "1)(2") || !strcmp(bad[k], "(1"))
+		if (!strcmp(bad[k], "M1)") || !strcmp(bad[k], "M1)(M2") || !strcmp(bad[k], "(M1"))
 			CK(strstr(msg, "does not match") != NULL);
-		if (!strcmp(bad[k], "1)")) {
+		if (!strcmp(bad[k], "M1)")) {
 			/* a surplus ")" is written as KOF_DIAG_EXPR(m1)); and read back as m1 */
 			CK(rc < 0 && count_files() == 0u);
 			clean();
@@ -1077,12 +1115,12 @@ static void expression_forms(void)
 		static struct kof_dsrc d;
 
 		base3();
-		condition("!!1&2", KOF_MALTYPE_BOTNET, "flood");
+		condition("!!M1&M2", KOF_MALTYPE_BOTNET, "flood");
 		CK(cnd_neg(&E, &E.dr.cnd[0], 0) == 0);          /* "!!" is two negations, as the file reads it */
 		rc = gen(msg, sizeof msg);
 		if (rc == 1) {
 			CK(parse_file("botnet_mirai_flood_01.c", &d) == 0);
-			CK((bangs_before(expr_of(&d), "m1") & 1) == cnd_neg(&E, &E.dr.cnd[0], 0));
+			CK((bangs_before(expr_of(&d), "M1") & 1) == cnd_neg(&E, &E.dr.cnd[0], 0));
 		} else {
 			CK(rc < 0);                 /* refusing "!!" is the other honest answer */
 		}
@@ -1093,11 +1131,11 @@ static void expression_forms(void)
 		static struct kof_dsrc d;
 
 		base3();
-		condition("1&!!!2", KOF_MALTYPE_BOTNET, "flood");
+		condition("M1&!!!M2", KOF_MALTYPE_BOTNET, "flood");
 		rc = gen(msg, sizeof msg);
 		if (rc == 1) {
 			CK(parse_file("botnet_mirai_flood_01.c", &d) == 0);
-			CK((bangs_before(expr_of(&d), "m2") & 1) == cnd_neg(&E, &E.dr.cnd[0], 1));
+			CK((bangs_before(expr_of(&d), "M2") & 1) == cnd_neg(&E, &E.dr.cnd[0], 1));
 		}
 		clean();
 	}
@@ -1118,66 +1156,66 @@ static void expression_rewrites(void)
 		use(k, g);
 	}
 	cnd_add(&E);
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&(2|3)");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&(M2|M3)");
 	grp_remove(&E, 3);
-	CK(!strcmp(E.dr.cnd[0].expr, "1&(2|3)"));
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "!(1|2)&3");
+	CK(!strcmp(E.dr.cnd[0].expr, "M1&(M2|M3)"));
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "!(M1|M2)&M3");
 	E.dr.n_grp = 4;
 	E.dr.decl[3].grp = 1u << 3;
 	grp_remove(&E, 3);
-	CK(!strcmp(E.dr.cnd[0].expr, "!(1|2)&3"));
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&2|3");      /* op 0 is AND: a mixed typed expression */
+	CK(!strcmp(E.dr.cnd[0].expr, "!(M1|M2)&M3"));
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&M2|M3");      /* op 0 is AND: a mixed typed expression */
 	E.dr.n_grp = 4;
 	E.dr.decl[3].grp = 1u << 3;
 	grp_remove(&E, 3);
-	CK(!strcmp(E.dr.cnd[0].expr, "1&2|3"));
+	CK(!strcmp(E.dr.cnd[0].expr, "M1&M2|M3"));
 
 	/* the same for the negate button and for the switch button on a typed expression: only the id they act on changes */
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&(2|3)");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&(M2|M3)");
 	E.dr.n_grp = 3;
 	cnd_negate_matcher(&E, &E.dr.cnd[0], 0);
-	CK(!strcmp(E.dr.cnd[0].expr, "!1&(2|3)"));
+	CK(!strcmp(E.dr.cnd[0].expr, "!M1&(M2|M3)"));
 	/* P-1: remove and switch act on the id and leave the rest of a typed expression; a group left empty goes with its operator */
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&(2|3)");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&(M2|M3)");
 	cnd_drop_matcher(&E, &E.dr.cnd[0], 1);
-	EQ(E.dr.cnd[0].expr, "1&(3)");
+	EQ(E.dr.cnd[0].expr, "M1&(M3)");
 	cnd_drop_matcher(&E, &E.dr.cnd[0], 2);
-	EQ(E.dr.cnd[0].expr, "1");
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&2|3");
+	EQ(E.dr.cnd[0].expr, "M1");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&M2|M3");
 	cnd_drop_matcher(&E, &E.dr.cnd[0], 1);
-	EQ(E.dr.cnd[0].expr, "1|3");
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "!(1|2)&!!3");
+	EQ(E.dr.cnd[0].expr, "M1|M3");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "!(M1|M2)&!!M3");
 	cnd_drop_matcher(&E, &E.dr.cnd[0], 2);
-	EQ(E.dr.cnd[0].expr, "!(1|2)");
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&(2|3)");
+	EQ(E.dr.cnd[0].expr, "!(M1|M2)");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&(M2|M3)");
 	E.dr.n_grp = 4;
 	cnd_swap_matcher(&E, 0, 0, 3);
-	EQ(E.dr.cnd[0].expr, "4&(2|3)");
+	EQ(E.dr.cnd[0].expr, "M4&(M2|M3)");
 	/* "!!1" is negated twice, so one Negate adds one more "!" and the matcher is negated */
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "!!1&2");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "!!M1&M2");
 	cnd_negate_matcher(&E, &E.dr.cnd[0], 0);
-	EQ(E.dr.cnd[0].expr, "!!!1&2");
+	EQ(E.dr.cnd[0].expr, "!!!M1&M2");
 	CK(cnd_neg(&E, &E.dr.cnd[0], 0) == 1);
 	E.dr.n_grp = 3;
 	/* a plain list is renumbered the way it always was */
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&!3");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&!M3");
 	E.dr.n_grp = 3;
 	E.dr.decl[1].grp = 1u << 1;
 	grp_remove(&E, 1);
-	EQ(E.dr.cnd[0].expr, "1&!2");
+	EQ(E.dr.cnd[0].expr, "M1&!M2");
 	grp_remove(&E, 0);
-	EQ(E.dr.cnd[0].expr, "!1");
+	EQ(E.dr.cnd[0].expr, "!M1");
 	grp_remove(&E, 0);
 	EQ(E.dr.cnd[0].expr, "");
 	free_draft();
 
-	/* A rewrite that does not fit keeps every id it was given: the 64-byte expression holds 32 ids, and the one-digit
-	 * list "1&2&..." is the most a person can type. Negating matcher 1 must not drop the ids after the 14th. */
+	/* A rewrite that does not fit keeps every id it was given: the 64-byte expression holds 21 leaf names ("M1&M2&...",
+	 * 2026-11-26: it held 32 bare digits before), the most a person can type. Negating matcher 8 must not drop the ids after it. */
 	header();
 	for (g = 0; g < 8u; g++)
 		(void)matcher(1, 0, KOF_SCAN_ALL);
 	cnd_add(&E);
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "1&2&3&4&5&6&7&8&1&2&3&4&5&6&7&8&1&2&3&4&5&6&7&8");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "%s", "M1&M2&M3&M4&M5&M6&M7&M8&M1&M2&M3&M4&M5&M6&M7&M8&M1&M2&M3&M4&M5");
 	{
 		size_t before = strlen(E.dr.cnd[0].expr), ids_before = 0, ids_after = 0, i;
 
@@ -1202,7 +1240,7 @@ static void removals(void)
 	 * generate rather than writing a matcher that names a marker that is gone. */
 	base3();
 	use(1, 0);                                      /* matcher 1 = (alpha, beta) any */
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	decl_remove(&E, 0);                             /* alpha goes: the marker numbers shift down */
 	CK(E.dr.n_decl == 2u);
 	CK(E.dr.decl[0].grp == 3u);                     /* beta, used by matchers 1 and 2 */
@@ -1216,13 +1254,13 @@ static void removals(void)
 		CK(parse_file("botnet_mirai_flood_01.c", &d) == 0);
 		CK(count_items(&d, KDS_STR) == 1u);
 		f = item_of(&d, KDS_FIND, 0);
-		CK(f && f->t1 && !strcmp(f->t1, "s0"));
+		CK(f && f->t1 && !strcmp(f->t1, "s1"));        /* numbered from 1, as the strings table (owner, 2026-11-25) */
 	}
 	clean();
 
 	/* The last marker of a matcher goes: the unit is refused with the reason and nothing is written. */
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	decl_remove(&E, 0);
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "no marker") != NULL && count_files() == 0u);
@@ -1231,10 +1269,10 @@ static void removals(void)
 	/* A matcher goes while a condition names it: the condition keeps the numbers that are left, and a condition left with
 	 * none is refused, not written empty. */
 	base3();
-	condition("1&3", KOF_MALTYPE_BOTNET, "flood");
-	condition("2", KOF_MALTYPE_BOTNET, "c2");
+	condition("M1&M3", KOF_MALTYPE_BOTNET, "flood");
+	condition("M2", KOF_MALTYPE_BOTNET, "c2");
 	grp_remove(&E, 1);
-	EQ(E.dr.cnd[0].expr, "1&2");
+	EQ(E.dr.cnd[0].expr, "M1&M2");
 	EQ(E.dr.cnd[1].expr, "");
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "condition 2") != NULL && count_files() == 0u);
@@ -1259,25 +1297,29 @@ static void removals(void)
 	E.dr.grp[3].rule = 2;
 	E.dr.grp[3].thresh = 2;
 	CK(grp_thresh_eff(&E, 3) == 2u);
-	E.dr.grp[3].rule = 3;
+	E.dr.grp[3].rule = 1;
+	E.dr.grp[3].at_on = 1;                          /* at an offset the mode decides it, as it does in a region */
 	CK(grp_thresh_eff(&E, 3) == 1u);
+	E.dr.grp[3].rule = 0;
+	CK(grp_thresh_eff(&E, 3) == 2u);
+	E.dr.grp[3].at_on = 0;
 	E.dr.n_grp = 3;
 	E.dr.decl[0].grp = 1u;
 	E.dr.decl[1].grp = 2u;
 	free_draft();
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
-	condition("2", KOF_MALTYPE_BOTNET, "c2");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M2", KOF_MALTYPE_BOTNET, "c2");
 
 	/* Removing a condition renumbers nothing in the others; removing a non-existent one does nothing (undo of nothing) */
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
-	condition("2", KOF_MALTYPE_BOTNET, "c2");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M2", KOF_MALTYPE_BOTNET, "c2");
 	cnd_remove(&E, 5);
 	CK(E.dr.n_cnd == 2u);
 	cnd_remove(&E, 0);
 	CK(E.dr.n_cnd == 1u);
-	EQ(E.dr.cnd[0].expr, "2");
+	EQ(E.dr.cnd[0].expr, "M2");
 	cnd_remove(&E, 0);
 	cnd_remove(&E, 0);
 	CK(E.dr.n_cnd == 0u);
@@ -1350,7 +1392,7 @@ static void edit_commit(void)
 	header();
 	d = decl_hex("41 42 43");
 	d->len = 3;
-	set_edit("41 4");
+	set_edit("M41 M4");
 	decl_edit_commit(&E, 0);
 	CK(!strcmp(d->hexs, "41 42 43") && d->len == 3u);
 	set_edit("");
@@ -1399,7 +1441,7 @@ static void hex_spellings(void)
 	CK(decl_from_hexs(d) == 1 && d->len == 3u && d->span_max == 3u);
 	snprintf(d->hexs, sizeof d->hexs, "%s", "6A 40 [4-6] 8D");
 	CK(decl_from_hexs(d) == 1 && d->len < d->span_max);
-	snprintf(d->hexs, sizeof d->hexs, "%s", "41 4");
+	snprintf(d->hexs, sizeof d->hexs, "%s", "M41 M4");
 	CK(decl_from_hexs(d) == 0 && d->len == 0u && d->span_max == 0u);
 	snprintf(d->hexs, sizeof d->hexs, "%s", "");
 	CK(decl_from_hexs(d) == 0);
@@ -1423,7 +1465,7 @@ static void hex_spellings(void)
 	d->hex = DECL_HEX;
 	snprintf(d->hexs, sizeof d->hexs, "%s", "41 42");
 	CK(decl_pattern(d, prog, &pat, &plen, &kind, &flags) == 1 && kind == KOF_STR_HEX && flags == 0u);
-	snprintf(d->hexs, sizeof d->hexs, "%s", "41 4");
+	snprintf(d->hexs, sizeof d->hexs, "%s", "M41 M4");
 	CK(decl_pattern(d, prog, &pat, &plen, &kind, &flags) == 0);
 	d->hexs[0] = 0;
 	d->nbytes = d->len = 0;
@@ -1462,7 +1504,7 @@ static void header_formats_and_hex_markers(void)
 			n++;
 		}
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	E.dr.fmt_mask = mask;
 	E.dr.grp[0].mask = KOF_SCAN_ALL;
 	rc = gen(msg, sizeof msg);
@@ -1492,7 +1534,7 @@ static void header_formats_and_hex_markers(void)
 	g = matcher(1, 0, KOF_SCAN_ALL);
 	for (k = 0; k < 4u; k++)
 		use(k, g);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
 	x = item_of(&d, KDS_STR, 0);
@@ -1515,23 +1557,29 @@ static void gaps_of_the_writer(void)
 	uint32_t g, i;
 	int rc;
 
-	/* the header's options: a subtype and an architecture are written, a maximum size and an architecture past 64 are refused */
+	/* the header's options: a subtype, an architecture and a size with its operator are written, an architecture past 64 is refused */
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	E.dr.opt_on[OPT_SUBTYPE] = 1;
 	E.dr.opt_val[OPT_SUBTYPE] = 2;
 	E.dr.opt_on[OPT_ARCH] = 1;
 	E.dr.opt_val[OPT_ARCH] = 3;
-	E.dr.opt_on[OPT_SIZE_MIN] = 1;
-	E.dr.opt_val[OPT_SIZE_MIN] = 4096;
+	E.dr.opt_on[OPT_SIZE] = 1;
+	E.dr.opt_val[OPT_SIZE] = 4096;
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
 	CK(count_items(&d, KDS_SUBTYPE) == 1u && count_items(&d, KDS_ATTRB) == 2u && count_items(&d, KDS_FORMAT) == 1u);
 	clean();
-	E.dr.opt_on[OPT_SIZE_MAX] = 1;
+	/* A maximum size is the size row's comparison (owner, 2026-11-25: one File size row with an operator): written, with
+	 * the operator in the fact word, and read back as the same condition. */
+	E.dr.opt_op[OPT_SIZE] = KOF_FACT_OP_LE;
 	rc = gen(msg, sizeof msg);
-	CK(rc < 0 && strstr(msg, "maximum size") != NULL && count_files() == 0u);
-	E.dr.opt_on[OPT_SIZE_MAX] = 0;
+	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
+	CK(count_items(&d, KDS_ATTRB) == 2u && item_of(&d, KDS_ATTRB, 1) &&
+	   item_of(&d, KDS_ATTRB, 1)->a == (uint16_t)(KOF_FACT_SIZE_MIN | KOF_FACT_OP_WORD(KOF_FACT_OP_LE)) &&
+	   item_of(&d, KDS_ATTRB, 1)->v == 4096u);
+	clean();
+	E.dr.opt_op[OPT_SIZE] = KOF_FACT_OP_NATIVE;
 	E.dr.opt_val[OPT_ARCH] = 64;
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "64") != NULL && count_files() == 0u);
@@ -1551,7 +1599,7 @@ static void gaps_of_the_writer(void)
 	base3();
 	memset(longtag, 'x', 50);
 	longtag[50] = 0;
-	condition("1", KOF_MALTYPE_BOTNET, longtag);
+	condition("M1", KOF_MALTYPE_BOTNET, longtag);
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "too long") != NULL && count_files() == 0u);
 	clean();
@@ -1561,7 +1609,7 @@ static void gaps_of_the_writer(void)
 	decl_text("sym-name", 8u);
 	g = matcher(1, 0, KOF_SCAN_SYM_IMP | KOF_SCAN_SYM_EXP);
 	use(0, g);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
 	{
@@ -1591,7 +1639,7 @@ static void gaps_of_the_writer(void)
 		decl_hex(big);
 		g = matcher(1, 0, KOF_SCAN_ALL);
 		use(0, g);
-		condition("1", KOF_MALTYPE_BOTNET, "flood");
+		condition("M1", KOF_MALTYPE_BOTNET, "flood");
 		rc = gen(msg, sizeof msg);
 		CK(rc < 0 && strstr(msg, "511") != NULL && count_files() == 0u);
 	}
@@ -1605,14 +1653,14 @@ static void gaps_of_the_writer(void)
 	}
 	g = matcher(1, 0, KOF_SCAN_ALL);
 	use(0, g);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc < 0 && strstr(msg, "170") != NULL && count_files() == 0u);
 	clean();
 
 	/* a big file already in the directory is read whole and compared; a unit that cannot be written beside it says why */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	{
 		char path[500];
 		FILE *f;
@@ -1638,8 +1686,8 @@ static void gaps_of_the_writer(void)
 
 	/* the second unit's number is a file that cannot be opened: its write fails and the first unit's file is taken back */
 	base3();
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
-	condition("2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M2", KOF_MALTYPE_BOTNET, "flood");
 	put("botnet_mirai_flood_02.c", "locked\n");
 	{
 		char path[500];
@@ -1679,7 +1727,7 @@ static void gaps_of_the_writer(void)
 
 	/* a file in the tree that says the same in other words (a comment, blank lines) is the unit: nothing is written */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
 	{
@@ -1715,7 +1763,7 @@ static void gaps_of_the_writer(void)
 		decl_hex(hx);
 		g = matcher(1, 0, KOF_SCAN_ALL);
 		use(0, g);
-		condition("1", KOF_MALTYPE_BOTNET, "flood");
+		condition("M1", KOF_MALTYPE_BOTNET, "flood");
 		rc = gen(msg, sizeof msg);
 		if (i == 511u)
 			CK(rc == 1 || strstr(msg, "511") == NULL);
@@ -1739,7 +1787,6 @@ static void gaps_of_the_model(void)
 {
 	static int edit_open;
 	uint32_t g;
-	char out[64];
 
 	/* rng_holds: the whole object holds everything, otherwise a region must overlap */
 	CK(rng_holds(KOF_SCAN_ALL, CODE) && rng_holds(CODE, KOF_SCAN_ALL) && rng_holds(CODE | DATA, DATA));
@@ -1748,7 +1795,7 @@ static void gaps_of_the_model(void)
 	/* a box open on a row that moves is closed by every removal */
 	base3();
 	E.edit = &edit_open;
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	edit_open = 7;
 	grp_remove(&E, 2);
 	CK(edit_open == 0);
@@ -1761,7 +1808,9 @@ static void gaps_of_the_model(void)
 	E.edit = NULL;
 	CK(E.dr.cur_grp < E.dr.n_grp);
 
-	/* a switch to a matcher of the other tab does nothing; the matcher in hand stays inside the table */
+	/* a switch to a matcher of the other tab is a switch like any (2026-11-26: a condition names leaves of every kind; it did
+	 * nothing before): M1 gives its place to H2 where it stands (2026-11-27: the structure is the author's and is not reordered; it was
+	 * put back in the row's order, "M2&H2"); the matcher in hand stays inside the table */
 	{
 		static struct mtn_block blk1[1];
 
@@ -1770,9 +1819,9 @@ static void gaps_of_the_model(void)
 		E.dr.n_blk = 1;
 		E.dr.grp[E.dr.n_grp++].kind = (uint8_t)GRP_KIND_SIM;
 		E.dr.grp[E.dr.n_grp++].kind = (uint8_t)GRP_KIND_SIM;
-		condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+		condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 		cnd_swap_matcher(&E, 0, 0, 4);
-		EQ(E.dr.cnd[0].expr, "1&2");
+		EQ(E.dr.cnd[0].expr, "H2&M2");
 		E.dr.blk = NULL;
 		E.dr.n_blk = 0;
 		E.dr.cur_grp = 3;
@@ -1793,8 +1842,8 @@ static void gaps_of_the_model(void)
 		E.dr.blk = NULL;
 		E.dr.n_blk = 0;
 		base3();
-		condition("1", KOF_MALTYPE_BOTNET, "a");
-		condition("1", KOF_MALTYPE_BOTNET, "b");
+		condition("M1", KOF_MALTYPE_BOTNET, "a");
+		condition("M1", KOF_MALTYPE_BOTNET, "b");
 		E.dr.cur_cnd = 1;
 		cnd_remove(&E, 1);
 		CK(E.dr.cur_cnd == 0u);
@@ -1806,7 +1855,7 @@ static void gaps_of_the_model(void)
 		/* the room check of a removal keeps every id of a long typed expression */
 		cnd_add(&E);
 		E.dr.n_grp = MAX_GROUP;
-		snprintf(E.dr.cnd[E.dr.n_cnd - 1u].expr, 64, "%s", "1&2&3&4&5&6&7&1&2&3&4&5&6&7&1&2&3&4&5&6&7&1&2&3&4&5&6&7&1&2&3&4");
+		snprintf(E.dr.cnd[E.dr.n_cnd - 1u].expr, 64, "%s", "M1&M2&M3&M4&M5&M6&M7&M1&M2&M3&M4&M5&M6&M7&M1&M2&M3&M4&M5&M6&M7");
 		grp_remove(&E, 7);
 		{
 			size_t i, ids = 0;
@@ -1814,7 +1863,7 @@ static void gaps_of_the_model(void)
 
 			for (i = 0; x[i]; i++)
 				ids += x[i] >= '0' && x[i] <= '9';
-			CK(ids == 32u);                  /* matcher 8 is named by none: all 32 ids stay */
+			CK(ids == 21u);                  /* matcher 8 is named by none: all 21 ids stay (21 leaf names fill the 64 bytes) */
 		}
 		free_draft();
 	}
@@ -1860,17 +1909,16 @@ static void gaps_of_the_model(void)
 
 	/* the draft says whether it changed since it was saved; clearing it empties it and says so */
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	draft_mark_saved(&E);
 	CK(!draft_edited(&E));
 	E.dr.grp[0].rule = 2;
 	CK(draft_edited(&E));
-	E.dr.opt_on[OPT_SIZE_MIN] = 1;
-	cnd_canon(&E, 0, out, sizeof out);
-	EQ(out, "1&2");
+	E.dr.opt_on[OPT_SIZE] = 1;
+	EQ(E.dr.cnd[0].expr, "M1&M2");
 	draft_reset(&E);
-	CK(E.dr.n_decl == 0u && E.dr.n_grp == 0u && E.dr.n_cnd == 0u && E.dr.n_rng_add == 0u && !E.dr.family[0] && !E.dr.variant[0]);
-	CK(!E.dr.opt_on[OPT_SIZE_MIN] && !draft_edited(&E));
+	CK(E.dr.n_decl == 0u && E.dr.n_grp == 0u && E.dr.n_cnd == 0u && E.dr.n_rng_add == 0u);
+	CK(!E.dr.opt_on[OPT_SIZE] && !draft_edited(&E));
 	CK(!strcmp(E.dr.warn, "") || E.dr.warn[0] == 'P');
 	/* refresh over markers that are in no object: they are counted as not here and left as declared */
 	base3();
@@ -1917,10 +1965,10 @@ static void region_list(void)
 
 	/* deleting a range a matcher searches takes the matchers with it; the markers stay, free; a condition that named
 	 * them keeps the numbers that are left */
-	condition("1&2&3", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2&M3", KOF_MALTYPE_BOTNET, "flood");
 	rng_delete(&E, CODE, 0);
 	CK(E.dr.n_grp == 1u && E.dr.n_decl == 3u);
-	EQ(E.dr.cnd[0].expr, "1");
+	EQ(E.dr.cnd[0].expr, "M1");
 	CK(decl_free(&E) == 2u);
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1);
@@ -1982,7 +2030,7 @@ static void region_default(void)
 	use(0, g);
 	g = matcher(1, 0, 0);                           /* this one was never given a range */
 	use(0, g);
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
 	decl_sync_ranges(&E);
 	rc = gen(msg, sizeof msg);
 	CK(rc == 1 && parse_file("botnet_mirai_flood_01.c", &d) == 0);
@@ -2006,18 +2054,18 @@ static void hash_sees_the_edit(void)
 	uint32_t h0, h1;
 
 	base3();
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
-	E.dr.opt_on[OPT_SIZE_MIN] = 1;
-	E.dr.opt_val[OPT_SIZE_MIN] = 4096;
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
+	E.dr.opt_on[OPT_SIZE] = 1;
+	E.dr.opt_val[OPT_SIZE] = 4096;
 	h0 = draft_hash(&E);
-	E.dr.opt_val[OPT_SIZE_MIN] = 4097;
+	E.dr.opt_val[OPT_SIZE] = 4097;
 	CK(draft_hash(&E) != h0);                       /* the low byte: seen */
-	E.dr.opt_val[OPT_SIZE_MIN] = 8192;
+	E.dr.opt_val[OPT_SIZE] = 8192;
 	h1 = draft_hash(&E);
 	CK(h1 != h0);                          /* byte 1 of the size: unseen */
-	E.dr.opt_val[OPT_SIZE_MIN] = 4096u + (1ull << 48);
+	E.dr.opt_val[OPT_SIZE] = 4096u + (1ull << 48);
 	CK(draft_hash(&E) != h0);                       /* the upper word of the 64-bit value */
-	E.dr.opt_val[OPT_SIZE_MIN] = 4096;
+	E.dr.opt_val[OPT_SIZE] = 4096;
 	E.dr.grp[0].mask = 0x100u;
 	h0 = draft_hash(&E);
 	E.dr.grp[0].mask = 0x200u;
@@ -2032,10 +2080,14 @@ static void hash_sees_the_edit(void)
 	E.dr.rng_add[0] = 0;
 
 	/* an AT matcher's anchor and step, and a wide marker, are written (form_condition, form_str): they are edits */
-	E.dr.grp[0].rule = 3;
+	E.dr.grp[0].rule = 1;
+	E.dr.grp[0].at_on = 1;
 	E.dr.grp[0].at_anchor = KOF_ANCHOR_BOF;
 	E.dr.grp[0].at_off = 16;
 	h0 = draft_hash(&E);
+	E.dr.grp[0].at_on = 0;
+	CK(draft_hash(&E) != h0);                       /* the offset taken away is an edit */
+	E.dr.grp[0].at_on = 1;
 	E.dr.grp[0].at_off = 32;
 	CK(draft_hash(&E) != h0);
 	E.dr.grp[0].at_off = 16 + (1ll << 32);
@@ -2054,9 +2106,9 @@ static void hash_sees_the_edit(void)
 	E.dr.cnd[0].op = 1;
 	CK(draft_hash(&E) != h0);
 	E.dr.cnd[0].op = 0;
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "1|2");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "M1|M2");
 	CK(draft_hash(&E) != h0);
-	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "1&2");
+	snprintf(E.dr.cnd[0].expr, sizeof E.dr.cnd[0].expr, "M1&M2");
 	E.dr.decl[0].icase = 1;
 	CK(draft_hash(&E) != h0);
 	E.dr.decl[0].icase = 0;

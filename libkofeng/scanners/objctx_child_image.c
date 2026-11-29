@@ -103,7 +103,7 @@ static int imp_slot_fits(uint64_t iat_rva, uint64_t img_n, uint32_t width)
 
 /* Defined with kof_scan_emu_unpack, which is the other caller. */
 
-int oc_import(const struct kof_obj_ctx *ctx, const char *dll,
+int oc_rebuild_import(const struct kof_obj_ctx *ctx, const char *dll,
 		    const char *fn, uint32_t ordinal, uint64_t iat_rva)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -123,7 +123,7 @@ int oc_import(const struct kof_obj_ctx *ctx, const char *dll,
 
 		/* Whatever the image is, a slot of more than 32 bits is not an RVA. With the image in hand
 		 * (declared before the imports, as a producer that places the table does) the slot must
-		 * also lie in it; without it the placement of the table checks again (oc_import_at). */
+		 * also lie in it; without it the placement of the table checks again (oc_rebuild_import_at). */
 		if (iat_rva > 0xffffffffull - width)
 			return 0;
 		if (sc->sink.fixed && sc->sink.mem && !imp_slot_fits(iat_rva, sc->sink.len, width))
@@ -170,7 +170,7 @@ int oc_import(const struct kof_obj_ctx *ctx, const char *dll,
 	return 1;
 }
 
-uint64_t oc_import_bytes(const struct kof_obj_ctx *ctx)
+uint64_t oc_rebuild_import_bytes(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
@@ -203,7 +203,7 @@ static void sec_name_copy(char dst[9], const char *name)
  *
  * A module says "put it here" and the engine writes it when the child closes -
  * but the child's buffer was sized before any of this was knowable, from the
- * sections declared to oc_image, and the table does not fit in it.
+ * sections declared to oc_rebuild_image, and the table does not fit in it.
  *
  * Measured on 445.exe: the payload is cut back to where the image ends by
  * layout_of_produced, leaving about 2.7 KB of the allocation spare, and the
@@ -216,7 +216,7 @@ static void sec_name_copy(char dst[9], const char *name)
  * growth for a table the engine is about to write, charged to the same budget
  * as everything else, and refused by the same ceilings.
  */
-int oc_import_at(const struct kof_obj_ctx *ctx, uint64_t rva)
+int oc_rebuild_import_at(const struct kof_obj_ctx *ctx, uint64_t rva)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	uint64_t need, end;
@@ -233,7 +233,7 @@ int oc_import_at(const struct kof_obj_ctx *ctx, uint64_t rva)
 		return 0;
 	/*
 	 * THE SLOTS AGAINST THE IMAGE AS IT WILL BE, and against the table: a slot declared before the
-	 * image existed could not be checked then (oc_import), and one on the table would be written
+	 * image existed could not be checked then (oc_rebuild_import), and one on the table would be written
 	 * twice, which the writer refuses whole - both are refused HERE, where the module can still be
 	 * told, and before anything is grown (engine_defect2 E3).
 	 */
@@ -287,7 +287,7 @@ int oc_import_at(const struct kof_obj_ctx *ctx, uint64_t rva)
 /*
  * WHERE THE DECLARED IMAGE ENDS: the largest rva + size over the table, 0 when there is none or one of
  * them wraps 2^64. It was the end of the LAST section declared, which is the largest only while the
- * table is ordered and disjoint - and a table recovered from a decoded payload (oc_layout_of_produced)
+ * table is ordered and disjoint - and a table recovered from a decoded payload (oc_rebuild_layout_of_image)
  * is sorted but may overlap, so the header said SizeOfImage was smaller than a section it described
  * (engine_defect2 E6). One answer for the allocation, the layout and the close.
  */
@@ -307,7 +307,7 @@ uint64_t oc_sec_span(const struct kof_scanner *sc)
 	return span;
 }
 
-int oc_section(const struct kof_obj_ctx *ctx, const char *name,
+int oc_rebuild_section(const struct kof_obj_ctx *ctx, const char *name,
 		     uint64_t rva, uint64_t vsize, uint32_t perm,
 		     uint32_t flags)
 {
@@ -359,7 +359,7 @@ int oc_section(const struct kof_obj_ctx *ctx, const char *name,
 		}
 	if (sc->pend.n_sec >= DECL_SEC_MAX) {
 		/* A table that is full is a cap, and a cap is reported: the imports say so when theirs is
-		 * (oc_import), and a module that ignores the -1 would otherwise build a child without
+		 * (oc_rebuild_import), and a module that ignores the -1 would otherwise build a child without
 		 * the sections it declared and call it whole (engine_defect2 E6). */
 		KOF_TRACE("[child] section: refused, %u section(s) is the table's cap\n", DECL_SEC_MAX);
 		oc_scan_capped(sc, KOF_BROKEN_LIMIT);
@@ -382,8 +382,8 @@ int oc_section(const struct kof_obj_ctx *ctx, const char *name,
 
 /* Forget the layout - see `sections_reset` in kofsig.h. The image is
  * untouched; a module that clears the table and declares nothing gets a child
- * with no header, which kunp_rcstruct_done refuses. */
-int oc_sections_reset(const struct kof_obj_ctx *ctx)
+ * with no header, which kof_rebuild_done refuses. */
+int oc_rebuild_reset(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
@@ -392,7 +392,7 @@ int oc_sections_reset(const struct kof_obj_ctx *ctx)
 }
 
 /* The layout the produced image carries - see `layout_of_produced`. */
-uint64_t oc_layout_of_produced(const struct kof_obj_ctx *ctx)
+uint64_t oc_rebuild_layout_of_image(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	uint64_t entry = 0, base = 0;
@@ -469,7 +469,7 @@ uint64_t oc_layout_of_produced(const struct kof_obj_ctx *ctx)
  * A directory a module REBUILT, which overrides whatever the parent had - see
  * `child_dir` in kofsig.h.
  */
-int oc_child_dir(const struct kof_obj_ctx *ctx, uint32_t idx,
+int oc_rebuild_dir(const struct kof_obj_ctx *ctx, uint32_t idx,
 		       uint64_t rva, uint64_t size)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -484,7 +484,7 @@ int oc_child_dir(const struct kof_obj_ctx *ctx, uint32_t idx,
 
 /* The child's entry point, which is often knowable only after its content
  * exists - mpress_pe.c reads it out of a fix-up stub it has just decompressed. */
-int oc_child_entry_rva(const struct kof_obj_ctx *ctx, uint64_t rva)
+int oc_rebuild_entry_point(const struct kof_obj_ctx *ctx, uint64_t rva)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
@@ -497,7 +497,7 @@ int oc_child_entry_rva(const struct kof_obj_ctx *ctx, uint64_t rva)
  * THE CHILD IS AN IMAGE THE ENGINE LAYS OUT, from the sections just declared.
  *
  * The other half of `section` in kofsig.h. A module declares where things go,
- * asks for the image, writes content at addresses with kunp_rcstruct_poke in whatever
+ * asks for the image, writes content at addresses with kof_rebuild_poke in whatever
  * order suits it, and the engine writes the header at the close. No module
  * synthesises a container and no engine parses one back.
  *
@@ -506,11 +506,11 @@ int oc_child_entry_rva(const struct kof_obj_ctx *ctx, uint64_t rva)
  * sections that ARE absent, the hollow ones.
  */
 /* Where the next write lands in a fixed sink - see `at` in kofsig.h. */
-int oc_at(const struct kof_obj_ctx *ctx, uint64_t off)
+int oc_rebuild_at(const struct kof_obj_ctx *ctx, uint64_t off)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
-	/* Anywhere inside the extent, for the reason oc_emit gives: the cursor
+	/* Anywhere inside the extent, for the reason oc_rebuild_write gives: the cursor
 	 * may be placed past what currently counts as the child, because a cut
 	 * back to the image's end is not a cut to the space that was paid
 	 * for. */
@@ -520,7 +520,7 @@ int oc_at(const struct kof_obj_ctx *ctx, uint64_t off)
 	return 1;
 }
 
-int oc_image(const struct kof_obj_ctx *ctx)
+int oc_rebuild_image(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	uint64_t span;
@@ -528,10 +528,24 @@ int oc_image(const struct kof_obj_ctx *ctx)
 
 	if (!oc_can_produce(sc) || !sc->cur.src)
 		return 0;
+	oc_rebuild_mark(sc, KOF_XF_IMAGE, 0, NULL);
 	if (sc->sink.len || sc->sink.spilled || !sc->pend.n_sec)
 		return 0;
 	span = oc_sec_span(sc);
-	if (!span || span > sc->ledger.budget || span > sc->ledger.obj_cap ||
+	/*
+	 * OVER THE OBJECT CAP IS THIS LAYOUT'S BOUND, NOT THE TREE'S (rule 4). It refuses this
+	 * declaration and says so (a cut, no stop), and the module may declare a smaller one -
+	 * emu_harvest.h does, with the image alone. It was the sticky stop below: measured on a
+	 * Themida run (fis_0D43BB34), image 16.7 MB plus 4 MB the loader allocated, over the
+	 * 16 MiB cap, and the decrypted program was dropped with nothing able to try again.
+	 */
+	if (span && span > sc->ledger.obj_cap) {
+		KOF_TRACE("[child] image: refused, %llu byte(s) of declared sections is over the object cap %llu\n",
+			  (unsigned long long)span, (unsigned long long)sc->ledger.obj_cap);
+		oc_scan_limit(sc);
+		return 0;
+	}
+	if (!span || span > sc->ledger.budget ||
 	    sc->ledger.resident > sc->ledger.resident_max ||
 	    span > sc->ledger.resident_max - sc->ledger.resident) {
 		KOF_TRACE("[child] image: refused, %llu byte(s) of declared sections is over a ceiling (or none declared)\n",
@@ -557,7 +571,7 @@ int oc_image(const struct kof_obj_ctx *ctx)
 	 * The format whose vocabulary the declared sections will be turned into
 	 * regions with, remembered HERE because this is the last point that has
 	 * the context - oc_kid_push, where the table is built, does not. A module
-	 * that says otherwise with kunp_rcstruct_as overrides it.
+	 * that says otherwise with kof_rebuild_as overrides it.
 	 */
 	sc->pend.img_fmt = ctx->format;
 
@@ -566,7 +580,7 @@ int oc_image(const struct kof_obj_ctx *ctx)
 	return 1;
 }
 
-int oc_derive(const struct kof_obj_ctx *ctx)
+int oc_rebuild_derive(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	kof_buf b;
@@ -574,13 +588,14 @@ int oc_derive(const struct kof_obj_ctx *ctx)
 
 	if (!oc_can_produce(sc) || !sc->cur.src)
 		return 0;
+	oc_rebuild_mark(sc, KOF_XF_DERIVED, 0, NULL);
 	if (sc->sink.len || sc->sink.spilled)
 		return 0;
 	b = kof_src_buf(sc->cur.src);
 	if (!b.p || !b.n)
 		return 0;
 
-	/* The same three ceilings oc_emit applies, asked once for the whole
+	/* The same three ceilings oc_rebuild_write applies, asked once for the whole
 	 * copy rather than once per megabyte - a derive is all or nothing, and
 	 * half a copy of an object is not a prefix of anything. */
 	if (b.n > sc->ledger.budget ||
@@ -595,9 +610,9 @@ int oc_derive(const struct kof_obj_ctx *ctx)
 	/*
 	 * ONE ALLOCATION AND ONE COPY, NOT A RUN THROUGH THE SINK.
 	 *
-	 * Through oc_emit this would cross SINK_SPILL at one megabyte, put the
+	 * Through oc_rebuild_write this would cross SINK_SPILL at one megabyte, put the
 	 * remaining four and a bit into a temporary file, and turn every later
-	 * kunp_rcstruct_poke into a positioned write to a descriptor - on the sample
+	 * kof_rebuild_poke into a positioned write to a descriptor - on the sample
 	 * this was written for, 259 of them. The size is known in full before
 	 * the first byte moves, so none of that is necessary: take the memory
 	 * once, copy once, and every edit afterwards is a memcpy.

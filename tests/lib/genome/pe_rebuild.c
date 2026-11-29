@@ -8,7 +8,7 @@
  * in kofsig.h - and the two halves left are the ones tested here.
  *
  *   kgenome_pe_layout_of   reads a layout out of an image a stub assembled. This
- *                      is what kunp_rcstruct_layout_of_image answers with, so
+ *                      is what kof_rebuild_layout_of_image answers with, so
  *                      every emulator-produced child depends on it.
  *   kgenome_pe_write_hdr   writes a header from a declared layout, which is how
  *                      every declared child gets one.

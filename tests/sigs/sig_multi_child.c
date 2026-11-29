@@ -22,7 +22,7 @@ KOF_DEFINE_UNPACK
 {
 	if (!kof_find_str_at(0u, magic) || ctx->obj_size <= 40u)
 		return;
-	(void)kunp_rcstruct_window(8u, 16u);
-	(void)kunp_rcstruct_window(24u, 16u);
-	(void)kunp_rcstruct_window(40u, ctx->obj_size - 40u);
+	(void)kof_rebuild_window(8u, 16u);
+	(void)kof_rebuild_window(24u, 16u);
+	(void)kof_rebuild_window(40u, ctx->obj_size - 40u);
 }

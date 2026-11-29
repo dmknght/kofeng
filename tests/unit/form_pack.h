@@ -141,32 +141,22 @@ static __attribute__((unused)) size_t form_record_in(uint8_t *rec, const char *n
 	uint32_t h[KOF_MUTATION_MAX_HASH], n, j, node = 0;
 
 	for (j = 0; j < nb; j++) {
-		struct kof_form_match *m = &f->match[f->n_match];
+		struct kof_form_match *m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 
 		make_bytes(blk, seed_of(k, j));
 		n = kgenome_mutation_minhash(blk, BLK, h);
-		if (kof_form_add_block(f, mask, 0u, h, n) < 0)
+		if (kof_form_add_block(f, mask, 0u, h, n) < 0 || !m)
 			abort();
-		memset(m, 0, sizeof *m);
 		m->kind = KOF_FORM_M_SIM;
 		m->thresh = 100;
 		m->n = 1;
 		m->arg[0] = (uint8_t)j;
-		f->n_match++;
 		f->n_sim++;
 	}
-	for (j = 0; j < nb; j++) {
-		f->node[node].op = KOF_FORM_OP_LEAF;
-		f->node[node].a = (uint8_t)j;
-		node++;
-	}
-	for (j = 1; j < nb; j++) {
-		f->node[node].op = KOF_FORM_OP_OR;
-		f->node[node].a = j == 1u ? 0u : (uint8_t)(nb + j - 2u);
-		f->node[node].b = (uint8_t)j;
-		node++;
-	}
-	f->n_node = (uint16_t)node;
+	for (j = 0; j < nb; j++)
+		node += kof_form_add_node(f, KOF_FORM_OP_LEAF, (uint8_t)j, 0) >= 0;
+	for (j = 1; j < nb; j++)
+		node += kof_form_add_node(f, KOF_FORM_OP_OR, j == 1u ? 0u : (uint8_t)(nb + j - 2u), (uint8_t)j) >= 0;
 	if (kof_form_check(f)) {
 		printf("  form %s does not check: %s\n", name, kof_form_check(f));
 		abort();

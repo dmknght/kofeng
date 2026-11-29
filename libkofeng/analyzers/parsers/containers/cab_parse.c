@@ -639,11 +639,11 @@ static int cab_coded_file(struct cw *w, uint16_t ifold, uint32_t size, uint32_t 
 
 	c->n_coded++;
 	if (fo->compress == KOF_CAB_C_MSZIP) {
-		method = KOF_UNP_MSZIP;
+		method = KUNCOAT_METHOD_MSZIP;
 	} else if (fo->compress == KOF_CAB_C_LZX &&
 		   fo->window >= KUNCOAT_LZX_MIN_BITS &&
 		   fo->window <= KUNCOAT_LZX_MAX_BITS) {
-		method = KOF_UNP_LZX(fo->window);
+		method = KUNCOAT_METHOD_LZX(fo->window);
 	} else {
 		return 0;
 	}

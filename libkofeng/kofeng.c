@@ -16,6 +16,7 @@
 #include "databases/pack/diagform.h"
 #include "detectors/pattern/kofpix.h"
 #include "scanners/scan.h"
+#include "analyzers/parsers/kofformat.h"
 #include "kofcore/kofplatform.h"
 #include "verdictor/catnames.h"
 
@@ -374,6 +375,15 @@ const char *kverdict_broken_name(uint32_t reason)
 	case KOF_BROKEN_ENCRYPTED:   return "Encrypted content";
 	default:                     return "Unknown";
 	}
+}
+
+const char *kverdict_anomaly_name(uint8_t fmt, uint32_t bit)
+{
+	const struct kof_parser *f = kof_parser_of(fmt);
+
+	if (!f || !f->anomaly_name || bit > 63)
+		return NULL;
+	return f->anomaly_name(bit);
 }
 
 /* The id of a debug note's field - see kof_on_debug in koftypes.h. The hash

@@ -68,7 +68,10 @@ int main(void)
 	(void)kgenome_elf_relcalls(kof_buf_make(img, len), &ei, &rt, direct_cb, &d, NULL);
 	CK(d.n == na);
 	for (i = 0; i < na && i < d.n; i++) {
-		CK(a[i].at == d.at[i]);
+		/* ONE SITE CONVENTION (lgfix1): the list keeps where the decoder reads the hole as going (`end`, kgenome_elf_reloc_call_at) and the
+		 * branch instruction's first byte (`at`): a 5-byte `call rel32` of the shape, decoded once */
+		CK(a[i].end == d.at[i]);
+		CK(a[i].op == KGENOME_CELL_CALL && a[i].len == 5u && a[i].at == d.at[i] - 5u);
 		CK(a[i].cap == d.cap[i]);
 		CK(a[i].target == 0u);                  /* both are undefined symbols */
 	}

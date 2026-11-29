@@ -503,7 +503,10 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 	case KGENOME_EMU_WIN_VirtualFree:
 		/* Nothing is reclaimed: a run is short and its memory is what a
 		 * harvest reads afterwards. Freeing would throw away the thing
-		 * this whole interpreter exists to collect. */
+		 * this whole interpreter exists to collect. A forced run's labels
+		 * do drop the allocation (emu_layer.c): it is not the program's now. */
+		if (e->lay)
+			kgenome_emu_lay_unmap(e, kgenome_emu_win_arg(e, 0), kgenome_emu_win_arg(e, 1) ? kgenome_emu_win_arg(e, 1) : 1u);
 		return 1;
 	default:
 		*mine = 0;
@@ -563,7 +566,7 @@ static uint64_t win_process(struct kgenome_emu *e, unsigned id, int *stop_out, i
 		 */
 		return (19045u << 16) | (0u << 8) | 10u;
 	case KGENOME_EMU_WIN_GetCurrentProcessId:
-		return 0x1000u;
+		return KGENOME_EMU_WIN_PID;
 	case KGENOME_EMU_WIN_AddVectoredExceptionHandler:
 	case KGENOME_EMU_WIN_RtlAddVectoredExceptionHandler: {
 		uint64_t first = kgenome_emu_win_arg(e, 0), h = kgenome_emu_win_arg(e, 1);
@@ -601,13 +604,13 @@ static uint64_t win_process(struct kgenome_emu *e, unsigned id, int *stop_out, i
 		return 1;
 	}
 	/*
-	 * A HEAP, WHICH IS ONE ARENA AND NO FREE LIST.
+	 * A HEAP WITH NO FREE LIST.
 	 *
 	 * A run is short and its memory is what the harvest reads afterwards,
 	 * so reclaiming would throw away the thing this exists to collect -
 	 * the same decision VirtualFree makes above. HeapAlloc therefore hands
-	 * out fresh pages every time and HeapFree does nothing, which is
-	 * wasteful and cannot be wrong.
+	 * out a block never handed out before (the heap's region, then fresh
+	 * pages: kgenome_emu_win_heap_alloc) and HeapFree reuses nothing.
 	 */
 	default:
 		*mine = 0;
@@ -628,19 +631,9 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 	case KGENOME_EMU_WIN_GetProcessHeap:
 		return e->win_heap;
 	case KGENOME_EMU_WIN_HeapAlloc:
-	case KGENOME_EMU_WIN_RtlAllocateHeap: {
-		uint64_t sz = kgenome_emu_win_arg(e, 2), fl = kgenome_emu_win_arg(e, 1);
-		uint64_t at = e->bits == 32
-			      ? kgenome_emu_win_alloc32(e, sz, KGENOME_EMU_R | KGENOME_EMU_W)
-			      : kgenome_emu_win_alloc(e, sz, KGENOME_EMU_R | KGENOME_EMU_W);
-
-		/* HEAP_ZERO_MEMORY is bit 3, and the pages are fresh, so the
-		 * flag is already honoured whether it was asked for or not. */
-		(void)fl;
-		if (at)
-			kgenome_emu_win_heap_note(e, at, sz);
-		return at;
-	}
+	case KGENOME_EMU_WIN_RtlAllocateHeap:
+		/* HEAP_ZERO_MEMORY (bit 3) needs nothing: no block is reused, so every one is zero */
+		return kgenome_emu_win_heap_alloc(e, kgenome_emu_win_arg(e, 2));
 	/*
 	 * HeapReAlloc(heap, flags, ptr, size): a new block that holds the old contents, up to the smaller of the
 	 * two sizes. The old size is the one HeapAlloc recorded (kgenome_emu_win_heap_note). A pointer this heap did
@@ -657,12 +650,10 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 			if ((fl & 0x10u) && sz > ob->size)
 				return 0;
 		}
-		at = e->bits == 32 ? kgenome_emu_win_alloc32(e, sz, KGENOME_EMU_R | KGENOME_EMU_W)
-				   : kgenome_emu_win_alloc(e, sz, KGENOME_EMU_R | KGENOME_EMU_W);
+		at = kgenome_emu_win_heap_alloc(e, sz);
 		if (!at)
 			return 0;
-		kgenome_emu_win_heap_note(e, at, sz);
-		/* the block is page-granular, so a copy in page bites cannot run past either block */
+		/* `keep` is no more than either block holds, so the copy runs past neither */
 		for (uint64_t done = 0; done < keep; ) {
 			uint8_t page[KGENOME_EMU_PAGE];
 			uint64_t chunk = keep - done > sizeof page ? sizeof page : keep - done;
@@ -768,7 +759,7 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 		return 0;
 	}
 	case KGENOME_EMU_WIN_GetCurrentThreadId:
-		return 0x2000u;
+		return KGENOME_EMU_WIN_TID;
 	case KGENOME_EMU_WIN_GetCurrentThread:
 		return (uint64_t)-2;            /* the pseudo handle */
 	case KGENOME_EMU_WIN_TlsAlloc:
@@ -795,6 +786,28 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 }
 
 /*
+ * AN INITIALISED CRITICAL SECTION (THM7-D4): the structure argument 0 points at, as Initialize leaves it - LockCount
+ * -1 ("free") and DebugInfo, RecursionCount, OwningThread, LockSemaphore and SpinCount 0; six fields on i386 (24
+ * bytes), the same six pointer-aligned on amd64 (40 bytes). It wrote nothing, so a guest that tests LockCount
+ * read whatever its memory held: telvm calls RtlInitializeCriticalSection at 5.56 G instructions. One writer for
+ * every initialiser: InitializeCriticalSection(+AndSpinCount) here, RtlInitializeCriticalSection and
+ * InitializeCriticalSectionEx in kgenome_emu_win_export_do. The spin count a caller asks for is not kept (one
+ * processor, no spinning).
+ */
+void kgenome_emu_win_cs_init(struct kgenome_emu *e)
+{
+	const uint64_t cs = kgenome_emu_win_arg(e, 0);
+	uint8_t b[40];
+	const unsigned w = e->bits == 64 ? 8u : 4u;
+
+	if (!cs)
+		return;
+	memset(b, 0, sizeof b);
+	memset(b + w, 0xff, 4u);                                /* LockCount (a LONG after the DebugInfo pointer) */
+	(void)kgenome_emu_mem_wr(e, cs, b, e->bits == 64 ? 40u : 24u);
+}
+
+/*
  * locks, handles, the module file name, the command line.
  *
  * One arm of the dispatch in kgenome_emu_winapi_do, moved out so the dispatch stays readable.
@@ -805,11 +818,12 @@ static uint64_t win_handles(struct kgenome_emu *e, unsigned id, int *mine)
 	*mine = 1;
 	switch (id) {
 	case KGENOME_EMU_WIN_InitializeCriticalSection:
+		kgenome_emu_win_cs_init(e);
+		return 1;
 	case KGENOME_EMU_WIN_EnterCriticalSection:
 	case KGENOME_EMU_WIN_LeaveCriticalSection:
 	case KGENOME_EMU_WIN_DeleteCriticalSection:
-		/* One thread, so a lock is never contended and a critical
-		 * section is a structure nobody has to read. */
+		/* One thread, so a lock is never contended. */
 		return 1;
 	case KGENOME_EMU_WIN_FlushInstructionCache:
 		return 1;
@@ -892,22 +906,26 @@ static uint64_t win_handles(struct kgenome_emu *e, unsigned id, int *mine)
 		return 1;
 	case KGENOME_EMU_WIN_NtQueryInformationProcess: {
 		/*
-		 * The two classes a loader READS the answer of are answered: ProcessBasicInformation (0:
-		 * the PEB address, the process id) and ProcessWow64Information (26: zero, this machine is
-		 * native). Every other class is refused with STATUS_INVALID_INFO_CLASS, among them the
-		 * two debugger checks - ProcessDebugPort and ProcessDebugObjectHandle - whose honest
-		 * answer is "no debugger", which a failed query leaves the caller's zeroed buffer saying.
-		 * Refusing class 0 as well sent a loader that used the PEB it asked for on with a null
-		 * (VirtualAlloc(0) = 0, a store to 0x80, FAULT: PECompact, EMU-NTQIP).
+		 * The classes a loader READS the answer of are answered as Windows with no debugger answers
+		 * them: ProcessBasicInformation (0: the PEB address, the process id), ProcessDebugPort (7: a
+		 * zero port, success), ProcessWow64Information (26: zero, this machine is native),
+		 * ProcessDebugObjectHandle (0x1e: a zero handle and STATUS_PORT_NOT_SET - there is no debug
+		 * object, and the STATUS is what an anti-debug check tests) and ProcessDebugFlags (0x1f: 1,
+		 * NoDebugInherit, "not being debugged"). Every other class is refused with
+		 * STATUS_INVALID_INFO_CLASS. 7 and 0x1e were refused too (THM-7): the caller's zeroed buffer
+		 * said "no debugger" but the STATUS said the query failed, and a loader that tests the status
+		 * of 0x1e reads a refusal as something in the way. Refusing class 0 sent a loader that used
+		 * the PEB it asked for on with a null (VirtualAlloc(0) = 0, a store to 0x80, FAULT:
+		 * PECompact, EMU-NTQIP).
 		 */
 		uint64_t cls = (uint32_t)kgenome_emu_win_arg(e, 1), buf = kgenome_emu_win_arg(e, 2);
 		uint64_t len = (uint32_t)kgenome_emu_win_arg(e, 3), retlen = kgenome_emu_win_arg(e, 4);
 		unsigned w = e->bits == 32 ? 4u : 8u, need;
 		uint64_t v, peb = 0;
 
-		if (cls != 0u && cls != 26u)
+		if (cls != 0u && cls != 7u && cls != 26u && cls != 0x1eu && cls != 0x1fu)
 			return 0xc0000003ull;
-		need = cls == 0u ? 6u * w : w;
+		need = cls == 0u ? 6u * w : cls == 0x1fu ? 4u : w;
 		if (retlen) {
 			v = need;
 			kgenome_emu_mem_wr(e, retlen, &v, 4u);
@@ -916,9 +934,15 @@ static uint64_t win_handles(struct kgenome_emu *e, unsigned id, int *mine)
 			return 0xc0000004ull;           /* STATUS_INFO_LENGTH_MISMATCH */
 		if (!buf)
 			return 0xc0000005ull;           /* STATUS_ACCESS_VIOLATION */
-		if (cls == 26u) {
+		if (cls == 7u || cls == 26u || cls == 0x1eu) {
 			v = 0;
-			return kgenome_emu_mem_wr(e, buf, &v, w) ? 0 : 0xc0000005ull;
+			if (!kgenome_emu_mem_wr(e, buf, &v, w))
+				return 0xc0000005ull;
+			return cls == 0x1eu ? 0xc0000353ull : 0u;   /* STATUS_PORT_NOT_SET */
+		}
+		if (cls == 0x1fu) {
+			v = 1;
+			return kgenome_emu_mem_wr(e, buf, &v, 4u) ? 0 : 0xc0000005ull;
 		}
 		/* The PEB is the thread block's pointer (gs:[0x60], fs:[0x30]); no block, no PEB. */
 		if (e->bits == 32 ? e->fs_base : e->gs_base) {
@@ -935,8 +959,8 @@ static uint64_t win_handles(struct kgenome_emu *e, unsigned id, int *mine)
 			f[1] = peb;                     /* PebBaseAddress */
 			f[2] = 1u;                      /* AffinityMask */
 			f[3] = 8u;                      /* BasePriority */
-			f[4] = 0x1000u;                 /* UniqueProcessId: what GetCurrentProcessId says */
-			f[5] = 0x400u;                  /* InheritedFromUniqueProcessId */
+			f[4] = KGENOME_EMU_WIN_PID;     /* UniqueProcessId: what GetCurrentProcessId says */
+			f[5] = KGENOME_EMU_WIN_PARENT_PID;  /* InheritedFromUniqueProcessId: explorer.exe's */
 			for (k = 0; k < 6u; k++)
 				if (!kgenome_emu_mem_wr(e, buf + (uint64_t)k * w, &f[k], w))
 					return 0xc0000005ull;
@@ -1075,11 +1099,16 @@ static uint64_t win_second(struct kgenome_emu *e, unsigned id, int *stop_out, in
 		return len;
 	}
 	case KGENOME_EMU_WIN_GetFileAttributesA:
-		return (uint64_t)-1;            /* INVALID_FILE_ATTRIBUTES */
+		return kgenome_emu_win_file_attr(e, 0);  /* the machine GetFileAttributesExA asks (emu_win_query.c) */
 	case KGENOME_EMU_WIN_CreateFileA:
 		return (uint64_t)-1;            /* INVALID_HANDLE_VALUE */
-	case KGENOME_EMU_WIN_ReadFile:
 	case KGENOME_EMU_WIN_WriteFile:
+		/* A forced run's EXPORT_CALL (kgenome_emu_set_events); the answer is unchanged. */
+		if (e->lay)
+			(void)kgenome_emu_lay_export(e, kgenome_emu_win_arg(e, 1), kgenome_emu_win_arg(e, 2) & 0xffffffffu,
+						     e->last_branch_at);
+		return 0;
+	case KGENOME_EMU_WIN_ReadFile:
 	case KGENOME_EMU_WIN_SetFilePointer:
 		return 0;
 	case KGENOME_EMU_WIN_GetFileSize:
@@ -1245,6 +1274,7 @@ static uint64_t win_crt(struct kgenome_emu *e, unsigned id, int *mine)
 	*mine = 1;
 	switch (id) {
 	case KGENOME_EMU_WIN_InitializeCriticalSectionAndSpinCount:
+		kgenome_emu_win_cs_init(e);
 		return 1;                       /* TRUE: the section is ready */
 	case KGENOME_EMU_WIN_IsProcessorFeaturePresent:
 		return 0;                       /* this machine has no optional
@@ -1410,6 +1440,9 @@ uint64_t kgenome_emu_winapi_do(struct kgenome_emu *e, unsigned id, int *stop_out
 {
 	*stop_out = 0;
 	kgenome_emu_win_trace(e, kgenome_emu_win_api_name(id), "(call)", 0);
+	/* the allocations and the CloseHandle a dumper counts before it looks for the library-base compare */
+	if (e->lc.phase)
+		kgenome_emu_libcmp_api(e, id);
 	{
 		uint32_t k;
 

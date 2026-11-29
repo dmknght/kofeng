@@ -147,13 +147,13 @@ struct kgenome_diag_wrapper_glob {
 
 /* A path of a summary waiting to be walked: the state at the branch, where it
  * goes, and how many instructions the path to it has cost. */
-#define KGENOME_DIAG_WRAPPER_PRE 4u     /* calls before the end a path records (a COST bound of the pending record, not measured: a path with more is not shown to be one job and makes no wrapper - nodes stay at its own calls) */
+#define KGENOME_DIAG_WRAPPER_PRE 4u     /* calls before the end a path records to ask later (a COST bound of the pending record, not measured): a call past it is asked at once (diag_wrapper_summary.c), so the bound moves WHEN a callee is asked, never the answer */
 struct kgenome_diag_wrapper_pending {
 	struct kgenome_diag_wrapper_frame f;
 	uint64_t at;
 	unsigned n;
-	/* the direct calls of functions that are not wrappers the path made on its way (diag_wrapper_summary.c, ONE JOB); `pre_more`: more than
-	 * the record holds, or one through a register - the path is then not shown to be one job */
+	/* the direct calls of functions that are not wrappers the path made on its way (diag_wrapper_summary.c, ONE JOB); `pre_more`: one through a
+	 * register, or one past the record that was asked at once and is not quiet - the path is then not shown to be one job */
 	uint64_t pre[KGENOME_DIAG_WRAPPER_PRE];
 	uint8_t  n_pre, pre_more;
 };

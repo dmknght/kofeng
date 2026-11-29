@@ -26,6 +26,9 @@
  *       WP2-D5  7z: the folder after one whose declared unpack size is over the budget is lost (a bound of ONE entry
  *               ended the walk: kofeng/CLAUDE.md rule 4, "an entry's own bound is not the tree's")
  *
+ *       DF-2, DF-5 (zip, fixed): `share` - the last member's bytes are the first member's, and its stated CRC-32 says so (the
+ *               member is opened and reads DAMAGED); `noend` - a zip with no end record has no directory and reads DAMAGED.
+ *
  *       WP2-D13 lha, arj: a member that cannot be decoded ends the module's walk (zip and rar go on to the members after it) [fixed]; see
  *               coded_first() below
  *
@@ -46,7 +49,7 @@ struct exp { signed char found, rep, km; };
 
 #define E(f, r, k) { f, r, k }
 static const struct exp tab[CW_NFORMATS][NSC] = {
-	/* zip  */ { E(3,0,0), E(3,1,2), E(3,1,2), E(3,0,0), E(3,0,0), E(3,0,0), E(0,1,0), E(0,1,0), E(0,0,0) },
+	/* zip  */ { E(3,0,0), E(3,1,2), E(3,1,2), E(3,0,0), E(3,1,0), E(3,0,0), E(0,1,0), E(0,1,0), E(0,1,0) },
 	/* tar  */ { E(3,0,0), E(1,1,0), E(3,0,0), E(1,1,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0) },
 	/* rar  */ { E(3,0,0), E(1,1,0), E(1,1,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0) },
 	/* lha  */ { E(3,0,0), E(1,1,0), E(1,1,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0) },

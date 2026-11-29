@@ -827,3 +827,28 @@ uint32_t kof_famcat_list(const struct kof_famcat *c, struct kof_famcat_item *out
 	}
 	return n;
 }
+
+int32_t kof_famcat_variant_index(const struct kof_famcat *c, const char *name)
+{
+	uint32_t i;
+
+	for (i = 0; c && name && i < c->n_var; i++)
+		if (!strcmp(c->var[i].name, name))
+			return (int32_t)i;
+	return -1;
+}
+
+int kof_famcat_variant_type(const struct kof_famcat *c, uint32_t var, uint32_t *type)
+{
+	uint32_t t, m;
+
+	if (!c || var >= c->n_var || !type)
+		return 0;
+	m = c->var[var].types;
+	for (t = 0; t < 32u; t++)
+		if (m & (1u << t)) {
+			*type = t;
+			return 1;
+		}
+	return 0;
+}

@@ -12,12 +12,10 @@
 
 
 /*
- * THE NUMBER A CONDITION NAMES A MATCHER BY IS ITS PLACE ON ITS OWN TAB.
+ * THE NUMBER A CONDITION NAMES A MATCHER BY IS ITS PLACE AMONG ITS OWN KIND.
  *
- * Each tab numbers its matchers from 1, and a condition's expression is over
- * those numbers and nothing else. `grp_loc` is the number of matcher `g` on its
- * tab (0 for one that is not there). A matcher on another tab has no number a condition
- * could write, so no expression can reach it.
+ * String matchers are numbered from 1 (M1, M2...) and block matchers from 1 (H1, H2...), and a condition's expression is
+ * over those names (kofeditor_leaf_name). `grp_loc` is the number of matcher `g` among its kind (0 for one that is not there).
  */
 uint32_t grp_loc(const struct kof_editor *e, uint32_t g)
 {
@@ -68,7 +66,7 @@ int grp_has_range(struct kof_editor *e, uint32_t g)
 	 * looks at one offset would have been silently deciding which objects
 	 * the whole rule is even offered.
 	 */
-	if (grp_is_at(e->dr.grp[g].rule))
+	if (grp_is_at(&e->dr.grp[g]))
 		return 0;
 	return grp_count(e, g) != 0 || e->dr.grp[g].mask != 0;
 }
@@ -82,9 +80,8 @@ void grp_add(struct kof_editor *e)
 	 * A NEW MATCHER STARTS AS "any", because it starts with one marker.
 	 *
 	 * Zero is find_all, which is a plural about a single thing:
-	 * `kof_find_str_all(rng, s0)`. The author who adds a second marker
-	 * chooses from the threshold menu, which is where the choice belongs -
-	 * see where CH_THRESH is taken.
+	 * `kof_find_str_all(rng, s1)`. The author who adds a second marker
+	 * chooses the mode on the matcher's second row (CH_GRP_MODE).
 	 */
 	e->dr.grp[e->dr.n_grp].rule = 1;
 	e->dr.cur_grp = e->dr.n_grp++;
@@ -125,13 +122,14 @@ void grp_remove(struct kof_editor *e, uint32_t g)
 		 * the same renumbering the matcher array itself gets. */
 		e->dr.decl[i].grp = lo | (hi << g);
 	}
-	/* Only a string matcher is named by a condition, and the numbers move
-	 * among the string matchers. A block matcher is its own unit: removing
-	 * it renumbers nothing, and every other matcher keeps its own type and
-	 * tag (they live in the matcher, which moves with it). */
-	for (k = 0; gt == DT_PATTERNS && k < e->dr.n_cnd; k++) {
-		kofeditor_cnd_rewrite(&e->dr.cnd[k], gl, 0, KOFEDITOR_CND_DROP);
-		kofeditor_cnd_rewrite(&e->dr.cnd[k], gl, 0, KOFEDITOR_CND_SHIFT);
+	/* A condition names a string matcher as M and a block matcher as H (kofeditor_leaf_name), each numbered among its own
+	 * kind: the leaf goes from every condition and the numbers after it move down, among that kind only. Every other
+	 * matcher keeps its own type and tag (they live in the matcher, which moves with it). */
+	for (k = 0; k < e->dr.n_cnd; k++) {
+		const uint8_t lk = gt == DT_BLOCKS ? (uint8_t)LEAF_H : (uint8_t)LEAF_M;
+
+		kofeditor_cnd_rewrite(&e->dr.cnd[k], lk, gl, lk, 0, KOFEDITOR_CND_DROP);
+		kofeditor_cnd_rewrite(&e->dr.cnd[k], lk, gl, lk, 0, KOFEDITOR_CND_SHIFT);
 	}
 	memmove(&e->dr.grp[g], &e->dr.grp[g + 1u],
 		(e->dr.n_grp - g - 1u) * sizeof e->dr.grp[0]);
@@ -186,10 +184,24 @@ void grp_seed_at(struct kof_editor *e, uint32_t g)
 		}
 }
 
+/*
+ * [+ OFFSET] (owner, 2026-11-25: "bên cạnh là 1 cái + offset ... Chỉ khi chọn offset thì mới search ở offset"): the matcher
+ * compares its strings at an offset from now on, seeded where its first string sits (grp_seed_at; the anchor handling of
+ * the old find_at is the start point for now: "offset hiện tại tạm lấy start point là cái đã vậy đã"). Taken away by the
+ * offset's own menu (ch_take_atoff).
+ */
+void grp_offset_on(struct kof_editor *e, uint32_t g)
+{
+	if (g >= e->dr.n_grp || e->dr.grp[g].kind != GRP_KIND_STR)
+		return;
+	e->dr.grp[g].at_on = 1;
+	grp_seed_at(e, g);
+}
+
 uint32_t grp_thresh_eff(struct kof_editor *e, uint32_t g)
 {
-	if (grp_is_at(e->dr.grp[g].rule))
-		return 1u;                      /* one comparison, one answer */
+	/* The mode decides it with or without an offset: at an offset each string is one comparison, and the mode
+	 * combines them as it combines the searches. */
 	if (e->dr.grp[g].rule == 1)
 		return 1u;                      /* any: at least one */
 	if (e->dr.grp[g].rule == 2)
@@ -319,20 +331,26 @@ void grp_label(const struct kof_editor *e, uint32_t g, char *out, size_t cap)
 		return;
 	}
 	/*
-	 * THE WORDS THE MATCHERS TABLE USES: find_str, find_at and find_sim,
-	 * and a block matcher by its hash, since two of them differ in nothing
-	 * else. The three threshold spellings of find_str are one matcher on
-	 * screen.
+	 * THE WORDS THE MATCHERS TABLE USES: find_str and find_sim, and a block
+	 * matcher by its hash, since two of them differ in nothing else. The
+	 * modes and the offset of find_str are one matcher on screen.
 	 */
 	if (e->dr.grp[g].kind == GRP_KIND_SIM) {
 		uint32_t b = e->dr.grp[g].n_sim ? e->dr.grp[g].sim[0].blk
 						: e->dr.n_blk;
 
-		snprintf(out, cap, "%u  find_sim  %08x", grp_loc(e, g),
-			 b < e->dr.n_blk ? e->dr.blk[b].id : 0u);
+		char name[24], ht[16];
+
+		kofeditor_leaf_name(LEAF_H, grp_loc(e, g), name, sizeof name);
+		/* the block's hash with its kind, the table's one spelling (kgenome_mutation_sig_text) */
+		(void)kgenome_mutation_sig_text(b < e->dr.n_blk ? e->dr.blk[b].sig : (uint32_t)KGENOME_MUTATION_SIG_WINDOWS,
+						b < e->dr.n_blk ? e->dr.blk[b].id : 0u, ht, sizeof ht);
+		snprintf(out, cap, "%s  find_sim  %s", name, ht);
 	} else {
-		snprintf(out, cap, "%u  %s", grp_loc(e, g),
-			 grp_is_at(e->dr.grp[g].rule) ? "find_at" : "find_str");
+		char name[24];
+
+		kofeditor_leaf_name(LEAF_M, grp_loc(e, g), name, sizeof name);
+		snprintf(out, cap, "%s  find_str", name);
 	}
 }
 

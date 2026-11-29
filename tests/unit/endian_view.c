@@ -58,7 +58,7 @@ static int on_object(const char *name, const void *bytes, uint64_t len,
 {
 	struct seen *s = user;
 	struct note_list got;
-	int is_view = res && res->entry_kind == KOF_ENT_NORMALIZED;
+	int is_view = res && res->level == KOF_LEVEL_NORMALIZE;
 
 	(void)name;
 	notes_here(&got);
@@ -373,7 +373,7 @@ static int fixture_found(const char *name, const void *bytes, uint64_t len,
 	(void)name; (void)bytes; (void)len;
 	notes_here(&got);
 	if (res && notes_has(&got, "EndianBlock"))
-		hit[res->entry_kind == KOF_ENT_NORMALIZED ? 1 : 0] = 1;
+		hit[res->level == KOF_LEVEL_NORMALIZE ? 1 : 0] = 1;
 	return 0;
 }
 

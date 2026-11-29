@@ -79,20 +79,20 @@ static int ec_method_ok(uint32_t m)
 	 * on a method that is real (WP2). The ids from 29 (aPLib, LZMAT, ASPack) and the MPRESS / ASPack bases are real too. */
 	if (m >= 1u && m <= 15u)
 		return 1;
-	if (m >= KOF_UNP_APLIB && m <= KOF_UNP_ASPACK)
+	if (m >= KUNCOAT_METHOD_APLIB && m <= KUNCOAT_METHOD_ASPACK)
 		return 1;
-	if (m == KOF_UNP_LZMA_MPRESS32 || m == KOF_UNP_LZMA_MPRESS64 || m == KOF_UNP_ASPACK_E8E9)
+	if (m == KUNCOAT_METHOD_LZMA_MPRESS32 || m == KUNCOAT_METHOD_LZMA_MPRESS64 || m == KUNCOAT_METHOD_ASPACK_E8E9)
 		return 1;
-	if (m >= KOF_UNP_LZHUF_ARJ && m <= KOF_UNP_LZHUF_LH7)
+	if (m >= KUNCOAT_METHOD_LZHUF_ARJ && m <= KUNCOAT_METHOD_LZHUF_LH7)
 		return 1;
-	if (m >= KOF_UNP_NRV2B_8 && m <= KOF_UNP_NRV2E_32)
+	if (m >= KUNCOAT_METHOD_NRV2B_8 && m <= KUNCOAT_METHOD_NRV2E_32)
 		return 1;
 	/* lc + 9*lp + 45*pb, each parameter bounded by the specification, so the
 	 * widest legal id is base + 8 + 36 + 180. */
-	if (m >= KOF_UNP_LZMA && m <= KOF_UNP_LZMA + 224u)
+	if (m >= KUNCOAT_METHOD_LZMA && m <= KUNCOAT_METHOD_LZMA + 224u)
 		return 1;
 	/* Both shapes, each with a window of 15 to 21 bits in the id. */
-	if (KOF_UNP_IS_LZX(m))
+	if (KUNCOAT_METHOD_IS_LZX(m))
 		return 1;
 	return 0;
 }

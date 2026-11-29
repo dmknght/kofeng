@@ -8,23 +8,23 @@
  7| │   size        46120 bytes (45.0 KiB)                                                                                                                               │  │
  8| │   linking     dynamic                                                                                                                                              │  │
  9| │ ELF                                                                                                                                                                │  │
-10| │   format      ELF · ET_DYN                                                                                                                                         │  │
-11| │   arch        x86-64 64-bit · little-endian                                                                                                                        │  │
-12| │   symbols     stripped                                                                                                                                             │  │
-13| │   entry       R-X at .text                                                                                                                                         │  │
-14| │               virtual address 0x2e80                                                                                                                               │  │
-15| │               file offset     0x2e80                                                                                                                               │  │
-16| │               section offset  0xa40                                                                                                                                │  │
-17| │   layout      4 loadable segments · 33 sections                                                                                                                    │  │
-18| │ Regions                                                                                                                                                            │  │
-19| │   HEADERS     2960        6.4%  1.4/8 bits                                                                                                                         │  │
-20| │   CODE        22285      48.3%  6.0/8 bits                                                                                                                         │  │
-21| │   DATA        10584      22.9%  4.4/8 bits                                                                                                                         │  │
-22| │   NOLOAD      2998        6.5%  7.6/8 bits                                                                                                                         │  │
-23| │   UNCLAIMED   7293       15.8%  0.0/8 bits                                                                                                                         │  │
-24| │ Anomalies                                                                                                                                                          │  │
-25| │   none                                                                                                                                                             │  │
-26| │                                                                                                                                                                    │  │
+10| │   format      ELF                                                                                                                                                  │  │
+11| │               type            ET_DYN                                                                                                                               │  │
+12| │   arch        x86-64 64-bit                                                                                                                                        │  │
+13| │               byte order      little-endian                                                                                                                        │  │
+14| │   symbols     stripped                                                                                                                                             │  │
+15| │   entry       R-X at .text                                                                                                                                         │  │
+16| │               virtual address 0x2e80                                                                                                                               │  │
+17| │               file offset     0x2e80                                                                                                                               │  │
+18| │               section offset  0xa40                                                                                                                                │  │
+19| │ Regions                                                                                                                                                            │  │
+20| │   HEADERS     2960        6.4%  1.4/8 bits                                                                                                                         │  │
+21| │   CODE        22285      48.3%  6.0/8 bits                                                                                                                         │  │
+22| │   DATA        10584      22.9%  4.4/8 bits                                                                                                                         │  │
+23| │   NOLOAD      2998        6.5%  7.6/8 bits                                                                                                                         │  │
+24| │   UNCLAIMED   7293       15.8%  0.0/8 bits                                                                                                                         │  │
+25| │ Anomalies                                                                                                                                                          │  │
+26| │   none                                                                                                                                                             │  │
 27| │                                                                                                                                                                    │  │
 28| │                                                                                                                                                                    │  │
 29| │                                                                                                                                                                    │  │
@@ -46,6 +46,6 @@
 45| │                                                                                                                                                                    │
 46| │                                                                                                                                                                    │
 47| │                                                                                                                                                                    │
-48| ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 1-23 of 23 lines ╯
+48| ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 1-24 of 24 lines ╯
 49|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 50|ELF  |  no verdict

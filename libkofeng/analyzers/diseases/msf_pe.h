@@ -23,7 +23,7 @@
  *
  * IT USED TO WRITE THE HEADER ITSELF - a hundred and thirty lines assembling
  * 0x200 bytes of DOS header, COFF header, optional header and one section
- * header field by field, handed over with kunp_rcstruct_write like any other
+ * header field by field, handed over with kof_rebuild_write like any other
  * content. msf_elf32.h beside it stopped doing that and this did not, and the
  * round trip is exactly what the declaration mechanism exists to end: nothing
  * in the engine knew those 0x200 bytes were a header, so the child's first
@@ -35,7 +35,7 @@
  * WHAT HELD IT UP, because it is worth knowing that the obstacle was real and
  * where it was: the engine's PE header writer took machine, width and image
  * base from the PARENT's parse and ignored what a module declared with
- * kunp_rcstruct_as - the ELF arm read them and the PE arm did not. msfvenom's
+ * kof_rebuild_as - the ELF arm read them and the PE arm did not. msfvenom's
  * 64-bit Windows payload is routinely carried by a PE32 template, so declaring
  * would have described an x64 payload as i386, which is worse than the round
  * trip: the architecture is a precondition every signature is filtered by. The
@@ -68,7 +68,7 @@
  * DECLARE the PE a payload of `payload_n` bytes is to become. Returns 0 when
  * the host refused, so a caller stops.
  *
- * Call this, then write the payload, then kunp_rcstruct_done().
+ * Call this, then write the payload, then kof_rebuild_done().
  *
  * `bits` is 32 or 64 and is the PAYLOAD's width, not the parent's - see the
  * note at the top about why that distinction cost this file its conversion.
@@ -89,17 +89,17 @@ static int msf_decl_pe(const struct kof_obj_ctx *ctx, uint32_t payload_n,
 {
 	if (!payload_n)
 		return 0;
-	if (kunp_rcstruct_section(".text", MSF_PE_RVA, payload_n,
-				  KUNP_PERM_R | KUNP_PERM_W | KUNP_PERM_X,
-				  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT) < 0)
+	if (kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", MSF_PE_RVA, payload_n,
+				  KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X,
+				  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT }) < 0)
 		return 0;
-	kunp_rcstruct_as(KOF_FMT_PE,
+	kof_rebuild_as(KOF_FMT_PE,
 			 bits == 64 ? KGENOME_ARCH_X86_64 : KGENOME_ARCH_X86,
 			 bits == 64 ? MSF_PE_BASE64 : MSF_PE_BASE32);
-	if (!kunp_rcstruct_image())
+	if (!kof_rebuild_image())
 		return 0;
-	kunp_rcstruct_entry(MSF_PE_RVA);
-	return kunp_rcstruct_at(MSF_PE_RVA);
+	kof_rebuild_entry_point(MSF_PE_RVA);
+	return kof_rebuild_at(MSF_PE_RVA);
 }
 
 /*

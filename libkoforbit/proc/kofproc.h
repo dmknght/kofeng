@@ -75,6 +75,14 @@ struct kof_proc_build {
 	 * none or they could not be read. */
 	const char *net;
 	const char *fd0, *fd1, *fd2;
+
+	/*
+	 * THE COLLECTOR'S OWN ROW, borrowed until the next call: a struct kofa_proc when `os` is Linux, a struct
+	 * kofw_proc when it is Windows, NULL when the filler has none. kof_proc_build_rec never reads it. It is
+	 * here for a caller that needs a fact this neutral form does not carry (CA reads the socket inodes and
+	 * the uid from it) without a second walk of the process table; the walk filled it anyway.
+	 */
+	const void *plat;
 };
 
 /*

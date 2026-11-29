@@ -196,7 +196,7 @@ int main(void)
 		 *              pieces come from resolve_entry
 		 *   coded.bin  in an MSZIP folder: SCATTERED over the folder's
 		 *              BLOCKS, with where it sits in the decoded stream
-		 *              in out_hint - see KOF_UNP_MSZIP
+		 *              in out_hint - see KUNCOAT_METHOD_MSZIP
 		 *
 		 * n_coded counts the third whether or not this build can open
 		 * it, because it answers "how much of this cabinet is behind a
@@ -209,7 +209,7 @@ int main(void)
 			const struct kof_entry *e = &c->entry[2];
 
 			ok_((e->flags & KOF_ENT_F_SCATTERED) != 0 &&
-			    e->coding[0] == KOF_UNP_MSZIP &&
+			    e->coding[0] == KUNCOAT_METHOD_MSZIP &&
 			    (e->out_hint & 0xffffffffu) == 10u,
 			    "the coded one carries its place in the folder");
 		}

@@ -103,18 +103,18 @@ struct asp_shape {
 
 static const struct asp_shape asp_shapes[] = {
 	{ { 0x60,0xe8,0x03,0x00,0x00,0x00,0xe9,0xeb }, 8,
-	  0x3b9, 0x57c,  8, 0x70e, 0x6d6, 0x148, 0x39b, 0, "PE:ASPack 2.12" },
+	  0x3b9, 0x57c,  8, 0x70e, 0x6d6, 0x148, 0x39b, 0, "2.12" },
 	{ { 0x60,0xe8,0x03,0x00,0x00,0x00,0xe9,0xeb }, 8,
-	  0x414, 0x5d0, 12, 0x6ca, 0x692, 0x145, 0x3f6, 0, "PE:ASPack 2.2" },
+	  0x414, 0x5d0, 12, 0x6ca, 0x692, 0x145, 0x3f6, 0, "2.2" },
 	{ { 0x60,0xe8,0x03,0x00,0x00,0x00,0xe9,0xeb }, 8,
 	  0x41f, 0x5d8, 12, 0x76a, 0x732, 0x13a, 0x401, 0x265,
-	  "PE:ASPack 2.12-2.42" },
+	  "2.12-2.42" },
 	{ { 0x60,0xe8,0x03,0x00,0x00,0x00,0xe9,0xeb }, 8,
-	  0x42b, 0x5e4, 12, 0x776, 0x73e, 0x148, 0x40d, 0, "PE:ASPack 2.42" },
+	  0x42b, 0x5e4, 12, 0x776, 0x73e, 0x148, 0x40d, 0, "2.42" },
 	{ { 0x60,0xe8,0x70,0x05,0x00,0x00,0xeb,0x00 }, 7,
-	  0x4fb, 0x0de,  8, 0x623, 0x5eb, 0x292, 0x0d2, 0, "PE:ASPack 2.00" },
+	  0x4fb, 0x0de,  8, 0x623, 0x5eb, 0x292, 0x0d2, 0, "2.00" },
 	{ { 0x60,0xe8,0x72,0x05,0x00,0x00,0xeb,0x00 }, 7,
-	  0x4fd, 0x0de,  8, 0x625, 0x5ed, 0x294, 0x0d2, 0, "PE:ASPack 2.01" }
+	  0x4fd, 0x0de,  8, 0x625, 0x5ed, 0x294, 0x0d2, 0, "2.01" }
 };
 
 #define ASP_SHAPES  (sizeof asp_shapes / sizeof asp_shapes[0])
@@ -221,7 +221,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	if (r < 0)
 		return;
 	sh = &asp_shapes[r];
-	kunp_rcstruct_build(sh->name);
+	kof_rebuild_build(sh->name);
 	kof_debug("ASPack.PE.build", (uint32_t)r);
 
 	/*
@@ -292,22 +292,22 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	for (i = 0; i < nsec; i++) {
 		const struct kof_pe_sec *s = &pe->sec[i];
 
-		if (kunp_rcstruct_section(s->name, s->mem_rva, s->mem_size,
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ s->name, s->mem_rva, s->mem_size,
 					  kof_pe_perm_decl(s->perm),
 					  KOF_SECF_REBUILT |
 					  ((s->perm & KOF_PE_PERM_X)
-					   ? KOF_SECF_CODE : KOF_SECF_DATA)) < 0)
+					   ? KOF_SECF_CODE : KOF_SECF_DATA) }) < 0)
 			return;
 	}
-	kunp_rcstruct_as(KOF_FMT_PE, KOF_ARCH_X86, pe->image_base);
-	if (!kunp_rcstruct_image())
+	kof_rebuild_as(KOF_FMT_PE, KOF_ARCH_X86, pe->image_base);
+	if (!kof_rebuild_image())
 		return;
-	kunp_rcstruct_entry(oep);
+	kof_rebuild_entry_point(oep);
 
 	/*
 	 * EACH BLOCK DECODED WHERE IT BELONGS.
 	 *
-	 * kunp_rcstruct_at moves the sink to the block's own RVA, so the file
+	 * kof_rebuild_at moves the sink to the block's own RVA, so the file
 	 * this produces has raw offset equal to RVA throughout. That is what
 	 * makes the declared sections above true without a second layout step,
 	 * and it is what the engine's header writer expects.
@@ -321,14 +321,14 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	for (i = 0; i < n_blk; i++) {
 		uint64_t at = kof_pe_rva_to_off(pe, blk[i].rva);
 		uint32_t method = (i == 0u && blk[i].len > 7u)
-				  ? KOF_UNP_ASPACK_MARK(mark)
-				  : (uint32_t)KOF_UNP_ASPACK;
+				  ? KUNCOAT_METHOD_ASPACK_MARK(mark)
+				  : (uint32_t)KUNCOAT_METHOD_ASPACK;
 
 		if (at == KOF_BROKEN || !kof_in_obj(at, 1u))
 			return;
-		if (!kunp_rcstruct_at(blk[i].rva))
+		if (!kof_rebuild_at(blk[i].rva))
 			return;
-		if (kunp_static_decode(method, at, blk[i].len, blk[i].len) !=
+		if (kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = method, .off = at, .len = blk[i].len, .out_hint = blk[i].len }) !=
 		    blk[i].len)
 			return;
 		made++;
@@ -366,7 +366,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			uint8_t b[20];
 			uint32_t q, zero = 1, nm;
 
-			if (kunp_rcstruct_read(irva + (uint64_t)d * 20u, b,
+			if (kof_rebuild_read(irva + (uint64_t)d * 20u, b,
 					       20u) != 20u)
 				break;
 			for (q = 0; q < 20u; q++)
@@ -388,7 +388,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 				uint8_t c = 0;
 
 				if (!nm || nm >= pe->size_of_image ||
-				    kunp_rcstruct_read(nm, &c, 1u) != 1u ||
+				    kof_rebuild_read(nm, &c, 1u) != 1u ||
 				    c < 0x21u || c > 0x7eu)
 					break;
 			}
@@ -396,9 +396,9 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		}
 		kof_debug("ASPack.PE.imp_desc", d);
 		if (d)
-			kunp_rcstruct_dir(KOF_PE_DIR_IMPORT, irva,
+			kof_rebuild_dir(KOF_PE_DIR_IMPORT, irva,
 					  ((uint64_t)d + 1u) * 20u);
 	}
 
-	kunp_rcstruct_done();
+	kof_rebuild_done();
 }

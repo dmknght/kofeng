@@ -566,6 +566,8 @@ struct kofa_plist {
 	 * were. */
 	char net[4096];
 	char std[3][KOFA_FDLINK_MAX];
+	/* The socket inodes of the descriptor walk - see kofa_proc.sock_ino. */
+	uint64_t sock_ino[A_NET_MAX_SOCK];
 };
 
 struct kofa_plist *kofa_plist_open(const struct kofa_plist_option *opt,
@@ -740,15 +742,19 @@ int kofa_plist_next(struct kofa_plist *l, struct kofa_proc *out)
 		l->std[0][0] = l->std[1][0] = l->std[2][0] = '\0';
 		if (!l->o.no_fds && !(out->flags & KOFA_PF_KERNEL))
 		{
-			uint64_t ino[A_NET_MAX_SOCK];
 			uint32_t n_ino = 0;
 
-			a_read_fds(out->pid, out, l->std, ino, &n_ino);
+			/* The inodes are kept on the handle and handed out
+			 * (kofa_proc.sock_ino): the socket owner join of CA reads
+			 * them instead of walking the descriptors a second time. */
+			a_read_fds(out->pid, out, l->std, l->sock_ino, &n_ino);
 			l->net[0] = '\0';
 			if (!l->o.no_net)
-				a_read_net(out->pid, ino, n_ino, l->net,
+				a_read_net(out->pid, l->sock_ino, n_ino, l->net,
 					   sizeof l->net);
 			out->net = l->net;
+			out->sock_ino = l->sock_ino;
+			out->n_sock_ino = n_ino;
 		}
 
 		out->comm = l->comm;

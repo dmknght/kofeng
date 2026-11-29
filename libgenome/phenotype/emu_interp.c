@@ -13,9 +13,15 @@
 
 enum kgenome_emu_stop kgenome_emu_run(struct kgenome_emu *e)
 {
+	enum kgenome_emu_stop st;
+
 	if (!e)
 		return KGENOME_EMU_STOP_FAULT;  /* as kgenome_emu_step answers it */
-	return e->arch->run(e);
+	st = e->arch->run(e);
+	/* A forced run's layer candidate still in hand when the run stops is the layer it ended in (emu_layer.c). */
+	if (e->lay)
+		kgenome_emu_lay_end(e);
+	return st;
 }
 
 /*

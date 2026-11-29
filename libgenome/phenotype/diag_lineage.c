@@ -29,7 +29,12 @@ const struct kgenome_codemap *kgenome_lineage_codemap(struct kgenome_lineage *L)
 		uint64_t bytes;
 
 		L->cm_done = 1;
-		if (!kgenome_codemap_build(L->obj, L->base, L->size, NULL, L->wk, &L->cm)) {
+		/* a relocatable object's branches are holes: its code relocations say where its own calls go (codemap.c) */
+		const struct kgenome_elf_info *ei = L->obj->format == KGENOME_FMT_ELF ? kgenome_obj_elf(L->obj) : NULL;
+		const struct kgenome_elf_relocs *rt = ei && ei->valid && kgenome_elf_kind_relocatable(ei->kind)
+						      ? kgenome_diag_relocs(L->s, L->obj, KGENOME_ELF_RELOC_CODE) : NULL;
+
+		if (!kgenome_codemap_build(L->obj, L->base, L->size, rt, L->wk, &L->cm)) {
 			/* a refused build is a map that is missing, and so are the links made through it: said */
 			kgenome_diag_note(L->s, L->cm.status ? L->cm.status : KGENOME_NOMEM);
 			return NULL;
@@ -112,7 +117,7 @@ static uint64_t fn_va(const struct kgenome_lineage *L, uint64_t off)
 {
 	uint64_t va = kgenome_image_off_to_addr(L->obj, off);
 
-	return va == KGENOME_BROKEN && L->obj->format == KGENOME_FMT_ELF && kgenome_obj_elf(L->obj)->e_type == KGENOME_ELF_REL ? off : va;
+	return va == KGENOME_BROKEN && L->obj->format == KGENOME_FMT_ELF && kgenome_elf_kind_relocatable(kgenome_obj_elf(L->obj)->kind) ? off : va;
 }
 
 int kgenome_lineage_fn_get(const struct kgenome_lineage *L, uint32_t fi, struct kgenome_lineage_fn *out)
@@ -142,13 +147,35 @@ int kgenome_lineage_fn_get(const struct kgenome_lineage *L, uint32_t fi, struct 
 	return 1;
 }
 
+/* The codemap's reference of instruction `in` when a relocation patches it (KGENOME_CMF_RELOC), else NULL. */
+const struct kgenome_codemap_ref *kgenome_lineage_reloc_ref(const struct kgenome_lineage *L, const struct kgenome_cell_insn *in)
+{
+	uint32_t lo;
+
+	if (L->cm_done != 1)
+		return NULL;
+	lo = kof_lower_bound_u64(L->cm.v, L->cm.n, sizeof *L->cm.v, 0, in->at);
+	return lo < L->cm.n && L->cm.v[lo].at == in->at && (L->cm.v[lo].flags & KGENOME_CMF_RELOC) ? &L->cm.v[lo] : NULL;
+}
+
 /* The function a direct call or jump goes to: the one whose entry ADDRESS is the target's, by a search of the entry addresses (`by_va`, made once for the object: the translation of an address
  * to an offset, a scan of the image's segments, was made again for every call of every solve). A relocatable object has no address map: its entry addresses are its offsets (fn_va). */
 uint32_t kgenome_lineage_fn_of_insn(const struct kgenome_lineage *L, const struct kgenome_cell_insn *in)
 {
-	const uint32_t lo = kof_lower_bound_u64(L->by_va, L->n_by_va, sizeof *L->by_va, 0, in->target_va);
+	uint64_t t = in->target_va;
+	uint32_t lo;
 
-	return lo < L->n_by_va && L->by_va[lo].va == in->target_va ? L->by_va[lo].fn : KGENOME_FUNCS_NONE;
+	/* A branch to the next instruction is no call of a function - the get-pc idiom - unless it is a relocation's hole, which reads as
+	 * the next instruction: the codemap holds where the relocation sends it (a .o's own call, codemap.c). */
+	if (t == in->at_va + in->len) {
+		const struct kgenome_codemap_ref *r = kgenome_lineage_reloc_ref(L, in);
+
+		if (!r || r->to == KGENOME_BROKEN)
+			return KGENOME_FUNCS_NONE;
+		t = fn_va(L, r->to);
+	}
+	lo = kof_lower_bound_u64(L->by_va, L->n_by_va, sizeof *L->by_va, 0, t);
+	return lo < L->n_by_va && L->by_va[lo].va == t ? L->by_va[lo].fn : KGENOME_FUNCS_NONE;
 }
 
 _Static_assert(offsetof(struct kgenome_lineage_fnva, va) == 0, "kof_cmp_u64 reads the key from the start");
@@ -423,6 +450,26 @@ static int cmp_tok16(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
+/*
+ * WHAT THE STAGE SAW REFUTES A ROUTE'S "PROVEN" (LGC-4, lgfix1). PROVEN says one producer on every path; the stage followed every path of
+ * the function, and when it found several producers of an input (or one, and a route named another), a route's PROVEN link of that input
+ * cannot hold: it becomes MAY. The routes that link in address order (the symbol route of a .o, the sweep) carry one path across a join
+ * reached backwards and the emulate route's PROVEN is what ONE run observed - the ground truth's C7 and C13 on every .o had two PROVEN
+ * producers of one descriptor, and set356 had 292 such inputs. Only PRODUCED links of that role; nothing is deleted. `only` is the stage's
+ * one producer when the input is MUST, 0xffff when it is not.
+ */
+static void refute(struct kgenome_lineage *L, uint32_t node, uint8_t role, uint16_t only)
+{
+	uint32_t q;
+
+	for (q = 0; q < kgenome_diag_in_count(L->s, node); q++) {
+		const struct kgenome_diag_in *x = kgenome_diag_in_at(L->s, node, q);
+
+		if (x && x->role == role && x->kind == KGENOME_DIAG_KIND_PRODUCED && x->how == KGENOME_DIAG_LINK_PROVEN && x->from != only)
+			(void)kgenome_diag_in_may(L->s, node, q);
+	}
+}
+
 /* Write what reached each consumer onto the nodes: the sure ones first. */
 static void links_write(struct kgenome_lineage *L)
 {
@@ -470,10 +517,49 @@ static void links_write(struct kgenome_lineage *L)
 			qsort(t, a->n, sizeof t[0], cmp_tok16);
 			for (j = 0; j < a->n && h; j++)
 				L->st.dropped += (uint64_t)link_say(L, h, (uint16_t)KGENOME_LINEAGE_TOK_NODE(t[j]), (uint8_t)(a->key & 0xffu), must);
+			if (h)
+				refute(L, (a->key >> 8) - 1u, (uint8_t)(a->key & 0xffu), must ? (uint16_t)KGENOME_LINEAGE_TOK_NODE(t[0]) : 0xffffu);
 			if (t != t0)
 				free(t);
 		}
 	free(v);
+}
+
+/* The store nodes the routes already made (the emulate route's field writes), by `at`: the stage's own stores join them (store_node). */
+static void stores_known(struct kgenome_lineage *L)
+{
+	uint32_t i, n = 0;
+
+	for (i = 0; i < L->s->n_hit; i++)
+		n += L->s->hit[i].cap == KGENOME_NUCLEO_ACTION_WRITE;
+	if (!n || !kgenome_lineage_charge(L, (uint64_t)n * (sizeof *L->wr_at + sizeof *L->wr_node)))
+		return;
+	L->wr_at = malloc((size_t)n * sizeof *L->wr_at);
+	L->wr_node = malloc((size_t)n * sizeof *L->wr_node);
+	if (!L->wr_at || !L->wr_node) {
+		/* the routes' store nodes are not known to the stage: it would make a second node at their instructions - said, and the stage
+		 * makes none (store_node_of refuses while the list is missing) */
+		free(L->wr_at);
+		free(L->wr_node);
+		L->wr_at = NULL;
+		L->wr_node = NULL;
+		L->wr_refused = 1;
+		kgenome_diag_note(L->s, KGENOME_NOMEM);
+		return;
+	}
+	L->cap_wr = n;
+	for (i = 0; i < L->s->n_hit; i++)
+		if (L->s->hit[i].cap == KGENOME_NUCLEO_ACTION_WRITE) {
+			uint32_t lo = kof_lower_bound_u64(L->wr_at, L->n_wr, sizeof *L->wr_at, 0, L->s->hit[i].at);
+
+			if (lo < L->n_wr && L->wr_at[lo] == L->s->hit[i].at)
+				continue;       /* the first node at an instruction speaks for it */
+			memmove(L->wr_at + lo + 1u, L->wr_at + lo, (size_t)(L->n_wr - lo) * sizeof *L->wr_at);
+			memmove(L->wr_node + lo + 1u, L->wr_node + lo, (size_t)(L->n_wr - lo) * sizeof *L->wr_node);
+			L->wr_at[lo] = L->s->hit[i].at;
+			L->wr_node[lo] = i;
+			L->n_wr++;
+		}
 }
 
 /* ---- the run ---- */
@@ -523,6 +609,12 @@ void kgenome_diag_run_lineage(struct kgenome_diag_scan *s, const struct kgenome_
 	kgenome_diag_noret_settle(s);
 	if (sites_build(&L) && L.n_site && fns_build(&L) && L.n_fn && site_fns_build(&L) && pops_build(&L)) {
 		L.fn_run = calloc(L.n_fn, 1);       /* (without it the next-stage count says "not run") */
+		L.site_dec = calloc(L.n_site, 1);   /* (without it an input of no reached block says W_UNREACH, as before: said) */
+		if (!L.site_dec)
+			kgenome_diag_note(s, KGENOME_NOMEM);
+		stores_known(&L);
+		if (kgenome_diag_class_of(obj) & KGENOME_CLASS_REL)
+			(void)kgenome_lineage_codemap(&L);      /* where a relocatable object's own calls go (kgenome_lineage_reloc_ref) */
 		if (plan & KGENOME_LINEAGE_S_SUMM)
 			kgenome_lineage_run_summ(&L);
 		else
@@ -534,6 +626,9 @@ void kgenome_diag_run_lineage(struct kgenome_diag_scan *s, const struct kgenome_
 	free(L.site_at);
 	free(L.site_node);
 	free(L.site_fn);
+	free(L.site_dec);
+	free(L.wr_at);
+	free(L.wr_node);
 	free(L.by_va);
 	free(L.ref_from);
 	free(L.in);

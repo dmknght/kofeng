@@ -134,7 +134,7 @@
  * done again, interpreted, at about a million instructions per kilobyte.
  *
  * So the packer kind is right after all - the object HAS been opened - and the
- * interpreter is asked for on the child instead, with kunp_emu_want. That is
+ * interpreter is asked for on the child instead, with kof_rebuild_want. That is
  * the arrangement bases/unp/mpress_pe.c already uses and for the same reason.
  */
 KOF_ANALYZE_STEP(KOF_ANALYZE_UNPACK);
@@ -153,7 +153,7 @@ KOF_TARGET_CONTENT("Themida");
  * two values of the four samples measured; a fifth (a larger build, 502 MB of instructions to its program)
  * says 0x1f0, and the constant made it "Damaged". Measured on five: 0x1d4, 0x1d4, 0x1f0 (x64), 0x197, 0x197
  * (x86). The setup is searched for in the first TH_SETUP_SPAN bytes of the stub and when that bit pattern is not
- * there nothing is guessed: the module reports KOF_UNP_UNSUPPORTED and stays out of it.
+ * there nothing is guessed: the module reports KOF_BROKEN_UNSUPPORTED and stays out of it.
  */
 #define TH_SETUP_SPAN  0x200u
 
@@ -263,7 +263,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		}
 		/* An immediate that puts the stream outside the section is not the stream. */
 		if (!found || imm < 0x20u || ep_off + imm >= boot->file_size) {
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+			KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 		}
 		stream = ep + imm;
 		/*
@@ -281,7 +281,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			if (kof_u8(after) == 0x53u && kof_u8(after + 1) == 0x48u &&
 			    kof_u8(after + 2) == 0x89u && kof_u8(after + 3) == 0xceu) {
 				if (!kof_in_obj(stream, 1) || kof_u8(stream) != 1u) {
-					KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+					KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 				}
 				stream += 1u;
 			}
@@ -332,20 +332,20 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	for (k = 0; k < pe->sec_count && k < KOF_PE_MAX_SECTIONS; k++) {
 		const struct kof_pe_sec *t = &pe->sec[k];
 
-		if (kunp_rcstruct_section(t->name, t->mem_rva, t->mem_size,
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ t->name, t->mem_rva, t->mem_size,
 				    kof_pe_perm_decl(t->perm),
-				    KOF_SECF_DATA | KOF_SECF_READ) < 0)
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				    KOF_SECF_DATA | KOF_SECF_READ }) < 0)
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		if (pei_span(t) > t->mem_size && k + 1u < pe->sec_count &&
-		    kunp_rcstruct_section("", t->mem_rva + t->mem_size,
+		    kof_rebuild_section(&(struct kof_rebuild_section_req){ "", t->mem_rva + t->mem_size,
 				    pei_span(t) - t->mem_size,
 				    kof_pe_perm_decl(t->perm),
-				    KOF_SECF_PAD | KOF_SECF_READ) < 0)
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				    KOF_SECF_PAD | KOF_SECF_READ }) < 0)
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	}
-	if (!kunp_rcstruct_image())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
-	kunp_rcstruct_entry(pe->entry_rva);
+	if (!kof_rebuild_image())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
+	kof_rebuild_entry_point(pe->entry_rva);
 	/*
 	 * AND THE DIRECTORIES THE PARENT DECLARED, WHICH THIS DOES NOT MOVE.
 	 *
@@ -371,7 +371,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 
 		for (d = 0; d < sizeof carry / sizeof carry[0]; d++)
 			if (pe->dir[carry[d]].rva)
-				kunp_rcstruct_dir(carry[d],
+				kof_rebuild_dir(carry[d],
 						  pe->dir[carry[d]].rva,
 						  pe->dir[carry[d]].size);
 	}
@@ -381,8 +381,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		const struct kof_pe_sec *t = &pe->sec[k];
 		uint64_t span = pei_span(t), wrote;
 
-		if (!kunp_rcstruct_at(t->mem_rva))
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		if (!kof_rebuild_at(t->mem_rva))
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		if (k == i_themida) {
 			/*
 			 * The fourth argument is the SIZE HINT, and
@@ -391,17 +391,17 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			 * declaration - the sections above say what
 			 * this is. See `unpack` in kofsig.h.
 			 */
-			wrote = kunp_static_decode(
-				KOF_UNP_APLIB, stream,
-				boot->file_off + boot->file_size - stream,
-				want);
+			wrote = kuncoat_decompress(&(struct kuncoat_decompress_req){ .method =
+				KUNCOAT_METHOD_APLIB, .off = stream, .len =
+				boot->file_off + boot->file_size - stream, .out_hint =
+				want });
 			got = wrote;
 		} else {
 			wrote = t->file_size;
 			if (wrote > span)
 				wrote = span;
 			if (wrote && !pei_copy(ctx, t->file_off, wrote))
-				kunp_rcstruct_broken(KOF_UNP_LIMIT);
+				kof_rebuild_broken(KOF_BROKEN_LIMIT);
 		}
 	}
 
@@ -428,9 +428,9 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			f |= KOF_SECF_CIPHERTEXT | KOF_SECF_READ;
 		else
 			f |= KOF_SECF_READ;
-		if (kunp_rcstruct_section(t->name, t->mem_rva, t->mem_size,
-				    t->perm, f) < 0)
-			kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ t->name, t->mem_rva, t->mem_size,
+				    t->perm, f }) < 0)
+			kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	}
 	if (got == 0) {
 		/*
@@ -439,7 +439,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		 * coding changed under the same section names - and it is the
 		 * one thing here that must not be reported as a clean file.
 		 */
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+		KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 	}
 
 	/*
@@ -498,7 +498,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		}
 		if (is_loader_furniture)
 			continue;
-		kunp_emu_oep_range(t->mem_rva, t->mem_size);
+		kof_rebuild_oep_range(t->mem_rva, t->mem_size);
 	}
 
 
@@ -512,10 +512,10 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * That is 12-31 seconds of interpreter, which is why it is asked for from --heur 2 (interpret what no unpacker finished) and not by default: the
 	 * file is one the engine otherwise reads as ciphertext.
 	 */
-	kunp_emu_want(KOF_ENG_USE_EMU, 2u);
+	kof_rebuild_want(KOF_ENG_USE_EMU, 2u);
 
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 
 	/*
 	 * SHORT OF THE SECTION'S OWN NUMBER IS A FINDING, and a stronger one
@@ -524,27 +524,18 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * right at all. A decode that stops early decoded something else.
 	 */
 	if (got < want)
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 
 	/*
-	 * AND THE OBJECT IS STILL NOT EXAMINED, WHICH HAS TO BE SAID OUT LOUD.
+	 * AND WHAT IS STILL CIPHERTEXT IS SAID ON THE CHILD THAT HOLDS IT, not here.
 	 *
-	 * What this recovered is the loader. The program the loader exists to
-	 * decrypt is in the sections beside it and is still ciphertext - and a
-	 * child that identifies as "PE x64 EXE, 5910528 bytes" reads, to
-	 * anything and anyone downstream, as a program that was recovered. It
-	 * is not one. Its executable sections are the same encrypted bytes the
-	 * parent had; only .themida is content this module produced.
-	 *
-	 * So the object is reported not fully examined, with the reason that is
-	 * true of it. A scan then says "encrypted content" about the file
-	 * rather than "clean", which is the difference between a finding and a
-	 * silence - and the reconstruction stays, because the loader is worth
-	 * searching and the regions are worth having.
-	 *
-	 * RECORDED AND CARRIED ON, not KUNP_RCSTRUCT_BROKEN: the child was produced
-	 * and handed over, and this is a statement about what is left rather
-	 * than about a failure.
+	 * What this recovered is the loader; the program sections beside it are
+	 * still enciphered, and they are declared so above (KOF_SECF_CIPHERTEXT):
+	 * the child carries those ranges, and the engine reports the child
+	 * "encrypted content" for as long as nothing decrypted them. This said it on
+	 * the PARENT (kof_rebuild_broken), where it stayed after the interpreter had
+	 * decrypted the program into the child's own child - measured on fis and vdr,
+	 * the file read "Encrypted content" over a decrypted image (THM-10, owner
+	 * 2026-11-23). This object was opened; what is left is the child's.
 	 */
-	kunp_rcstruct_broken(KOF_UNP_ENCRYPTED);
 }

@@ -59,7 +59,7 @@ static void lazy_view(void)
 	CK(r.n >= 1);
 	CK(st->peak_norm == 0);                         /* no view possible: nothing was taken */
 	for (i = 0; i < r.n; i++)
-		has_view |= r.o[i].entry_kind == KOF_ENT_NORMALIZED;
+		has_view |= r.o[i].level == KOF_LEVEL_NORMALIZE;
 	CK(!has_view);
 	kscan_trim(sc, KSCAN_TRIM_CACHES);
 	CK(sc->ledger.resident == 0);
@@ -75,7 +75,7 @@ static void lazy_view(void)
 	CK(sc->ledger.resident == 0);                   /* all of it given back */
 	has_view = 0;
 	for (i = 1; i < r.n; i++)
-		if (r.o[i].entry_kind == KOF_ENT_NORMALIZED) {
+		if (r.o[i].level == KOF_LEVEL_NORMALIZE) {
 			has_view = 1;
 			CK(e2e_verdict_is(&r.o[i], "Dropper") == e2e_verdict_is(&r.o[0], "Dropper"));
 		}

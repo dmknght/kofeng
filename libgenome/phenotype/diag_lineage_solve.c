@@ -55,6 +55,12 @@ static void collect(void *user, const struct kgenome_cell_insn *in)
 		L->cap_in = nc;
 	}
 	L->in[L->n_in++] = *in;
+	if (L->site_dec && L->n_site) {
+		const uint32_t lo = kof_lower_bound_u64(L->site_at, L->n_site, sizeof *L->site_at, 0, in->at);
+
+		if (lo < L->n_site && L->site_at[lo] == in->at)
+			L->site_dec[lo] = 1;
+	}
 }
 
 int kgenome_lineage_decode(struct kgenome_lineage *L, const struct kgenome_lineage_fn *f)
@@ -84,17 +90,13 @@ int kgenome_lineage_site_of(const struct kgenome_lineage *L, uint64_t at, uint32
 	return 0;
 }
 
-/* The node of the instruction: one whose `at` is the instruction's first byte, or - in a relocatable object, where the route that
- * makes the node marks the field the relocation patches - a byte inside it. */
+/* The node of the instruction: the one whose `at` is the instruction's first byte, the one site convention of every route
+ * (kgenome_diag_hit.at). It also took "a byte inside it" for a relocatable object, on a comment that said the symbol route put the node
+ * on the patched field; the route put it at the call's END, the next instruction, so no call of a .o was ever a site here and every
+ * input came out "unreached" (LGC-1c, lgfix1: 37 of 37 inputs on the ground truth's objects). */
 int kgenome_lineage_site_in(const struct kgenome_lineage *L, const struct kgenome_cell_insn *in, uint32_t *node)
 {
-	const uint32_t lo = kof_lower_bound_u64(L->site_at, L->n_site, sizeof *L->site_at, 0, in->at);
-
-	if (lo < L->n_site && L->site_at[lo] < in->at + in->len) {
-		*node = L->site_node[lo];
-		return 1;
-	}
-	return 0;
+	return kgenome_lineage_site_of(L, in->at, node);
 }
 
 /*
@@ -619,9 +621,9 @@ static void do_call(struct kgenome_lineage *L, struct kgenome_lineage_state *w,
 		site_take(L, w, in, node, emit, &ret);
 		pop = L->abi.callee_pops ? site_pop(L, node) : -1;
 	} else {
-		/* (a call to the next instruction is no call of a function: the get-pc idiom, and in a relocatable object the hole a
-		 * relocation fills, whose displacement is zero) */
-		if (!(in->flags & KGENOME_CELL_F_INDIRECT) && in->target_va != KGENOME_BROKEN && in->target_va != in->at_va + in->len)
+		/* (a call to the next instruction is no call of a function - the get-pc idiom - unless a relocation fills its hole with a symbol of
+		 * the object: kgenome_lineage_fn_of_insn decides both) */
+		if (!(in->flags & KGENOME_CELL_F_INDIRECT) && in->target_va != KGENOME_BROKEN)
 			callee = kgenome_lineage_fn_of_insn(L, in);
 		if (callee != UINT32_MAX && (L->plan & KGENOME_LINEAGE_S_SUMM))
 			kgenome_lineage_apply(L, w, callee, &ret, emit, (L->act & KGENOME_LINEAGE_S_SUMM) != 0);
@@ -652,8 +654,86 @@ int kgenome_lineage_jmp_is_tail(const struct kgenome_lineage *L, const struct kg
 		return 1;
 	if (in->flags & KGENOME_CELL_F_INDIRECT)
 		return 0;
+	/* a relocation's hole decodes as a jump to the next instruction: where it goes is the relocation's symbol, out of the function */
+	if (kgenome_lineage_reloc_ref(L, in))
+		return 1;
 	/* a direct jump whose target is an instruction of the function ends its block as a JUMP with an edge; any other leaves it */
 	return g->cfg.b[b].term != KGENOME_CFG_T_JUMP;
+}
+
+/*
+ * A STORE THROUGH A POINTER A NODE PRODUCED IS A NODE (mem-action-write, `attr` the offset into the object, `val` the constant written), its
+ * BUFFER input the pointer: D4 / LGC-7a (lgfix1). These nodes were the emulate route's alone, so a program whose stores the route did not
+ * run had none: no dynamically linked object, and no vector store (gcc -O2 writes give_root's four zeros as two `movups`) - the ground
+ * truth's C1 and C12 lacked them on every PIE. The base register's value is the consumer's input like any argument's (kgenome_lineage_agg_add,
+ * so every context is joined and the link is MUST or MAY by the same rule). The node is made only when the value is ONE producer on every
+ * path (below): a store through anything else names no one object of the graph. One node per instruction: the emulate route's, when it made one (merge by `at`).
+ * LIMIT: a store through a PARAMETER (a helper that fills what its caller made) makes no node here; next: make it, and let the summary's
+ * sink link the callers' producers. A read through the pointer (mem-action-read) stays the emulate route's.
+ */
+static uint32_t store_node_of(struct kgenome_lineage *L, const struct kgenome_cell_insn *in)
+{
+	uint32_t lo = kof_lower_bound_u64(L->wr_at, L->n_wr, sizeof *L->wr_at, 0, in->at);
+	struct kgenome_diag_hit *h;
+
+	if (L->wr_refused)
+		return UINT32_MAX;
+	if (lo < L->n_wr && L->wr_at[lo] == in->at)
+		return L->wr_node[lo];
+	if (L->n_wr == L->cap_wr) {
+		const uint32_t nc = L->cap_wr ? 2u * L->cap_wr : 64u;
+		uint64_t *na;
+		uint32_t *nn;
+
+		if (!kgenome_lineage_charge(L, (uint64_t)(nc - L->cap_wr) * (sizeof *na + sizeof *nn)))
+			return UINT32_MAX;
+		na = realloc(L->wr_at, (size_t)nc * sizeof *na);
+		if (na)
+			L->wr_at = na;
+		nn = na ? realloc(L->wr_node, (size_t)nc * sizeof *nn) : NULL;
+		if (!na || !nn) {
+			kgenome_diag_note(L->s, KGENOME_NOMEM);
+			L->halt = 1;
+			return UINT32_MAX;
+		}
+		L->wr_node = nn;
+		L->cap_wr = nc;
+	}
+	h = kgenome_diag_hit_add(L->s, in->at, KGENOME_NUCLEO_ACTION_WRITE, 0);
+	if (!h)
+		return UINT32_MAX;      /* the table refused it: the scan said so (kgenome_diag_hit_add) */
+	kgenome_diag_hit_site(h, in->at, in->op, 0, in->len);
+	h->attr = (uint64_t)in->o[0].disp;
+	kgenome_diag_hit_field_value(h, in, 0);
+	memmove(L->wr_at + lo + 1u, L->wr_at + lo, (size_t)(L->n_wr - lo) * sizeof *L->wr_at);
+	memmove(L->wr_node + lo + 1u, L->wr_node + lo, (size_t)(L->n_wr - lo) * sizeof *L->wr_node);
+	L->wr_at[lo] = in->at;
+	L->wr_node[lo] = L->s->n_hit - 1u;
+	L->n_wr++;
+	return L->s->n_hit - 1u;
+}
+
+static void store_node(struct kgenome_lineage *L, const struct kgenome_lineage_state *w, const struct kgenome_cell_insn *in)
+{
+	const struct kgenome_cell_operand *o = &in->o[0];
+	const struct kgenome_lineage_val *base;
+	uint16_t tk[KGENOME_LINEAGE_VAL_INLINE];
+	uint32_t nt, node;
+	int prod = 0;
+
+	if (L->dry || !in->n_op || o->kind != KGENOME_CELL_O_MEM || !(o->flags & KGENOME_CELL_OF_WRITE) || o->reg >= 16u || o->reg == L->abi.sp)
+		return;
+	base = &w->r[o->reg];
+	/* ONE producer on every path into this instruction (the block's state is the join of them), nothing else and no seeded entry. MEASURED
+	 * with any producer (lgfix1, set356, static routes + lineage): nodes 43619 -> 71744 and links 5290 -> 54222, of them 29155 MAY - every
+	 * store through a pointer one of several producers MAY be, a graph ten times the size for evidence of nothing; and 2581 use-chain pairs
+	 * through a producer of another function. LIMIT: a store through a pointer of several producers makes no node; next: one when the
+	 * object identity (D1) can say which. */
+	nt = kgenome_lineage_val_toks(L, base, tk, KGENOME_LINEAGE_VAL_INLINE);
+	prod = nt == 1u && !base->other && !w->seeded && !(tk[0] & (KGENOME_LINEAGE_PARAM | KGENOME_LINEAGE_STATUS));
+	if (!prod || (node = store_node_of(L, in)) == UINT32_MAX)
+		return;
+	kgenome_lineage_agg_add(L, node, KGENOME_DIAG_ROLE_BUFFER, base, w->seeded);
 }
 
 /* One visit of block `b`: step its instructions from the state at its top. Without `emit` the result is
@@ -729,6 +809,8 @@ static void block_run(struct kgenome_lineage *L, struct kgenome_lineage_cfg *g, 
 			}
 			break;
 		default:
+			if (emit)
+				store_node(L, &w, in);
 			kgenome_lineage_state_step(L, &w, in);
 		}
 	}

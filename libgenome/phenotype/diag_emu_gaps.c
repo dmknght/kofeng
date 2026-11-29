@@ -26,22 +26,19 @@
  *   stepping it merely falls through - and leaves the result register holding
  *   whatever was there, which is the one thing the span needs to be right.
  *
- * WHERE THE CALL INSTRUCTION IS, WITHOUT GUESSING AT OPCODES. The relocation
- * sits on the displacement, which the parser reports as `at` = r_offset + 4;
- * the four displacement bytes are the last four of the instruction, so it
- * begins at `at` - 5. That is read off the relocation, not off a list of
- * encodings we happen to know.
+ * WHERE THE CALL INSTRUCTION IS: the site the scan decoded once (kgenome_diag_rcall.at, its first byte; `end`
+ * where the call resumes). It was `end` - 5, a guess that a call is `e8 rel32`: a `ff 15 [rip]` call (6 bytes)
+ * began one byte early (LGC-1, lgfix1). A relocation no branch instruction ends at is not a call to skip.
  */
-#define DIAG_REL_CALLLEN 5u
 
 
 
 void kgenome_diag_emu_gather_skip(struct kgenome_diag_emu_skipgather *g,
 			const struct kgenome_diag_rcall *rc)
 {
-	uint64_t at = rc->at, target = rc->target;
+	const uint64_t target = rc->target;
 
-	if (at < DIAG_REL_CALLLEN)
+	if (!rc->op)
 		return;
 	if (g->n == g->cap_n) {
 		uint32_t nc = kgenome_grow_cap(g->cap_n, 64u);
@@ -54,8 +51,8 @@ void kgenome_diag_emu_gather_skip(struct kgenome_diag_emu_skipgather *g,
 		g->site = ns;
 		g->cap_n = nc;
 	}
-	g->site[g->n].call_at = at - DIAG_REL_CALLLEN;
-	g->site[g->n].resume = at;
+	g->site[g->n].call_at = rc->at;
+	g->site[g->n].resume = rc->end;
 	g->site[g->n].callee = target;
 	/* An internal call names a capability only by accident; it is here to
 	 * be skipped, not to be a node. */
@@ -369,24 +366,3 @@ void kgenome_diag_emu_promote_wrappers(struct kgenome_diag_scan *s,
 
 
 
-/*
- * WHAT A STORE PUT THERE, when the instruction carries it - see
- * KGENOME_DIAG_H_VAL.
- *
- * ONE PLACE, because three branches below make a field node - a
- * RIP-relative object, a base register holding one, and the token region -
- * and a value recorded at two of the three is a diagnose that matches on
- * some builds of the same program.
- *
- * `mi` is the operand that is the memory: 0 for a store, and only a store
- * writes anything. The source has to be an IMMEDIATE; a register source is
- * a value the model may have lost, and a lost value reads as zero.
- */
-void kgenome_diag_emu_field_value(struct kgenome_diag_hit *fh, const struct kgenome_cell_insn *ci,
-			unsigned mi)
-{
-	if (!fh || mi != 0u || ci->n_op < 2u || ci->o[1].kind != KGENOME_CELL_O_IMM)
-		return;
-	fh->val = ci->o[1].imm;
-	fh->bits |= KGENOME_DIAG_H_VAL;
-}

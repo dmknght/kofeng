@@ -278,7 +278,7 @@ int main(void)
 		if (!e->coding[0])
 			continue;
 		coded++;
-		if (e->coding[0] != KOF_UNP_LZHUF_ARJ) {
+		if (e->coding[0] != KUNCOAT_METHOD_LZHUF_ARJ) {
 			fail("entry", "a coded entry names a coding ARJ does "
 			     "not use");
 			break;

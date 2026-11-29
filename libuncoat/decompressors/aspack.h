@@ -38,7 +38,7 @@
  * per-file marker, turning a relative displacement into a big-endian absolute
  * one. Undoing it needs the whole decoded block and the position of each
  * instruction WITHIN that block, so it runs here, after the decode, exactly as
- * the BCJ and MPRESS filters do - see KOF_UNP_LZMA2_BCJ_X86 in kofsig.h. The
+ * the BCJ and MPRESS filters do - see KUNCOAT_METHOD_LZMA2_BCJ_X86 in kofsig.h. The
  * marker rides in the method id because it is one byte and differs per file.
  *
  * Only the first block of an image carries it; the rest decode plain.

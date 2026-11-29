@@ -17,6 +17,10 @@
 	int       (*str_wc)[2], (*str_by)[2];
 	uint32_t    cap_str_col;        /* rows the two arrays above, and every matcher's grp_it, have room for (decl_cols_reserve) */
 	int         grp_rl[MAX_GROUP][2], grp_rg[MAX_GROUP][2];
+	/* A string matcher's second row (draw_str_matcher): the mode, [+ Offset], and the offset's anchor. */
+	int         grp_md[MAX_GROUP][2], grp_ob[MAX_GROUP][2], grp_an[MAX_GROUP][2], grp_fa[MAX_GROUP][2];
+	/* A range's end (Find in range): its sign and its step, beside the start's grp_sg / grp_of. */
+	int         grp_sg2[MAX_GROUP][2], grp_of2[MAX_GROUP][2];
 	/*
 	 * AN AT MATCHER'S PLACE IS THREE CONTROLS, NOT ONE.
 	 *
@@ -33,8 +37,8 @@
 	char        at_buf[24];     /* the step being typed, as written */
 	uint32_t    at_buf_off;
 	int         grp_th[MAX_GROUP][2];
-	int         cnd_op[MAX_GROUP][2];
-	/* Two per condition: its matcher row and its tag row. */
+	int         cnd_op[MAX_GROUP][LEAF_SLOTS][2];  /* each join of a condition's list, its own span (cnd_flip_join) */
+	/* A top-level condition's row and its verdict row, and a sub condition's row (draw_decl_conds). */
 	uint8_t     cseq_kind[2 * MAX_GROUP];
 	uint32_t    cseq_idx[2 * MAX_GROUP];
 	uint32_t    n_cseq;
@@ -49,20 +53,12 @@
 	 * author had not pointed at. There is nothing to keep in step here: the
 	 * columns come from the same pass that printed them.
 	 *
-	 * -1 means "not drawn": the condition does not name that matcher, or
-	 * the row is showing a typed expression rather than a list.
+	 * -1 means "not drawn": the condition does not name that leaf.
 	 */
-	int         cnd_ids[MAX_GROUP][MAX_GROUP][2];
-	/*
-	 * And where its TYPED EXPRESSION box is, when the condition carries one
-	 * that is not a plain list of ids.
-	 *
-	 * The box was drawn with a focus colour and the keys to edit it were
-	 * wired (edit band 103+i), but nothing recorded a click range and
-	 * nothing ever set that band - so a rule loaded from source with an
-	 * expression like "(1&2)|3" showed a field that could not be focused or
-	 * typed into by any means.
-	 */
-	int         cnd_ex[MAX_GROUP][2];
+	int         cnd_ids[MAX_GROUP][LEAF_SLOTS][2];   /* by the leaf's slot (struct cond) */
+	/* And where a condition's comment box, its [+ Add] (at its insertion point) and a sub condition's join to the one before it
+	 * were drawn: -1 when not drawn. */
+	int         cnd_nt[MAX_GROUP][2];
+	int         cnd_sj[MAX_GROUP][2];
 	int         cnd_mt[MAX_GROUP][2];
 	int         row_rng, row_grp;

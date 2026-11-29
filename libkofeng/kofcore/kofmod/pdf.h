@@ -755,7 +755,7 @@ struct kof_pdf_object {
 	 * `cat` is the answer; `cat_off` and `cat_len` are the bytes IN THIS
 	 * OBJECT that produced it - `ObjStm` out of /Type /ObjStm, `DCTDecode`
 	 * out of /Filter /DCTDecode. A range and not a string because that is
-	 * what naming a child takes: kunp_rcstruct_name is given where a name is,
+	 * what naming a child takes: kof_rebuild_id is given where a name is,
 	 * never a name, and a module has nothing to build a string in. Every
 	 * other container module in this tree names its children that way and
 	 * this one did not, which is the whole reason a PDF's children arrived
@@ -913,7 +913,7 @@ static inline const struct kof_pdf_info *kof_pdf(const struct kof_obj_ctx *ctx)
 
 /*
  * THE NEXT OBJECT OF THE DOCUMENT, in the order the walk found them. The object's index -
- * what kunp_static_decode_chain and kunp_rcstruct_child_entry take, and what
+ * what kuncoat_decode_chain and kof_rebuild_id take, and what
  * kof_entry.index holds - is the cursor minus one after the call:
  *
  *     uint32_t cur = 0;

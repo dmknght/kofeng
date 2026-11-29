@@ -202,6 +202,14 @@ static int zip_clamp_edge(void *unused)
 		memset(&e, 0, sizeof e);
 		e.name = "m.bin"; e.data = z.p; e.len = z.n; e.method = 8;
 		e.claimed = 1; e.claim_packed = z.n; e.claim_unpacked = n;
+		{                                                       /* the CRC-32 of the n zeros it inflates to */
+			uint8_t *zero = (uint8_t *)calloc(1, (size_t)n);
+
+			if (!zero)
+				return 9;
+			e.crc = cw_crc32(zero, n);
+			free(zero);
+		}
 		cw_zip(&a, &e, 1, NULL, NULL);
 		if (cs_scan(a.p, a.n, "x.zip", &o, &r))
 			return 9;

@@ -90,7 +90,8 @@ enum bar_item {
 	/*
 	 * The Infection dialog: two tabs, the places of the binary an infector commonly uses (with the engine's infected
 	 * ranges highlighted) and the data that carries execute permission (with the shellcode finder's answer). It runs
-	 * nothing: the engine's ranges and the finder's answer were cached on the object when it was examined.
+	 * nothing: the engine's ranges and the finder's answer were cached on the object when it was examined. Only the first
+	 * tab is on (owner, 2026-11-19): see bar_enabled BI_INFECTION.
 	 */
 	BI_INFECTION,
 	/*
@@ -169,7 +170,8 @@ enum bar_item {
  * vertical offset (view.prop_off) and sideways offset (view.prop_hoff) move every table on it.
  *
  * THE INFECTION DIALOG IS THE SAME DIALOG with a second book of two pages (PROP_PG_INF_*: Infected data, Shellcode),
- * chosen by view.prop_inf; its strip, tables, scroll, selection and count are the dashboard's, not copies of them.
+ * chosen by view.prop_inf; its strip, tables, scroll, selection and count are the dashboard's, not copies of them. The strip
+ * offers Infected data alone while Shellcode is switched off (owner, 2026-11-19; bar_enabled BI_INFECTION, dash_tabs).
  */
 enum prop_page {
 	PROP_PG_OVERVIEW = 0,
@@ -179,6 +181,7 @@ enum prop_page {
 	PROP_PG_EXPORTS,
 	PROP_PG_INF_DATA,       /* the Infection dialog's tabs (view.prop_inf): Infected data, Shellcode */
 	PROP_PG_INF_SHELL,
+	PROP_PG_NUCLEO,         /* a script's second tab (owner, 2026-11-23): the engine's nucleo sites (dash_nucleo_*) */
 	PROP_PG_COUNT
 };
 /* How far one wheel notch and one sideways key move the dashboard page, in lines and columns. */

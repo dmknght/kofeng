@@ -1,0 +1,145 @@
+# CA phase 1 (libkoforbit/ca, the CA collectors of antarc and grille, the process sweep routine). function<TAB>reason.
+# The byte-readable helpers have a row in tests/fuzz/orbit/ca.c; what is listed here reads a root directory, a registry source, a
+# process walk or model rows, never bytes, and is driven by the unit test named.
+kofa_ca_collect	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_files	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_host	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_kmods	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_packages	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_pid_probe	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_probe	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_proc_row	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_region_row	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_sockets	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_at	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_authorized_keys	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_cron	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_ld_conf	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_ld_preload	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_modprobe	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_modules_load	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_motd	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_nm_dispatcher	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_pam	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_pkg_hooks	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_rc_local	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_shell_rc	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_sshd	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_systemd_dropins	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_systemd_generators	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_systemd_timers	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_systemd_units	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_sysv	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_udev	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_x11_session	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_st_xdg_autostart	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_startup	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_stat_file	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_threads	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kofa_ca_users	not byte-drivable: reads files under the root directories it is given (struct kof_ca_roots); run on fake trees in tests/unit/ca_lx.c
+kof_ca_assess	not byte-drivable: a pipeline stage over the platform table and the model; run end to end on a fake tree in tests/unit/ca_procscan.c
+kof_ca_collect	not byte-drivable: a pipeline stage over the platform table and the model; run end to end on a fake tree in tests/unit/ca_procscan.c
+kof_ca_platform_native	not byte-drivable: a pipeline stage over the platform table and the model; run end to end on a fake tree in tests/unit/ca_procscan.c
+kof_ca_probe	not byte-drivable: a pipeline stage over the platform table and the model; run end to end on a fake tree in tests/unit/ca_procscan.c
+kof_ca_profile_name	pure function of a probe struct (no bytes); the decision table row by row in tests/unit/ca_model.c
+kof_ca_resolve	not byte-drivable: a pipeline stage over the platform table and the model; run end to end on a fake tree in tests/unit/ca_procscan.c
+kof_ca_scan_files	not byte-drivable: a pipeline stage over the platform table and the model; run end to end on a fake tree in tests/unit/ca_procscan.c
+kof_ca_select	pure function of a probe struct (no bytes); the decision table row by row in tests/unit/ca_model.c
+kof_ca_strategy_name	pure function of a probe struct (no bytes); the decision table row by row in tests/unit/ca_model.c
+kof_ca_anom_engine	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_file	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_kmod	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_net	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_process	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_region	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_startup	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_thread	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_anom_time	not byte-drivable: a pure function of model rows; hand-built rows and mutants in tests/unit/ca_rules.c
+kof_ca_add	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_budget_default	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_count	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_entity_name	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_field_find	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_field_text	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_fields	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_file_find	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_file_of	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_finding_add	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_finding_ev	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_gap	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_gap_name	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_model_free	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_model_new	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_params_default	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_persist_add	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_row	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_row_mut	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_socket_by_inode	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_source_name	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_str	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_strn	the model API over rows the collectors build (no bytes); every function and its budget refusals in tests/unit/ca_model.c
+kof_ca_dir_free	not byte-drivable: takes a path; files and directories the test makes in tests/unit/ca_model.c
+kof_ca_list_dir	not byte-drivable: takes a path; files and directories the test makes in tests/unit/ca_model.c
+kof_ca_read_file	not byte-drivable: takes a path; files and directories the test makes in tests/unit/ca_model.c
+kof_ca_text_free	not byte-drivable: takes a path; files and directories the test makes in tests/unit/ca_model.c
+kofw_ca_collect_native	Windows only: defined in libkoforbit/grille/wca_src_win.c / wca_plat.c, which include windows.h and cannot be built here
+kofw_ca_collect_src	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_files	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_probe	Windows only: defined in libkoforbit/grille/wca_src_win.c / wca_plat.c, which include windows.h and cannot be built here
+kofw_ca_proc_row	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_region_row	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_accessibility	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_active_setup	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_app_paths	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_appcert	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_appinit	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_bcd	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_bho	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_browser_ext	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_cmd_autorun	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_com_hijack	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_file_assoc	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_ifeo	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_iis_modules	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_known_dlls	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_logon_scripts	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_lsa	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_native_messaging	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_netsh	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_office	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_print	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_ps_profiles	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_run_keys	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_runonceex	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_safeboot	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_screensaver	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_server_plugin	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_services	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_session_manager	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_shell_ext	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_startup_approved	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_startup_folders	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_task_cache	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_tasks_xml	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_terminal_server	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_time_providers	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_windows_load	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_winlogon	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_winsock	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_st_wmi	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_startup	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_stat_file	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kofw_ca_stat_native	Windows only: defined in libkoforbit/grille/wca_src_win.c / wca_plat.c, which include windows.h and cannot be built here
+kofw_ca_users	not byte-drivable: asks a struct kofw_ca_src (registry, files, WMI); run against the fake source in tests/unit/ca_win.c
+kof_procscan_run	not byte-drivable: drives a process walk (an OS table); a fake walk in tests/unit/ca_procscan.c
+kof_fid_of_fd	not byte-drivable: takes an open file descriptor; the running image in tests/unit/ca_self.c
+kof_fid_of_handle	Windows only: defined in libkoforbit/grille/wfid.c, which includes windows.h
+kof_self_describe	not byte-drivable: prints a kof_self struct; checked in tests/unit/ca_self.c
+kof_self_from	not byte-drivable: takes a path; constructed files in tests/unit/ca_self.c
+kof_self_hash_stream	not byte-drivable: takes an open stream; via kof_self_from and kof_self_running in tests/unit/ca_self.c
+kof_self_is_file	not byte-drivable: takes a path; self / another identity / replaced in tests/unit/ca_self.c
+kof_self_is_proc	pure comparison of two uint keys, no bytes; every case in tests/unit/ca_self.c
+kof_self_running	not byte-drivable: reads the running process (/proc/self/exe); tests/unit/ca_self.c
+kof_self_set	not byte-drivable: fills a struct from given fields; via kof_self_running in tests/unit/ca_self.c
+kof_ca_report_open	not byte-drivable: makes a directory and two files in the current directory; tests/unit/ca_writer.c (name, EEXIST refused)
+kof_ca_report_close	not byte-drivable: closes the two files kof_ca_report_open made; tests/unit/ca_writer.c

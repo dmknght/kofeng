@@ -87,12 +87,12 @@ static int same_findings(const struct e2e_obj *a, const struct e2e_obj *b)
 	return j == b->n || j >= E2E_MAX_FIND;
 }
 
-static const struct e2e_obj *child_of(const struct e2e *r, uint32_t kind)
+static const struct e2e_obj *child_of(const struct e2e *r, uint32_t level)
 {
 	unsigned i;
 
 	for (i = 1; i < r->n; i++)
-		if (r->o[i].entry_kind == kind)
+		if (r->o[i].level == level)
 			return &r->o[i];
 	return NULL;
 }
@@ -128,7 +128,7 @@ static void view_vs_parent(void)
 	wide_text(img, &len);
 	CK(e2e_scan(img, len, &r));
 	CK(e2e_verdict_is(&r.o[0], "Dropper"));
-	v = child_of(&r, KOF_ENT_NORMALIZED);
+	v = child_of(&r, KOF_LEVEL_NORMALIZE);
 	CK(v != NULL);                                  /* the fixture makes a view */
 	if (v) {
 		CK(same_findings(&r.o[0], v));
@@ -150,7 +150,7 @@ static void view_vs_parent(void)
 	wide_text(img, &len);
 	CK(e2e_scan(img, len, &r));
 	CK(e2e_verdict_is(&r.o[0], "Dropper"));
-	v = child_of(&r, KOF_ENT_NORMALIZED);
+	v = child_of(&r, KOF_LEVEL_NORMALIZE);
 	CK(v != NULL);
 	if (v) {
 		CK(same_findings(&r.o[0], v));
@@ -175,7 +175,7 @@ static void view_vs_parent(void)
 		wide_text(img, &len);
 		CK(e2e_scan(img, len, &r));
 		CK(e2e_verdict_is(&r.o[0], "Dropper"));
-		v = child_of(&r, KOF_ENT_NORMALIZED);
+		v = child_of(&r, KOF_LEVEL_NORMALIZE);
 		CK(v != NULL);
 		if (v) {
 			CK(same_findings(&r.o[0], v));
@@ -192,7 +192,7 @@ static void view_vs_parent(void)
 		wide_text(img, &len);
 		CK(e2e_scan(img, len, &r));
 		CK(e2e_verdict_is(&r.o[0], "Dropper"));
-		v = child_of(&r, KOF_ENT_NORMALIZED);
+		v = child_of(&r, KOF_LEVEL_NORMALIZE);
 		CK(v != NULL);
 		if (v) {
 			CK(same_findings(&r.o[0], v));

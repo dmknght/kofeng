@@ -98,22 +98,27 @@ void dash_size_text(char *out, size_t cap, uint64_t n)
 		 (unsigned long long)((n % u) * 10u / u), unit[k]);
 }
 
-static void sep(struct dash_row *r)
-{
-	span(r, DT_DIM, " \xc2\xb7 ");
-}
-
-/* The entry point, as the owner laid it out: one row that says what it is - the permission of the memory it runs from
- * and where that is (the section's name) - and under it, in the value column, the same point as numbers: its address,
- * its place in the file and its distance from the start of that section. They are one fact told three ways, so they
- * sit under the row and not beside it. `kind` names the address ("virtual address" for ELF, "RVA" for PE); the labels
- * are padded to one width so the values line up. `perm` is the containing segment's or section's. */
-static void entry_num(struct dash_block *b, const char *label, const char *fmt, uint64_t v)
+/*
+ * ONE FACT PER LINE (owner, 2026-11-19: separate facts go on separate lines, not into one). A row
+ * whose value is several facts says what it is on its own line, and each fact sits under it in the value column, on a
+ * row of its own with a blank label - the layout the entry point already had. The sub-labels are padded to one width
+ * so the values line up. A fact is never joined to the next by a separator.
+ */
+static struct dash_row *sub_row(struct dash_block *b, const char *label)
 {
 	struct dash_row *r = row_new(b, " ", DT_DIM);        /* a blank label: the value column, under the row above */
 
 	span(r, DT_DIM, "%-15s ", label);
-	span(r, DT_LOC, fmt, (unsigned long long)v);
+	return r;
+}
+
+/* The entry point, as the owner laid it out: one row that says what it is - the permission of the memory it runs from
+ * and where that is (the section's name) - and under it, in the value column, the same point as numbers: its address,
+ * its place in the file and its distance from the start of that section. `kind` names the address ("virtual address"
+ * for ELF, "RVA" for PE). `perm` is the containing segment's or section's. */
+static void entry_num(struct dash_block *b, const char *label, const char *fmt, uint64_t v)
+{
+	span(sub_row(b, label), DT_LOC, fmt, (unsigned long long)v);
 }
 
 static void entry_rows(struct dash_block *b, uint64_t addr, const char *kind, const char *name, int named,
@@ -141,6 +146,15 @@ static void entry_rows(struct dash_block *b, uint64_t addr, const char *kind, co
 		entry_num(b, "section offset", "0x%llx", delta);
 }
 
+/* A size under its sub-label, in the one spelling every size row uses (dash_size_text). */
+static void size_row(struct dash_block *b, const char *label, uint64_t n)
+{
+	char sz[80];
+
+	dash_size_text(sz, sizeof sz, n);
+	span(sub_row(b, label), DT_SIZE, "%s", sz);
+}
+
 /* The architecture as the library names it, with its width; the header's own number when the list has no name for
  * it (never an invented one). */
 static void arch_clause(struct dash_row *r, uint8_t arch, unsigned machine, const char *fallback)
@@ -153,17 +167,11 @@ static void arch_clause(struct dash_row *r, uint8_t arch, unsigned machine, cons
 		span(r, DT_SIZE, fallback, machine);
 }
 
-static void count_clause(struct dash_row *r, int *any, uint32_t n, const char *one, const char *many)
-{
-	if (!n)
-		return;
-	if (*any)
-		sep(r);
-	span(r, DT_SIZE, "%u", n);
-	span(r, DT_DIM, " %s", n == 1u ? one : many);
-	*any = 1;
-}
-
+/*
+ * THE ELF BLOCK. Retired 2026-11-19 (owner: clean the Overview up, PE and ELF both): the "layout" row (loadable segments and
+ * sections counted), which the Segments and Sections tabs already show; a count the header declares and the parse did
+ * not keep is still said ("segments" / "sections", claimed()).
+ */
 static void header_elf(const struct object *ob, struct dash_block *b)
 {
 	const struct kgenome_elf_info *e = ob->info;
@@ -172,12 +180,12 @@ static void header_elf(const struct object *ob, struct dash_block *b)
 	struct dash_row *r;
 	uint32_t si = 0;
 	uint64_t delta = 0;
-	int any, named;
+	int named;
 
 	block_begin(b, "ELF");
 	r = row_new(b, "format", DT_DIM);
 	span(r, DT_ID, "ELF");
-	sep(r);
+	r = sub_row(b, "type");
 	if (tn)
 		span(r, DT_ID, "%s", tn);
 	else
@@ -185,8 +193,7 @@ static void header_elf(const struct object *ob, struct dash_block *b)
 
 	r = row_new(b, "arch", DT_DIM);
 	arch_clause(r, ob->ctx.arch, e->e_machine, "machine %u");
-	sep(r);
-	span(r, DT_ID, "%s", e->elf_data == KGENOME_ELFDATA_BE ? "big-endian" : "little-endian");
+	span(sub_row(b, "byte order"), DT_ID, "%s", e->elf_data == KGENOME_ELFDATA_BE ? "big-endian" : "little-endian");
 
 	kgenome_elf_shape(e, &sh);
 	r = row_new(b, "symbols", DT_DIM);
@@ -212,31 +219,27 @@ static void header_elf(const struct object *ob, struct dash_block *b)
 			entry_rows(b, e->entry_addr, "virtual address", nm, named, delta, ob->ctx.entry_off, e->entry_perm);
 		}
 	}
-
-	r = row_new(b, "layout", DT_DIM);
-	any = 0;
-	count_clause(r, &any, e->load_count, "loadable segment", "loadable segments");
-	count_clause(r, &any, e->sec_count, "section", "sections");
-	if (!any)
-		b->n--;
 	claimed(b, "segments", e->phnum, e->phnum_claimed);
 	claimed(b, "sections", e->shnum, e->shnum_claimed);
 }
 
+/*
+ * THE PE BLOCK. Retired 2026-11-19 (owner: the PE Overview carried too much - the stub, summary and overlay rows):
+ * the "stub" row (NT headers offset, DOS stub size, end and declared size of the
+ * headers), the "summary" row (the optional header's code / initialised / uninitialised sizes) and the "overlay" row
+ * (data after the last section; the Regions block lists the OVERLAY region).
+ */
 static void header_pe(const struct object *ob, struct dash_block *b)
 {
 	const struct kgenome_pe_info *p = ob->info;
 	const char *tn = kof_inspect_subtype_name(KOF_FMT_PE, ob->ctx.subtype);
-	char sz[80];
 	struct dash_row *r;
 
 	block_begin(b, "PE");
 	r = row_new(b, "format", DT_DIM);
 	span(r, DT_ID, "%s", p->pe32_plus ? "PE32+" : "PE32");
-	if (tn) {
-		sep(r);
-		span(r, DT_ID, "%s", tn);
-	}
+	if (tn)
+		span(sub_row(b, "type"), DT_ID, "%s", tn);
 	r = row_new(b, "arch", DT_DIM);
 	arch_clause(r, ob->ctx.arch, p->machine, "machine 0x%04x");
 	{
@@ -252,55 +255,16 @@ static void header_pe(const struct object *ob, struct dash_block *b)
 	}
 	if (p->clr_len) {
 		r = row_new(b, "CLI header", DT_DIM);
-		span(r, DT_DIM, "managed (.NET) header at file offset ");
-		span(r, DT_LOC, "0x%llx", (unsigned long long)p->clr_off);
-		sep(r);
-		dash_size_text(sz, sizeof sz, p->clr_len);
-		span(r, DT_SIZE, "%s", sz);
-		sep(r);
-		span(r, DT_DIM, "entry token ");
-		span(r, DT_LOC, "0x%08x", p->clr_entry_token);
+		span(r, DT_ID, "managed (.NET)");
+		entry_num(b, "file offset", "0x%llx", p->clr_off);
+		size_row(b, "size", p->clr_len);
+		span(sub_row(b, "entry token"), DT_LOC, "0x%08x", p->clr_entry_token);
 	}
-	r = row_new(b, "stub", DT_DIM);
-	span(r, DT_DIM, "NT headers at file offset ");
-	span(r, DT_LOC, "0x%llx", (unsigned long long)p->lfanew);
-	sep(r);
-	dash_size_text(sz, sizeof sz, p->stub_len);
-	span(r, DT_SIZE, "%s", sz);
-	span(r, DT_DIM, " of DOS stub");
-	sep(r);
-	span(r, DT_DIM, "headers end at ");
-	span(r, DT_LOC, "0x%llx", (unsigned long long)p->header_end);
-	span(r, DT_DIM, ", declared ");
-	dash_size_text(sz, sizeof sz, p->size_of_headers);
-	span(r, DT_SIZE, "%s", sz);
-	r = row_new(b, "summary", DT_DIM);
-	span(r, DT_DIM, "code ");
-	dash_size_text(sz, sizeof sz, p->size_of_code);
-	span(r, DT_SIZE, "%s", sz);
-	sep(r);
-	span(r, DT_DIM, "initialised data ");
-	dash_size_text(sz, sizeof sz, p->size_of_init_data);
-	span(r, DT_SIZE, "%s", sz);
-	sep(r);
-	span(r, DT_DIM, "uninitialised data ");
-	dash_size_text(sz, sizeof sz, p->size_of_uninit_data);
-	span(r, DT_SIZE, "%s", sz);
 	if (p->cert_len) {
 		r = row_new(b, "signature", DT_DIM);
-		span(r, DT_DIM, "certificate table at file offset ");
-		span(r, DT_LOC, "0x%llx", (unsigned long long)p->cert_off);
-		sep(r);
-		dash_size_text(sz, sizeof sz, p->cert_len);
-		span(r, DT_SIZE, "%s", sz);
-	}
-	if (p->overlay_len) {
-		r = row_new(b, "overlay", DT_WARN);
-		span(r, DT_DIM, "data after the last section at file offset ");
-		span(r, DT_LOC, "0x%llx", (unsigned long long)p->overlay_off);
-		sep(r);
-		dash_size_text(sz, sizeof sz, p->overlay_len);
-		span(r, DT_WARN, "%s", sz);
+		span(r, DT_ID, "certificate table");
+		entry_num(b, "file offset", "0x%llx", p->cert_off);
+		size_row(b, "size", p->cert_len);
 	}
 	claimed(b, "sections", p->nsec, p->nsec_claimed);
 }
@@ -309,7 +273,7 @@ static void header_pe(const struct object *ob, struct dash_block *b)
  * so the identity rows leave it out for these and keep it for everything else. */
 int dash_has_header(const struct object *ob)
 {
-	return ob->fmt && ob->info && ob->entry_kind != KOF_ENT_NORMALIZED &&
+	return ob->fmt && ob->info && ob->level != KOF_LEVEL_NORMALIZE &&
 	       (ob->ctx.format == KOF_FMT_ELF || ob->ctx.format == KOF_FMT_PE);
 }
 
@@ -375,133 +339,357 @@ void dash_regions(const struct view *v, const struct object *ob, struct dash_blo
 	}
 }
 
-/* ---- a script's islands ---------------------------------------------------------------------------------- */
+/* ---- a script's obfuscation score: the file and its islands ---------------------------------------------- */
 
 int dash_is_script(const struct object *ob)
 {
 	return ob && ob->ctx.format == KOF_FMT_SCRIPT;
 }
 
-static const struct kgenome_diag_text_obf_set *obf_get(struct object *ob)
+struct object *dash_scored(struct view *v, struct object *ob)
 {
-	if (!ob->obf_done) {
-		ob->obf_done = 1;
-		ob->obf_data = calloc(1, sizeof *ob->obf_data);
-		if (ob->obf_data)
-			kof_script_obf(&ob->ctx, ob->buf.p, ob->buf.n, ob->obf_data);
-	}
-	return ob->obf_data;
-}
-
-/* An ObfScore as the reader sees it: bits per effect, two decimals (the engine's unit is thousandths of a bit). */
-static void obf_text(char *out, size_t cap, uint32_t milli)
-{
-	snprintf(out, cap, "%u.%02u", milli / 1000u, (milli % 1000u) / 10u);
-}
-
-/* The capabilities of one record, as the vocabulary spells them, comma separated; what does not fit is said as "+N", never dropped silently. */
-static void caps_text(char *out, size_t cap, const struct kgenome_diag_text_obf_rec *r)
-{
-	size_t w = 0;
 	uint32_t i;
 
-	out[0] = 0;
-	if (!r->n_cap) {
-		snprintf(out, cap, "-");
-		return;
-	}
-	for (i = 0; i < r->n_cap; i++) {
-		const char *nm = kgenome_nucleo_cap_name(r->cap[i]);
-		char one[48];
-		int k;
+	if (!v || !ob || !dash_is_script(ob) || ob->level != KOF_LEVEL_NORMALIZE || ob < v->obj || ob >= v->obj + v->n_obj)
+		return ob;
+	/* the parent is the nearest object above it that is shallower: the list is in walk order, parent before child */
+	for (i = (uint32_t)(ob - v->obj); i-- > 0;)
+		if (v->obj[i].depth < ob->depth)
+			return dash_is_script(&v->obj[i]) ? &v->obj[i] : ob;
+	return ob;
+}
 
-		snprintf(one, sizeof one, "%s%s", i ? ", " : "", nm ? nm : "?");
-		if (w + strlen(one) + 8u >= cap) {
-			snprintf(out + w, cap - w, " +%u", r->n_cap - i);
-			return;
+/*
+ * THE COLOUR OF A SCORE IS THE INTERFACE'S (owner 2026-11-22: "Engine chỉ trả điểm. tô màu là việc của interface"): green below the first cut,
+ * yellow up to the second, red from it. The cuts are about the NORMAL group's 90th and 99th percentiles of each algorithm (owner: "không cần chính
+ * xác 100%"), read from the engine's own scores of the experiment's corpus (obf_model_gen --dump, 2026-11-22; normal = the clean files of split 0's
+ * test projects, gen minify_only and pretty_only, msfvenom's minified php, and for javascript the minified and terser files; 4299 files):
+ *   MaLeWo           (DA, 2026-11-23) pooled p90 9.17, p99 16.17 (php 5.37 / 12.11, js 10.40 / 25.19, py 5.10 / 10.81, sh 4.72 / 8.15)
+ *   Jen-Shannon      pooled p90 1.30, p99 2.21 (php 1.06 / 2.53, js 1.46 / 2.20, py 0.94 / 1.88, sh 1.23 / 1.79)
+ * One pair per algorithm, as the owner asked ("với thuật toán riêng thì cần range value riêng"), not per language.
+ */
+/*
+ * AND WHAT A PRESS ON A NAME SHOWS (owner 2026-11-23: "khi click lên thì hiện 1 dialog nhỏ ... hiển thị full tên thuật toán, các kiểu obfuscate mà
+ * thuật toán hiệu quả, và đoạn dưới Giải thích thuật toán cũng như input"): the full name, what it works well and badly against, how it works, and its
+ * input. Every claim is a measurement of the experiment that chose the algorithm (AUC of the normal group against each case, mean of 5 splits).
+ * MaLeWo, DA (obfus_eval5/out/tables5.md, 2026-11-23): >= 0.95 on dead code (0.999-1.000), code built as a string and run (0.991-1.000), encoded
+ * payloads (0.989-1.000), weevely (0.985, 0.987), flattening in php (0.993; js 0.922), one obfuscated piece in a clean python file (0.962-0.968; php
+ * 0.873-0.914 and js 0.941-0.945 are neither); <= ~0.55-0.85 on arithmetic (0.29-0.50), split strings in php and js (0.804, 0.571; py 0.893), lookup
+ * tables (0.37-0.82), renaming (php 0.879, sh 0.696), jsobfu (0.764), a piece in a clean shell script (0.70-0.80); the obfuscator.io-style js sample
+ * sits at the normal group's 82nd percentile. 3-g Jen-Shannon (obfus_eval3/out/summary_cases_*.md, 2026-11-22) >= 0.98 on code built as a string and run, >= 0.95 encoded payloads, 0.92
+ * jsobfu, real obfuscated js 0.95 / php 0.91; ~0.4-0.7 on dead code, flattening, arithmetic, split strings, lookup tables, renaming, a small piece in
+ * a large file. Plain text, wrapped to the dialog by dash_obf_info.
+ */
+static const struct {
+	const char *name;
+	double      yellow, red;
+	const char *full, *strong, *weak, *how, *input;
+} obf_alg[DASH_OBF_ALGS] = {
+	{ "MaLeWo", 9.0, 16.0,
+	  "Mahalanobis distance with a Ledoit-Wolf covariance",
+	  "Dead code; code built as a string and then run with eval or exec; an encoded payload that is decoded and then run; weevely agents; "
+	  "control-flow flattening in PHP; one obfuscated piece inside an otherwise clean Python file.",
+	  "Arithmetic on constants; strings split into pieces and joined again, in PHP and JavaScript; lookup tables; renaming alone; jsobfu; "
+	  "obfuscator.io-style output with short names. A small obfuscated piece inside a clean shell script is found less reliably.",
+	  "It measures 18 properties of the code. Each property first goes through a fixed formula for its kind: lengths are put on a log scale and "
+	  "shares through an arcsine square root. Then the distance from clean scripts of the same language is taken over all of them at once, "
+	  "allowing for the properties that usually go together. The higher the number, the less the code looks like clean code.",
+	  "The script's tokens as the engine reads them for its language, exactly as written: after basic normalisation, before any decoding or "
+	  "deobfuscation. An island is measured on its own tokens. The 18 properties cover length; strings (how much of the code they are, how long, "
+	  "how they are encoded); names (short or hex-like); operators, brackets and branches; eval-like calls, table lookups, dispatcher loops and "
+	  "dead branches." },
+	{ "Jen-Shannon", 1.3, 2.2,
+	  "Jensen-Shannon divergence of character 3-grams",
+	  "Code built as a string and then run; an encoded payload that is decoded and then run; jsobfu; real obfuscated scripts in JavaScript and "
+	  "PHP.",
+	  "Dead code; control-flow flattening; arithmetic on constants; strings split into pieces and joined again; lookup tables; renaming; a small "
+	  "obfuscated piece inside a large file.",
+	  "It counts every run of three characters in the code and compares that mix with the mix of clean scripts of the same language. The "
+	  "difference is then ranked against clean scripts of a similar size: 2 means that about 1 clean script in 100 differs as much.",
+	  "The script's text as the engine reads it for its language, exactly as written: its tokens with comments and markup left out, before any "
+	  "decoding or deobfuscation. Only the first 64 KiB is read. An island is measured on its own text." },
+};
+
+int dash_obf_alg_at(const char *line, size_t at)
+{
+	uint32_t k;
+
+	for (k = 0; line && k < DASH_OBF_ALGS; k++) {
+		size_t n = strlen(obf_alg[k].name);
+		const char *p = line;
+
+		while ((p = strstr(p, obf_alg[k].name)) != NULL) {
+			size_t o = (size_t)(p - line);
+
+			if (at >= o && at < o + n)
+				return (int)k;
+			p += n;
 		}
-		k = snprintf(out + w, cap - w, "%s", one);
-		w += k > 0 ? (size_t)k : 0u;
 	}
+	return -1;
 }
 
-static const char *place_word(const struct kgenome_diag_text_obf_rec *r, char *b, size_t n)
+const char *dash_obf_alg_name(uint32_t alg)
 {
-	if (r->kind == KGENOME_DIAG_TEXT_OBF_ISLAND)
-		return "island";
-	if (r->kind == KGENOME_DIAG_TEXT_OBF_LAYER) {
-		snprintf(b, n, "layer %u", r->layer);
-		return b;
-	}
-	return "text";
+	return alg < DASH_OBF_ALGS ? obf_alg[alg].name : "";
 }
 
-void dash_islands(struct object *ob, struct dash_block *b)
+/* One row of the dialog: `t` of `n` bytes with its tone. */
+static void info_put(struct dash_obf_info *o, const char *t, size_t n, enum dash_tone tone)
 {
-	const struct kgenome_diag_text_obf_set *s = obf_get(ob);
-	struct dash_row *r;
-	char sc[16];
-
-	block_begin(b, "Islands");
-	if (!s) {
-		r = row_new(b, "", DT_NONE);
-		span(r, DT_BAD, "not enough memory to measure the script");
+	if (o->n >= DASH_OBF_ROWS)
 		return;
-	}
-	if (!s->n) {
-		r = row_new(b, "", DT_NONE);
-		span(r, DT_DIM, "the text route read no code in this object");
-		if (s->status != KGENOME_OK)
-			span(r, DT_WARN, " (%s)", kgenome_status_name(s->status));
-		return;
-	}
-	obf_text(sc, sizeof sc, kgenome_diag_text_obf_value(s));
-	r = row_new(b, "ObfScore", DT_ID);
-	span(r, DT_HEUR, "%s", sc);
-	span(r, DT_DIM, " bits/effect, the highest of %u", s->n);
-	if (s->status != KGENOME_OK)
-		span(r, DT_WARN, "  limit: %s", kgenome_status_name(s->status));
+	if (n > DASH_OBF_W)
+		n = DASH_OBF_W;
+	memcpy(o->row[o->n], t, n);
+	o->row[o->n][n] = 0;
+	o->tone[o->n++] = tone;
 }
 
-void dash_islands_table(struct object *ob, struct dash_table *t)
+/* `text` wrapped at spaces to `w` columns (the text is ASCII: a byte is a column). */
+static void info_wrap(struct dash_obf_info *o, const char *text, uint32_t w)
 {
-	static const char *const head[DASH_ISL_COLS] = { "offset", "place", "bytes", "ObfScore", "nucleo" };
-	static const enum dash_tone tone[DASH_ISL_COLS] = { DT_LOC, DT_NAME, DT_SIZE, DT_HEUR, DT_TYPE };
-	const struct kgenome_diag_text_obf_set *s = obf_get(ob);
+	const char *p = text;
+
+	while (*p) {
+		size_t n = strlen(p), cut = n;
+
+		if (n > w) {
+			for (cut = w; cut > 0 && p[cut] != ' '; cut--)
+				;
+			if (!cut)
+				cut = w;
+		}
+		info_put(o, p, cut, DT_NONE);
+		p += cut;
+		while (*p == ' ')
+			p++;
+	}
+}
+
+void dash_obf_info(uint32_t alg, uint32_t width, struct dash_obf_info *o)
+{
+	uint32_t w = width < 24u ? 24u : width > DASH_OBF_W ? DASH_OBF_W : width;
+
+	memset(o, 0, sizeof *o);
+	if (alg >= DASH_OBF_ALGS)
+		return;
+	o->alg = alg;
+	info_put(o, obf_alg[alg].full, strlen(obf_alg[alg].full), DT_ID);
+	info_put(o, "", 0, DT_NONE);
+	info_put(o, "Works well against", 18, DT_NAME);
+	info_wrap(o, obf_alg[alg].strong, w);
+	info_put(o, "", 0, DT_NONE);
+	info_put(o, "Weak against", 12, DT_NAME);
+	info_wrap(o, obf_alg[alg].weak, w);
+	info_put(o, "", 0, DT_NONE);
+	info_wrap(o, obf_alg[alg].how, w);
+	info_put(o, "", 0, DT_NONE);
+	info_put(o, "Input", 5, DT_NAME);
+	info_wrap(o, obf_alg[alg].input, w);
+	for (w = 0; w < o->n; w++)
+		if (strlen(o->row[w]) > o->width)
+			o->width = (uint32_t)strlen(o->row[w]);
+}
+
+static enum dash_tone obf_tone(uint32_t alg, double v)
+{
+	return v >= obf_alg[alg].red ? DT_HIGH : v >= obf_alg[alg].yellow ? DT_MID : DT_LOW;
+}
+
+/* One score of a record as the reader sees it, two decimals, and its colour; "+" when the 3-grams read only the first part of the unit (the engine's
+ * flag), and the state's word when there is no number. */
+static enum dash_tone obf_cell(const struct kof_obf_score *r, uint32_t alg, char *out, size_t cap)
+{
+	double v = alg ? r->jsd3 : r->malewo;
+
+	switch (r->state) {
+	case KOF_OBF_SCORED:
+		snprintf(out, cap, "%.2f%s", v, alg && (r->flags & KOF_OBF_F_JSD_CUT) ? "+" : "");
+		return obf_tone(alg, v);
+	case KOF_OBF_NO_MODEL:
+		snprintf(out, cap, "no model");
+		return DT_DIM;
+	case KOF_OBF_NO_CODE:
+		snprintf(out, cap, "no code");
+		return DT_DIM;
+	default:
+		snprintf(out, cap, "limit");
+		return DT_WARN;
+	}
+}
+
+/*
+ * THE ISLAND CHILDREN OF `ob`: the objects right under it in the walk-ordered list whose own record the engine marked KOF_OBF_ISLAND (an island
+ * its evaluator carved, scored in its own pipeline: kof_result.obf). Nothing is derived here: the list's order is the tree's, the kind is the
+ * engine's. Calls `fn` for each (and counts them); `lost` counts the children whose records the copy could not keep (heur.obf.n with no copy).
+ */
+static uint32_t isl_children(const struct view *v, const struct object *ob, uint32_t want, const struct object **hit, uint32_t *lost)
+{
+	uint32_t i, n = 0;
+
+	if (lost)
+		*lost = 0;
+	if (!v || ob < v->obj || ob >= v->obj + v->n_obj)
+		return 0;
+	for (i = (uint32_t)(ob - v->obj) + 1u; i < v->n_obj && v->obj[i].depth > ob->depth; i++) {
+		const struct object *c = &v->obj[i];
+
+		if (c->depth != ob->depth + 1u || !c->heur.obf.n)
+			continue;
+		if (!c->heur.obf.v) {
+			if (lost)
+				(*lost)++;
+			continue;
+		}
+		if (c->heur.obf.v[0].kind != KOF_OBF_ISLAND)
+			continue;
+		if (hit && n == want) {
+			*hit = c;
+			return n + 1u;
+		}
+		n++;
+	}
+	return n;
+}
+
+/* The record of table row `row`: the object's own records first (its unit, then each place), then each island child's own unit. */
+static const struct kof_obf_score *obf_row(const struct view *v, const struct object *ob, uint32_t row)
+{
+	const struct object *c = NULL;
+
+	if (ob->heur.obf.v && row < ob->heur.obf.n)
+		return &ob->heur.obf.v[row];
+	if (!ob->heur.obf.v && ob->heur.obf.n)
+		return NULL;
+	row -= ob->heur.obf.n;
+	(void)isl_children(v, ob, row, &c, NULL);
+	return c ? &c->heur.obf.v[0] : NULL;
+}
+
+void dash_islands(const struct view *v, const struct object *ob, struct dash_block *b)
+{
+	uint32_t lost = 0;
+
+	block_begin(b, "Obfuscation score");
+	b->head_alone = 1;              /* the scores are the table under the heading (dash_islands_table), the file's row first */
+	(void)isl_children(v, ob, 0, NULL, &lost);
+	if (!ob->heur.obf.n)
+		span(row_new(b, "", DT_NONE), DT_DIM, "the engine reported no score for this object");
+	else if (!ob->heur.obf.v || lost)
+		span(row_new(b, "", DT_NONE), DT_BAD, "not enough memory");
+	else if (ob->heur.obf.status != KGENOME_OK)
+		span(row_new(b, "", DT_NONE), DT_WARN, "%s", kgenome_status_name((enum kgenome_status)ob->heur.obf.status));
+}
+
+void dash_islands_table(const struct view *v, const struct object *ob, struct dash_table *t)
+{
+	/* the two score heads are the algorithms' names from obf_alg[] (one carrier: they were written here a second time, and a rename had two places) */
+	static const char *const head[DASH_ISL_COLS - DASH_OBF_ALGS] = { "offset", "bytes" };
+	static const enum dash_tone tone[DASH_ISL_COLS] = { DT_LOC, DT_SIZE, DT_NONE, DT_NONE };
 	uint32_t k;
 
 	memset(t, 0, sizeof *t);
-	if (!s || !s->n)
-		return;                 /* dash_islands has said why */
+	if (!ob->heur.obf.v || !ob->heur.obf.n)
+		return;                 /* no record: dash_islands' row says so */
 	t->n_col = DASH_ISL_COLS;
 	for (k = 0; k < DASH_ISL_COLS; k++) {
+		t->head[k] = k < DASH_ISL_COLS - DASH_OBF_ALGS ? head[k] : obf_alg[k - (DASH_ISL_COLS - DASH_OBF_ALGS)].name;
+		t->tone[k] = tone[k];
+	}
+	t->lead = 1;
+	/* the object's records, then one row per island child: every row is a record the engine made */
+	t->n_row = t->declared = ob->heur.obf.n + isl_children(v, ob, 0, NULL, NULL);
+}
+
+void dash_islands_cell(const struct view *v, const struct object *ob, uint32_t row, char c[][DASH_CELL], enum dash_tone tone[DASH_ISL_COLS])
+{
+	const struct kof_obf_score *e = obf_row(v, ob, row);
+	uint32_t k;
+
+	for (k = 0; k < DASH_ISL_COLS; k++) {
+		c[k][0] = 0;
+		tone[k] = DT_NONE;
+	}
+	if (!e)
+		return;
+	/* the place as the engine counted it (owner 2026-11-23: L<line>-C<column>); the viewer only spells the two numbers. The record of the
+	 * whole file (KOF_OBF_FILE) has no place: owner 2026-11-23, "L1-C1" there reads as an island, so its cell stays empty. */
+	if (e->kind != KOF_OBF_FILE) {
+		snprintf(c[0], DASH_CELL, "L%llu-C%llu", (unsigned long long)e->line, (unsigned long long)e->col);
+		tone[0] = DT_LOC;
+	}
+	snprintf(c[1], DASH_CELL, "%llu", (unsigned long long)e->len);
+	tone[1] = DT_SIZE;
+	for (k = 0; k < DASH_OBF_ALGS; k++)
+		tone[2u + k] = obf_cell(e, k, c[2u + k], DASH_CELL);
+}
+
+/* ---- a script's nucleo: the Nucleo tab ------------------------------------------------------------------- */
+
+/*
+ * THE NUCLEO OF A SCRIPT, AS THE ENGINE REPORTS THEM (owner 2026-11-23: "1 agent khác làm 1 tab cho dashboard của scripting language liệt kê các
+ * nucleo theo bảng"): one row per record of the object's value-flow graph, kof_result.lineage of the explanation run (view_explain), which for a
+ * script is every site the TEXT route made (tests/unit/script_nucleo_rows.c pins that, record for site). Nothing is walked, filtered or counted
+ * here: the row is the record's offset and its nucleo as kgenome_nucleo_cap_name spells it. A site of a layer the program computes (an eval of a
+ * joined text) is at the bracket of the call that runs it: the engine's place, shown as it is.
+ *
+ * TODO(owner) 2026-11-23: the columns are the agent's default until the owner says otherwise - offset | nucleo, one row per site; no island column
+ * (the record does not know its island), no "as written" column (the record carries no name or length of the call: the engine would have to carry
+ * one per site, a public struct change), no derived or aggregated column.
+ */
+void dash_nucleo_table(const struct kof_result *r, struct dash_table *t)
+{
+	static const char *const head[DASH_NUC_COLS] = { "offset", "nucleo" };
+	static const enum dash_tone tone[DASH_NUC_COLS] = { DT_LOC, DT_NAME };
+	uint32_t k;
+
+	memset(t, 0, sizeof *t);
+	if (!r) {
+		t->none = "the engine did not explain this object";
+		return;
+	}
+	if (!r->lineage || !r->n_lineage) {
+		t->none = "the engine reports no nucleo for this object";
+		return;
+	}
+	t->n_col = DASH_NUC_COLS;
+	for (k = 0; k < DASH_NUC_COLS; k++) {
 		t->head[k] = head[k];
 		t->tone[k] = tone[k];
 	}
 	t->lead = 1;
-	t->n_row = t->declared = s->n;
+	t->n_row = t->declared = r->n_lineage;
 }
 
-void dash_islands_cell(struct object *ob, uint32_t row, char c[][DASH_CELL], char *caps, size_t cap)
+void dash_nucleo_cell(const struct kof_result *r, uint32_t row, char c[][DASH_CELL])
 {
-	const struct kgenome_diag_text_obf_set *s = obf_get(ob);
-	const struct kgenome_diag_text_obf_rec *e;
-	const char *pw;
-	uint32_t k;
-
-	for (k = 0; k < DASH_ISL_COLS - 1u; k++)
-		c[k][0] = 0;
-	caps[0] = 0;
-	if (!s || row >= s->n)
+	c[0][0] = c[1][0] = 0;
+	if (!r || !r->lineage || row >= r->n_lineage)
 		return;
-	e = &s->v[row];
-	snprintf(c[0], DASH_CELL, "0x%llx", (unsigned long long)e->at);
-	pw = place_word(e, c[1], DASH_CELL);
-	if (pw != c[1])
-		snprintf(c[1], DASH_CELL, "%s", pw);
-	snprintf(c[2], DASH_CELL, "%llu", (unsigned long long)e->len);
-	obf_text(c[3], DASH_CELL, kgenome_diag_text_obf_milli(e));
-	caps_text(caps, cap, e);
+	snprintf(c[0], DASH_CELL, "0x%llx", (unsigned long long)r->lineage[row].at);
+	snprintf(c[1], DASH_CELL, "%s", kgenome_nucleo_cap_name(r->lineage[row].cap));
+}
+
+/* The one status line (owner Q2 default, 2026-11-23): what the engine said cut the answer, in its own words - the object's broken reason
+ * (kverdict_broken_name), the result's node-table counters and analysis_moot by their field names. 0 and "" when nothing was cut. */
+int dash_nucleo_status(const struct kof_result *r, char *out, size_t cap)
+{
+	size_t n = 0;
+
+	if (!cap)
+		return 0;
+	out[0] = 0;
+	if (!r)
+		return 0;
+	if (r->broken)
+		n += (size_t)snprintf(out + n, cap - n, "%s", kverdict_broken_name(r->broken));
+	if (n < cap && (r->nodes_refused || r->nodes_dropped_unlinked || r->nodes_dropped_nocap))
+		n += (size_t)snprintf(out + n, cap - n, "%snodes_refused %u, nodes_dropped_unlinked %u, nodes_dropped_nocap %u", n ? "; " : "",
+				      r->nodes_refused, r->nodes_dropped_unlinked, r->nodes_dropped_nocap);
+	if (n < cap && r->analysis_moot)
+		(void)snprintf(out + n, cap - n, "%sanalysis_moot", n ? "; " : "");
+	return out[0] != 0;
 }
 
 /*
@@ -581,17 +769,18 @@ static void shflags_cell(char *out, size_t cap, uint64_t f)
 	out[n] = 0;
 }
 
+/* A normalised view is an ELF or a PE here only when ob->info is the engine's description of it (struct object.img_declared):
+ * a parse of the view's own bytes describes its parent. */
 static int is_elf(const struct object *ob)
 {
-	return ob->fmt && ob->info && ob->entry_kind != KOF_ENT_NORMALIZED && ob->ctx.format == KOF_FMT_ELF;
+	return ob->fmt && ob->info && (ob->level != KOF_LEVEL_NORMALIZE || ob->img_declared) &&
+	       ob->ctx.format == KOF_FMT_ELF;
 }
 
-/* KNOWN DEFECT NV-1B (2026-11-15, R) [sev L]: is_pe / is_elf answer no for every normalised view, so the Layout and Infect tables of a PE view say "this object is not a parsed ELF or PE".
- * Trigger: open whs32res.dll (sha256 19c6fd14d012ca92...) and its //0:norm view in the dashboard. Effect: the engine knows the view is PE (kofexaminer: format PE x64 DLL) but the viewer shows no sections.
- * Fix: the engine publishes the view's image description (the parent's, moved by kgenome_pe_info_remap / kgenome_elf_info_remap over the view's offmap) and the viewer reads it - no parse of the view's header in the tool. */
 static int is_pe(const struct object *ob)
 {
-	return ob->fmt && ob->info && ob->entry_kind != KOF_ENT_NORMALIZED && ob->ctx.format == KOF_FMT_PE;
+	return ob->fmt && ob->info && (ob->level != KOF_LEVEL_NORMALIZE || ob->img_declared) &&
+	       ob->ctx.format == KOF_FMT_PE;
 }
 
 /* The tone of each column of a layout table: which kind of fact it holds. The renderer maps a tone to a colour
@@ -645,8 +834,8 @@ void dash_layout(const struct object *ob, enum dash_lay which, struct dash_table
 			t->none = "no section headers";
 		}
 	} else {
-		t->none = ob->entry_kind == KOF_ENT_NORMALIZED
-			  ? "no segments or sections: this object is not a parsed ELF or PE (a normalised view's header is its parent's)"
+		t->none = ob->level == KOF_LEVEL_NORMALIZE && (ob->ctx.format == KOF_FMT_ELF || ob->ctx.format == KOF_FMT_PE)
+			  ? "no segments or sections: the engine carried no image description for this normalised view"
 			  : "no segments or sections: this object is not a parsed ELF or PE";
 		return;
 	}
@@ -1328,6 +1517,11 @@ uint32_t dash_shell_value_width(const struct dash_shell *S)
 /* THE ANALYSIS RUNS ONCE PER OBJECT, for both tabs together, the first time either is shown (never at open or in the scan):
  * the regions an infector uses and the candidates with their facts. A tab switch, a redraw, a scroll, a resize and a reopen of the
  * dialog read what is kept on the object. Memory short: what could not be made stays NULL and the page says so. */
+/* TODO(owner) 2026-11-19 (Infected data tab, prototype): (1) the engine's own infected ranges get no row of their own - the
+ * table lists the REGIONS a range overlaps (kgenome_infect_regions, libgenome/genotype/image/infect.c) and adds a range's row only
+ * when no region holds it, so on filedata_2 the worm range (0, 2992665) shows as 7 region rows and the 25-byte trailer as the
+ * overlay row, which is the ORIGINAL program, not the worm. Default proposal: one "reported by the engine" row per range, above
+ * the region rows. (2) This loads BOTH tabs, so opening the dialog still runs the shellcode finder for the hidden Shellcode tab. */
 static void infection_once(struct object *ob)
 {
 	if (!ob->inf_data) {
@@ -1364,31 +1558,60 @@ void dash_drop(struct object *ob)
 		free(ob->shell_data->row);
 	free(ob->shell_data);
 	ob->shell_data = NULL;
-	kgenome_diag_text_obf_free(ob->obf_data);
-	free(ob->obf_data);
-	ob->obf_data = NULL;
-	ob->obf_done = 0;
 }
 
 /* ---- the strip --------------------------------------------------------------------------------------------- */
 
 /* The strip names the pages and carries no count. An empty page keeps its tab, so "this object imports nothing" stays
  * distinguishable from "no imports tab". An object read as text (KV_CAP_TEXT: a script, a text) has the Overview alone: the
- * four tables are a binary's layout and symbol tables and mean nothing for a script (owner, 2026-11-14). The strip draws one
- * label, so a click reaches no other page, and the dialog opens on the Overview (prop_show) and is modal, so the object cannot
+ * four tables are a binary's layout and symbol tables and mean nothing for a script (owner, 2026-11-14); a script's strip is Overview and
+ * Nucleo (owner, 2026-11-23; dash_tab_page says which page a tab is). A text's strip draws one label, so a click reaches no other page, and the dialog opens on the Overview (prop_show) and is modal, so the object cannot
  * change under a table page. */
 uint32_t dash_tabs(const struct view *v, const struct object *ob, char lab[][32])
 {
 	static const char *const name[DASH_TABS] = { "Overview", "Segments", "Sections", "Imports", "Exports" };
 	static const char *const inf[2] = { "Infected data", "Shellcode" };
+	static const char *const script[DASH_SCRIPT_TABS] = { "Overview", "Nucleo" };
 	const char *const *w = v->prop_inf ? inf : name;
-	uint32_t i, n = v->prop_inf ? 2u : DASH_TABS;
+	/* The Infection book shows its first tab alone: Shellcode is switched off (owner, 2026-11-19; bar_enabled BI_INFECTION). */
+	uint32_t i, n = v->prop_inf ? 1u : DASH_TABS;
 
-	if (!v->prop_inf && ob && kv_cap(ob->ctx.format, KV_CAP_TEXT))
+	if (!v->prop_inf && dash_is_script(ob)) {
+		w = script;
+		n = DASH_SCRIPT_TABS;
+	} else if (!v->prop_inf && ob && kv_cap(ob->ctx.format, KV_CAP_TEXT))
 		n = 1u;
 	for (i = 0; i < n; i++)
 		snprintf(lab[i], 32, "%s", w[i]);
 	return n;
+}
+
+/* WHICH PAGE EACH TAB OF THE STRIP IS, the one table for both directions: a script's book is Overview and Nucleo (owner 2026-11-23); every other
+ * book's tab k is the k-th page of its range (the Infection book from PROP_PG_INF_DATA). */
+static const uint8_t script_page[DASH_SCRIPT_TABS] = { PROP_PG_OVERVIEW, PROP_PG_NUCLEO };
+
+unsigned dash_tab_page(const struct view *v, const struct object *ob, unsigned tab)
+{
+	if (v->prop_inf)
+		return tab + (unsigned)PROP_PG_INF_DATA;
+	if (dash_is_script(ob))
+		return tab < DASH_SCRIPT_TABS ? script_page[tab] : (unsigned)PROP_PG_COUNT;
+	return tab;
+}
+
+int dash_page_tab(const struct view *v, const struct object *ob)
+{
+	unsigned k;
+
+	if (v->prop_inf)
+		return (int)v->prop_pg - (int)PROP_PG_INF_DATA;
+	if (dash_is_script(ob)) {
+		for (k = 0; k < DASH_SCRIPT_TABS; k++)
+			if (script_page[k] == v->prop_pg)
+				return (int)k;
+		return -1;
+	}
+	return (int)v->prop_pg;
 }
 
 /* THE ONE COUNT TEXT of a dialog: the rows now visible out of all of them - "a-b of N lines" on the overview (the lines of

@@ -21,6 +21,8 @@
 
 #include <stdint.h>
 
+#include <genotype/image/image_starts.h>   /* struct kgenome_starts, carried by the view below */
+
 #define KGENOME_ELF_INFO_VERSION 1
 
 /* ELF class and byte order, as normalised by the parser. */
@@ -339,7 +341,62 @@ struct kgenome_elf_info {
 	 */
 	uint32_t sec_link[KGENOME_ELF_MAX_SECTIONS];
 	uint32_t sec_info[KGENOME_ELF_MAX_SECTIONS];
+
+	/*
+	 * WHAT THIS OBJECT IS (enum kgenome_elf_kind) AND WHERE IT STARTS. APPENDED (2026-11-23), decided ONCE by the parse
+	 * (kgenome_elf_kind_decide, elf_kind.c, whose header holds the decision table) and assigned on every path of it. The one
+	 * carrier of "what kind of object": a consumer asks the kind (or one of the kgenome_elf_kind_* predicates below), never
+	 * e_type and PT_INTERP again; one that asks "is there anything to run, and where" reads `starts`. e_type above stays as the
+	 * header said it, for the prefilter's subtype axis and for display.
+	 */
+	uint8_t  kind;
+	uint8_t  _kind_pad[7];
+	struct kgenome_starts starts;
 };
+
+/*
+ * THE KIND OF AN ELF OBJECT, one decision (kgenome_elf_kind_select, the table at the head of elf_kind.c). A kind is a fact a
+ * loader acts on, never a name: a position-independent executable and a shared library are both ET_DYN, and what separates
+ * them is whether the object asks for a program interpreter (PT_INTERP) or says DF_1_PIE, or has no dynamic table a dynamic
+ * loader could link it by.
+ */
+enum kgenome_elf_kind {
+	KGENOME_ELF_K_NONE       = 0,   /* no program: ET_NONE, ET_CORE, an e_type no loader reads, or not parsed */
+	KGENOME_ELF_K_EXEC       = 1,   /* ET_EXEC, no PT_INTERP: a static executable */
+	KGENOME_ELF_K_EXEC_DYN   = 2,   /* ET_EXEC with PT_INTERP: linked by the dynamic loader */
+	KGENOME_ELF_K_PIE        = 3,   /* ET_DYN with PT_INTERP (a PIE, or a library that also runs, as libc.so.6) */
+	KGENOME_ELF_K_PIE_STATIC = 4,   /* ET_DYN, no PT_INTERP, DF_1_PIE or no PT_DYNAMIC: only the kernel can start it */
+	KGENOME_ELF_K_SHARED     = 5,   /* ET_DYN, no PT_INTERP, a PT_DYNAMIC without DF_1_PIE: a shared library */
+	KGENOME_ELF_K_REL        = 6,   /* ET_REL: an object file, no segments */
+	KGENOME_ELF_K_LKM        = 7,   /* ET_REL with a .modinfo section: a Linux kernel module */
+	KGENOME_ELF_K_COUNT      = 8
+};
+
+/* The questions the tree asks of a kind, each a table over the kind and nothing else. */
+/* A relocatable object: no program headers, no addresses (its sections are all at 0); symbols and relocations are what it has. */
+static inline int kgenome_elf_kind_relocatable(unsigned k)
+{
+	return k == KGENOME_ELF_K_REL || k == KGENOME_ELF_K_LKM;
+}
+
+/* Linked at run time by a program interpreter (it asks for one: PT_INTERP). */
+static inline int kgenome_elf_kind_interp(unsigned k)
+{
+	return k == KGENOME_ELF_K_EXEC_DYN || k == KGENOME_ELF_K_PIE;
+}
+
+/* Position independent: linked at zero, the loader picks the base. */
+static inline int kgenome_elf_kind_pic(unsigned k)
+{
+	return k == KGENOME_ELF_K_PIE || k == KGENOME_ELF_K_PIE_STATIC || k == KGENOME_ELF_K_SHARED;
+}
+
+/* A program: the kernel starts it at its entry. */
+static inline int kgenome_elf_kind_program(unsigned k)
+{
+	return k == KGENOME_ELF_K_EXEC || k == KGENOME_ELF_K_EXEC_DYN || k == KGENOME_ELF_K_PIE ||
+	       k == KGENOME_ELF_K_PIE_STATIC;
+}
 
 /*
  * WHAT IS EXECUTABLE IN AN ELF, AND WHERE ITS BYTES ARE - TWO VIEWS, EACH

@@ -21,6 +21,7 @@
  * join between the author's code and the static library.
  */
 
+#include <stdio.h>
 #include "mutation.h"
 #include "cfg.h"
 
@@ -77,6 +78,22 @@ int kgenome_mutation_has_blocks(uint32_t format)
 uint32_t kgenome_mutation_signature(const struct kgenome_func *first)
 {
 	return (first && first->kind != KGENOME_FN_SCRIPT) ? KGENOME_MUTATION_SIG_NONE : KGENOME_MUTATION_SIG_WINDOWS;
+}
+
+const char *kgenome_mutation_sig_word(uint32_t sig)
+{
+	return sig == KGENOME_MUTATION_SIG_WINDOWS ? "M" : sig == KGENOME_MUTATION_SIG_CFG ? "C" : NULL;
+}
+
+size_t kgenome_mutation_sig_text(uint32_t sig, uint32_t id, char *out, size_t cap)
+{
+	const char *w = kgenome_mutation_sig_word(sig);
+	int n;
+
+	if (!out || !cap)
+		return 0;
+	n = w ? snprintf(out, cap, "%s:%08x", w, (unsigned)id) : snprintf(out, cap, "-");
+	return n > 0 ? (size_t)n : 0u;
 }
 
 uint32_t kgenome_mutation_unit_minhash(const struct kgenome_func *first, const uint8_t *p,
@@ -236,6 +253,12 @@ static int next_string(const uint8_t *p, uint64_t pos, uint64_t end,
 /* The next cluster of strings at or after `pos`: whole strings, each within
  * STR_GAP of the one before, at least STR_MIN bytes. A string that would pass
  * the size cap opens the next cluster, so no string is ever cut. */
+/* KNOWN DEFECT DATAMIX-1 (2026-11-29, M) [sev H]: a string cluster mixes the program's strings with the static libc's.
+ * Trigger: a static (stripped) build, where the linker merges every object's literals into one .rodata string section, so
+ * the program's and libc's strings sit side by side; a cluster is cut by byte contiguity (STR_GAP) and the side by the
+ * library spans, which start later (0x7c2bc). Effect: unit 0x7c00e+686 USER holds "secret_key=..", "KOFDEMO-v1.." AND
+ * glibc's "dl-cacheinfo.h", "malloc.c".. Reproducer: kofexaminer --blocks /mnt/games/strip_test/demo_static_strip.
+ * Fix: owner by code reference, which is only as right as the CODE library spans: root is LIBPART-1 (trueline.c). */
 static int next_cluster(const uint8_t *p, uint64_t pos, uint64_t end,
 			uint64_t *from, uint64_t *to)
 {

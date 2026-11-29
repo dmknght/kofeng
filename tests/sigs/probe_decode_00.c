@@ -2,10 +2,10 @@
  * probe_decode_00.c - an unpacker that asks the host to decode one coded range and makes the
  * result a child, so a test can compare the child's bytes with the plaintext it encoded.
  *
- * It fires on "KOFPRB06" at offset 0. The method id (enum kof_unp_method, including the ids that
+ * It fires on "KOFPRB06" at offset 0. The method id (enum kuncoat_method, including the ids that
  * carry lc/lp/pb or an LZX window) is the 32 bit word at 8, the output hint the 64 bit word at 16,
  * and the coded bytes are everything from 24 on. What the host answers is noted (the byte count
- * kunp_static_decode returns, and whether the child was made); the bytes themselves are the
+ * kuncoat_decompress returns, and whether the child was made); the bytes themselves are the
  * child, which the test's own callback receives - so neither the expected plaintext nor the
  * encoder is in this file.
  *
@@ -28,6 +28,6 @@ KOF_DEFINE_UNPACK
 
 	if (!kof_find_str_at(0u, magic) || n < 24u)
 		return;
-	kof_debug("Dec.ret", kunp_static_decode(kof_u32(8), 24, n - 24u, kof_u64(16)));
-	kof_debug("Dec.done", kunp_rcstruct_done());
+	kof_debug("Dec.ret", kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = kof_u32(8), .off = 24, .len = n - 24u, .out_hint = kof_u64(16) }));
+	kof_debug("Dec.done", kof_rebuild_done());
 }

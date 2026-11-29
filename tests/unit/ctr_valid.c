@@ -227,7 +227,7 @@ static int zip_deflate(void)
 	cw_deflate_stored(&df, big, sizeof big);
 	memset(e, 0, sizeof e);
 	e[0].name = "deflated.bin"; e[0].data = df.p; e[0].len = df.n; e[0].method = 8;
-	e[0].claimed = 1; e[0].claim_packed = df.n; e[0].claim_unpacked = sizeof big;
+	e[0].claimed = 1; e[0].claim_packed = df.n; e[0].claim_unpacked = sizeof big; e[0].crc = cw_crc32(big, sizeof big);
 	e[1].name = "stored.bin";   e[1].data = big; e[1].len = 50;
 	cw_zip(&w, e, 2, NULL, NULL);
 	if (cs_scan(w.p, w.n, "r.zip", &o, &r))

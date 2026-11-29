@@ -313,6 +313,60 @@ static void hit_and_text(void)
 
 /* ================================================================================ DIALOG */
 
+/* ONE CELL'S COLOUR (kv_tab_spec.cellattr, 2026-11-22: a score coloured by its range): the cell's SGR is written before that cell only, over the
+ * column's; a NULL or "" answer keeps the column's; a row colour wins over it; the heading is never asked. */
+static const char *one_cell(void *user, uint32_t row, uint32_t col)
+{
+	(void)user;
+	return row == 1u && col == 2u ? "\033[31m" : row == 0u && col == 2u ? "" : NULL;
+}
+
+static const char *row_one(void *user, uint32_t row)
+{
+	(void)user;
+	return row == 2u ? "\033[7m" : NULL;
+}
+
+static void cell_colour(void)
+{
+	static struct td d;
+	static char line[8][KV_TAB_LINE];
+	struct kv_tab_spec t;
+	struct kv_tab_geo g;
+	struct kv_tab_in in = { 0, 3, 0, 40, 0, 1 };
+	uint32_t k;
+
+	memset(&t, 0, sizeof t);
+	memset(&d, 0, sizeof d);
+	d.n_col = 3;
+	d.n_row = 3;
+	for (k = 0; k < 3u; k++) {
+		static const char *const c[3] = { "a", "b", "c" };
+
+		d.cell[k][0] = "x";
+		d.cell[k][1] = "y";
+		d.cell[k][2] = "z";
+		t.col[k] = c[k];
+		t.colattr[k] = k == 2u ? "\033[32m" : NULL;
+	}
+	t.n_col = 3;
+	t.n_row = 3;
+	t.flex = -1;
+	t.cell = tcell;
+	t.user = &d;
+	t.cellattr = one_cell;
+	t.rowattr = row_one;
+	CK(kv_tab_render(&t, &in, line, 8, &g, NULL) == 4u);
+	CK(!strstr(line[0], "\033[31m"));                      /* the heading is not asked */
+	CK(strstr(line[1], "\033[32mz") != NULL);                /* "" keeps the column's colour */
+	CK(strstr(line[2], "\033[31mz") != NULL && !strstr(line[2], "\033[32m"));    /* the cell's, over the column's */
+	CK(strstr(line[2], "\033[31mx") == NULL && strstr(line[2], "\033[31my") == NULL);     /* that cell only */
+	CK(strstr(line[3], "\033[7mz") != NULL && !strstr(line[3], "\033[31m"));      /* the row's colour wins */
+	t.cellattr = NULL;
+	kv_tab_render(&t, &in, line, 8, &g, NULL);
+	CK(strstr(line[2], "\033[32mz") != NULL);                /* none: the column's, as before */
+}
+
 static void dialog_one(int cols, int rows, int n_tab, const char *count, const char *act, int left_mode, uint32_t total, uint32_t off,
 		       uint32_t shown)
 {
@@ -463,6 +517,7 @@ int main(int argc, char **argv)
 	hk_args(argc, argv);
 	table_suite();
 	hit_and_text();
+	cell_colour();
 	dialog_suite();
 	printf("kx_dashapi: %d failure(s)\n", hk_fails);
 	return hk_fails != 0;

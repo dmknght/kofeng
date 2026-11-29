@@ -22,28 +22,19 @@ def txt(v):
 
 
 def matchers(v):
-    """[(number, kind)] of the matcher rows drawn."""
-    out = []
-    for y in panel(v):
-        m = re.match(r'\s+(\d+)\.\s+(find_\w+)', v.row(y))
-        if m:
-            out.append((int(m.group(1)), m.group(2)))
-    return out
+    """[(number, kind)] of the matcher rows drawn: find_at when its second row holds an offset, else find_str."""
+    return [(n, 'find_at' if 'Find at:' in v.row(y + 1) else 'find_str') for n, y in matcher_rows(v)]
 
 
 def add_matcher_scrolled(v, kind):
-    """[+ Matcher], scrolled into view, then the kind (the list opens beside the button)."""
-    p = click_in_panel(v, '[+ Matcher]')
-    q = None
-    for nth in range(12):
-        c = v.find(kind, rows=(max(1, p[1] - 8), min(v.rows - 1, p[1] + 8)), nth=nth)
-        if not c:
-            break
-        if not re.match(r'\s+\d+\.\s+find_', v.row(c[1])):     # a matcher row of the table is not a menu entry
-            q = c
-            break
-    check(q, 'matcher kind %r not offered' % kind)
-    v.click(*q)
+    """[+ Matcher], scrolled into view: it adds a string matcher at once; 'find_at (offset)' then presses its [+ Offset]."""
+    n = len(matcher_rows(v))
+    click_in_panel(v, '[+ Matcher]')
+    rows = matcher_rows(v)
+    if 'find_at' in kind and len(rows) > n:
+        y = rows[-1][1] + 1
+        if '[+ Offset]' in v.row(y):
+            v.click(v.row(y).index('[+ Offset]') + 3, y)
 
 
 def no_miscount(v):
@@ -81,7 +72,7 @@ def removing_the_first_matcher_renumbers_the_rest_and_keeps_every_row_counted():
             add_matcher_scrolled(v, 'find_str')
         add_matcher_scrolled(v, 'find_at (offset)')
         eq([n for n, _ in matchers(v)], [1, 2, 3, 4])
-        y = [y for y in panel(v) if re.match(r'\s+1\.\s+find_str', v.row(y))][0]
+        y = [y for k, y in matcher_rows(v) if k == 1][0]
         v.click(v.row(y).rindex('[x]') + 1, y)
         eq(matchers(v), [(1, 'find_str'), (2, 'find_str'), (3, 'find_at')], 'after removing matcher 1')
         no_miscount(v)
@@ -92,16 +83,14 @@ def removing_a_string_used_by_a_matcher_leaves_the_matcher_empty_and_says_so():
     with ko() as v:
         add_string(v, 'GCC: (Debian')
         add_matcher_scrolled(v, 'find_str')
-        y = [y for y in panel(v) if 'Markers: none yet' in v.row(y)][0]
-        v.click(v.row(y).index('[+ String]') + 3, y)
-        x, yy = v.find('  1  str')
-        v.click(x + 4, yy)
-        check('Markers: 1' in txt(v), txt(v)[-300:])
+        matcher_add_string(v, 1, 1)
+        check(re.search(r'Region: \S+\s+1 \[\+\]', v.row(matcher_rows(v)[0][1])), txt(v)[-300:])
         rows = str_rows(v)
         check(rows, 'no string row')
         y = rows[0]
         v.click(v.row(y).rindex('[x]') + 1, y)
-        check('Markers: none yet' in txt(v), 'the matcher still names a marker that is gone: %r' % txt(v)[-300:])
+        check(re.search(r'Region: \S+\s+\[\+\]', v.row(matcher_rows(v)[0][1])),
+              'the matcher still names a marker that is gone: %r' % txt(v)[-300:])
         no_miscount(v)
         check(v.alive())
 
@@ -154,10 +143,7 @@ def the_region_row_belongs_to_the_patterns_tab_only():
         check(prow(v, '[+ Scan region]'), 'the Region row did not come back')
         add_string(v, 'GCC: (Debian')
         add_matcher_scrolled(v, 'find_str')
-        y = [y for y in panel(v) if 'Markers: none yet' in v.row(y)][0]
-        v.click(v.row(y).index('[+ String]') + 3, y)
-        x, yy = v.find('  1  str')
-        v.click(x + 4, yy)
+        matcher_add_string(v, 1, 1)
         check('WHOLE-FILE' in '\n'.join(v.row(y) for y in panel(v)) or 'CODE' in '\n'.join(v.row(y) for y in panel(v)), 'the matcher has no region')
 
 

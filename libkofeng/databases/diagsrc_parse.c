@@ -323,12 +323,39 @@ static void dsrc_target(struct dsrc_cx *x, char *p, const char *line)
 	x->d->n++;
 }
 
+int kof_dsrc_fact_read(const char *fw, const char *vw, uint16_t *fact, uint64_t *val, char *why, size_t cap)
+{
+	uint64_t fv = 0, vv = 0;
+
+	/* A fact, and a comparison only on a fact that takes one (kof_diag_fact_op_ok, the loader's own check). */
+	if (!kof_dsrc_when_value(fw, &fv) || !fv || fv > 0xffffu || !kof_diag_fact_op_ok((uint16_t)fv)) {
+		snprintf(why, cap, "not a fact the engine publishes, or a comparison on a fact that takes none");
+		return 0;
+	}
+	/* ONE SPELLING PER CONDITION: a gate condition is written by its own macro, by name, and checked there; a number here
+	 * would be the same condition with nothing checking what it names. */
+	if (fv == (uint64_t)KOF_FACT_ANOMALY || fv == (uint64_t)KOF_FACT_NUCLEO) {
+		snprintf(why, cap, "an anomaly or a nucleo condition is written KOF_DIAG_HAS_ANOMALY(format, name) or "
+			 "KOF_DIAG_HAS_NUCLEO(cap)");
+		return 0;
+	}
+	if (!kof_dsrc_when_value(vw, &vv)) {
+		snprintf(why, cap, "KOF_DIAG_HAS_ATTRB wants a constant or words joined by |");
+		return 0;
+	}
+	/* The one form: KOF_FACT_SIZE_MIN and KOF_FACT_SIZE_MIN | KOF_FACT_OP_GE are one condition (kof_diag_fact_canon). */
+	*fact = kof_diag_fact_canon((uint16_t)fv);
+	*val = vv;
+	return 1;
+}
+
 /* KOF_DIAG_HAS_ATTRB(fact, value) */
 static void dsrc_attrb(struct dsrc_cx *x, char *p)
 {
 	struct kof_dsrc_item *it;
-
-	uint64_t fv = 0, vv = 0;
+	char why[160];
+	uint16_t fact = 0;
+	uint64_t vv = 0;
 
 	if (!kof_dsrc_arg(p, 0, x->a[0], sizeof x->a[0]) ||
 	    !kof_dsrc_arg(p, 1, x->a[1], sizeof x->a[1])) {
@@ -336,68 +363,63 @@ static void dsrc_attrb(struct dsrc_cx *x, char *p)
 			"KOF_DIAG_HAS_ATTRB(fact, value)");
 		return;
 	}
-	if (!kof_dsrc_when_value(x->a[0], &fv) || !fv ||
-	    fv >= (uint64_t)KOF_FACT_COUNT) {
-		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno,
-			"not a fact the engine publishes");
-		return;
-	}
-	/* ONE SPELLING PER CONDITION: a gate condition is written by its own macro, by name, and checked there; a number here
-	 * would be the same condition with nothing checking what it names. */
-	if (fv == (uint64_t)KOF_FACT_ANOMALY || fv == (uint64_t)KOF_FACT_NUCLEO) {
-		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno,
-			"an anomaly or a nucleo condition is written KOF_DIAG_HAS_ANOMALY(format, name) or "
-			"KOF_DIAG_HAS_NUCLEO(cap)");
-		return;
-	}
-	if (!kof_dsrc_when_value(x->a[1], &vv)) {
-		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno,
-			"KOF_DIAG_HAS_ATTRB wants a constant "
-			"or words joined by |");
+	if (!kof_dsrc_fact_read(x->a[0], x->a[1], &fact, &vv, why, sizeof why)) {
+		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno, why);
 		return;
 	}
 	if (!(it = kof_dsrc_add_item(x->d, &x->errs, x->r, x->lineno, KDS_ATTRB)))
 		return;
-	it->a = (uint16_t)fv;
+	it->a = fact;
 	it->v = vv;
 	x->d->n++;
 }
 
 /*
- * KOF_DIAG_HAS_ANOMALY(format, name): the format by ONE KOF_FMT_* word, the anomaly by the name that format's parser spells
- * (kof_parser_anomaly_bit), and the pair checked by the engine's one check (kof_diag_gate_valid) - so a source the reader
- * accepts is a record the loader accepts. A name the format does not have is refused and named, never dropped.
+ * The format by ONE KOF_FMT_* word, the anomaly by the name that format's parser spells (kof_parser_anomaly_bit), and the
+ * pair checked by the engine's one check (kof_diag_gate_valid) - so a source the reader accepts is a record the loader
+ * accepts. A name the format does not have is refused and named, never dropped.
  */
-static void dsrc_anomaly(struct dsrc_cx *x, char *p)
+int kof_dsrc_anomaly_read(const char *fw, const char *nw, uint16_t *fmt_out, uint16_t *bit_out, char *why, size_t cap)
 {
-	struct kof_dsrc_item *it;
 	const struct kof_parser *fp = NULL;
 	uint64_t fmt = 0;
 	int bit;
+
+	if (strncmp(fw, "KOF_FMT_", 8u) || strchr(fw, '|') || !kof_dsrc_when_value(fw, &fmt) ||
+	    fmt >= (uint64_t)KOF_FMT_COUNT || !(fp = kof_parser_of((uint8_t)fmt))) {
+		snprintf(why, cap, "KOF_DIAG_HAS_ANOMALY wants one KOF_FMT_* word of a format the engine parses");
+		return 0;
+	}
+	bit = kof_parser_anomaly_bit(fp, nw);
+	if (bit < 0 || !kof_diag_gate_valid((uint16_t)KOF_FACT_ANOMALY, (fmt << 32) | (uint64_t)bit)) {
+		snprintf(why, cap, "%.40s has no anomaly named %.60s", fw, nw);
+		return 0;
+	}
+	*fmt_out = (uint16_t)fmt;
+	*bit_out = (uint16_t)bit;
+	return 1;
+}
+
+/* KOF_DIAG_HAS_ANOMALY(format, name) */
+static void dsrc_anomaly(struct dsrc_cx *x, char *p)
+{
+	struct kof_dsrc_item *it;
+	char why[160];
+	uint16_t fmt = 0, bit = 0;
 
 	if (!kof_dsrc_arg(p, 0, x->a[0], sizeof x->a[0]) || !kof_dsrc_arg(p, 1, x->a[1], sizeof x->a[1]) ||
 	    kof_dsrc_arg(p, 2, x->a[2], sizeof x->a[2])) {
 		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno, "KOF_DIAG_HAS_ANOMALY(format, name)");
 		return;
 	}
-	if (strncmp(x->a[0], "KOF_FMT_", 8u) || strchr(x->a[0], '|') || !kof_dsrc_when_value(x->a[0], &fmt) ||
-	    fmt >= (uint64_t)KOF_FMT_COUNT || !(fp = kof_parser_of((uint8_t)fmt))) {
-		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno,
-			"KOF_DIAG_HAS_ANOMALY wants one KOF_FMT_* word of a format the engine parses");
-		return;
-	}
-	bit = kof_parser_anomaly_bit(fp, x->a[1]);
-	if (bit < 0 || !kof_diag_gate_valid((uint16_t)KOF_FACT_ANOMALY, (fmt << 32) | (uint64_t)bit)) {
-		char msg[160];
-
-		snprintf(msg, sizeof msg, "%.40s has no anomaly named %.60s", x->a[0], x->a[1]);
-		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno, msg);
+	if (!kof_dsrc_anomaly_read(x->a[0], x->a[1], &fmt, &bit, why, sizeof why)) {
+		kof_dsrc_say_err(x->r, &x->errs, (int)x->lineno, why);
 		return;
 	}
 	if (!(it = kof_dsrc_add_item(x->d, &x->errs, x->r, x->lineno, KDS_ANOMALY)))
 		return;
-	it->a = (uint16_t)fmt;
-	it->b = (uint16_t)bit;
+	it->a = fmt;
+	it->b = bit;
 	x->d->n++;
 }
 

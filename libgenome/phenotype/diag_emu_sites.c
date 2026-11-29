@@ -670,7 +670,7 @@ static int rel_site_call(struct kgenome_diag_emu_rel_walk *R, struct kgenome_dia
 		const struct kgenome_diag_hit *p =
 			kgenome_diag_scan_at(s, i);
 
-		if (p && p->at == skips[q].resume) {
+		if (p && p->at == skips[q].call_at) {
 			node = (uint16_t)i;
 			break;
 		}

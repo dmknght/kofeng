@@ -301,7 +301,7 @@ static int stub_in_buf(const uint8_t *p, uint32_t n)
  * stay formatless, which is what they are.
  *
  * THE HEADER ITSELF IS NO LONGER WRITTEN HERE. It was - 0x78 bytes assembled
- * field by field and handed over with kunp_rcstruct_write - and it is now a
+ * field by field and handed over with kof_rebuild_write - and it is now a
  * DECLARATION, msf_decl_elf64 in kofshared/msf_elf64.h, with the engine
  * writing the bytes. Same bytes, and the engine now knows they are a header
  * rather than having to parse them back out of the child to find out. See the
@@ -396,7 +396,7 @@ KOF_DEFINE_UNPACK
 	capsid.key = key;
 	capsid.key_len = keylen;
 	capsid.max_out = 0;
-	n = kunp_decrypt_peek(&capsid, ct, produced, buf, CHUNK);
+	n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ct, .len = produced, .buf = buf, .cap = CHUNK });
 
 	/*
 	 * A layer that decrypts to another stub is a decryptor, not a payload,
@@ -414,7 +414,7 @@ KOF_DEFINE_UNPACK
 			return;
 		}
 	}
-	if (!kunp_decrypt(&capsid, ct, produced))
+	if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ct, .len = produced }))
 		return;                 /* the host has stopped taking bytes */
 
 	/*
@@ -425,12 +425,12 @@ KOF_DEFINE_UNPACK
 	 */
 	/*
 	 * AND THIS OBJECT WAS THE WRAPPER. What came out is what was inside
-	 * it, one layer in - see kunp_rcstruct_supersedes. Without it a sample
+	 * it, one layer in - see kof_rebuild_supersedes. Without it a sample
 	 * wrapped three deep is reported as three recovered objects, two of
 	 * which are a forty-six byte decryptor in front of bytes nobody can
 	 * read.
 	 */
-	kunp_rcstruct_supersedes();
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	kof_rebuild_supersedes();
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

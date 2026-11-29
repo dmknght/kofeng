@@ -98,20 +98,20 @@ static const struct eps_row pet_rows[] = {
 	{ { 0xb8,0,0,0,0, 0x6a,0x00, 0x68,0,0,0,0,
 	    0x64,0xff,0x35,0x00,0x00,0x00,0x00,
 	    0x64,0x89,0x25,0x00,0x00,0x00,0x00, 0x66,0x9c,0x60 },
-	  0x00000f1eu, 29, "PE:Petite 2.2-2.3" },
+	  0x00000f1eu, 29, "2.2-2.3" },
 	/* B8 ?? ?? ?? ?? 68 ?? ?? ?? ?? 64 FF 35 ?? ?? ?? ??
 	 * 64 89 25 ?? ?? ?? ?? 66 9C 60 */
 	{ { 0xb8,0,0,0,0, 0x68,0,0,0,0,
 	    0x64,0xff,0x35,0,0,0,0,
 	    0x64,0x89,0x25,0,0,0,0, 0x66,0x9c,0x60 },
-	  0x00f1e3deu, 27, "PE:Petite 2.2-2.3" },
+	  0x00f1e3deu, 27, "2.2-2.3" },
 	/* B8 ?? ?? ?? ?? 66 9C 60 */
 	{ { 0xb8,0,0,0,0, 0x66,0x9c,0x60 }, 0x0000001eu, 8,
-	  "PE:Petite 1.3-1.4" },
+	  "1.3-1.4" },
 	/* B8 ?? ?? ?? ?? 60 */
-	{ { 0xb8,0,0,0,0, 0x60 }, 0x0000001eu, 6, "PE:Petite 2.4" },
+	{ { 0xb8,0,0,0,0, 0x60 }, 0x0000001eu, 6, "2.4" },
 	/* 66 9C 60 */
-	{ { 0x66,0x9c,0x60 }, 0u, 3, "PE:Petite 1.2" }
+	{ { 0x66,0x9c,0x60 }, 0u, 3, "1.2" }
 };
 
 #define PET_ROWS (sizeof pet_rows / sizeof pet_rows[0])
@@ -207,9 +207,9 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	level = pet_level(ctx, pe, ep);
 
 	/*
-	 * THE BUILD AND THE LEVEL, IN ONE STRING, because packer_build is one
-	 * answer and not two - see the note in objctx.c about a tool given two
-	 * engine answers having to choose between them. "PE:Petite 2.2-2.3 L2".
+	 * THE BUILD AND THE LEVEL, IN ONE STRING, because packer_build is the
+	 * one version field: "2.2-2.3 L2". The version alone - the name is this
+	 * module's KOF_TARGET_CONTENT and the format the object's.
 	 *
 	 * Composed here rather than held in the table: the table has one row
 	 * per entry-point shape and every shape can carry either level, so
@@ -227,7 +227,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			b[k++] = (char)('0' + level);
 		}
 		b[k] = 0;
-		kunp_rcstruct_build(b);
+		kof_rebuild_build(b);
 	}
 	kof_debug("Petite.PE.build", (uint32_t)r);
 	kof_debug("Petite.PE.level", level);
@@ -247,12 +247,12 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * instead, which on the sample here it does with the payload written.
 	 */
 	{
-		uint32_t made = eh_fold(ctx, kunp_emu_run(PET_VOUCH_LEVEL));
+		uint32_t made = eh_fold(ctx, kgenome_emu_ask_run(PET_VOUCH_LEVEL));
 
 		kof_debug("Petite.PE.emu", made);
 		if (made)
 			return;
 	}
 
-	KUNP_RCSTRUCT_BROKEN(KOF_UNP_UNSUPPORTED);
+	KOF_REBUILD_BROKEN(KOF_BROKEN_UNSUPPORTED);
 }

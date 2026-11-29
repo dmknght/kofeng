@@ -20,7 +20,7 @@
  * given - a keystream does not know where in the file it began.
  *
  * READ-ONLY OVER THE OBJECT. Decrypting produces bytes; it never changes the
- * object it reads. The result goes where kunp_rcstruct_write sends bytes, or into
+ * object it reads. The result goes where kof_rebuild_write sends bytes, or into
  * the caller's own buffer for a peek.
  */
 

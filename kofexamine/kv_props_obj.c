@@ -393,37 +393,19 @@ void prop_object_rows(struct view *v, const struct object *ob, int full)
 	}
 
 	/*
-	 * The module beside this object, and WHICH RELATION it names.
-	 *
-	 * On a child it is the module that PRODUCED it - "unpacked by". On the
-	 * file itself it is the module that OPENED it - "opened by" - and the
-	 * two are not the same statement. It read "unpacked by" for both, which
-	 * was merely odd while one block was on screen and is wrong now that the
-	 * chain is stacked: the top of the chain came off the disk, and a panel
-	 * saying it was unpacked by something invents a layer above the file.
+	 * THE MODULE THAT OPENED THIS OBJECT, as the engine reports it on every
+	 * object alike (kof_result.opened_by: the object a module opened carries its
+	 * name, the child it produced does not), with the version beside it in the
+	 * engine's one text for the two (kof_packer_label). It read "unpacked by" on
+	 * a child, which claimed a relation the field does not hold. Red when the
+	 * engine says a packer opened it (opened_by_packer); its level (UNPACK) is about the
+	 * object's producer, another module.
 	 */
-	/*
-	 * AND NOT TWICE FOR ONE EVENT.
-	 *
-	 * "MPRESS.PE opened this file" and "MPRESS.PE unpacked that child" are
-	 * the two ends of ONE edge, and the chain panel stacks them one line
-	 * apart. Read together they say MPRESS twice and a reader counts two
-	 * layers of it - which is what happened on 111.exe, where there is one
-	 * MPRESS layer and one VMProtect layer under it:
-	 *
-	 *     111.exe      opened by   MPRESS.PE      <- the same edge
-	 *     //0          unpacked by MPRESS.PE      <- said again
-	 *     //0          unpacked by VMProtect.PE
-	 *
-	 * So the file's own line is dropped when a child below it already
-	 * names that module. It is kept when none does - a module that opens
-	 * an object and produces nothing, like Hollow.PE, has no other line to
-	 * appear on, and that is the case the row exists for.
-	 */
-	if (ob->packer[0])
-		prop_add(A_DIM "  %-11s " A_OFF "%s%s" A_OFF,
-			 top ? "opened by" : "unpacked by",
-			 (ob->heur.from_packer ||
-			  ob->heur.opened_by_packer) ? A_BAD : A_WARN,
-			 ob->packer);
+	if (ob->packer[0]) {
+		char pk[96];
+
+		kof_packer_label(ob->packer, ob->packer_ver, pk, sizeof pk);
+		prop_add(A_DIM "  %-11s " A_OFF "%s%s" A_OFF, "opened by",
+			 ob->heur.opened_by_packer ? A_BAD : A_WARN, pk);
+	}
 }

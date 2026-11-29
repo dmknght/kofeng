@@ -15,8 +15,8 @@
  *    drop is exact), 9 changed 64..61043 bytes, none past the filter. Handing
  *    over only the changed spans was tried: +6 objects and the parent's
  *    Heur:WriteExec on pe300/005 vanished, because scan.c drops a parent's
- *    heuristic findings whenever it has a produced child (n_kids > n_views +
- *    n_carved) and a formatless region says nothing. Fix that rule first.
+ *    heuristic findings whenever it has a produced child (sx_opened: a CONTAINER
+ *    or UNPACK child) and a formatless region says nothing. Fix that rule first.
  *  - EMU_IDLE_DECLARED and EMU_INSN_PER_BYTE carry MPRESS/Themida/UPX numbers in
  *    generic constants.
  */
@@ -82,6 +82,13 @@ static int kof_scan_emu_region(const struct kof_scanner *sc, uint32_t i,
  * tiny object from getting a budget too small to leave its own entry code; the
  * cap is what a caller who asked for --heur 2 can be expected to tolerate on
  * one object, at the ten million instructions a second this interprets.
+ */
+/*
+ * TODO(owner) (2026-11-23, M, Themida): every emulation cap of this path x3 (fix_themida/exp_x3/exp_x3.diff: 1536 per
+ * byte, slice 768 Mi, 24 extensions, idle 384 Mi, tree <= 12 Gi) changed no Themida sample that ends: fis 428.0 M,
+ * vdr 486.6 M, kiskis 1385.1 M, update_v101 291.8 M instructions, the same stops. telvm went 297.4 M -> 565.8 M
+ * (28.3 -> 53.6 s) and still stalls in the loader; a 4.0 G harness run left its program untouched. The caps are not
+ * what binds these files. Kept as they are until the owner decides (a per-root-byte formula is the proposal).
  */
 #define EMU_INSN_PER_BYTE  512ull
 #define EMU_INSN_MIN       (16ull << 20)
@@ -158,13 +165,26 @@ uint64_t oc_emu_tree_insn(uint64_t root_size, uint64_t host_max)
 }
 
 /* The tree's allowance ran out on this object: said once for the object. */
-static void emu_denied(struct kof_scanner *sc)
+void oc_emu_denied(struct kof_scanner *sc)
 {
 	if (sc->obj.emu.refused)
 		return;
 	sc->obj.emu.refused = 1;
 	sc->st.emu_budget_denied++;
 	OC_LIMIT(sc, "the tree's interpreter allowance is spent");
+}
+
+/*
+ * THE GATE'S SHAPE FIRED AND THE OBJECT HAS NOTHING A LOADER WOULD START (kgenome_emu_unp_gate: its start points are
+ * empty - a resource DLL, an IL-only image, a library with no constructor and no entry). The route does not apply: not
+ * damage, not a limit, and not silent either (rule 4) - counted in kof_stats.emu_no_start and traced.
+ */
+static void emu_no_start(struct kof_scanner *sc, unsigned refused)
+{
+	if (refused != KGENOME_EMU_UNP_REFUSED_NO_ENTRY)
+		return;
+	sc->st.emu_no_start++;
+	KOF_TRACE("[emu] gate: %s\n", kgenome_emu_unp_refused_name(refused));
 }
 
 /*
@@ -179,7 +199,7 @@ uint64_t oc_emu_afford(struct kof_scanner *sc, uint64_t own)
 		return own;
 	if (left >= (own < EMU_OPT_MIN ? own : EMU_OPT_MIN))
 		return left;
-	emu_denied(sc);
+	oc_emu_denied(sc);
 	return 0;
 }
 
@@ -369,9 +389,9 @@ static struct kgenome_budget emu_budget(struct kof_scanner *sc,
 }
 
 
-int oc_emit_exact(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
+int oc_rebuild_write_exact(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
 {
-	return oc_emit_all(ctx, p, n) == n;
+	return oc_rebuild_write_all(ctx, p, n) == n;
 }
 
 
@@ -381,11 +401,23 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
 	kof_buf b;
-	int is_pe;
+	int is_pe, layers;
+	struct kgenome_emu_events ev;
+	unsigned refused = KGENOME_EMU_UNP_RAN;
 	uint64_t kept_insn = 0;
 
 	if (!sc || !sc->cur.src || !ctx->file_header)
 		return 0;
+	/*
+	 * A RUN A PERSON FORCED (KOF_EMU_ONLY, the viewer's "unpack with the emulator") is routine v2: the run reports
+	 * events and the engine's one dispatch decides the case and the done point (oc_emu_event, objctx_emu_dispatch.c);
+	 * every other run, asked or vouched or guessed, is the run it was (owner, 2026-11-24: the gate and the scan stay
+	 * as they are).
+	 */
+	layers = kof_emu_stance_only(sc->obj.emu.stance);
+	memset(&ev, 0, sizeof ev);
+	if (layers && !oc_emu_v2_begin(ctx, sc, &ev))
+		layers = 0;             /* the layout could not be had (refused and said): an ordinary run */
 	/*
 	 * TWO FORMATS NOW, and the PE half arrived long after the ELF one.
 	 *
@@ -408,18 +440,15 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 		struct kgenome_obj gobj;
 
 		kof_genome_obj(ctx, &gobj);
-		if (!force && kgenome_emu_unp_gate_pe(&gobj, info, b.p, b.n) ==
-			      KGENOME_EMU_UNP_NO)
+		if (!force && kgenome_emu_unp_gate_pe(&gobj, info, b.p, b.n, &refused) ==
+			      KGENOME_EMU_UNP_NO) {
+			emu_no_start(sc, refused);
 			return 0;
+		}
+		KOF_TRACE("[emu] start pe kind=%s from=%s\n", kgenome_pe_kind_name(info->kind),
+			  info->starts.n ? kgenome_start_src_name(info->starts.v[0].src) : "-");
 		{
-			struct kgenome_emu_oep oep[KGENOME_EMU_EXEC_WATCH];
-			unsigned k;
-
-			for (k = 0; k < sc->cur.n_xw; k++) {
-				oep[k].rva = sc->cur.xw[k].rva;
-				oep[k].len = sc->cur.xw[k].len;
-			}
-			KOF_TRACE("[emu] oep ranges=%u\n", sc->cur.n_xw);
+			KOF_TRACE("[emu] oep ranges=%u\n", sc->cur.xw.n);
 			{
 				/* See emu_nolimit_ms in emu_unpack_*.c: the
 				 * experiment switch, which replaces every work
@@ -431,7 +460,7 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 				struct kgenome_budget kb;
 
 				if (!bi) {
-					emu_denied(sc);
+					oc_emu_denied(sc);
 					return 0;
 				}
 
@@ -500,6 +529,10 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 				kb = emu_budget(sc, b.n, bi);
 				/* The machine the API-resolution run left (EA8): carried on when the request
 				 * allows it, its instructions already charged to the tree. */
+				/* ROUTINE V2: a forced run starts fresh - the API-resolution run's machine wrote with no byte
+				 * marks, so carrying it on would hand over a run whose writes nobody declared (finding P10b) */
+				if (layers)
+					oc_emu_kept_drop(sc);
 				kept_insn = sc->obj.emu.kept.em ? kgenome_emu_insn_count(sc->obj.emu.kept.em) : 0u;
 				e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 						.file = b.p,
@@ -510,11 +543,13 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 						.idle = idle,
 						.hand_back = sc->obj.emu.slice != 0,
 						.extensions = ext,
-						.oep = oep,
-						.n_oep = sc->cur.n_xw,
+						.oep = sc->cur.xw.r,
+						.n_oep = sc->cur.xw.n,
+						.oep_file = sc->cur.xw.file_set ? &sc->cur.xw.file : NULL,
 						.decl = &sc->pend.decl,
 						.rep = &rep,
 						.resume = sc->obj.emu.kept.em ? &sc->obj.emu.kept : NULL,
+						.events = layers ? &ev : NULL,
 					});
 				if (rep.resumed)
 					sc->obj.emu.spent = kept_insn;
@@ -526,19 +561,28 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 		struct kgenome_obj gobj;
 
 		kof_genome_obj(ctx, &gobj);
-		if (!force && kgenome_emu_unp_gate(&gobj, info, b.p, b.n) ==
-			      KGENOME_EMU_UNP_NO)
+		if (!force && kgenome_emu_unp_gate(&gobj, info, b.p, b.n, &refused) ==
+			      KGENOME_EMU_UNP_NO) {
+			emu_no_start(sc, refused);
 			return 0;
+		}
+		KOF_TRACE("[emu] start elf kind=%s from=%s\n", kgenome_elf_kind_name(info->kind),
+			  info->starts.n ? kgenome_start_src_name(info->starts.v[0].src) : "-");
 		{
 			const uint64_t grant = emu_grant(sc, emu_insn(b.n), 1);
 			struct kgenome_budget kb;
 
 			if (!grant) {
-				emu_denied(sc);
+				oc_emu_denied(sc);
 				return 0;
 			}
 			kb = emu_budget(sc, b.n, grant);
-			e = kgenome_emu_unp_run(b.p, b.n, info, &kb, &rep);
+			e = kgenome_emu_unp_build(b.p, b.n, info, &kb, &rep);
+			if (layers && e) {
+				ev.base = rep.base;
+				kgenome_emu_set_events(e, &ev);
+			}
+			e = kgenome_emu_unp_go(e, &rep);
 		}
 	}
 	emu_spend(sc, e ? kgenome_emu_insn_count(e) : rep.insn);
@@ -600,6 +644,11 @@ void kof_scan_emu_release(struct kof_scanner *sc)
 	sc->emu.n_rgn = 0;
 	oc_scan_release(sc, sc->emu.held);
 	sc->emu.held = 0;
+	free(sc->emu.cipher);
+	sc->emu.cipher = NULL;
+	sc->emu.n_cipher = 0;
+	sc->emu.cipher_done = 0;
+	oc_emu_v2_end(sc);
 }
 
 /*
@@ -682,7 +731,7 @@ uint32_t oc_emu_run(const struct kof_obj_ctx *ctx, uint32_t vouch)
 	 * and cannot be is refused here, before the ask is counted as a run. */
 	if ((ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE) && sc->cur.src &&
 	    !emu_grant(sc, emu_insn(kof_src_buf(sc->cur.src).n), 0)) {
-		emu_denied(sc);
+		oc_emu_denied(sc);
 		return 0;
 	}
 	sc->ledger.emu_left--;
@@ -746,7 +795,7 @@ void oc_emu_set_reg(const struct kof_obj_ctx *ctx, uint32_t gpr,
 
 	if (!sc || !sc->emu.paused || !sc->emu.live)
 		return;
-	if (gpr == KUNP_REG_IP)
+	if (gpr == KGENOME_EMU_ASK_REG_IP)
 		kgenome_emu_set_rip(sc->emu.live, value);
 	else
 		kgenome_emu_set_reg(sc->emu.live, gpr, value);
@@ -776,16 +825,16 @@ uint32_t oc_emu_write(const struct kof_obj_ctx *ctx, uint64_t va,
  * THE ASSEMBLED IMAGE, HANDED TO THE CHILD INSTEAD OF COPIED INTO IT.
  *
  * The run's rebuilt image (sc->emu.own) is the engine's own allocation and the
- * child's image (oc_image) is another of the same size, which the take then filled
+ * child's image (oc_rebuild_image) is another of the same size, which the take then filled
  * with a copy: one PE's bytes twice, for the length of the take. When the child's
- * extent is the fresh zeroed one oc_image made and the cursor is at its start,
+ * extent is the fresh zeroed one oc_rebuild_image made and the cursor is at its start,
  * the answer of a copy is the image followed by zeroes - which is the image buffer
  * grown to the extent's size with its tail zeroed. So it is taken over: the
  * extent's own memory goes, the image's takes its place, and the region says it
  * has no bytes any more (a module reads a region it has taken only through
  * oc_emu_region_read, which then answers 0; emu_harvest.h does not).
  *
- * Only when the extent is provably what oc_image made: fixed, in memory, nothing
+ * Only when the extent is provably what oc_rebuild_image made: fixed, in memory, nothing
  * spilled, the cursor at 0, and every byte of it still zero - a module that has
  * written into it first gets the copy, which preserves what it wrote beyond the
  * image. 0 means "not handed over": the caller copies.
@@ -818,25 +867,29 @@ static int emu_adopt(struct kof_scanner *sc, struct kof_emu_rgn *r)
 	sc->emu.own = NULL;
 	r->p = NULL;
 	sc->st.emu_adopted++;
-	oc_scan_release(sc, r->n);      /* the extent is charged already (oc_image) */
+	oc_scan_release(sc, r->n);      /* the extent is charged already (oc_rebuild_image) */
 	sc->emu.held = r->n > sc->emu.held ? 0u : sc->emu.held - r->n;
 	return 1;
 }
 
 /* One region into the child being built, at the cursor. */
-int oc_emu_take(const struct kof_obj_ctx *ctx, uint32_t i)
+int oc_rebuild_take(const struct kof_obj_ctx *ctx, uint32_t i)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
 	if (!sc || i >= sc->emu.n_rgn || !sc->emu.rgn[i].p)
 		return 0;
+	oc_rebuild_mark(sc, KOF_XF_EMULATED, 0, NULL);
+	/* The assembled image: the push hands it what the run left of the object's ciphertext (THM-10). */
+	if (sc->emu.rgn[i].kind == KOF_EMU_RGN_IMAGE)
+		sc->pend.cipher_emu = 1;
 	if (emu_adopt(sc, &sc->emu.rgn[i]))
 		return 1;
-	return oc_emit_exact(ctx, sc->emu.rgn[i].p, sc->emu.rgn[i].n);
+	return oc_rebuild_write_exact(ctx, sc->emu.rgn[i].p, sc->emu.rgn[i].n);
 }
 
 /* Whether anything has already opened this object. */
-int oc_opened_already(const struct kof_obj_ctx *ctx)
+int oc_rebuild_opened(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
@@ -865,21 +918,26 @@ static int kof_scan_emu_region(const struct kof_scanner *sc, uint32_t i,
  * through a different offset. What bounds it is the child count and the depth,
  * because a window can still be a way of pointing an object at itself.
  */
-void oc_emu_watch(const struct kof_obj_ctx *ctx, uint64_t rva,
+void oc_rebuild_oep_range(const struct kof_obj_ctx *ctx, uint64_t rva,
 			uint64_t len)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
 	if (!sc || !len)
 		return;
-	if (sc->pend.n_xw >= KGENOME_EMU_EXEC_WATCH) {
+	if (sc->pend.xw.n >= KGENOME_EMU_EXEC_WATCH) {
 		/* A range the table has no room for is a range not watched: said. */
 		oc_scan_limit(sc);
 		return;
 	}
-	sc->pend.xw[sc->pend.n_xw].rva = rva;
-	sc->pend.xw[sc->pend.n_xw].len = len;
-	sc->pend.n_xw++;
+	sc->pend.xw.r[sc->pend.xw.n].rva = rva;
+	sc->pend.xw.r[sc->pend.xw.n].len = len;
+	sc->pend.xw.n++;
+	/* the object in hand is the file the ranges are about: its header facts go with them (THM6-D1) */
+	if (ctx->format == KOF_FMT_PE) {
+		kgenome_emu_unp_pe_oep_file(kof_pe(ctx), &sc->pend.xw.file);
+		sc->pend.xw.file_set = 1;
+	}
 }
 
 /* This object is a wrapper - see `supersede` in kofsig.h. */
@@ -895,7 +953,7 @@ uint64_t oc_emu_reg(const struct kof_obj_ctx *ctx, uint32_t gpr)
 
 	if (!sc || !sc->emu.live)
 		return 0;
-	if (gpr == KUNP_REG_IP)
+	if (gpr == KGENOME_EMU_ASK_REG_IP)
 		return kgenome_emu_get_rip(sc->emu.live);
 	return kgenome_emu_get_reg(sc->emu.live, gpr);
 }

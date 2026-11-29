@@ -37,7 +37,7 @@ int oc_text_served(const struct kof_obj_ctx *ctx)
 	/* A normalised view is the program with its typing taken out, for the markers, and not a second program: the route reads it only where the
 	 * language's row says it has something the script has not (php's computed constants). */
 	sc = kof_scan_of(ctx);
-	return !sc || !sc->cur.src || kof_src_kind_of(sc->cur.src) != KOF_ENT_NORMALIZED || kgenome_diag_text_reads_view(lang);
+	return !sc || !sc->cur.src || kof_src_level_of(sc->cur.src) != KOF_LEVEL_NORMALIZE || kgenome_diag_text_reads_view(lang);
 }
 
 /* Which capability an import of an object is, by the object's own table of names: a script's is its language's - and the tables of the objects it makes (COM), from the same row. */

@@ -60,29 +60,29 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 			unreached++;
 			continue;
 		}
-		method = b->transform ? KOF_UNP_LZMA2_BCJ_X86 : KOF_UNP_LZMA2;
-		if (kof_unpack_at(method, b->data_off, b->comp_size,
-				  b->uncomp_size) == 0) {
+		method = b->transform ? KUNCOAT_METHOD_LZMA2_BCJ_X86 : KUNCOAT_METHOD_LZMA2;
+		if (kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = method, .off = b->data_off, .len = b->comp_size, .out_hint =
+				  b->uncomp_size }) == 0) {
 			unreached++;
 			continue;
 		}
-		if (!kunp_rcstruct_done())
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_LIMIT);
+		if (!kof_rebuild_done())
+			KOF_REBUILD_BROKEN(KOF_BROKEN_LIMIT);
 		opened++;
 	}
 
 	kof_debug("Xz.opened", opened);
 
 	if (unreached)
-		kunp_rcstruct_broken(KOF_UNP_UNSUPPORTED);
+		kof_rebuild_broken(KOF_BROKEN_UNSUPPORTED);
 	/* BAD_HEADER too: with several streams it is a stream whose own header disagrees with its
 	 * footer, and its blocks are opened but the file is not the one the format describes. */
 	if (x->anomalies & (KOF_XZ_ANOM_TRUNCATED | KOF_XZ_ANOM_BAD_BLOCK |
 			    KOF_XZ_ANOM_NO_INDEX | KOF_XZ_ANOM_BAD_FOOTER |
 			    KOF_XZ_ANOM_BAD_HEADER))
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 	if (x->anomalies & (KOF_XZ_ANOM_BLOCKS_FULL | KOF_XZ_ANOM_EXTENTS_FULL))
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	if (!x->n_blocks)
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 }

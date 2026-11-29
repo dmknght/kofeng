@@ -37,7 +37,7 @@
  *                             one this build decodes. The entry names it in
  *                             coding[0] and carries the ORIGINAL SIZE in
  *                             out_hint, because that coding has no end marker
- *                             and stops on the count - see KOF_UNP_LZHUF_LH5.
+ *                             and stops on the count - see KUNCOAT_METHOD_LZHUF_LH5.
  *                             Decoding is bases/decomp/lha.c's, not the host's.
  *   the rest                  "-lh1-" through "-lh4-" and "-lzs-" are older,
  *                             different codings with no decoder here. They are

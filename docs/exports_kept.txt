@@ -4,7 +4,7 @@ Every entry below was checked by reading, not assumed: a name with no reference 
 definition and declaration, over .c .h .py .sh Makefile and the docs, with kofexamine/ counted
 as a user.
 
-1. TESTS-ONLY EXPORTS (103). Public functions whose only callers are tests. They are the
+1. TESTS-ONLY EXPORTS (104). Public functions whose only callers are tests. They are the
    surface a test drives (a boundary of the lib or the engine unit), and a function the test
    reaches by a name cannot be made static. Listed by defining file:
 
@@ -27,6 +27,7 @@ as a user.
   libgenome/phenotype/diag_lineage_chain.c: kgenome_diag_lineage_stats_of, kgenome_diag_oblig_at, kgenome_diag_oblig_count (what the selection did and which inputs stay unresolved: read by tests/lib/genome/lineage_chain.c)
   libgenome/phenotype/diag_scan.c: kgenome_diag_scan_full, kgenome_diag_scan_ran
   libgenome/phenotype/diag_text_lang.c: kgenome_diag_text_target (the table of names a language is read against: driven by tests/lib/genome/diag_text_langs.c)
+  libgenome/phenotype/diag_text_obf_score.c: kgenome_diag_text_obf_model_sum (the checksum of the generated model tables: written by tools/obfmodel/obf_model_gen.c, recomputed by tests/lib/genome/diag_text_obf.c so a hand edit of the tables fails)
   libgenome/phenotype/diag_str.c: kgenome_diag_str_at, kgenome_diag_str_count
   libgenome/phenotype/diag_wrapper_trace.c: kgenome_diag_walk_held_count
   libgenome/phenotype/emu_api.c: kgenome_emu_set_icache, kgenome_emu_stop_name

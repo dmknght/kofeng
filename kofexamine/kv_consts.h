@@ -74,6 +74,13 @@
 /* One per matcher, for the step of an AT place - see grp_of. Above ED_GRP_PCT
  * and tested as a band, like every other one. */
 #define ED_AT_OFF 800
+/* One per matcher, for the END of a range (Find in range) - see grp_of2. A band of its own between ED_AT_OFF's and ED_SYMFILT. */
+#define ED_AT_END 850
+/* One per metadata leaf (kof_draft.mb), for its number: typed as an option's value is (ED_MBVAL, the same editor, kv_keys.c). A band of
+ * MAX_GROUP between ED_ENC's and ED_GRP_PCT. (ED_MBTXT, a name typed, went with metafix: a name is picked from the file's.) */
+#define ED_MBVAL 600
+/* One per metadata leaf, for its comment (struct mblock.note): a band of MAX_GROUP after ED_MBVAL's, tested as a band (kv_keys.c). */
+#define ED_MBNOTE 620
 /*
  * The symbol dialog's filter field. A band of one, well clear of ED_AT_OFF's -
  * every other code here is tested as a band for the reason the note above

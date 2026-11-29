@@ -342,6 +342,7 @@ static int spill_full(void *p)
 		if (!strcmp(fmts[fi], "zip")) {
 			cw_deflate_stored(&df, bigm, sizeof bigm);
 			e[0].data = df.p; e[0].len = df.n; e[0].method = 8; e[0].claimed = 1; e[0].claim_packed = df.n; e[0].claim_unpacked = sizeof bigm;
+			e[0].crc = cw_crc32(bigm, sizeof bigm);
 		}
 		cw_formats[f].write(&w, e, cw_formats[f].max_members == 1 ? 1u : 2u, NULL, NULL);
 		snprintf(path, sizeof path, "%s/s.%s", scratch, fmts[fi]);

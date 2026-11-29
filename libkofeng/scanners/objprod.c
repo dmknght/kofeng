@@ -124,7 +124,7 @@ void kof_prod_publish(struct kof_scanner *sc)
 	for (i = 0; i < sc->child.n; i++) {
 		struct kof_objsrc *k = sc->child.list[i];
 
-		if (kof_src_kind_of(k) != KOF_ENT_NORMALIZED || !kof_src_desc_of(k))
+		if (kof_src_level_of(k) != KOF_LEVEL_NORMALIZE || !kof_src_desc_of(k))
 			continue;
 		if (!p) {
 			p = prod_take(sc);

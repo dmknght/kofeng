@@ -41,7 +41,7 @@ char *kofeditor_unit_text(const struct kof_editor *e, const char *stem, const st
 	char *text;
 	uint32_t q;
 
-	draft_unit_items(e, stem, u->utype, u->tag, d);
+	draft_unit_items(e, stem, u, d);
 	if (with_form) {
 		const char *r = draft_unit_form(e, u->is_grp, u->idx, d);
 
@@ -180,7 +180,7 @@ int kofeditor_unit_resolve(const struct kof_editor *e, const char *dir, const st
 	uint32_t nn;
 
 	*present = 0;
-	kofeditor_tag_prefix(e, ul[k].utype, ul[k].tag, prefix, sizeof prefix);
+	kofeditor_tag_prefix(ul[k].utype, ul[k].family, ul[k].tag, prefix, sizeof prefix);
 	for (nn = 1; nn <= 99u; nn++) {
 		FILE *f;
 		char stem[200];

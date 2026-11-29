@@ -362,12 +362,12 @@ uint64_t kof_parser_damage_bits(const struct kof_parser *p)
 	case KOF_FMT_ARJ: return KOF_ARJ_ANOM_TRUNCATED;
 	case KOF_FMT_CAB: return KOF_CAB_ANOM_TRUNCATED | KOF_CAB_ANOM_ENTRY_PAST_EOF;
 	case KOF_FMT_CHM: return KOF_CHM_ANOM_TRUNCATED | KOF_CHM_ANOM_ENTRY_PAST_EOF;
-	/* KNOWN DEFECT DF-5 (2026-10-30, M) [sev H]: KOF_ZIP_ANOM_NO_EOCD is not in the zip damage bits, so a zip with no end record reads as a clean object (same family as HD-2, see HD-2; 7z and RAR cuts say DAMAGED).
-	 * Trigger: a zip cut before its end record, or with the end signature damaged. Effect: one clean object, no member read, nothing says so.
-	 * Reproducer: /mnt/games/normtest/fix_detacc2_fmt/defects/df_repro.c (prints "DF-5 REPRODUCED").
-	 * Fix: add KOF_ZIP_ANOM_NO_EOCD here (the cheapest report); the real fix is HD-2 (walk the local headers). */
+	/* A zip with no end record (cut, or its signature damaged) has no directory, so no member
+	 * is read: that is a damage, said here, not a clean object. Reading its members anyway
+	 * is the walk of the local headers (HD-2), not built: the next algorithm, not this one. */
 	case KOF_FMT_ZIP: case KOF_FMT_DOCZIP:
-		return KOF_ZIP_ANOM_CD_PAST_EOF | KOF_ZIP_ANOM_DATA_PAST_EOF | KOF_ZIP_ANOM_BAD_LOCAL;
+		return KOF_ZIP_ANOM_NO_EOCD | KOF_ZIP_ANOM_CD_PAST_EOF | KOF_ZIP_ANOM_DATA_PAST_EOF |
+		       KOF_ZIP_ANOM_BAD_LOCAL;
 	case KOF_FMT_TAR: return KOF_TAR_ANOM_TRUNCATED;
 	default:          return 0;
 	}
@@ -507,27 +507,146 @@ static int embed_pe(kof_buf b, uint64_t *extent, uint64_t *work)
 	return 1;
 }
 
+/* ---- formats this build recognises and does not read ---------------------------------------
+ *
+ * Owner, 2026-11-23: "tạo luôn sniff cho các dạng file py bytecode, dex ... chỉ tạo dummy tức là
+ * routine đến đó rồi gọi báo unsupported và không làm gì". A sniff of the format's own magic and
+ * header, as every row's sniff is (no extension, no search); a parse that takes the object and
+ * reads nothing; and the row's `unsupported` mark, which st_verdict reads. What this is FOR: an
+ * object nothing claimed is KOF_FMT_UNKNOWN, and that is the format the interpreter's receiver
+ * (bases/unp/emu_generic_00.c) targets - measured 2026-11-23, 2566 members of 4 APKs read LIMIT
+ * because PNG, binary XML and serialised Java spent the tree's 512 runs. A parser for one of these
+ * replaces its parse and clears the mark; nothing else moves.
+ */
+
+/* The one view of a row that reads nothing: the object's length, so file_header is a real view
+ * (a module reached for the format may cast it) and never NULL. */
+struct kof_idonly_view {
+	uint64_t len;
+};
+
+/*
+ * A COMPILED PYTHON MODULE: a 16-bit version magic followed by "\r\n", the header the version
+ * says (8 bytes before 3.3: magic and mtime; 12 from 3.3, which added the source size; 16 from
+ * 3.7, PEP 552, whose flags word holds two bits), then the marshalled code object, type 'c' with
+ * or without the FLAG_REF bit (0x80). The magic ranges are CPython's own: 3000-3999 for Python 3
+ * (3.13 is 3571), 50823 (2.0) to 62211 (2.7) for Python 2 - a high byte of 0x0b-0x0f or 0xc6-0xf3,
+ * neither of which a text file starts with, so a two-character CRLF line is not mistaken for one.
+ */
+static int pyc_sniff(kof_buf b)
+{
+	uint32_t magic, hdr;
+
+	if (b.n < 4u || b.p[2] != 0x0du || b.p[3] != 0x0au)
+		return 0;
+	magic = (uint32_t)b.p[0] | (uint32_t)b.p[1] << 8;
+	if (magic >= 3390u && magic < 4000u)
+		hdr = 16u;
+	else if (magic >= 3210u && magic < 3390u)
+		hdr = 12u;
+	else if ((magic >= 3000u && magic < 3210u) || (magic >= 50823u && magic <= 62211u))
+		hdr = 8u;
+	else
+		return 0;
+	if (b.n <= hdr)
+		return 0;
+	if (hdr == 16u && kof_rd32_or0(b, 4u) > 3u)
+		return 0;
+	return (b.p[hdr] & 0x7fu) == (uint8_t)'c';
+}
+
+/*
+ * A DALVIK EXECUTABLE: "dex\n", three version digits and a NUL, then a header whose own size field
+ * (0x24) is 0x70 and whose endian tag (0x28) is 0x12345678 or its reverse - the two fields the
+ * format fixes, so the magic alone is not the claim.
+ */
+static int dex_sniff(kof_buf b)
+{
+	uint32_t tag;
+
+	if (b.n < 0x70u || memcmp(b.p, "dex\n", 4u) != 0 || b.p[7] != 0u)
+		return 0;
+	if (b.p[4] < '0' || b.p[4] > '9' || b.p[5] < '0' || b.p[5] > '9' ||
+	    b.p[6] < '0' || b.p[6] > '9')
+		return 0;
+	tag = kof_rd32_or0(b, 0x28u);
+	return kof_rd32_or0(b, 0x24u) == 0x70u && (tag == 0x12345678u || tag == 0x78563412u);
+}
+
+/*
+ * A PICTURE, as KOF_FMT_IMAGE already says of one a PDF declares: PNG (signature and the IHDR
+ * chunk of 13 bytes that must come first), JPEG (SOI and a marker), GIF (87a/89a and the logical
+ * screen), WebP (RIFF ... WEBP VP8) and BMP (BM, zero reserved word, a known DIB header size).
+ * NOT `unsupported`: a picture is answered by being one - there is no program in it to read
+ * later - and the row sits AFTER the script row, so "GIF89a;<?php" stays a script.
+ */
+static int image_sniff(kof_buf b)
+{
+	static const uint8_t png[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+
+	if (b.n >= 16u && memcmp(b.p, png, 8u) == 0)
+		return kof_rd32_or0(b, 8u) == 0x0d000000u && memcmp(b.p + 12, "IHDR", 4u) == 0;
+	if (b.n >= 4u && b.p[0] == 0xffu && b.p[1] == 0xd8u && b.p[2] == 0xffu)
+		return b.p[3] >= 0xc0u && b.p[3] != 0xffu;
+	if (b.n >= 13u && (memcmp(b.p, "GIF87a", 6u) == 0 || memcmp(b.p, "GIF89a", 6u) == 0))
+		return 1;
+	if (b.n >= 16u && memcmp(b.p, "RIFF", 4u) == 0 && memcmp(b.p + 8, "WEBPVP8", 7u) == 0)
+		return 1;
+	if (b.n >= 26u && b.p[0] == 'B' && b.p[1] == 'M' && kof_rd32_or0(b, 6u) == 0u) {
+		uint32_t dib = kof_rd32_or0(b, 14u);
+
+		return (dib == 12u || dib == 40u || dib == 52u || dib == 56u || dib == 64u ||
+			dib == 108u || dib == 124u) && kof_rd32_or0(b, 10u) >= 14u + dib;
+	}
+	return 0;
+}
+
+/* The parse of a row that reads nothing: the object is the format, and the view holds its length. */
+#define KOF_IDONLY_TAKE(name, fmt)                                                      \
+	static int name(kof_buf b, void *v, struct kof_obj_ctx *c)                      \
+	{                                                                               \
+		((struct kof_idonly_view *)v)->len = b.n;                               \
+		c->format = (fmt);                                                      \
+		c->obj_size = b.n;                                                      \
+		c->file_header = v;                                                     \
+		return 1;                                                               \
+	}
+KOF_IDONLY_TAKE(pyc_take, KOF_FMT_PYC)
+KOF_IDONLY_TAKE(dex_take, KOF_FMT_DEX)
+KOF_IDONLY_TAKE(image_take, KOF_FMT_IMAGE)
+#undef KOF_IDONLY_TAKE
+
+/* No region: the row reads nothing, so it names none (n_regions 0). A table and not NULL, so every
+ * row of the list is complete in one shape (api_engine_parsers.c). */
+static const uint32_t kof_idonly_regions[1] = { 0 };
+
+static const char *kof_parser_no_region_name(uint32_t bit)
+{
+	(void)bit;
+	return "?";
+}
+
 static const struct kof_parser formats[] = {
 	{ KOF_FMT_ELF, (uint32_t)sizeof(struct kgenome_elf_info),
 	  kgenome_elf_sniff, elf_parse_thunk,
 	  kof_elf_region_bits, KOF_ELF_REGION_COUNT,
 	  kof_elf_region_name, kof_elf_anomaly_name, anom_elf,
-	  embed_elf },
+	  embed_elf, 0u },
 	{ KOF_FMT_PE, (uint32_t)sizeof(struct kgenome_pe_info),
 	  kgenome_pe_sniff, pe_parse_thunk,
 	  kof_pe_region_bits, KOF_PE_REGION_COUNT,
 	  kof_pe_region_name, kof_pe_anomaly_name, anom_pe,
-	  embed_pe },
+	  embed_pe, 0u },
 	{ KOF_FMT_GZIP, (uint32_t)sizeof(struct kof_gzip_info),
 	  kof_gzip_sniff, gzip_parse_thunk,
 	  kof_gzip_region_bits, KOF_GZIP_REGION_COUNT,
 	  kof_gzip_region_name, kof_gzip_anomaly_name, anom_gzip,
-	  kof_gzip_embedded },
+	  kof_gzip_embedded, 0u },
 	{ KOF_FMT_DOCOLE, (uint32_t)sizeof(struct kof_docole_info),
 	  kof_docole_sniff, docole_parse_thunk,
 	  kof_docole_region_bits, KOF_DOCOLE_REGION_COUNT,
 	  kof_docole_region_name, kof_docole_anomaly_name, anom_docole,
-	  embed_ole },
+	  embed_ole, 0u },
 	/*
 	 * One row, two formats. The parse decides between ZIP and DOCZIP from the
 	 * entry names and sets ctx->format itself, so the format named here is only
@@ -537,62 +656,79 @@ static const struct kof_parser formats[] = {
 	  kof_zip_sniff, zip_parse_thunk,
 	  kof_zip_region_bits, KOF_ZIP_REGION_COUNT,
 	  kof_zip_region_name, kof_zip_anomaly_name, anom_zip,
-	  kof_zip_embedded },
+	  kof_zip_embedded, 0u },
 	{ KOF_FMT_TAR, (uint32_t)sizeof(struct kof_tar_info),
 	  kof_tar_sniff, tar_parse_thunk,
 	  kof_tar_region_bits, KOF_TAR_REGION_COUNT,
 	  kof_tar_region_name, kof_tar_anomaly_name, anom_tar,
-	  NULL },
+	  NULL, 0u },
 	{ KOF_FMT_7Z, (uint32_t)sizeof(struct kof_7z_info),
 	  kof_7z_sniff, sevenzip_parse_thunk,
 	  kof_7z_region_bits, KOF_7Z_REGION_COUNT,
 	  kof_7z_region_name, kof_7z_anomaly_name, anom_7z,
-	  embed_7z },
+	  embed_7z, 0u },
 	{ KOF_FMT_RAR, (uint32_t)sizeof(struct kof_rar_info),
 	  kof_rar_sniff, rar_parse_thunk,
 	  kof_rar_region_bits, KOF_RAR_REGION_COUNT,
 	  kof_rar_region_name, kof_rar_anomaly_name, anom_rar,
-	  kof_rar_embedded },
+	  kof_rar_embedded, 0u },
 	{ KOF_FMT_XZ, (uint32_t)sizeof(struct kof_xz_info),
 	  kof_xz_sniff, xz_parse_thunk,
 	  kof_xz_region_bits, KOF_XZ_REGION_COUNT,
 	  kof_xz_region_name, kof_xz_anomaly_name, anom_xz,
-	  kof_xz_embedded },
+	  kof_xz_embedded, 0u },
 	{ KOF_FMT_ARJ, (uint32_t)sizeof(struct kof_arj_info),
 	  kof_arj_sniff, arj_parse_thunk,
 	  kof_arj_region_bits, KOF_ARJ_REGION_COUNT,
 	  kof_arj_region_name, kof_arj_anomaly_name, anom_arj,
-	  NULL },
+	  NULL, 0u },
 	{ KOF_FMT_LHA, (uint32_t)sizeof(struct kof_lha_info),
 	  kof_lha_sniff, lha_parse_thunk,
 	  kof_lha_region_bits, KOF_LHA_REGION_COUNT,
 	  kof_lha_region_name, kof_lha_anomaly_name, anom_lha,
-	  NULL },
+	  NULL, 0u },
 	{ KOF_FMT_CAB, (uint32_t)sizeof(struct kof_cab_info),
 	  kof_cab_sniff, cab_parse_thunk,
 	  kof_cab_region_bits, KOF_CAB_REGION_COUNT,
 	  kof_cab_region_name, kof_cab_anomaly_name, anom_cab,
-	  embed_cab },
+	  embed_cab, 0u },
 	{ KOF_FMT_CHM, (uint32_t)sizeof(struct kof_chm_info),
 	  kof_chm_sniff, chm_parse_thunk,
 	  kof_chm_region_bits, KOF_CHM_REGION_COUNT,
 	  kof_chm_region_name, kof_chm_anomaly_name, anom_chm,
-	  NULL },
+	  NULL, 0u },
 	{ KOF_FMT_BZIP2, (uint32_t)sizeof(struct kof_bz2_info),
 	  kof_bz2_sniff, bz2_parse_thunk,
 	  kof_bz2_region_bits, KOF_BZ2_REGION_COUNT,
 	  kof_bz2_region_name, kof_bz2_anomaly_name, anom_bz2,
-	  NULL },
+	  NULL, 0u },
 	{ KOF_FMT_RTF, (uint32_t)sizeof(struct kof_rtf_info),
 	  kof_rtf_sniff, rtf_parse_thunk,
 	  kof_rtf_region_bits, KOF_RTF_REGION_COUNT,
 	  kof_rtf_region_name, kof_rtf_anomaly_name, anom_rtf,
-	  embed_rtf },
+	  embed_rtf, 0u },
 	{ KOF_FMT_PDF, (uint32_t)sizeof(struct kof_pdf_info),
 	  kof_pdf_sniff, pdf_parse_thunk,
 	  kof_pdf_region_bits, KOF_PDF_REGION_COUNT,
 	  kof_pdf_region_name, kof_pdf_anomaly_name, anom_pdf,
-	  NULL },
+	  NULL, 0u },
+
+	/*
+	 * RECOGNISED, NOT READ: a compiled Python module and a Dalvik executable (see pyc_sniff,
+	 * dex_sniff). After every container, so an archive that happens to begin with one of these
+	 * headers is still the archive it was; above the script row, because both prove what they
+	 * are and a script's sniff reads words anywhere in the window (SNIFF-2).
+	 */
+	{ KOF_FMT_PYC, (uint32_t)sizeof(struct kof_idonly_view),
+	  pyc_sniff, pyc_take,
+	  kof_idonly_regions, 0u,
+	  kof_parser_no_region_name, kof_parser_no_anomaly_name, kof_parser_no_anomalies,
+	  NULL, 1u },
+	{ KOF_FMT_DEX, (uint32_t)sizeof(struct kof_idonly_view),
+	  dex_sniff, dex_take,
+	  kof_idonly_regions, 0u,
+	  kof_parser_no_region_name, kof_parser_no_anomaly_name, kof_parser_no_anomalies,
+	  NULL, 1u },
 
 	/*
 	 * ABOVE THE SCRIPT ROW, because a shell link HAS a magic and the rule
@@ -604,7 +740,7 @@ static const struct kof_parser formats[] = {
 	  kof_lnk_sniff, lnk_parse_thunk,
 	  kof_lnk_region_bits, KOF_LNK_REGION_COUNT,
 	  kof_lnk_region_name, kof_lnk_anomaly_name, anom_lnk,
-	  embed_lnk },
+	  embed_lnk, 0u },
 
 	/*
 	 * ALSO ABOVE THE SCRIPT ROW, and for a reason the script sniff makes
@@ -617,7 +753,7 @@ static const struct kof_parser formats[] = {
 	  kof_reg_sniff, reg_parse_thunk,
 	  kof_reg_region_bits, KOF_REG_REGION_COUNT,
 	  kof_reg_region_name, kof_reg_anomaly_name, anom_reg,
-	  NULL },
+	  NULL, 0u },
 
 	/*
 	 * AFTER EVERY FORMAT WITH A MAGIC NUMBER, which is what makes its sniff
@@ -631,7 +767,18 @@ static const struct kof_parser formats[] = {
 	  kof_script_sniff, script_parse_thunk,
 	  kof_script_region_bits, KOF_SCRIPT_REGION_COUNT,
 	  kof_script_region_name, kof_script_anomaly_name, anom_script,
-	  kof_script_embedded },
+	  kof_script_embedded, 0u },
+
+	/*
+	 * A PICTURE (image_sniff), BELOW THE SCRIPT ROW: "GIF89a;<?php ..." is a webshell that
+	 * wears an image header, and it must stay the script it is. Not `unsupported` - see
+	 * image_sniff.
+	 */
+	{ KOF_FMT_IMAGE, (uint32_t)sizeof(struct kof_idonly_view),
+	  image_sniff, image_take,
+	  kof_idonly_regions, 0u,
+	  kof_parser_no_region_name, kof_parser_no_anomaly_name, kof_parser_no_anomalies,
+	  NULL, 0u },
 
 	/*
 	 * LAST, AND ITS SNIFF NEVER ACCEPTS.
@@ -647,7 +794,7 @@ static const struct kof_parser formats[] = {
 	  kof_amsi_regions, 2u,
 	  kof_amsi_region_name, kof_parser_no_anomaly_name,
 	  kof_parser_no_anomalies,
-	  NULL },
+	  NULL, 0u },
 
 	/*
 	 * A PROCESS SNAPSHOT. Like the row above it this never sniffs and is
@@ -659,7 +806,7 @@ static const struct kof_parser formats[] = {
 	  kof_proc_regions, 3u,
 	  kof_proc_region_name, kof_parser_no_anomaly_name,
 	  kof_parser_no_anomalies,
-	  NULL }
+	  NULL, 0u }
 };
 
 

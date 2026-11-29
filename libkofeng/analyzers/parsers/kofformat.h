@@ -60,6 +60,16 @@ struct kof_parser {
 	 * not). `*work` is the caller's allowance of steps and is spent.
 	 */
 	int (*embed)(kof_buf b, uint64_t *extent, uint64_t *work);
+
+	/*
+	 * THE FORMAT IS RECOGNISED AND THIS BUILD HAS NO PARSER FOR IT (owner, 2026-11-23): the row's
+	 * sniff identifies it and its parse takes the object without reading it, so the object is
+	 * that format - not "nothing claimed it", which offers a blob to the modules written for raw
+	 * bytes, the interpreter's receiver among them - and its result reads KOF_BROKEN_UNSUPPORTED
+	 * (st_verdict, scan_pipeline.c). The one carrier of that fact: the parser that reads the
+	 * format replaces the row's parse and clears this.
+	 */
+	uint8_t unsupported;
 };
 
 /*
@@ -110,7 +120,7 @@ const struct kof_view_ops *kof_view_ops_of(uint8_t format);
 /* How many rows. Public so a caller that keeps a table of its own, one row per
  * format, can check its length against this and fail to build rather than fall
  * quietly behind. */
-#define KOF_PARSER_COUNT 21u
+#define KOF_PARSER_COUNT 24u
 
 /*
  * The list, in sniff order. Sets *n and returns a pointer that stays valid for

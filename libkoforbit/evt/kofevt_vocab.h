@@ -557,6 +557,46 @@ const char *kof_loc_name(uint8_t loc);
 	X(KOF_ATT_ACTIVE_SETUP,  "T1547.014", "Persist.ActiveSetup") /* persistence, privesc */ \
 	X(KOF_ATT_BITS_JOB,      "T1197",     "Persist.BitsJob") /* defense evasion, persistence */ \
 	X(KOF_ATT_PS_PROFILE,    "T1546.013", "Persist.PowerShellProfile") /* persistence, privesc */ \
+	/* Added for the startup collectors of CA (libkoforbit/antarc/aca_startup*.c, libkoforbit/grille/wca_*.c): one
+	 * row per mechanism the owner listed (2026-11-23) that no row above names. Where the matrix has no
+	 * sub-technique for a mechanism the parent id is used and the comment says so. The ids are as the author
+	 * recalls the matrix and are to be checked against it (report of CA phase 1). */      \
+	X(KOF_ATT_SYSTEMD_TIMER, "T1053.006", "Persist.SystemdTimer") /* execution, persistence */ \
+	X(KOF_ATT_SYSTEMD_GENERATOR, "T1543.002", "Persist.SystemdGenerator") /* persistence */ \
+	X(KOF_ATT_AT_JOB,        "T1053.002", "Persist.AtJob") /* execution, persistence */ \
+	X(KOF_ATT_PAM,           "T1556.003", "Credential.PamModule") /* credential access, persistence */ \
+	X(KOF_ATT_SSHD_CONFIG,   "T1098.004", "Persist.SshdConfig") /* persistence */ \
+	X(KOF_ATT_UDEV,          "T1546.017", "Persist.UdevRule") /* persistence */ \
+	X(KOF_ATT_MODULE_LOAD,   "T1547.006", "Persist.KernelModuleLoad") /* persistence */ \
+	X(KOF_ATT_XDG_AUTOSTART, "T1547.013", "Persist.XdgAutostart") /* persistence */ \
+	X(KOF_ATT_MOTD,          "T1037",     "Persist.Motd") /* persistence: parent id */ \
+	X(KOF_ATT_NM_DISPATCHER, "T1037",     "Persist.NetworkDispatcher") /* persistence: parent id */ \
+	X(KOF_ATT_PKG_HOOK,      "T1546.016", "Persist.PackageManagerHook") /* persistence */ \
+	X(KOF_ATT_WMI_SUB,       "T1546.003", "Persist.WmiSubscription") /* persistence */ \
+	X(KOF_ATT_APPCERT,       "T1546.009", "Persist.AppCertDlls") /* persistence, privesc */ \
+	X(KOF_ATT_LSA_AUTH,      "T1547.002", "Persist.LsaAuthPackage") /* persistence */ \
+	X(KOF_ATT_LSA_SSP,       "T1547.005", "Persist.SecuritySupportProvider") /* persistence */ \
+	X(KOF_ATT_LSA_NOTIFY,    "T1556.002", "Credential.PasswordFilter") /* credential access */ \
+	X(KOF_ATT_PRINT_MONITOR, "T1547.010", "Persist.PortMonitor") /* persistence */ \
+	X(KOF_ATT_PRINT_PROC,    "T1547.012", "Persist.PrintProcessor") /* persistence */ \
+	X(KOF_ATT_NETSH,         "T1546.007", "Persist.NetshHelper") /* persistence */ \
+	X(KOF_ATT_TIME_PROVIDER, "T1547.003", "Persist.TimeProvider") /* persistence */ \
+	X(KOF_ATT_WINSOCK,       "T1546",     "Persist.WinsockProvider") /* persistence: parent id */ \
+	X(KOF_ATT_KNOWN_DLLS,    "T1574.001", "Hijack.KnownDlls") /* persistence, evasion */ \
+	X(KOF_ATT_BOOT_EXECUTE,  "T1547.001", "Persist.BootExecute") /* persistence */ \
+	X(KOF_ATT_SHELL_EXT,     "T1546.015", "Persist.ShellExtension") /* persistence: COM object */ \
+	X(KOF_ATT_BROWSER_EXT,   "T1176",     "Persist.BrowserExtension") /* persistence */ \
+	X(KOF_ATT_OFFICE,        "T1137",     "Persist.OfficeStartup") /* persistence */ \
+	X(KOF_ATT_COM_HIJACK,    "T1546.015", "Persist.ComHijack") /* persistence, privesc */ \
+	X(KOF_ATT_FILE_ASSOC,    "T1546.001", "Persist.FileAssociation") /* persistence */ \
+	X(KOF_ATT_LOGON_SCRIPT,  "T1037.001", "Persist.LogonScript") /* persistence */ \
+	X(KOF_ATT_SCREENSAVER,   "T1546.002", "Persist.Screensaver") /* persistence */ \
+	X(KOF_ATT_TS_PROGRAM,    "T1547",     "Persist.TerminalServerProgram") /* persistence: parent id */ \
+	X(KOF_ATT_CMD_AUTORUN,   "T1546",     "Persist.CommandProcessorAutoRun") /* persistence: parent id */ \
+	X(KOF_ATT_BOOT_CONFIG,   "T1553.006", "Evade.BootSigningPolicy") /* defense evasion */ \
+	X(KOF_ATT_IIS_MODULE,    "T1505.004", "Persist.IisModule") /* persistence */ \
+	X(KOF_ATT_SAFEBOOT,      "T1547",     "Persist.SafeBootShell") /* persistence: parent id */ \
+	X(KOF_ATT_SERVER_PLUGIN, "T1546",     "Persist.ServerPluginDll") /* persistence: parent id */ \
 
 enum kof_attack {
 #define KOF_ATT_X_ENUM(name, tech, word) name,

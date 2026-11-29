@@ -146,6 +146,7 @@ static void add_node(struct kgenome_diag_scan *s, uint64_t at,
 		return;
 	}
 	h = kgenome_diag_hit_add(s, at, im->cap, 0);
+	kgenome_diag_hit_site(h, at, KGENOME_CELL_CALL, 0, 0);     /* a call; its length is not carried to here */
 	if (h)
 		h->row = im->row;
 	if (h && im->name_off) {

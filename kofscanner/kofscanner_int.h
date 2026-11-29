@@ -32,6 +32,8 @@
  */
 #include "kofwalk.h"
 #include "kofproc.h"
+#include "kofprocscan.h"
+#include "ca.h"
 #include "koffridge.h"
 #include "fidset.h"
 #include <kofmod/proc.h>
@@ -192,6 +194,8 @@ struct ksn_procs_pick {
 
 struct ksn_procs_req {
 	struct run              *r;
+	/* The scanner itself (kofself.h): kof_procscan_run does not scan it. NULL: nothing is skipped. */
+	const struct kof_self   *self;
 	kof_scanner             *sc;
 	struct kof_scan_option  *opt;
 	struct ksn_procs_cache   cache;
@@ -199,5 +203,37 @@ struct ksn_procs_req {
 };
 
 int ksn_scan_procs(const struct ksn_procs_req *rq);
+
+/*
+ * THE VERDICT CACHE OF A PROCESS SWEEP (kofscan_procs.c), for --scan-procs and --ca alike.
+ *
+ * THE SAME SET THE FILE SWEEP USES - see fidset.h. It was a koffridge here and nothing at all on the file
+ * path, so the two sweeps cached by different rules with different failure modes and only one of them was
+ * ever exercised. One mechanism now, asked through the engine, so a fault in it is a fault in both.
+ */
+struct ksn_cache {
+	struct kof_fidset     *fs;
+	struct cache_hook      hook;
+	struct ksn_procs_cache c;
+};
+void ksn_cache_begin(struct ksn_cache *k, struct run *r, struct kof_scan_option *opt,
+		     const struct ksn_procs_cache *c);
+void ksn_cache_save(struct ksn_cache *k);
+void ksn_cache_line(const struct ksn_cache *k);
+void ksn_cache_end(struct ksn_cache *k, struct kof_scan_option *opt);
+
+/* --ca (kofscan_ca.c): the stages of libkoforbit/ca in order, printed. Returns the exit code. */
+struct ksn_ca_req {
+	struct run             *r;
+	kof_scanner            *sc;
+	struct kof_scan_option *opt;
+	struct ksn_procs_cache  cache;
+	struct kof_ca_roots     roots;
+	const uint32_t         *pids;
+	uint32_t                n_pids;
+	const struct kof_self  *self;        /* the scanner itself: not scanned, each skip a gap row */
+	const char             *tool_text, *db_text;   /* the header record's tool and database */
+};
+int ksn_ca_run(const struct ksn_ca_req *rq);
 
 #endif /* KOFSCANNER_INT_H */

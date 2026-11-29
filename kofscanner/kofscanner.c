@@ -52,6 +52,7 @@ static void usage(const char *argv0)
 	fprintf(stderr,
 		"usage: %s --db <dir-or-blob> --scan-files <path> [options]\n"
 		"       %s --db <dir-or-blob> --scan-procs [options]\n"
+		"       %s --db <dir-or-blob> --ca [options]\n"
 		"\n"
 		"  --db D            module database: a directory or one blob\n"
 		"  --scan-files P    a file, or a directory scanned recursively\n"
@@ -59,6 +60,8 @@ static void usage(const char *argv0)
 		"                    names a verdict's family, variant and tag (else 8 hex digits)\n"
 		"  --scan-procs      scan what is RUNNING, not what is on disk\n"
 		"  --pid N           only this process; repeatable, up to 64\n"
+		"  --ca              compromise assessment of this machine: collect, judge, report\n"
+		"                    it writes ./kofca-<host>-<UTC time>/report.jsonl and report.txt as it goes\n"
 		"\n"
 		"  --heur N          0 look, do not descend  1 descend (default)\n"
 		"                    2 also interpret what no unpacker opened\n"
@@ -82,7 +85,7 @@ static void usage(const char *argv0)
 		"                    diagnoses a verdict was made of\n"
 		"\n"
 		"exit: 0 nothing found, 1 something found, 2 could not scan\n",
-		argv0, argv0);
+		argv0, argv0, argv0);
 }
 
 /*
@@ -194,6 +197,10 @@ struct cli {
 	 */
 	unsigned    jobs;
 	int         want_procs;
+	/* --ca: the one flag of the assessment (owner, 2026-11-23); the report always goes to its default directory. */
+	int         want_ca, ca_rc;
+	struct kof_self self;      /* the scanner itself, for --scan-procs and --ca */
+	char        ca_tool[96], ca_db[96];
 	/*
 	 * WHERE THE VERDICT CACHE IS KEPT BETWEEN RUNS.
 	 *
@@ -382,6 +389,8 @@ static int cli_parse(struct cli *c, int argc, char **argv)
 		}
 		else if (strcmp(argv[i], "--scan-procs") == 0)
 			c->want_procs = 1;
+		else if (strcmp(argv[i], "--ca") == 0)
+			c->want_ca = 1;
 
 		else if (strcmp(argv[i], "--cache-file") == 0 && i + 1 < argc)
 			c->cache_path = argv[++i];
@@ -449,8 +458,8 @@ static int cli_parse(struct cli *c, int argc, char **argv)
 			c->opt.emu_forbidden = 1;
 	}
 
-	/* --scan-procs names its own target: what is running. */
-	if (!c->db || (!c->target && !c->want_procs)) {
+	/* --scan-procs names its own target: what is running; --ca the whole machine. */
+	if (!c->db || (!c->target && !c->want_procs && !c->want_ca)) {
 		usage(argv[0]);
 		return 2;
 	}
@@ -746,7 +755,53 @@ static void cli_scan(struct cli *c)
 	 * WHAT IS RUNNING, rather than what is on the disk. A different
 	 * source of bytes and the same scan - see ksn_scan_procs.
 	 */
-	if (c->want_procs) {
+	/*
+	 * THE SCANNER ITSELF, captured once from the running image (the fridge's answer, kofself.h). Not identified is
+	 * not fatal: nothing is then skipped, and the walk scans everything as before.
+	 */
+	if (c->want_ca || c->want_procs) {
+		if (!kof_self_running(&c->self))
+			fprintf(stderr, "%s: the scanner's own image could not be identified: it will not be skipped\n",
+				c->argv0);
+	}
+	if (c->want_ca) {
+		struct ksn_ca_req rq;
+
+		/* The verdict cache of the sweep, found where --scan-procs finds it. */
+		if (!c->cache_path && koffridge_default_path(c->cache_buf, sizeof c->cache_buf))
+			c->cache_path = c->cache_buf;
+		memset(&rq, 0, sizeof rq);
+		rq.r = &c->r;
+		rq.sc = c->sc;
+		rq.opt = &c->opt;
+		rq.cache.db_stamp = kdb_stamp(c->eng);
+		rq.cache.path = c->cache_path;
+		rq.cache.trust = !c->no_cache;
+		/* The live machine. The roots are members of the API's requests (a test points them at a fake tree); the tool
+		 * has no flag for them. TODO(owner): the defaults of the roots. */
+		rq.roots.fs = "/";
+		rq.roots.proc = "/proc";
+		rq.roots.sys = "/sys";
+		rq.pids = c->pids;
+		rq.n_pids = c->n_pids;
+		rq.self = &c->self;
+		{
+			struct kof_version ev;
+			struct kof_db_version dv;
+
+			memset(&ev, 0, sizeof ev);
+			memset(&dv, 0, sizeof dv);
+			keng_version(&ev);
+			(void)kdb_version(c->eng, &dv);
+			snprintf(c->ca_tool, sizeof c->ca_tool, "kofscanner engine %u.%u build %u", (unsigned)ev.major,
+				 (unsigned)ev.minor, ev.build);
+			snprintf(c->ca_db, sizeof c->ca_db, "format %u.%u build %u", (unsigned)dv.major, (unsigned)dv.minor,
+				 dv.build);
+		}
+		rq.tool_text = c->ca_tool;
+		rq.db_text = c->ca_db;
+		c->ca_rc = ksn_ca_run(&rq);
+	} else if (c->want_procs) {
 		struct kof_db_version dv;
 
 		memset(&dv, 0, sizeof dv);
@@ -792,8 +847,9 @@ static void cli_scan(struct cli *c)
 		 * this run answers from these bytes alone. The set is still
 		 * where it was, and a finding here has to reach it. */
 		{
+			/* TODO(owner): --scan-procs skips the scanner itself by default, as --ca does. */
 			const struct ksn_procs_req rq = {
-				.r = &c->r, .sc = c->sc, .opt = &c->opt,
+				.r = &c->r, .self = &c->self, .sc = c->sc, .opt = &c->opt,
 				.cache = { kdb_stamp(c->eng), c->cache_path, !c->no_cache },
 				.pick = { c->pids, c->n_pids,
 					  !c->opt.heur_off && c->opt.heur_level >= 2 },
@@ -935,6 +991,9 @@ static void report_files(struct cli *c)
 		for (fi = 0; fi < kverdict_filemap_count(c->r.files); fi++) {
 			const struct kverdict_file *e = kverdict_filemap_at(c->r.files, fi);
 
+			/* KNOWN DEFECT PESEC-D3 (2026-11-18, M) [sev M]: this line calls a PE or ELF "No module targets this format" when only unpackers ran on it: kof_result.examined counts detection modules alone (sx_prefilter: the unpack pass passes no result).
+			 * Trigger: the release pack (unpackers only, no PE diagnose) over filedata_1 (Delphi PE32) once PESEC-D2 is fixed; 13 PE unpackers ran. Effect: a parsed PE reads as an unknown format.
+			 * Reproducer: kofscanner --db build/release/databases --scan-files <any PE> --no-cache -v. Fix: the engine says which kind of module looked (unpack vs detect), and this line names what did not run. */
 			if (!e->has_verdict && !e->broken && !e->examined)
 				ksn_say(&c->r, C_DIM, "No module targets this format",
 				    e->file);
@@ -1123,6 +1182,9 @@ static int cli_exit(const struct cli *c)
 
 	if (c->inf_f)
 		return 1;
+	/* --ca: 1 when the assessment found something, 2 when it could not run. */
+	if (c->want_ca && c->ca_rc)
+		return c->ca_rc;
 	/* "Could not finish" belongs with "could not look", not with "found
 	 * nothing": a caller that treats an exhausted budget as a clean scan has
 	 * been evaded rather than reassured. broken_objs counts the objects a limit

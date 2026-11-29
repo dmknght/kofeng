@@ -193,10 +193,24 @@ static void cm_observe(void *user, const struct kgenome_cell_insn *in)
 		r.nr = (uint32_t)in->o[0].imm;
 		r.flags |= KGENOME_CMF_POP;
 	}
-	if (o->b->relocs && kind != KGENOME_CM_SYSCALL && kind != KGENOME_CM_RET &&
-	    kgenome_elf_reloc_in(o->b->relocs, in->at, in->len))
+	const struct kgenome_elf_reloc *rl = o->b->relocs && kind != KGENOME_CM_SYSCALL && kind != KGENOME_CM_RET
+					     ? kgenome_elf_reloc_in(o->b->relocs, in->at, in->len) : NULL;
+
+	if (rl) {
 		r.flags |= KGENOME_CMF_RELOC;
-	else if (kind != KGENOME_CM_SYSCALL && kind != KGENOME_CM_RET && !(in->flags & KGENOME_CELL_F_INDIRECT) &&
+		/* A DIRECT BRANCH TO A SYMBOL THIS OBJECT DEFINES goes where the relocation says: S + A - P from the end of the instruction
+		 * (a .o's `call f` is `e8 00000000` + R_X86_64_PLT32 f-4, so the target is f). Without it a relocatable object had no call graph:
+		 * no summary reached a callee, every parameter was "no caller" (lgfix1: the ground truth's C9 on every .o). */
+		if (rl->defined && !(in->flags & KGENOME_CELL_F_INDIRECT) && (kind == KGENOME_CM_CALL || kind == KGENOME_CM_JMP)) {
+			const uint64_t t = rl->sym + (uint64_t)rl->addend + (in->at + in->len - rl->where);
+
+			if (t < o->b->size) {
+				r.to = t;
+				if (r.to <= r.at)
+					r.flags |= KGENOME_CMF_BACK;
+			}
+		}
+	} else if (kind != KGENOME_CM_SYSCALL && kind != KGENOME_CM_RET && !(in->flags & KGENOME_CELL_F_INDIRECT) &&
 		 in->target_va != KGENOME_BROKEN) {
 		r.to = o->identity ? in->target_va : kgenome_image_addr_to_off(o->b->obj, in->target_va);
 		if (r.to >= o->b->size)

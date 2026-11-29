@@ -150,15 +150,15 @@ static void t_gates(void)
 	eo.file_header = &ei;
 	po.file_header = &pi;
 	/* a plain small object is not a packer: whatever the answer, it is one of the documented ones */
-	w = kgenome_emu_unp_gate(&eo, &ei, e.b, e.n);
+	w = kgenome_emu_unp_gate(&eo, &ei, e.b, e.n, NULL);
 	CK(w >= KGENOME_EMU_UNP_NO && w <= KGENOME_EMU_UNP_WHY_APPENDED);
-	w = kgenome_emu_unp_gate_pe(&po, &pi, pe.b, pe.n);
+	w = kgenome_emu_unp_gate_pe(&po, &pi, pe.b, pe.n, NULL);
 	CK(w >= KGENOME_EMU_UNP_NO && w <= KGENOME_EMU_UNP_WHY_APPENDED);
 	/* the refusals: NULL anything, zero length */
-	CK(kgenome_emu_unp_gate(&eo, &ei, e.b, 0) == KGENOME_EMU_UNP_NO);
-	CK(kgenome_emu_unp_gate(&eo, &ei, NULL, 0) == KGENOME_EMU_UNP_NO);
-	CK(kgenome_emu_unp_gate_pe(&po, &pi, pe.b, 0) == KGENOME_EMU_UNP_NO);
-	CK(kgenome_emu_unp_gate_pe(&po, &pi, NULL, 0) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate(&eo, &ei, e.b, 0, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate(&eo, &ei, NULL, 0, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate_pe(&po, &pi, pe.b, 0, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate_pe(&po, &pi, NULL, 0, NULL) == KGENOME_EMU_UNP_NO);
 }
 
 /* ---- the PE run and the image it rebuilds ----------------------------------------------------------------- */

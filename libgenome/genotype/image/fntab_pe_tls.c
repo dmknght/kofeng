@@ -4,6 +4,8 @@
  * THE FORMAT. The TLS directory is IMAGE_TLS_DIRECTORY: StartAddressOfRawData, EndAddressOfRawData, AddressOfIndex, AddressOfCallBacks - four pointers (4 bytes in PE32, 8 in PE32+, VAs
  * and not RVAs). AddressOfCallBacks points at an array of pointers to the callbacks, ended by a null. Starts only.
  *
+ * ONE READER, TWO CALLERS (2026-11-23): kgenome_pe_tls_callbacks reads the array for this strategy and for the image's start points (pe_kind.c).
+ *
  * HOSTILE INPUT: the array is read until its null, the file's end or KGENOME_FNTAB_TLS_MAX entries (a bound of cost, a longer array is said: P_CAP); a VA below the image base, or an
  * address in no executable section, is counted in out->n_bad and left out.
  */
@@ -26,12 +28,13 @@ static int rd_ptr(kof_buf f, uint64_t off, uint64_t w, uint64_t *v)
 	return 1;
 }
 
-void kgenome_fntab_pe_tls(kof_buf file, const struct kgenome_pe_info *p, struct kgenome_fntab_list *out)
+void kgenome_pe_tls_callbacks(kof_buf file, const struct kgenome_pe_info *p, kgenome_pe_tls_fn fn, void *user,
+			      uint32_t *n_bad, int *cut)
 {
 	const struct kgenome_pe_dir *d;
 	uint64_t dir, cb_va, cb, w, i;
 
-	if (!file.p || !p || !p->valid)
+	if (!file.p || !p || !p->valid || !fn)
 		return;
 	d = &p->dir[KGENOME_PE_DIR_TLS];
 	if (!d->rva || !d->size)
@@ -49,11 +52,10 @@ void kgenome_fntab_pe_tls(kof_buf file, const struct kgenome_pe_info *p, struct 
 		return;
 	for (i = 0; i <= KGENOME_FNTAB_TLS_MAX; i++) {
 		uint64_t va = 0, off, end;
-		struct kgenome_func f;
 
 		if (i == KGENOME_FNTAB_TLS_MAX) {            /* one more than the bound and still no null: said, not silent */
-			if (rd_ptr(file, cb + i * w, w, &va) && va)
-				out->partial |= KGENOME_FNTAB_P_CAP;
+			if (rd_ptr(file, cb + i * w, w, &va) && va && cut)
+				*cut = 1;
 			break;
 		}
 		if (!rd_ptr(file, cb + i * w, w, &va))
@@ -61,13 +63,35 @@ void kgenome_fntab_pe_tls(kof_buf file, const struct kgenome_pe_info *p, struct 
 		if (!va)
 			break;
 		if (va < p->image_base || !kgenome_fntab_pe_code_rva(p, file, va - p->image_base, &off, &end)) {
-			out->n_bad++;
+			if (n_bad)
+				(*n_bad)++;
 			continue;
 		}
-		memset(&f, 0, sizeof f);
-		f.off = off;
-		f.source = KGENOME_FN_S_ENTRY;
-		if (!kgenome_fntab_list_add(out, &f))
+		if (!fn(user, va - p->image_base, off))
 			return;
 	}
+}
+
+/* The strategy's consumer: a callback is a function start of source ENTRY (as it always was). */
+static int add_fn(void *user, uint64_t rva, uint64_t off)
+{
+	struct kgenome_fntab_list *out = user;
+	struct kgenome_func f;
+
+	(void)rva;
+	memset(&f, 0, sizeof f);
+	f.off = off;
+	f.source = KGENOME_FN_S_ENTRY;
+	return kgenome_fntab_list_add(out, &f);
+}
+
+void kgenome_fntab_pe_tls(kof_buf file, const struct kgenome_pe_info *p, struct kgenome_fntab_list *out)
+{
+	int cut = 0;
+
+	if (!out)
+		return;
+	kgenome_pe_tls_callbacks(file, p, add_fn, out, &out->n_bad, &cut);
+	if (cut)
+		out->partial |= KGENOME_FNTAB_P_CAP;
 }

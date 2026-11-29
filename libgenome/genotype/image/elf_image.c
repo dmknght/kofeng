@@ -335,6 +335,7 @@ static void parse_sections(kof_buf file, struct kgenome_elf_info *info,
 		*anom |= KGENOME_ELF_ANOM_SHENTSIZE_ODD;
 
 	info->shnum = info->shnum_claimed;
+	/* KNOWN DEFECT METAENG-D2 (2026-11-29, M) [sev M]: the section table is cut at KGENOME_ELF_MAX_SECTIONS (128), so a section past it is in no lookup. Trigger: an ELF of more than 128 section headers. Effect: a metadata block about the 129th or a later section is false (kof_meta_eval says KOF_MM_CUT); counts read 128 (META2-D1). Reproducer: tests/unit/diag_metablock.c tables(). Fix: a section table that follows the file (allocated to shnum, charged to the caller's budget). */
 	if (info->shnum > KGENOME_ELF_MAX_SECTIONS) {
 		info->shnum = KGENOME_ELF_MAX_SECTIONS;
 		*anom |= KGENOME_ELF_ANOM_SHNUM_CLAMPED;
@@ -601,6 +602,8 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	memset(info, 0, offsetof(struct kgenome_elf_info, seg));
 	info->version = KGENOME_ELF_INFO_VERSION;
 	info->min_vaddr = KGENOME_NA;
+	info->kind = KGENOME_ELF_K_NONE;        /* appended past the arrays: assigned on every path */
+	memset(&info->starts, 0, sizeof info->starts);
 
 	obj->obj_size = file.n;
 	obj->entry_off = KGENOME_NA;
@@ -702,17 +705,6 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 
 	obj->arch = arch_from_machine(info->e_machine, is64);
 
-	/*
-	 * A zero entry point is only anomalous for ET_EXEC. Measured over
-	 * /usr/bin and /usr/lib, 535 of 1316 objects are shared libraries with a
-	 * legitimately zero e_entry and 12 more are relocatable objects; an
-	 * unconditional bit fires on 42% of clean files and discriminates
-	 * nothing. ET_DYN covers both PIE executables and shared libraries, so
-	 * e_type cannot separate those and neither is anomalous.
-	 */
-	if (info->entry_addr == 0 && info->e_type == KGENOME_ELF_EXEC)
-		anom |= KGENOME_ELF_ANOM_ENTRY_ZERO;
-
 	/* ---- program headers -------------------------------------------- */
 
 	if (info->phnum_claimed == PN_XNUM)
@@ -767,15 +759,6 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 		}
 		info->load_count++;
 	}
-
-	/*
-	 * Relocatable objects have no PT_LOAD by design, and a truncated header
-	 * already reports itself; flagging either here only adds noise. Only an
-	 * executable or shared object with nothing to load is odd.
-	 */
-	if (info->load_count == 0 &&
-	    (info->e_type == KGENOME_ELF_EXEC || info->e_type == KGENOME_ELF_DYN))
-		anom |= KGENOME_ELF_ANOM_NO_LOAD_SEGMENT;
 
 	/* Pairwise overlap over PT_LOAD only. seg_count is clamped, so bounded. */
 	for (i = 0; i < info->seg_count && !(anom & KGENOME_ELF_ANOM_SEG_OVERLAP); i++) {
@@ -846,6 +829,23 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	/* After every structure has been read, and before any region can be asked
 	 * for: the regions are defined in terms of what settling decided. */
 	settle_claims(info, file.n);
+
+	/* WHAT THE OBJECT IS AND WHERE IT STARTS: decided once, from what was just read (elf_kind.c). */
+	kgenome_elf_kind_decide(file, info);
+
+	/*
+	 * A zero entry point is only anomalous for an ET_EXEC (kind EXEC or EXEC_DYN). Measured over /usr/bin and
+	 * /usr/lib, 535 of 1316 objects are shared libraries with a legitimately zero e_entry and 12 more are
+	 * relocatable objects; an unconditional bit fires on 42% of clean files and discriminates nothing.
+	 */
+	if (info->entry_addr == 0 &&
+	    (info->kind == KGENOME_ELF_K_EXEC || info->kind == KGENOME_ELF_K_EXEC_DYN))
+		anom |= KGENOME_ELF_ANOM_ENTRY_ZERO;
+	/* Relocatable objects have no PT_LOAD by design, and a truncated header already reports itself. Only
+	 * an executable or shared object (every kind a loader maps) with nothing to load is odd. */
+	if (info->load_count == 0 &&
+	    (kgenome_elf_kind_program(info->kind) || info->kind == KGENOME_ELF_K_SHARED))
+		anom |= KGENOME_ELF_ANOM_NO_LOAD_SEGMENT;
 
 	/* The region resolver is NOT set here: the region partition is the engine's,
 	 * attached by the adapter kof_elf_parse in elf_parse.c. */
@@ -1135,7 +1135,7 @@ static int reloc_is_call(const struct kgenome_elf_info *p,
 			 const struct kgenome_elf_symtab *t, uint32_t rty,
 			 uint32_t si, const struct kgenome_elf_symbol *sy)
 {
-	if (p->e_type != KGENOME_ELF_REL)
+	if (!kgenome_elf_kind_relocatable(p->kind))
 		return 0;
 	if (p->e_machine == 40u) {
 		if (rty != 27u && rty != 28u && rty != 29u)
@@ -1349,7 +1349,7 @@ uint32_t kgenome_elf_imports(kof_buf f, const struct kgenome_elf_info *p,
 
 	if (status)
 		*status = KGENOME_OK;
-	if (!f.p || !p || !p->valid || !fn || p->e_type == KGENOME_ELF_REL ||
+	if (!f.p || !p || !p->valid || !fn || kgenome_elf_kind_relocatable(p->kind) ||
 	    (p->e_machine != 3u && p->e_machine != 62u))
 		return 0;
 	if (!kgenome_elf_symtab_of(f, p, KGENOME_ELF_SYMTAB_DYN, &t) || !t.n || !t.strn)

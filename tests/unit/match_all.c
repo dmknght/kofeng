@@ -36,14 +36,14 @@ static int on_object(const char *name, const void *bytes, uint64_t len,
 	(void)bytes; (void)len;
 	notes_here(&got);
 	s->objects++;
-	if (res->entry_kind == KOF_ENT_NORMALIZED)
+	if (res->level == KOF_LEVEL_NORMALIZE)
 		s->views++;
 	for (i = 0; i < got.n; i++) {
 		if (strstr(got.name[i], "AnyFmtTest"))
 			s->any_fmt++;
 		if (strstr(got.name[i], "AnyRegion")) {
 			s->any_region++;
-			if (res->entry_kind == KOF_ENT_NORMALIZED || (name && strstr(name, "//")))
+			if (res->level == KOF_LEVEL_NORMALIZE || (name && strstr(name, "//")))
 				s->any_region_on_view++;
 		}
 	}

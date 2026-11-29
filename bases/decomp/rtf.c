@@ -39,13 +39,13 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 		/* The object's class, when the document named one, so a finding
 		 * reads as the thing rather than as an index. */
 		if (o->class_len)
-			kunp_rcstruct_name(o->class_off, o->class_len);
+			kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = o->class_off, .name_len = o->class_len });
 
-		if (kof_unpack_at(KOF_UNP_HEXTEXT, o->data_off, o->data_len,
-				  o->hex_bytes) == 0)
+		if (kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_HEXTEXT, .off = o->data_off, .len = o->data_len, .out_hint =
+				  o->hex_bytes }) == 0)
 			continue;
-		if (!kunp_rcstruct_done())
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_LIMIT);
+		if (!kof_rebuild_done())
+			KOF_REBUILD_BROKEN(KOF_BROKEN_LIMIT);
 		opened++;
 	}
 
@@ -60,8 +60,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 */
 	if (r->anomalies & (KOF_RTF_ANOM_UNBALANCED | KOF_RTF_ANOM_BAD_HEX |
 			    KOF_RTF_ANOM_TRUNCATED))
-		kunp_rcstruct_broken(KOF_UNP_DAMAGED);
+		kof_rebuild_broken(KOF_BROKEN_DAMAGED);
 	if (r->anomalies & (KOF_RTF_ANOM_OBJECTS_FULL | KOF_RTF_ANOM_EXTENTS_FULL |
 			    KOF_RTF_ANOM_DEPTH))
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

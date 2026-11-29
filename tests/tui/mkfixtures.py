@@ -54,6 +54,12 @@ def build():
     out['empty'] = _w('empty.bin', b'')
     out['one'] = _w('one.bin', b'A')
     out['tiny'] = _w('tiny.bin', bytes(range(16)))
+    # one text stored three ways, the way a Windows binary keeps strings: UTF-16LE at an odd offset, UTF-16BE, and its bytes
+    wide = bytearray(b'\xcc' * 1024)
+    wide[0x101:0x101 + 36] = 'Wide Kofeng Marker'.encode('utf-16-le')
+    wide[0x201:0x201 + 36] = 'Wide Kofeng Marker'.encode('utf-16-be')
+    wide[0x301:0x301 + 18] = b'Wide Kofeng Marker'
+    out['wide'] = _w('wide.bin', bytes(wide))
     out['text'] = _w('plain.txt', b'hello world\nsecond line\n' * 40)
     long_line = ('x' * 5000 + ' END\n').encode()
     out['longline'] = _w('longline.txt', long_line)

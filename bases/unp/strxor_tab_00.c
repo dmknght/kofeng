@@ -642,8 +642,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * hand-written guard that used to be here - and the wrong one before
 	 * it - are gone.
 	 */
-	if (!kunp_rcstruct_derive())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	if (!kof_rebuild_derive())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 	for (i = 0; i < n; i++) {
 		uint8_t b[SX_CHUNK];
 		uint32_t at = 0;
@@ -662,8 +662,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 						 kof_u8((uint64_t)rec[i].key +
 							((at + k) % rec[i].klen)))
 				     : 0u;
-			if (!kunp_rcstruct_poke((uint64_t)rec[i].off + at, b, c))
-				kunp_rcstruct_broken(KOF_UNP_LIMIT);
+			if (!kof_rebuild_poke((uint64_t)rec[i].off + at, b, c))
+				kof_rebuild_broken(KOF_BROKEN_LIMIT);
 			at += c;
 		}
 	}
@@ -676,6 +676,6 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * headers, its sections and every offset in them still mean what they
 	 * meant, and the engine reads it as the PE it is.
 	 */
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

@@ -80,12 +80,12 @@ def disabled_item_click_does_nothing():
 
 
 @case(A)
-def infection_is_listed_and_greyed_for_now():
-    # one item for both old ones: live when the object has infected ranges or its format can carry shellcode
+def infection_is_listed_and_greyed_without_infected_ranges():
+    # live only when the engine reported infected ranges on the object (owner, 2026-11-19): neither of these has any
     with ko() as v:
         v.menu_open('Analysis')
         it = v.popup_item('Infection')
-        check(it and not it[3], 'Infection must be listed and greyed (switched off for now): %r' % (it,))
+        check(it and not it[3], 'Infection must be listed and greyed (no infected range): %r' % (it,))
         check(not v.popup_item('Find shellcode') and not v.popup_item('Find infected'), 'a retired item is still offered')
         v.esc()
     with Viewer(FIX('tiny.bin')) as v:
@@ -224,19 +224,20 @@ def last_line(v):
 
 
 @case(A)
-def analysis_infection_opens_a_dialog_with_its_two_tabs():
-    raise Skip('the Infection item is switched off until its analysis is reworked (bar_enabled BI_INFECTION)')
-    # the old item printed "No shellcode-like variable here" on the status row; the dialog says why a tab is empty, on the tab
-    with ko() as v:
+def analysis_infection_is_live_with_ranges_and_opens_infected_data_only():
+    # infected.elf: tests/sigs/infect_mark_00.c marks ranges on it (no verdict). The item is live, and the dialog offers the
+    # Infected data tab alone: Shellcode stays switched off (bar_enabled BI_INFECTION)
+    with Viewer(FIX('infected.elf'), db='build/test/databases-sigs', copy=False) as v:
+        v.menu_open('Analysis')
+        it = v.popup_item('Infection')
+        check(it and it[3], 'Infection must be live on an object with infected ranges: %r' % (it,))
+        v.esc()
         check(v.menu_item('Analysis', 'Infection'), 'no Infection item')
         v.pump_quiet()
         d = v.dialog()
-        check(d and 'Infected data' in v.row(2) and 'Shellcode' in v.row(2), 'no Infection dialog: %r' % (v.row(2)[:100],))
-        check(v.row(2).index('Infected data') < v.row(2).index('Shellcode'), 'tabs out of order')
+        check(d and 'Infected data' in v.row(2), 'no Infection dialog: %r' % (v.row(2)[:100],))
+        check('Shellcode' not in v.row(2), 'the switched-off Shellcode tab is offered: %r' % (v.row(2)[:100],))
         check('No shellcode-like variable here' not in last_line(v), 'the retired status message is back')
-        v.click(*v.find('Shellcode', rows=(1, 4)))
-        v.pump_quiet()
-        check(v.has('no variable or data range') or v.has('shape'), 'the Shellcode tab says nothing: %r' % v.show(3, 8))
 
 
 @case(A)
@@ -292,13 +293,14 @@ def analysis_rebuild_is_refused_outside_a_source_tree():
 
 
 @case(A)
-def analysis_infection_is_greyed_for_every_object_for_now():
-    # Design (bar_enabled BI_INFECTION): live when the object has infected ranges (the engine reported them) or its format can
-    # carry shellcode (kv_cap); greyed for neither. The infected half is t_dashtabs (the fixture that has an infected range).
+def analysis_infection_is_greyed_on_an_executable_without_infected_ranges():
+    # bar_enabled BI_INFECTION (owner, 2026-11-19): live only when the engine reported infected ranges on the object; an executable
+    # whose format could carry shellcode is NOT enough, the Shellcode tab stays switched off. The live half is
+    # analysis_infection_is_live_with_ranges_and_opens_infected_data_only and t_dashtabs (the fixture that has infected ranges).
     with Viewer(SAMPLES['gafgyt']) as v:
         v.menu_open('Analysis')
         it = v.popup_item('Infection')
-        check(it and not it[3], 'Infection must be listed and greyed (switched off for now): %r' % (it,))
+        check(it and not it[3], 'Infection must be greyed on an executable with no infected range: %r' % (it,))
         v.esc()
     with Viewer(FIX('tiny.bin')) as v:
         v.menu_open('Analysis')
@@ -361,6 +363,77 @@ def question_mark_does_nothing_although_usage_mentions_it():
     with ko() as v:
         v.type('?')
         check(not v.dialog(), 'a "?" help box exists now - remove this test and the usage nit')
+
+
+# ---- the ONE z-order (owner, 2026-11-23): a drop-down opened over a dialog is drawn on top, and a press on what is drawn does it -------------------
+# It was two orders: the bar and its drop-down were painted under every dialog and asked before them, so the dialog hid the menu while a press on
+# the hidden item still ran it (kv_shared.h, enum kv_layer). RED on the code before it: the drop-down's cells were not on the screen.
+
+def _menu_over(v, what):
+    """With `what` up, open Help: its items must be drawn (on top of the dialog), and a press on About must open the About box."""
+    v.pump_quiet()
+    v.menu_open('Help')
+    v.pump_quiet()
+    it = v.popup_item('About')
+    check(it and it[3] and v.popup_item('Keyboard'), '%s: the Help drop-down is not drawn over it: %r\n%s' % (what, v.popup(), v.show(1, 12)))
+    v.click(it[1] + 2, it[0])
+    v.pump_quiet()
+    check(v.has('KOFViewer'), '%s: a press on the drawn About did not open About:\n%s' % (what, v.show(1, 20)))
+    check(not v.popup(), '%s: the drop-down stayed open after its item ran' % what)
+
+
+@case(A)
+def drop_down_is_drawn_over_the_dashboard_and_takes_the_press():
+    with ko() as v:
+        check(v.menu_item('Analysis', 'Dashboard'), 'no Dashboard item')
+        _menu_over(v, 'the dashboard')
+
+
+@case(A)
+def drop_down_is_drawn_over_pathogens_and_syndromes():
+    from dl import ko_cat
+    for item in ('Pathogens', 'Syndromes'):
+        with ko_cat() as v:
+            check(v.menu_item('Manage', item), 'no %s item' % item)
+            v.pump_quiet()
+            check(v.has(item), '%s did not open' % item)
+            _menu_over(v, item)
+
+
+@case(A)
+def drop_down_is_drawn_over_the_obfuscation_dialog():
+    with Viewer(FIX('shell.php')) as v:
+        check(v.menu_item('Analysis', 'Dashboard'), 'no Dashboard item')
+        v.pump_quiet()
+        p = v.find('MaLeWo', rows=(2, v.rows))
+        check(p, 'no score table on the script dashboard:\n%s' % v.show(1, 20))
+        v.click(*p)
+        v.pump_quiet()
+        check(v.has('Mahalanobis'), 'the obfuscation dialog did not open')
+        _menu_over(v, 'the obfuscation dialog')
+
+
+@case(A)
+def drop_down_is_drawn_over_an_open_pick_list():
+    from dl import click_in_panel
+    with ko() as v:
+        click_in_panel(v, 'Family [')
+        v.pump_quiet()
+        _menu_over(v, 'a pick-list')
+
+
+@case(A)
+def a_press_where_the_drop_down_is_not_goes_to_the_dialog_and_closes_the_menu():
+    with ko() as v:
+        check(v.menu_item('Analysis', 'Dashboard'), 'no Dashboard item')
+        v.pump_quiet()
+        v.menu_open('Help')
+        v.pump_quiet()
+        check(v.popup(), 'the drop-down did not open')
+        v.click(v.cols // 2, v.rows - 3)
+        v.pump_quiet()
+        check(not v.popup(), 'a press outside the drop-down left it open')
+        check(not v.has('KOFViewer'), 'a press outside the drop-down ran an item')
 
 
 if __name__ == '__main__':

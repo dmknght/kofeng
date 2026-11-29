@@ -7,8 +7,12 @@
  * hit, the "No match" and compiler-message texts, and the selection the hit leaves.
  * tests/tui has no test of Find (kv_find.c had 0 of 122 lines executed by it).
  *
- * Known defect pinned: EX-11 find_bytes cuts the pattern at 64 bytes (the field holds 79), so a search for a longer text finds
- * where its first 64 bytes are.
+ * EX-11 (find_bytes cut a text at 64 bytes, the field holds 79) is fixed: a text is handed to the engine's finder whole, and
+ * the row that pinned it is a normal check now.
+ *
+ * WIDE TEXT (wide_suite): a text is also looked for as UTF-16LE and UTF-16BE (kof_tenc_find, tests/unit/koftext.c holds the
+ * finder itself); here the Find's side of it - every encoding counted in "match i of n", the hit's encoding and its length in
+ * the selection, a text the engine could not encode said on the status line, hex and regex left as bytes.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -325,8 +329,85 @@ static void hostile_suite(void)
 		pat[71] = 0;
 		setup(pat, 0, 0, 0, 1);
 		find_run(&V, 0);
-		KM_CHECK(!strcmp(V.find_msg, "No match"), "a 71-character search is found where only its first 64 characters are", "EX-11");
+		CK(!strcmp(V.find_msg, "No match"));        /* EX-11, fixed: the whole text is searched */
+		memcpy(h2 + 100, pat, 71);
+		setup(pat, 0, 0, 0, 1);
+		find_run(&V, 0);
+		CK(V.find_at == 100 && V.find_n == 1 && V.sel_b == 100 + 70);
 	}
+}
+
+/* A text found where it is stored: as UTF-16LE (an even and an odd offset), as UTF-16BE, and as its bytes. */
+static void wide_suite(void)
+{
+	static uint8_t h[1024];
+	static const uint64_t at[4] = { 100, 301, 500, 700 };
+	static const uint8_t enc[4] = { KOF_TENC_UTF16LE, KOF_TENC_UTF16LE, KOF_TENC_UTF16BE, KOF_TENC_BYTES };
+	unsigned i;
+
+	memset(h, 0xcc, sizeof h);
+	memcpy(h + 100, "K\0e\0r\0n\0e\0l\0" "3\0" "2\0", 16);
+	memcpy(h + 301, "K\0e\0r\0n\0e\0l\0" "3\0" "2\0", 16);
+	memcpy(h + 500, "\0K\0e\0r\0n\0e\0l\0" "3\0" "2", 16);
+	memcpy(h + 700, "Kernel32", 8);
+	g_bytes = h;
+	g_n = sizeof h;
+	g_reg_lo = 0;
+	g_reg_hi = g_n;
+	/* forward through all four, each with its encoding and its length; then the wrap */
+	setup("Kernel32", 0, 0, 0, 1);
+	for (i = 0; i < 5; i++) {
+		find_run(&V, 0);
+		CK(V.find_at == at[i % 4] && V.find_n == 4 && V.find_i == i % 4 + 1 && V.find_msg[0] == 0);
+		CK(V.find_enc == enc[i % 4] && V.find_skip_why == NULL);
+		CK(V.sel_a == at[i % 4] && V.sel_b == at[i % 4] + (enc[i % 4] == KOF_TENC_BYTES ? 8u : 16u) - 1u);
+	}
+	/* backward from the first: the last */
+	V.find_at = at[0];
+	find_run(&V, 1);
+	CK(V.find_at == at[3] && V.find_enc == KOF_TENC_BYTES);
+	V.find_at = at[3];
+	find_run(&V, 1);
+	CK(V.find_at == at[2] && V.find_enc == KOF_TENC_UTF16BE);
+	/* the case rule applies in every encoding */
+	setup("KERNEL32", 0, 1, 0, 1);
+	find_run(&V, 0);
+	CK(V.find_at == at[0] && V.find_n == 4);
+	setup("KERNEL32", 0, 0, 0, 1);
+	find_run(&V, 0);
+	CK(!strcmp(V.find_msg, "No match") && V.find_n == 0);
+	/* the scope: a wide hit outside the region is skipped like a narrow one */
+	g_reg_lo = 200;
+	g_reg_hi = 600;
+	setup("Kernel32", 0, 0, 0, 0);
+	find_run(&V, 0);
+	CK(V.find_at == at[1] && V.find_n == 2);
+	g_reg_lo = 0;
+	g_reg_hi = g_n;
+	/* a hex pattern names bytes: "4B 65" is not looked for as UTF-16 */
+	setup("4B 00 65 00", 1, 0, 0, 1);
+	find_run(&V, 0);
+	CK(V.find_at == at[0] && V.find_n == 3 && V.find_enc == KOF_TENC_BYTES && V.sel_b == at[0] + 3u);   /* 100, 301 and inside the BE copy at 501 */
+	setup("4B 65", 1, 0, 0, 1);
+	find_run(&V, 0);
+	CK(V.find_at == at[3] && V.find_n == 1);
+	/* a text the engine cannot encode (not UTF-8): searched as bytes, and the status says why */
+	memcpy(h + 900, "\xff\xfe", 2);
+	setup("\xff\xfe", 0, 0, 0, 1);
+	find_run(&V, 0);
+	CK(V.find_at == 900 && V.find_n == 1 && V.find_skip_why != NULL);
+	setup("\xff\xfd", 0, 0, 0, 1);
+	find_run(&V, 0);
+	CK(V.find_n == 0 && !strncmp(V.find_msg, "No match (not searched as UTF-16: ", 34));
+	/* a UTF-16 string cut by the end of the object is not found; one that ends exactly there is */
+	memcpy(h + sizeof h - 7, "Q\0Z\0X\0Y", 7);
+	setup("QZXY", 0, 0, 0, 1);
+	find_run(&V, 0);
+	CK(!strcmp(V.find_msg, "No match"));
+	memcpy(h + sizeof h - 8, "Q\0Z\0X\0Y\0", 8);
+	setup("QZXY", 0, 0, 0, 1);
+	find_run(&V, 0);
+	CK(V.find_at == sizeof h - 8 && V.find_n == 1 && V.sel_b == sizeof h - 1);
 }
 
 int main(void)
@@ -335,6 +416,7 @@ int main(void)
 	hex_suite();
 	regex_suite();
 	hostile_suite();
+	wide_suite();
 	printf("kx_find: %d checks, %s\n", checks, fails || km_failed() ? "FAILED" : "ok");
 	return fails != 0 || km_failed();
 }

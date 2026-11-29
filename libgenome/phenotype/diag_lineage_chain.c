@@ -430,13 +430,14 @@ const struct kgenome_diag_oblig *kgenome_diag_oblig_at(const struct kgenome_diag
 }
 
 /* What the object's table holds for one input: the reasons it is unknown, 0 when it is accounted for. */
-static unsigned input_state(const struct kgenome_lineage *L, const struct kgenome_lineage_agg *a, int *partial)
+static unsigned input_state(const struct kgenome_lineage *L, const struct kgenome_lineage_agg *a, uint32_t k, int *partial)
 {
 	unsigned unk;
 
 	*partial = 0;
 	if (!a)
-		return KGENOME_LINEAGE_W_UNREACH | ((L->over_steps || L->halt) ? KGENOME_LINEAGE_W_LIMIT : 0u);
+		return (L->site_dec && !L->site_dec[k] ? KGENOME_LINEAGE_W_NOSITE : KGENOME_LINEAGE_W_UNREACH) |
+		       ((L->over_steps || L->halt) ? KGENOME_LINEAGE_W_LIMIT : 0u);
 	unk = a->other ? (unsigned)a->why & ~(unsigned)KGENOME_LINEAGE_W_CONST : 0u;
 	if (a->n) {
 		*partial = 1;
@@ -493,7 +494,7 @@ void kgenome_lineage_obligations(struct kgenome_lineage *L)
 					continue;
 				seen[ns++] = role;
 				a = kgenome_lineage_agg_get(&L->glob, ((L->site_node[k] + 1u) << 8) | role);
-				why = input_state(L, a, &partial);
+				why = input_state(L, a, k, &partial);
 				if (pass == 0u) {
 					st->inputs++;
 					st->fd_inputs += role == KGENOME_DIAG_ROLE_FD;

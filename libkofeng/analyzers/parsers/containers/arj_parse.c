@@ -291,7 +291,7 @@ int kof_arj_parse(kof_buf file, struct kof_arj_info *a, struct kof_obj_ctx *ctx)
 		 *
 		 * Zero is stored: the body IS the file, and it becomes a child
 		 * with no module at all. One to three are a single coding -
-		 * see KOF_UNP_LZHUF_ARJ - so they become entries too, naming
+		 * see KUNCOAT_METHOD_LZHUF_ARJ - so they become entries too, naming
 		 * that coding and carrying the original size, which is the only
 		 * thing that ends the stream.
 		 *
@@ -333,7 +333,7 @@ int kof_arj_parse(kof_buf file, struct kof_arj_info *a, struct kof_obj_ctx *ctx)
 			if (method != 0u) {
 				a->n_coded++;
 				a->anomalies |= KOF_ARJ_ANOM_CODED;
-				e->coding[0] = KOF_UNP_LZHUF_ARJ;
+				e->coding[0] = KUNCOAT_METHOD_LZHUF_ARJ;
 				e->out_hint  = osize;
 			} else if (osize && osize != csize) {
 				e->out_hint = osize;

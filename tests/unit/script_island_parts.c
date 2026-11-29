@@ -150,7 +150,7 @@ static void carrier(void)
 	kof_script_funcs_build(&ctx, (const uint8_t *)tagless, sizeof tagless - 1u, &fs);
 	CK(fs.n == 0, "without the entry, a tagless php text is markup: no function");
 	kgenome_funcs_free(&fs);
-	CK(kof_script_entry_is_code(KOF_ENT_SCRIPT) && !kof_script_entry_is_code(KOF_ENT_NORMALIZED), "the entry kinds that say code");
+	CK(kof_script_entry_is_code(KOF_ENT_SCRIPT) && !kof_script_entry_is_code(KOF_ENT_CONTENT), "the entry kinds that say code");
 	kof_script_mark_code(&ctx);
 	CK(kof_script_from_code(&ctx), "marked: code from its first byte");
 	kof_script_funcs_build(&ctx, (const uint8_t *)tagless, sizeof tagless - 1u, &fs);

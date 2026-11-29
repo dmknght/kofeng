@@ -46,7 +46,7 @@ static int on_object(const char *name, const void *bytes, uint64_t len, const st
 	s->objects++;
 	if (!res)
 		return 0;
-	if (res->entry_kind == KOF_ENT_NORMALIZED) {
+	if (res->level == KOF_LEVEL_NORMALIZE) {
 		s->views++;
 		s->view_broken = res->broken;
 		if (len <= MAXV) {

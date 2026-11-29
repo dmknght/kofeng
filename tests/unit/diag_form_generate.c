@@ -21,7 +21,7 @@
  *   refusals   what a source cannot say is refused with its reason and NOTHING is written: a regex (the panel has no wire), a
  *              wide marker with a byte above 0x7F, an AT matcher over two markers, an empty marker, a hex pattern of more than
  *              511 characters, an expression naming no matcher or one that is not there, a condition naming a block matcher, a
- *              block of 15 hashes, a region none of the header's formats names, more than sixteen markers in a matcher
+ *              block of 15 hashes, a region none of the header's formats names, more than 255 markers in a matcher (was 16)
  *   work       a draft's output, built, loaded and run is deterministic: Generate twice into two directories gives the same bytes
  *
  * Why the old tests missed it: (a) Generate refused every unit ("owner decision pending"), so no row could ask whether what it
@@ -40,6 +40,7 @@
 #include "../../kofexamine/kofeditor.h"
 #include "../../libkofeng/databases/diagsrc.h"
 #include "../../libkofeng/kofeng.h"
+#include "meta_files.h"
 #include "../../libkofeng/kofcore/kofplatform.h"
 #include "../../libkofeng/verdictor/famcat.h"
 #include "../../libkofeng/verdictor/tagcat.h"
@@ -48,10 +49,12 @@
 #include "../../libkofeng/scanners/scan.h"
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
+#include "../../libkofeng/detectors/linkage/kofmeta.h"
 #include <celllysis/nucleo.h>
 
 static int failures;
 static struct kof_editor E;
+#include "draft_cat.h"   /* the catalog a unit's family and variant name (dc_unit) */
 static char root[300];
 static const char *dbdir = "build/test/databases-sigs";
 static const char *builder = "build/release/bin/ksigbuilder";
@@ -124,7 +127,7 @@ static void rm_all(const char *dir)
 	(void)system(cmd);
 }
 
-/* THE CATALOG FIXTURE: family Mirai (Botnet and Rootkit), tags flood and c2 - what the draft's header and units name. */
+/* THE CATALOG FIXTURE: family Mirai, a variant per type (draft_cat.h: Mirai_A Botnet), tags flood and c2 - what the draft's units name. */
 static void write_catalogs(const char *base)
 {
 	struct kof_famcat_fam fam[8];
@@ -138,10 +141,11 @@ static void write_catalogs(const char *base)
 
 	snprintf(dir, sizeof dir, "%s/pathogens", base);
 	kof_mkdir(dir, 0700);
-	kof_famcat_init(&c, fam, 8, var, 8);
+	(void)fam; (void)var; (void)c; (void)f;
+	/* The catalog the draft's units name (draft_cat.h): the build checks the same family and variants. */
+	dc_init(&E);
 	kof_catstore_init(st);
-	(void)kof_famcat_add_family(&c, "Mirai", NULL, (1u << KOF_MALTYPE_BOTNET) | (1u << KOF_MALTYPE_ROOTKIT), &f);
-	(void)kof_famcat_save(&c, st, dir);
+	(void)kof_famcat_save(&dc_cat, st, dir);
 	snprintf(dir, sizeof dir, "%s/syndromes", base);
 	kof_mkdir(dir, 0700);
 	kof_tagcat_init(&tc, tag, 8);
@@ -186,7 +190,9 @@ static uint32_t matcher(int rule, uint32_t thresh, uint32_t mask)
 
 	memset(q, 0, sizeof *q);
 	q->kind = (uint8_t)GRP_KIND_STR;
-	q->rule = rule;
+	/* 3 is "Find any at an offset" (group.at_on): the offset is a property of a matcher now, not a fourth rule. */
+	q->rule = rule == 3 ? 1 : rule;
+	q->at_on = (uint8_t)(rule == 3);
 	q->thresh = thresh;
 	q->mask = mask;
 	return E.dr.n_grp++;
@@ -198,7 +204,7 @@ static void condition(const char *expr, uint8_t type, const char *tag)
 
 	memset(c, 0, sizeof *c);
 	snprintf(c->expr, sizeof c->expr, "%s", expr);
-	c->utype = (uint8_t)(type + 1u);
+	dc_unit(c->family, c->variant, type);
 	snprintf(c->tag, sizeof c->tag, "%s", tag);
 }
 
@@ -216,8 +222,7 @@ static void free_draft(void)
 static void header(void)
 {
 	memset(&E.dr, 0, sizeof E.dr);
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
+	dc_init(&E);
 	E.dr.fmt_mask = 1u << KOF_FMT_ELF;
 }
 
@@ -360,10 +365,10 @@ static void full_draft(void)
 	g5 = matcher(1, 0, KOF_SCAN_ALL);              /* ANY of 6 anywhere */
 	use(6, g5);
 	/* conditions: 1 & 2   |   3 | !1   |   4 & 5 (at the start and plain data in data)   |   (1 | 2) & !5 */
-	condition("1&2", KOF_MALTYPE_BOTNET, "flood");
-	condition("3|!1", KOF_MALTYPE_BOTNET, "flood");
-	condition("4&5", KOF_MALTYPE_ROOTKIT, "c2");
-	condition("(1|2)&!5", KOF_MALTYPE_ROOTKIT, "c2");
+	condition("M1&M2", KOF_MALTYPE_BOTNET, "flood");
+	condition("M3|!M1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M4&M5", KOF_MALTYPE_ROOTKIT, "c2");
+	condition("(M1|M2)&!M5", KOF_MALTYPE_ROOTKIT, "c2");
 	(void)g4; (void)g5;
 }
 
@@ -408,7 +413,7 @@ static uint32_t sim_matcher(uint32_t blk, uint8_t pct, uint8_t type, const char 
 	q->sim[0].what = SIM_IT_BLOCK;
 	q->sim[0].blk = blk;
 	q->pct = pct;
-	q->utype = (uint8_t)(type + 1u);
+	dc_unit(q->family, q->variant, type);
 	snprintf(q->tag, sizeof q->tag, "%s", tag);
 	return E.dr.n_grp++;
 }
@@ -501,14 +506,14 @@ static void field_semantics(void)
 	decl_hex("CA FE BA BE 00");
 	g1 = matcher(1, 0, CODE);
 	use(0, g1); use(1, g1); use(2, g1); use(3, g1);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	t = generated(&sc, "f_opts", "botnet_mirai_flood_01.c");
 	OKF(t != NULL, "the options draft is written");
 	if (t) {
-		OKF(strstr(t, "KOF_DEFINE_STR(s0, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);"), "bytes of a hex selection carry no option: %s", t);
-		OKF(strstr(t, "KOF_DEFINE_STR(s1, \"efgh\", KOF_CASE_EXACT, KOF_WORD_TOKEN);"), "a literal's whole-token option is written");
-		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s2, \"DE AD BE EF 00\", KOF_CASE_ICASE, KOF_WORD_SUBSTRING);"), "an option the author set on a pattern is kept");
-		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s3, \"CA FE BA BE 00\");"), "a pattern with no option is the short form");
+		OKF(strstr(t, "KOF_DEFINE_STR(s1, \"abcd\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);"), "bytes of a hex selection carry no option: %s", t);
+		OKF(strstr(t, "KOF_DEFINE_STR(s2, \"efgh\", KOF_CASE_EXACT, KOF_WORD_TOKEN);"), "a literal's whole-token option is written");
+		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s3, \"DE AD BE EF 00\", KOF_CASE_ICASE, KOF_WORD_SUBSTRING);"), "an option the author set on a pattern is kept");
+		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s4, \"CA FE BA BE 00\");"), "a pattern with no option is the short form");
 		free(t);
 	}
 	free_draft();
@@ -524,9 +529,9 @@ static void field_semantics(void)
 	}
 	g1 = matcher(1, 0, CODE);
 	use(0, g1);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	t = generated(&sc, "f_funnyopt", "botnet_mirai_flood_01.c");
-	OKF(t && strstr(t, "KOF_DEFINE_HEXSTR(s0, \"01 61 62 63 FF\", KOF_CASE_ICASE, KOF_WORD_FULLWORD);"), "a literal with hex bytes keeps its options (upper case hex)");
+	OKF(t && strstr(t, "KOF_DEFINE_HEXSTR(s1, \"01 61 62 63 FF\", KOF_CASE_ICASE, KOF_WORD_FULLWORD);"), "a literal with hex bytes keeps its options (upper case hex)");
 	free(t);
 	free_draft();
 
@@ -540,7 +545,7 @@ static void field_semantics(void)
 	}
 	g1 = matcher(1, 0, CODE);
 	use(0, g1);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	t = generated(&sc, "f_170", "botnet_mirai_flood_01.c");
 	OKF(t != NULL && count_of(t, "02") >= 170, "a 170 byte marker that needs hex is written");
 	free(t);
@@ -559,7 +564,7 @@ static void field_semantics(void)
 	}
 	g1 = matcher(1, 0, CODE);
 	use(0, g1);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	t = generated(&sc, "f_hex511", "botnet_mirai_flood_01.c");
 	OKF(t != NULL, "a hex pattern of 511 characters is written");
 	free(t);
@@ -575,17 +580,17 @@ static void field_semantics(void)
 	g3 = matcher(1, 0, KOF_SCAN_ALL);
 	g4 = matcher(1, 0, DATA);
 	use(0, g1); use(1, g2); use(2, g3); use(0, g4);
-	condition("1&2&3&4", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2&M3&M4", KOF_MALTYPE_BOTNET, "flood");
 	t = generated(&sc, "f_ranges", "botnet_mirai_flood_01.c");
 	OKF(t != NULL, "the ranges draft is written");
 	if (t) {
 		OKF(count_of(t, "KOF_TARGET_RANGE(") == 3, "four matchers over three distinct masks make three ranges (%d)", count_of(t, "KOF_TARGET_RANGE("));
 		OKF(strstr(t, "KOF_TARGET_RANGE(r0, KOF_SCAN_ELF_CODE);") && strstr(t, "KOF_TARGET_RANGE(r1, KOF_SCAN_ALL);") &&
 		    strstr(t, "KOF_TARGET_RANGE(r2, KOF_SCAN_ELF_DATA);"), "in the order the matchers use them, spelled in the format's words");
-		OKF(strstr(t, "KOF_DIAG_FIND(m1, KOF_FIND_ANY, r0, s0);") && strstr(t, "KOF_DIAG_FIND(m2, KOF_FIND_ALL, r0, s1);") &&
-		    strstr(t, "KOF_DIAG_FIND(m3, KOF_FIND_ANY, r1, s2);") && strstr(t, "KOF_DIAG_FIND(m4, KOF_FIND_ANY, r2, s0);"),
+		OKF(strstr(t, "KOF_DIAG_FIND(M1, KOF_FIND_ANY, r0, s1);") && strstr(t, "KOF_DIAG_FIND(M2, KOF_FIND_ALL, r0, s2);") &&
+		    strstr(t, "KOF_DIAG_FIND(M3, KOF_FIND_ANY, r1, s3);") && strstr(t, "KOF_DIAG_FIND(M4, KOF_FIND_ANY, r2, s1);"),
 		    "each matcher names its own range and its own markers (a marker two matchers use is declared once)");
-		OKF(strstr(t, "KOF_DIAG_EXPR(m1 && m2 && m3 && m4);"), "and the expression is over them");
+		OKF(strstr(t, "KOF_DIAG_EXPR(M1 && M2 && M3 && M4);"), "and the expression is over them");
 		OKF(count_of(t, "KOF_DEFINE_STR(") == 3, "three markers, once each");
 		free(t);
 	}
@@ -606,13 +611,13 @@ static void field_semantics(void)
 	E.dr.grp[g3].at_anchor = KOF_ANCHOR_BOF;
 	E.dr.grp[g3].at_off = 100;
 	use(0, g3);
-	condition("1&2&3", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1&M2&M3", KOF_MALTYPE_BOTNET, "flood");
 	t = generated(&sc, "f_at", "botnet_mirai_flood_01.c");
 	OKF(t != NULL, "the AT draft is written");
 	if (t) {
-		OKF(strstr(t, "KOF_DIAG_FIND(m1, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 8), s0);") != NULL, "AT the entry point, 8 after it");
-		OKF(strstr(t, "KOF_DIAG_FIND(m2, KOF_FIND_AT(KOF_ANCHOR_EOF, -4), s0);") != NULL, "AT the end, 4 before it");
-		OKF(strstr(t, "KOF_DIAG_FIND(m3, KOF_FIND_AT(KOF_ANCHOR_BOF, 100), s0);") != NULL, "AT the start, 100 after it");
+		OKF(strstr(t, "KOF_DIAG_FIND(M1, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 8), s1);") != NULL, "AT the entry point, 8 after it");
+		OKF(strstr(t, "KOF_DIAG_FIND(M2, KOF_FIND_AT(KOF_ANCHOR_EOF, -4), s1);") != NULL, "AT the end, 4 before it");
+		OKF(strstr(t, "KOF_DIAG_FIND(M3, KOF_FIND_AT(KOF_ANCHOR_BOF, 100), s1);") != NULL, "AT the start, 100 after it");
 		OKF(count_of(t, "KOF_TARGET_RANGE(") == 0, "an AT matcher names no range");
 		free(t);
 	}
@@ -625,7 +630,7 @@ static void field_semantics(void)
 	decl_text((const uint8_t *)"ghi", 3u);
 	g1 = matcher(2, 3, CODE);
 	use(0, g1); use(1, g1); use(2, g1);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	t = generated(&sc, "f_multi", "botnet_mirai_flood_01.c");
 	OKF(t && strstr(t, "KOF_FIND_MULTI(3)"), "a threshold of 3 of 3 is written as asked");
 	free(t);
@@ -645,13 +650,13 @@ static void field_semantics(void)
 		OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 2, "two block units are written (%s)", msg);
 	}
 	t = gen_file(&sc, "botnet_mirai_flood_01.c");
-	OKF(t && strstr(t, "KOF_MUTATION_BLOCK_LIB(b0, KOF_SCAN_ELF_CODE, 0x") && strstr(t, "KOF_DIAG_SIMILAR(m1, 80, b0);"),
+	OKF(t && strstr(t, "KOF_MUTATION_BLOCK_LIB(b0, KOF_SCAN_ELF_CODE, 0x") && strstr(t, "KOF_DIAG_SIMILAR(H1, 80, b0);"),
 	    "a library block cut from the code, at 80 percent");
 	OKF(t && !strstr(t, "KOF_MUTATION_RAW") && !strstr(t, "KOF_MUTATION_XOR") && !strstr(t, "KOF_MUTATION_SUB") &&
 	    !strstr(t, "KOF_MUTATION_ROT"), "the generator writes no normalizer word at all (the argument is gone, and with it XOR and SUB)");
 	free(t);
 	t = gen_file(&sc, "rootkit_mirai_c2_01.c");
-	OKF(t && strstr(t, "KOF_MUTATION_BLOCK(b1, KOF_SCAN_ALL, 0x") && strstr(t, "KOF_DIAG_SIMILAR(m2, 33, b1);"),
+	OKF(t && strstr(t, "KOF_MUTATION_BLOCK(b1, KOF_SCAN_ALL, 0x") && strstr(t, "KOF_DIAG_SIMILAR(H2, 33, b1);"),
 	    "an ordinary block taken from anywhere, at 33 percent");
 	free(t);
 	free_draft();
@@ -690,8 +695,16 @@ static void whole_chain(void)
 			memset(&v, 0, sizeof v);
 			OKF(kof_dsrc_parse(t, strlen(t), d, &rp) == 0 && kof_dsrc_resolve(d, &v, &rp) == 0 && v.form,
 			    "%s reads and resolves with the builder's own reader", files[i]);
-			OKF(strstr(t, "KOF_DIAG_FAMILY(\"Mirai\");") && strstr(t, "KOF_DIAG_VARIANT(\"A\");") && strstr(t, "KOF_DIAG_TAG("),
-			    "%s carries the four catalog lines", files[i]);
+			{
+				/* Each unit's own variant (draft_cat.h: Mirai_A Botnet, one variant per type) and the type it gives. */
+				int rk = !strncmp(files[i], "rootkit", 7);
+				char want[64];
+
+				snprintf(want, sizeof want, "KOF_DIAG_VARIANT(\"%s\");", dc_variant(rk ? KOF_MALTYPE_ROOTKIT : KOF_MALTYPE_BOTNET) + 6);
+				OKF(strstr(t, "KOF_DIAG_FAMILY(\"Mirai\");") && strstr(t, want) && strstr(t, "KOF_DIAG_TAG(") &&
+				    strstr(t, rk ? "KOF_DIAG_TYPE(KOF_MALTYPE_ROOTKIT);" : "KOF_DIAG_TYPE(KOF_MALTYPE_BOTNET);"),
+				    "%s carries the four catalog lines, its variant's and the type the variant gives", files[i]);
+			}
 			kof_dsrc_view_free(&v);
 		}
 		free(t);
@@ -699,28 +712,28 @@ static void whole_chain(void)
 	/* what the first one says: strings 0, 1, 2, 4 as the engine will search for them */
 	t = gen_file(&sc, files[0]);
 	if (t) {
-		OKF(strstr(t, "KOF_DEFINE_STR(s0, \"alpha-marker\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);"), "a plain marker is a literal");
-		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s1, \"01 02 61 62 63 FF\");"), "a marker with bytes a literal cannot spell is a hex pattern of the same bytes");
-		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s2, \"DE AD ?? EF 00 11\");"), "a hex pattern keeps its wildcard, and no options it did not have");
-		OKF(strstr(t, "KOF_DEFINE_STR(s4, \"CaseMark\", KOF_CASE_ICASE, KOF_WORD_FULLWORD);"), "case and word options are written");
+		OKF(strstr(t, "KOF_DEFINE_STR(s1, \"alpha-marker\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);"), "a plain marker is a literal");
+		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s2, \"01 02 61 62 63 FF\");"), "a marker with bytes a literal cannot spell is a hex pattern of the same bytes");
+		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s3, \"DE AD ?? EF 00 11\");"), "a hex pattern keeps its wildcard, and no options it did not have");
+		OKF(strstr(t, "KOF_DEFINE_STR(s5, \"CaseMark\", KOF_CASE_ICASE, KOF_WORD_FULLWORD);"), "case and word options are written");
 		OKF(strstr(t, "KOF_TARGET_RANGE(r0, KOF_SCAN_ELF_CODE);"), "the range is the format's own word");
-		OKF(strstr(t, "KOF_DIAG_FIND(m1, KOF_FIND_ANY, r0, s0, s1);") && strstr(t, "KOF_DIAG_FIND(m2, KOF_FIND_ALL, r0, s2, s4);"),
+		OKF(strstr(t, "KOF_DIAG_FIND(M1, KOF_FIND_ANY, r0, s1, s2);") && strstr(t, "KOF_DIAG_FIND(M2, KOF_FIND_ALL, r0, s3, s5);"),
 		    "the matchers are the author's rules over the author's markers");
-		OKF(strstr(t, "KOF_DIAG_EXPR(m1 && m2);"), "and the expression is the author's: 1&2");
-		OKF(!strstr(t, "s3") && !strstr(t, "s5") && !strstr(t, "m3"), "a marker or a matcher the condition does not name is not in its file");
+		OKF(strstr(t, "KOF_DIAG_EXPR(M1 && M2);"), "and the expression is the author's: 1&2");
+		OKF(!strstr(t, "s4") && !strstr(t, "s6") && !strstr(t, "M3"), "a marker or a matcher the condition does not name is not in its file");
 		free(t);
 	}
 	t = gen_file(&sc, files[1]);
 	if (t) {
-		OKF(strstr(t, "KOF_DEFINE_STR_WIDE(s3, \"IEX(New\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);"), "a wide marker is a wide literal");
+		OKF(strstr(t, "KOF_DEFINE_STR_WIDE(s4, \"IEX(New\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);"), "a wide marker is a wide literal");
 		OKF(strstr(t, "KOF_FIND_MULTI(2)") != NULL, "at least two of three is MULTI(2)");
-		OKF(strstr(t, "KOF_DIAG_EXPR(m3 || !m1);") != NULL, "3|!1 is m3 || !m1");
+		OKF(strstr(t, "KOF_DIAG_EXPR(M3 || !M1);") != NULL, "M3|!M1 is M3 || !M1");
 		free(t);
 	}
 	t = gen_file(&sc, files[2]);
 	if (t) {
-		OKF(strstr(t, "KOF_DIAG_FIND(m4, KOF_FIND_AT(KOF_ANCHOR_BOF, 0), s5);") != NULL, "AT carries its anchor and step");
-		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s5, \"7F 45 4C 46\");") != NULL, "a byte a literal cannot spell (0x7F) is hex");
+		OKF(strstr(t, "KOF_DIAG_FIND(M4, KOF_FIND_AT(KOF_ANCHOR_BOF, 0), s6);") != NULL, "AT carries its anchor and step");
+		OKF(strstr(t, "KOF_DEFINE_HEXSTR(s6, \"7F 45 4C 46\");") != NULL, "a byte a literal cannot spell (0x7F) is hex");
 		free(t);
 	}
 	OKF(build(&sc) == 0, "the generated files build");
@@ -849,7 +862,7 @@ static void block_units(void)
 	if (t) {
 		OKF(strstr(t, "KOF_TARGET_FORMAT(KOF_FMT_UNKNOWN);") != NULL, "the header's format");
 		OKF(strstr(t, "KOF_MUTATION_BLOCK(b0, KOF_SCAN_ALL, 0x") != NULL, "a block anywhere in the file is ALL");
-		OKF(strstr(t, "KOF_DIAG_SIMILAR(m1, 60, b0);") != NULL, "the matcher carries the author's percentage");
+		OKF(strstr(t, "KOF_DIAG_SIMILAR(H1, 60, b0);") != NULL, "the matcher carries the author's percentage");
 		free(t);
 	}
 	OKF(build(&sc) == 0, "the block files build");
@@ -885,9 +898,36 @@ static void block_units(void)
 	free_draft();
 }
 
+/* TWO BLOCK MATCHERS OVER ONE BLOCK in one condition (2026-11-26, mutant V12): the block is declared once and both leaves name it -
+ * a second KOF_MUTATION_BLOCK of the same name is a source the reader refuses. */
+static void shared_block(void)
+{
+	struct scene sc;
+	char msg[400];
+	uint32_t k;
+	char *t;
+
+	scene_new(&sc, "shared_block");
+	header();
+	E.dr.fmt_mask = 1u << KOF_FMT_UNKNOWN;
+	k = add_block(0xA11CE5u, "KOF_SCAN_ALL");
+	sim_matcher(k, 60, KOF_MALTYPE_BOTNET, "flood");
+	sim_matcher(k, 80, KOF_MALTYPE_BOTNET, "flood");
+	condition("H1|H2", KOF_MALTYPE_BOTNET, "flood");
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 1, "one condition over two block matchers is one file (%s)", msg);
+	t = gen_file(&sc, "botnet_mirai_flood_01.c");
+	OKF(t && count_of(t, "KOF_MUTATION_BLOCK(") == 1 && strstr(t, "KOF_DIAG_SIMILAR(H1, 60, b0);") &&
+	    strstr(t, "KOF_DIAG_SIMILAR(H2, 80, b0);"), "the shared block is declared once and both leaves name it: %s", t ? t : "(none)");
+	free(t);
+	OKF(build(&sc) == 0, "and it builds");
+	free_draft();
+}
+
 /* ---- the options a signature's targets had: a minimum size and an architecture ------------------- */
 
 static char why_buf[400];
+/* The size row's comparison fires_with writes (kof_draft.opt_op); KOF_FACT_OP_NATIVE is the fact's own (>=). */
+static uint8_t fires_op;
 
 static int fires_with(const char *tag, int opt, uint64_t val, const char **why_out)
 {
@@ -904,9 +944,10 @@ static int fires_with(const char *tag, int opt, uint64_t val, const char **why_o
 	header();
 	decl_text((const uint8_t *)"alpha-marker", 12u);
 	use(0, matcher(1, 0, CODE));
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	E.dr.opt_on[opt] = 1;
 	E.dr.opt_val[opt] = val;
+	E.dr.opt_op[opt] = opt == OPT_SIZE ? fires_op : (uint8_t)KOF_FACT_OP_NATIVE;
 	if (draft_generate(&E, sc.gen, msg, sizeof msg) != 1) {
 		memcpy(why_buf, msg, sizeof why_buf);   /* msg is this frame's: the caller reads a copy that outlives it */
 		*why_out = why_buf;
@@ -916,8 +957,10 @@ static int fires_with(const char *tag, int opt, uint64_t val, const char **why_o
 	{
 		char *t = gen_file(&sc, "botnet_mirai_flood_01.c");
 
-		if (t && opt == OPT_SIZE_MIN)
-			OKF(strstr(t, "KOF_DIAG_HAS_ATTRB(KOF_FACT_SIZE_MIN, ") != NULL, "%s: the size is a line of the file", tag);
+		if (t && opt == OPT_SIZE)
+			OKF(strstr(t, fires_op == KOF_FACT_OP_LE ? "KOF_DIAG_HAS_ATTRB(KOF_FACT_SIZE_MIN | KOF_FACT_OP_LE, "
+							       : "KOF_DIAG_HAS_ATTRB(KOF_FACT_SIZE_MIN, ") != NULL,
+			    "%s: the size is a line of the file, with its comparison", tag);
 		if (t && opt == OPT_ARCH)
 			OKF(strstr(t, "KOF_DIAG_HAS_ATTRB(KOF_FACT_ARCH_SET, ") != NULL, "%s: the architecture is a line of the file", tag);
 		free(t);
@@ -942,12 +985,15 @@ static void options(void)
 {
 	const char *why = "";
 
-	ok("a minimum size the file has: the diagnose fires", fires_with("opt_size_ok", OPT_SIZE_MIN, 0x600u, &why) == 1);
-	ok("one byte more than the file has: it does not", fires_with("opt_size_big", OPT_SIZE_MIN, 0x601u, &why) == 0);
+	ok("a minimum size the file has: the diagnose fires", fires_with("opt_size_ok", OPT_SIZE, 0x600u, &why) == 1);
+	ok("one byte more than the file has: it does not", fires_with("opt_size_big", OPT_SIZE, 0x601u, &why) == 0);
 	ok("the file's architecture: it fires", fires_with("opt_arch_ok", OPT_ARCH, KOF_ARCH_X86_64, &why) == 1);
 	ok("another architecture: it does not", fires_with("opt_arch_no", OPT_ARCH, KOF_ARCH_ARM64, &why) == 0);
-	ok("a maximum size is refused (no condition for it), not dropped", fires_with("opt_size_max", OPT_SIZE_MAX, 0x600u, &why) == -2 &&
-	   strstr(why, "maximum size") != NULL);
+	/* A maximum is the size row's <= (owner, 2026-11-25: one File size row with an operator), evaluated by the engine. */
+	fires_op = KOF_FACT_OP_LE;
+	ok("a maximum size the file is within: the diagnose fires", fires_with("opt_size_le", OPT_SIZE, 0x600u, &why) == 1);
+	ok("a maximum one byte below the file: it does not", fires_with("opt_size_le_no", OPT_SIZE, 0x5ffu, &why) == 0);
+	fires_op = KOF_FACT_OP_NATIVE;
 	ok("an architecture past the 64 a set holds is refused", fires_with("opt_arch_far", OPT_ARCH, 200u, &why) == -2 &&
 	   strstr(why, "64") != NULL);
 }
@@ -986,8 +1032,8 @@ static void mk_regex(void)
 	decl_text((const uint8_t *)"abc", 3u);
 	E.dr.decl[0].hex = DECL_RX;
 	snprintf(E.dr.decl[0].hexs, sizeof E.dr.decl[0].hexs, "a[0-9]c");
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_wide_high(void)
@@ -996,22 +1042,31 @@ static void mk_wide_high(void)
 
 	header();
 	decl_text(hi, sizeof hi)->wide = 1;
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
+/* Find in range whose end is before its start: no range to write (form_find_range). At least 2 of 3 at an offset was the
+ * refusal here until the engine's RANGE rule took it (2026-11-25; pattern_audit.c writes it now). */
 static void mk_at_two(void)
 {
 	header();
 	decl_text((const uint8_t *)"abc", 3u);
 	decl_text((const uint8_t *)"def", 3u);
+	decl_text((const uint8_t *)"ghi", 3u);
 	{
 		uint32_t g = matcher(3, 0, 0);
 
 		use(0, g);
 		use(1, g);
+		use(2, g);
+		E.dr.grp[g].rule = 2;
+		E.dr.grp[g].thresh = 2;
+		E.dr.grp[g].at_range = 1;
+		E.dr.grp[g].at_off = 32;
+		E.dr.grp[g].at_end = 16;
 	}
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_empty_marker(void)
@@ -1019,8 +1074,8 @@ static void mk_empty_marker(void)
 	header();
 	decl_text((const uint8_t *)"abc", 3u);
 	E.dr.decl[0].nbytes = 0;
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_long_hex(void)
@@ -1033,15 +1088,15 @@ static void mk_long_hex(void)
 	for (i = 0; i < 200u; i++)
 		at += (size_t)snprintf(h + at, sizeof h - at, "%s41", i ? " " : "");
 	decl_hex(h);
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_no_matcher(void)
 {
 	header();
 	decl_text((const uint8_t *)"abc", 3u);
-	one_cond("1", 1, 0, CODE);
+	one_cond("M1", 1, 0, CODE);
 	condition("", KOF_MALTYPE_BOTNET, "flood");
 }
 
@@ -1049,16 +1104,16 @@ static void mk_foreign(void)
 {
 	header();
 	decl_text((const uint8_t *)"abc", 3u);
-	one_cond("1", 1, 0, CODE);
-	condition("1&7", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1&M7", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_bad_char(void)
 {
 	header();
 	decl_text((const uint8_t *)"abc", 3u);
-	one_cond("1", 1, 0, CODE);
-	condition("1^1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1^M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_few_hashes(void)
@@ -1076,23 +1131,25 @@ static void mk_no_region_word(void)
 	header();
 	E.dr.fmt_mask = 0;                    /* no format: a code region has no name */
 	decl_text((const uint8_t *)"abc", 3u);
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
-static void mk_17_markers(void)
+/* CHANGED 2026-11-26 (owner: a condition's elements are not a fixed table): a matcher lists up to 255 markers (its count is a byte on the
+ * wire); it was 16, and this case was mk_17_markers. 256 are refused. */
+static void mk_256_markers(void)
 {
 	uint32_t g, i;
 	char w[8];
 
 	header();
 	g = matcher(1, 0, CODE);
-	for (i = 0; i < 17u; i++) {
+	for (i = 0; i < 256u; i++) {
 		snprintf(w, sizeof w, "mark%03u", i);
 		decl_text((const uint8_t *)w, 7u);
 		use(i, g);
 	}
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_sim_pct(void)
@@ -1132,7 +1189,7 @@ static void mk_thresh_over(void)
 	use(0, g);
 	use(1, g);
 	use(2, g);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_matcher_empty(void)
@@ -1140,7 +1197,7 @@ static void mk_matcher_empty(void)
 	header();
 	decl_text((const uint8_t *)"abc", 3u);
 	(void)matcher(1, 0, CODE);                /* no marker uses it */
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_wide_80(void)
@@ -1149,8 +1206,8 @@ static void mk_wide_80(void)
 
 	header();
 	decl_text(hi, sizeof hi)->wide = 1;
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_funny_171(void)
@@ -1160,8 +1217,8 @@ static void mk_funny_171(void)
 	memset(b, 0x01, sizeof b);
 	header();
 	decl_text(b, sizeof b);
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_hex_512(void)
@@ -1175,39 +1232,40 @@ static void mk_hex_512(void)
 		at += (size_t)snprintf(h + at, sizeof h - at, "%s41", i ? " " : "");
 	h[at] = 0;                           /* 171 tokens and 170 separators: exactly 512 characters */
 	decl_hex(h);
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_hex_bad(void)
 {
 	header();
 	decl_hex("ZZ ?? 41");
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void mk_hex_quote(void)
 {
 	header();
 	decl_hex("41 \" 42 43 44 45");
-	one_cond("1", 1, 0, CODE);
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	one_cond("M1", 1, 0, CODE);
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 }
 
 static void refusals(void)
 {
 	refusal("a regex marker", "regex marker", mk_regex);
 	refusal("a wide marker with a byte above 0x7F", "wide marker", mk_wide_high);
-	refusal("an AT matcher over two markers", "an AT matcher compares ONE marker", mk_at_two);
+	refusal("a range whose end is before its start", "before its start", mk_at_two);
 	refusal("an empty marker", "empty marker", mk_empty_marker);
 	refusal("a hex pattern over 511 characters", "hex pattern over 511", mk_long_hex);
 	refusal("a condition with no expression", "expression names no matcher", mk_no_matcher);
-	refusal("a condition naming a matcher that is not there", "matcher that is not on this tab", mk_foreign);
+	/* The words changed 2026-11-26 (leaf names): it said "matcher that is not on this tab". */
+	refusal("a condition naming a matcher that is not there", "leaf the draft does not have", mk_foreign);
 	refusal("an expression with a character a diagnose cannot say", "character a diagnose cannot say", mk_bad_char);
 	refusal("a block of 15 hashes", "a block has too few or too many hashes", mk_few_hashes);
 	refusal("a region no format of the header names", "none of the formats the header targets", mk_no_region_word);
-	refusal("a matcher of 17 markers", "a matcher lists more than sixteen markers", mk_17_markers);
+	refusal("a matcher of 256 markers", "a matcher lists more than 255 markers", mk_256_markers);
 	refusal("a threshold of 4 over 3 markers", "a threshold the matcher cannot reach", mk_thresh_over);
 	refusal("a matcher with no marker", "names a matcher with no marker", mk_matcher_empty);
 	refusal("a wide marker with the byte 0x80", "wide marker with a byte", mk_wide_80);
@@ -1356,7 +1414,7 @@ static void gate_draft(void)
 	header();
 	decl_text((const uint8_t *)"alpha-marker", 12u);
 	use(0, matcher(1, 0, CODE));
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 1 && build(&sc) == 0, "the draft without a gate is written and built: %s", msg);
 	free_draft();
 	run = explain_of(sc.db, elf, sizeof elf, &res);
@@ -1375,7 +1433,8 @@ static void gate_draft(void)
 	OKF(draft_gate_add(&E, w[0].fact, w[0].val) == 1 && draft_hash(&E) != h0, "an anomaly is added and the draft is edited");
 	OKF(draft_gate_add(&E, w[0].fact, w[0].val) == 0 && E.dr.n_gate == 1u, "the same anomaly twice is refused");
 	OKF(draft_gate_offer(&E, (uint16_t)KOF_FACT_ANOMALY, res, NULL, 0) == na - 1u, "a stated anomaly is not offered again");
-	OKF(draft_gate_text(&E.dr.gate[0], txt, sizeof txt) && !strncmp(txt, "ELF ", 4u), "an anomaly reads \"ELF <name>\": %s", txt);
+	OKF(draft_gate_text(&E.dr.gate[0], txt, sizeof txt) && strncmp(txt, "ELF ", 4u) != 0,
+	    "an anomaly reads as its name alone, no file type before it (owner, 2026-11-25): %s", txt);
 	(void)draft_gate_offer(&E, (uint16_t)KOF_FACT_NUCLEO, res, w, 64u);
 	OKF(draft_gate_add(&E, w[0].fact, w[0].val) == 1, "a nucleo the file shows is added");
 	OKF(draft_gate_text(&E.dr.gate[1], txt, sizeof txt) && !strcmp(txt, kgenome_nucleo_cap_name((uint16_t)w[0].val)),
@@ -1385,7 +1444,7 @@ static void gate_draft(void)
 	/* Generate: the lines, read back by the shared reader, built, and answered by the engine */
 	decl_text((const uint8_t *)"alpha-marker", 12u);
 	use(0, matcher(1, 0, CODE));
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 1, "the gated draft is written: %s", msg);
 	{
 		char *t = gen_file(&sc, "botnet_mirai_flood_01.c");
@@ -1444,7 +1503,7 @@ static void gate_draft(void)
 	header();
 	decl_text((const uint8_t *)"alpha-marker", 12u);
 	use(0, matcher(1, 0, CODE));
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	OKF(absent && draft_gate_add(&E, (uint16_t)KOF_FACT_NUCLEO, absent) == 1, "a capability the file does not show can be stated");
 	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 1 && build(&sc) == 0, "and it is written and built: %s", msg);
 	{
@@ -1468,7 +1527,7 @@ static void gate_draft(void)
 	header();
 	decl_text((const uint8_t *)"alpha-marker", 12u);
 	use(0, matcher(1, 0, CODE));
-	condition("1", KOF_MALTYPE_BOTNET, "flood");
+	condition("M1", KOF_MALTYPE_BOTNET, "flood");
 	{
 		size_t i;
 		uint16_t c;
@@ -1576,6 +1635,906 @@ static void gate_draft(void)
 	}
 }
 
+
+/*
+ * THE STRUCTURE, MADE BY THE PANEL'S VERBS, GENERATED, READ BY THE BUILDER AND ANSWERED BY THE ENGINE (owner, 2026-11-27): groups that
+ * close themselves, Not on the first leaf, sub conditions joined by "or" or "and" and nested - built with the editor's API (never typed),
+ * written as one file per top-level condition (cnd_unit_text), built by ksigbuilder and scanned. X: an ELF with the marker in its code;
+ * Y: the same ELF with nothing in it. M1 the marker, F1 two segments (true on both), F2 a PE (false on both), A1 an anomaly X raises.
+ * RED on the old tree: no insertion point, group, sub condition or Not-on-a-leaf verb existed.
+ */
+static uint32_t top_cond(void)
+{
+	uint32_t c;
+
+	cnd_add(&E);
+	c = E.dr.n_cnd - 1u;
+	dc_unit(E.dr.cnd[c].family, E.dr.cnd[c].variant, KOF_MALTYPE_BOTNET);
+	snprintf(E.dr.cnd[c].tag, sizeof E.dr.cnd[c].tag, "%s", "flood");
+	return c;
+}
+
+/* The five structures of structure_chain, built into the draft by the panel's verbs (two at most per scene: a draft holds MAX_GROUP
+ * conditions, sub conditions included). */
+static void structure_build(uint32_t k, uint32_t g, uint32_t uf1, uint32_t uf2, uint32_t ua1)
+{
+	uint32_t c = top_cond(), s1;
+
+	switch (k) {
+	case 0:         /* M1, Sub group, F2, A1, the join in the group pressed to "or" */
+		OKF(cnd_append_leaf(&E, c, g) && cnd_open_group(&E, c) && cnd_append_leaf(&E, c, uf2) && cnd_append_leaf(&E, c, ua1),
+		    "1 is built");
+		cnd_flip_join(&E, c, 1);
+		break;
+	case 1:         /* F1, sub conditions F2 or M1 */
+	case 2:         /* the same, the second sub condition's join pressed to "and" */
+		OKF(cnd_append_leaf(&E, c, uf1), "F1");
+		OKF(cnd_append_leaf(&E, (uint32_t)cnd_add_sub(&E, c), uf2), "the first sub condition");
+		s1 = (uint32_t)cnd_add_sub(&E, c);
+		OKF(cnd_append_leaf(&E, s1, g), "the second");
+		if (k == 2)
+			cnd_flip_sjoin(&E, s1);
+		break;
+	case 3:         /* Not on the first leaf */
+		OKF(cnd_append_leaf(&E, c, g) && cnd_append_leaf(&E, c, uf1), "4 is built");
+		cnd_negate_matcher(&E, &E.dr.cnd[c], g);
+		break;
+	default:        /* nested: F1 && ((F2 && (M1)) || (!F2)) */
+		OKF(cnd_append_leaf(&E, c, uf1), "5 takes F1");
+		s1 = (uint32_t)cnd_add_sub(&E, c);
+		OKF(cnd_append_leaf(&E, s1, uf2) && cnd_append_leaf(&E, (uint32_t)cnd_add_sub(&E, s1), g), "5.1 and 5.1.1");
+		{
+			char lab[16];
+
+			cnd_label(&E, s1 + 1u, lab, sizeof lab);
+			OKF(lab[0] && !strcmp(strchr(lab, '.'), ".1.1"), "the nested one is numbered <n>.1.1 (%s)", lab);
+		}
+		s1 = (uint32_t)cnd_add_sub(&E, c);
+		OKF(s1 < MAX_GROUP && cnd_append_leaf(&E, s1, uf2), "5.2");
+		if (s1 < MAX_GROUP)
+			cnd_negate_matcher(&E, &E.dr.cnd[s1], uf2);
+		break;
+	}
+}
+
+static void structure_chain(void)
+{
+	const struct kof_parser *ep = kof_parser_of(KOF_FMT_ELF);
+	static uint8_t x[0x600], y[0x600];
+	struct scene sc;
+	char msg[400], *t;
+	kof_engine *eng;
+	kof_scanner *scn;
+	struct seen s;
+	uint64_t word = 0;
+	uint32_t g = 0, b, yes_bit = 64, c, uf1 = 0, uf2 = 0, ua1 = 0, i, pass;
+	static const int on_x[] = { 1, 1, 0, 0, 1 }, on_y[] = { 0, 0, 0, 1, 1 };
+	static const char *const want[] = {
+		"KOF_DIAG_EXPR(M1 && (F2 || A1));",
+		"KOF_DIAG_EXPR((F1) && ((F2) || (M1)));",
+		"KOF_DIAG_EXPR((F1) && ((F2) && (M1)));",
+		"KOF_DIAG_EXPR(!M1 && F1);",
+		"KOF_DIAG_EXPR((F1) && (((F2) && ((M1))) || (!F2)));",
+	};
+	static const uint32_t first[] = { 0, 3 }, count[] = { 3, 2 };
+
+	if (!ep) {
+		OKF(0, "no ELF parser");
+		return;
+	}
+	make_elf(x, &(struct put){ 0x100, 12u, "alpha-marker" }, 1u);
+	make_elf(y, NULL, 0);
+	{
+		struct kof_obj_ctx ctx;
+		void *view = calloc(1, ep->view_size);
+
+		memset(&ctx, 0, sizeof ctx);
+		if (view && ep->parse(kof_buf_make(x, sizeof x), view, &ctx))
+			word = ep->anomalies(view);
+		free(view);
+	}
+	for (b = 0; b < 64u && yes_bit == 64; b++) {
+		const char *an = ep->anomaly_name(b);
+
+		if (an && kof_parser_anomaly_bit(ep, an) == (int)b && ((word >> b) & 1u))
+			yes_bit = b;
+	}
+	for (pass = 0; pass < 2u; pass++) {
+		header();
+		decl_text((const uint8_t *)"alpha-marker", 12u);
+		g = matcher(1, 0, CODE);
+		use(0, g);
+		uf1 = LEAF_SLOT_F((uint32_t)draft_fleaf_add(&E, KOF_FACT_SEGMENTS, 2));
+		uf2 = LEAF_SLOT_F((uint32_t)draft_fleaf_add(&E, KOF_FACT_FORMAT, KOF_FMT_PE));
+		ua1 = LEAF_SLOT_A((uint32_t)draft_aleaf_add(&E, ((uint64_t)KOF_FMT_ELF << 32) | yes_bit));
+		for (i = 0; i < count[pass]; i++)
+			structure_build(first[pass] + i, g, uf1, uf2, ua1);
+		scene_new(&sc, pass ? "structure_b" : "structure_a");
+		OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == (int)count[pass],
+		    "one file per top-level condition, the sub conditions in it (%s)", msg);
+		for (i = 0; i < count[pass]; i++) {
+			char nm[64];
+
+			snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u.c", i + 1u);
+			t = gen_file(&sc, nm);
+			OKF(t && strstr(t, want[first[pass] + i]), "%s holds %s", nm, want[first[pass] + i]);
+			free(t);
+		}
+		OKF(build(&sc) == 0, "they build");
+		eng = keng_open(sc.db);
+		scn = eng ? kscan_new(eng) : NULL;
+		if (!scn) {
+			OKF(0, "the structure database does not open");
+			keng_close(eng);
+			free_draft();
+			return;
+		}
+		OKF(kdb_diag_refused(eng) == 0, "no generated record is refused");
+		for (b = 0; b < 2u; b++) {
+			scan(scn, b ? y : x, sizeof x, &s);
+			for (i = 0; i < count[pass]; i++) {
+				char nm[64];
+				int want_on = b ? on_y[first[pass] + i] : on_x[first[pass] + i];
+
+				snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", i + 1u);
+				OKF(has(&s, nm) == want_on, "on %s, structure %u answered %d", b ? "Y" : "X", first[pass] + i + 1u, has(&s, nm));
+			}
+		}
+		kscan_free(scn);
+		keng_close(eng);
+		free_draft();
+	}
+	/* An empty group and an empty sub condition are refused, not dropped: the file would say less than the panel does. */
+	header();
+	decl_text((const uint8_t *)"alpha-marker", 12u);
+	g = matcher(1, 0, CODE);
+	use(0, g);
+	c = top_cond();
+	(void)cnd_append_leaf(&E, c, g);
+	(void)cnd_open_group(&E, c);
+	scene_new(&sc, "structure_empty");
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) < 0 && strstr(msg, "an empty group") && count_files(sc.gen) == 0u,
+	    "an empty group is refused (%s)", msg);
+	(void)cnd_close_group(&E, c);
+	E.dr.cnd[c].expr[0] = 0;
+	(void)cnd_append_leaf(&E, c, g);
+	(void)cnd_add_sub(&E, c);
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) < 0 && strstr(msg, "a sub condition names no leaf") && count_files(sc.gen) == 0u,
+	    "an empty sub condition is refused (%s)", msg);
+	/* A METADATA LEAF THAT IS NO ENGINE FACT is written as KOF_META (metafix, owner 2026-11-29: "Metadata là query ... phải dùng macro để gọi
+	 * kết quả"); metadata_blocks() below takes it to the engine */
+	E.dr.n_cnd = 0;
+	c = top_cond();
+	{
+		struct mclause mc;
+		unsigned na = 0, k;
+		const struct kof_meta_attr *at = kof_meta_attrs(KOF_MG_ELF_SECTION, &na);
+
+		memset(&mc, 0, sizeof mc);
+		for (k = 0; at && k < na && strcmp(at[k].name, "flags"); k++)
+			;
+		mc.attr = at && k < na ? at[k].id : 0;
+		mc.op = KOF_MO_HAS;
+		mc.n_val = 1;
+		mc.val[0].tag = KOF_MV_NUM;
+		mc.val[0].num = 4;
+		OKF(draft_mblock_add(&E, KOF_MG_ELF_SECTION, &mc) == 0 && cnd_append_leaf(&E, c, LEAF_SLOT_F(0)), "a section leaf named");
+	}
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 1 && count_files(sc.gen) == 1u, "a leaf that is no fact is written (%s)", msg);
+	t = gen_file(&sc, "botnet_mirai_flood_01.c");
+	OKF(t && strstr(t, "KOF_META(F1, elf_section, flags, has, SHF_EXECINSTR);") && strstr(t, "KOF_DIAG_EXPR(F1);"), "as KOF_META");
+	free(t);
+	free_draft();
+}
+
+/* The attribute of `group` named `name` (the engine's table). */
+static uint16_t meta_attr_id(unsigned group, const char *name)
+{
+	unsigned n = 0, i;
+	const struct kof_meta_attr *a = kof_meta_attrs(group, &n);
+
+	for (i = 0; a && i < n; i++)
+		if (!strcmp(a[i].name, name))
+			return a[i].id;
+	return 0xffffu;
+}
+
+static struct mclause mcl(unsigned group, const char *attr, uint8_t op, uint64_t num)
+{
+	struct mclause c;
+
+	memset(&c, 0, sizeof c);
+	c.attr = meta_attr_id(group, attr);
+	c.op = op;
+	c.num = num;
+	return c;
+}
+
+/* A leaf's list value appended (an enum's or a flag's word by its number, or any / none / invalid). */
+static void mval_add(struct mclause *c, uint8_t tag, uint64_t num)
+{
+	c->val[c->n_val].tag = tag;
+	c->val[c->n_val].num = num;
+	c->n_val++;
+}
+
+/* One line of a generated file printed back by the shared reader and printer: 1 when it reads and prints as itself. */
+static int line_round_trips(const char *t, const char *start)
+{
+	static struct kof_dsrc d;
+	struct kof_dsrc_report rep = { NULL, NULL, NULL };
+	const char *a = t ? strstr(t, start) : NULL, *e;
+	char line[2048], text[2100], out[2048];
+	uint32_t i;
+
+	if (!a || !(e = strchr(a, '\n')) || (size_t)(e - a) >= sizeof line)
+		return 0;
+	memcpy(line, a, (size_t)(e - a));
+	line[e - a] = 0;
+	snprintf(text, sizeof text, "KOF_DIAG_NAME(t);\n%s\n", line);
+	memset(&d, 0, sizeof d);
+	if (kof_dsrc_parse(text, strlen(text), &d, &rep))
+		return 0;
+	for (i = 0; i < d.n; i++)
+		if (d.item[i].kind == KDS_META_LEAF)
+			return kof_dsrc_print(&d.item[i], out, sizeof out) > 0 && !strcmp(out, line);
+	return 0;
+}
+
+/*
+ * THE METADATA TABLE'S LEAVES, FROM THE GUI MODEL TO THE ENGINE'S ANSWER (owner, 2026-11-29: "metadata chỉ nên là leaf condition";
+ * "Metadata là query ... phải dùng macro để gọi kết quả"): leaves of one comparison each - flags has a list, an enum is a list with none,
+ * a number, a leaf 1:1 with a fact (still KOF_DIAG_FACT, so a diagnose saved before is the same record) and one leaf named by two
+ * conditions; the logic and the Not are the condition's. Save writes each leaf under its panel name in every file that names it, the
+ * shared reader and printer read each line back as itself, the builder builds them, the loader refuses none, and the engine answers each
+ * condition on constructed ELF bytes, both ways. RED before metafix: Save wrote KOF_DIAG_META blocks with selectors, clauses and a chain.
+ */
+static void metadata_blocks(void)
+{
+	static uint8_t x[0x600];
+	static const struct { const char *expr; int on_x; } conds[] = {
+		{ "F1&!F2&F3", 1 },     /* a writable segment, none W+X, more than one segment */
+		{ "F4|F5", 1 },         /* static; F1 is named again below */
+		{ "F5", 0 },            /* no PT_INTERP, and segments exist: not none */
+		{ "F6&F7&F1", 1 },      /* a segment of more than 511 bytes, an EXEC; F1 in a second condition */
+		{ "!F1", 0 },           /* negation is the condition's */
+	};
+	struct scene sc;
+	struct seen s;
+	struct mclause c;
+	kof_engine *eng;
+	kof_scanner *scn;
+	char msg[400], *t;
+	size_t i;
+
+	make_elf(x, NULL, 0);
+	header();
+	c = mcl(KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0);
+	mval_add(&c, KOF_MV_NUM, 2);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 0, "F1");
+	mval_add(&c, KOF_MV_NUM, 1);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 1, "F2");
+	OKF(draft_fleaf_add(&E, (uint16_t)(KOF_FACT_SEGMENTS | KOF_FACT_OP_WORD(KOF_FACT_OP_GT)), 1) == 2, "F3: a fact leaf");
+	c = mcl(KOF_MG_FILE, "linking", KOF_MO_IS, 0);
+	mval_add(&c, KOF_MV_NUM, 1);
+	OKF(draft_mblock_add(&E, KOF_MG_FILE, &c) == 3, "F4: linking");
+	c = mcl(KOF_MG_ELF_SEGMENT, "type", KOF_MO_IS, 0);
+	mval_add(&c, KOF_MV_NUM, 3);
+	mval_add(&c, KOF_MV_NONE, 0);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 4, "F5: an enum with none");
+	c = mcl(KOF_MG_ELF_SEGMENT, "file_size", KOF_MO_GT, 511);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 5, "F6: a number");
+	c = mcl(KOF_MG_FILE, "type", KOF_MO_IS, 0);
+	mval_add(&c, KOF_MV_NUM, 2);
+	OKF(draft_mblock_add(&E, KOF_MG_FILE, &c) == 6, "F7: an ELF's type, 1:1 with the fact");
+	for (i = 0; i < sizeof conds / sizeof conds[0]; i++)
+		condition(conds[i].expr, KOF_MALTYPE_BOTNET, "flood");
+	scene_new(&sc, "metablocks");
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == (int)(sizeof conds / sizeof conds[0]), "every condition is written (%s)", msg);
+	t = gen_file(&sc, "botnet_mirai_flood_01.c");
+	OKF(t && strstr(t, "KOF_META(F1, elf_segment, flags, has, PF_W);") && strstr(t, "KOF_META(F2, elf_segment, flags, has, PF_W, PF_X);") &&
+	    strstr(t, "KOF_DIAG_FACT(F3, KOF_FACT_SEGMENTS | KOF_FACT_OP_GT, 1);") && strstr(t, "KOF_DIAG_EXPR(F1 && !F2 && F3);") &&
+	    !strstr(t, "F4") && !strstr(t, "KOF_DIAG_META"), "condition 1: two leaves as KOF_META, the fact leaf as KOF_DIAG_FACT");
+	OKF(line_round_trips(t, "KOF_META(F1") && line_round_trips(t, "KOF_META(F2"), "each line reads and prints as itself");
+	free(t);
+	t = gen_file(&sc, "botnet_mirai_flood_02.c");
+	OKF(t && strstr(t, "KOF_META(F4, file, linking, is, static);") && strstr(t, "KOF_META(F5, elf_segment, type, is, PT_INTERP, none);"),
+	    "an enum with none");
+	OKF(line_round_trips(t, "KOF_META(F5"), "F5 reads and prints as itself");
+	free(t);
+	t = gen_file(&sc, "botnet_mirai_flood_04.c");
+	OKF(t && strstr(t, "KOF_META(F6, elf_segment, file_size, >, 511);") && strstr(t, "KOF_DIAG_FACT(F7, KOF_FACT_OBJ_KIND") &&
+	    strstr(t, "KOF_META(F1, elf_segment, flags, has, PF_W);"), "a number; the fact leaf; F1 written again for its second condition");
+	free(t);
+	OKF(build(&sc) == 0, "the generated files build");
+	eng = keng_open(sc.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (!scn) {
+		OKF(0, "the metadata database does not open");
+		keng_close(eng);
+		free_draft();
+		return;
+	}
+	OKF(kdb_diag_refused(eng) == 0, "no generated record is refused");
+	scan(scn, x, sizeof x, &s);
+	for (i = 0; i < sizeof conds / sizeof conds[0]; i++) {
+		char nm[64];
+
+		snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", (unsigned)(i + 1u));
+		OKF(has(&s, nm) == conds[i].on_x, "%s (%s) answered %d", nm, conds[i].expr, has(&s, nm));
+	}
+	/* the other way: a file with no segments at all (a script) has no object for any block */
+	scan(scn, "#!/bin/sh\necho hi\n", 18, &s);
+	for (i = 0; i < sizeof conds / sizeof conds[0]; i++) {
+		char nm[64];
+
+		snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", (unsigned)(i + 1u));
+		OKF(!has(&s, nm), "on a script, %s answered yes", nm);
+	}
+	kscan_free(scn);
+	keng_close(eng);
+	free_draft();
+}
+
+/*
+ * OBJECT IDS FROM THE DRAFT TO THE ANSWER (metaid, owner 2026-11-29: "id number được hiển thị sẽ được sử dụng"): leaves of the segments with
+ * ID 1 are one segment, ID 2 another; Save writes each ID as the number the row shows ("id 1"), the shared reader and printer read the line
+ * back as itself, the builder builds it and the engine answers on the ELF of two PT_LOADs (R+X, R+W): "X and W" of ONE segment is no, of
+ * two segments yes, "X and not W" of one segment yes, and the same leaves without IDs ("any" each) yes. RED before metaid: no ID existed
+ * (a leaf was always "any", so F1&F2 here was yes).
+ */
+static void metadata_ids(void)
+{
+	static uint8_t x[0x600];
+	static const struct { const char *expr; int on_x; } conds[] = {
+		{ "F1&F2", 0 },         /* one segment both X and W: none */
+		{ "F3&F2", 1 },         /* a segment X (ID 2) and ANOTHER W (ID 1) */
+		{ "F1&!F2", 1 },        /* one segment X and not W: the R+X one */
+		{ "F4&F5", 1 },         /* the same comparisons, no ID: any segment each */
+	};
+	struct scene sc;
+	struct seen s;
+	struct mclause c;
+	kof_engine *eng;
+	kof_scanner *scn;
+	char msg[400], *t;
+	size_t i;
+
+	make_elf(x, NULL, 0);
+	header();
+	c = mcl(KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0);
+	mval_add(&c, KOF_MV_NUM, 1);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 0 && draft_mblock_id_set(&E, 0, 1, 2) == 0, "F1: X, ID 1");
+	c = mcl(KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0);
+	mval_add(&c, KOF_MV_NUM, 2);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 1 && draft_mblock_id_set(&E, 1, 1, 2) == 0, "F2: W, ID 1");
+	c = mcl(KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0);
+	mval_add(&c, KOF_MV_NUM, 1);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 2 && draft_mblock_id_set(&E, 2, 2, 2) == 0, "F3: X, ID 2");
+	OKF(draft_mblock_id_set(&E, 2, 3, 2) < 0, "two segments: no third ID");
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 3, "F4: X, any");
+	c = mcl(KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0);
+	mval_add(&c, KOF_MV_NUM, 2);
+	OKF(draft_mblock_add(&E, KOF_MG_ELF_SEGMENT, &c) == 4, "F5: W, any");
+	for (i = 0; i < sizeof conds / sizeof conds[0]; i++)
+		condition(conds[i].expr, KOF_MALTYPE_BOTNET, "flood");
+	scene_new(&sc, "metaids");
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == (int)(sizeof conds / sizeof conds[0]), "every condition is written (%s)", msg);
+	t = gen_file(&sc, "botnet_mirai_flood_02.c");
+	OKF(t && strstr(t, "KOF_META(F3, elf_segment, id 2, flags, has, PF_X);") && strstr(t, "KOF_META(F2, elf_segment, id 1, flags, has, PF_W);"),
+	    "the IDs as the numbers shown");
+	OKF(line_round_trips(t, "KOF_META(F3") && line_round_trips(t, "KOF_META(F2"), "each line reads and prints as itself");
+	free(t);
+	t = gen_file(&sc, "botnet_mirai_flood_04.c");
+	OKF(t && strstr(t, "KOF_META(F4, elf_segment, flags, has, PF_X);"), "no ID: none written");
+	free(t);
+	OKF(build(&sc) == 0, "the generated files build");
+	eng = keng_open(sc.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (!scn) {
+		OKF(0, "the database does not open");
+		keng_close(eng);
+		free_draft();
+		return;
+	}
+	OKF(kdb_diag_refused(eng) == 0, "no generated record is refused");
+	scan(scn, x, sizeof x, &s);
+	for (i = 0; i < sizeof conds / sizeof conds[0]; i++) {
+		char nm[64];
+
+		snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", (unsigned)(i + 1u));
+		OKF(has(&s, nm) == conds[i].on_x, "%s (%s) answered %d", nm, conds[i].expr, has(&s, nm));
+	}
+	kscan_free(scn);
+	keng_close(eng);
+	free_draft();
+}
+
+/*
+ * SIGNATURES THE PANEL GENERATES, END TO END (metaid, owner 2026-11-29: "Test case nên thử test signature luôn để xem có bị thiếu, thừa hay
+ * sai lệch gì không"; "signature nên thuộc dạng compaitble với lại generate từ phía TUI"). Every source here is WRITTEN BY THE EDITOR from a
+ * draft built through its API, as a researcher's presses build it (a leaf, its values ticked, its operator, its object ID from the ID menu's
+ * functions, its comment, a condition with its verdict row); none is hand-written. Each generated KOF_META line reads and prints as itself
+ * (the shared reader and printer), the same draft built again writes the same bytes, the builder builds the files, the loader refuses
+ * none, and a scan of CONSTRUCTED files (tests/unit/meta_files.h, no malware) gives the EXACT set of matched diagnoses:
+ *   missing   a file that should match does;
+ *   extra     a near miss does not (the PT_LOAD R+W beside a stack R+W+X, with IDs, against the same leaves without);
+ *   wrong     the objects the report says the IDs were bound to are the right ones.
+ * The draft holds 8 metadata leaves (MAX_GROUP), so the cases are three drafts. A leaf's comment is the draft's only (as a matcher's and a
+ * condition's are: the source carries none) - a gap of the format, reported, not built here. There is no reader of a source INTO a draft
+ * either (the panel writes sources, it does not open one), so "read back into a draft and written again" is the reader-and-printer round
+ * trip of each line plus the rebuilt draft's identical bytes - also a gap, reported.
+ * RED on the tree before metaid: none of it is expressible there (no ID, no has_any, no YARA words): this function does not compile.
+ */
+struct e2e_leaf {
+	uint8_t     group;
+	const char *attr;
+	uint8_t     op;
+	uint64_t    num;            /* a number's value */
+	const char *words[3];       /* an enum's or a flag's YARA words, or names (in quotes in the source) */
+	uint32_t    id;             /* the number the ID menu gives it (0: any) */
+	const char *note;
+};
+
+struct e2e_cond {
+	const char *expr;
+	const char *name;           /* the file Generate writes for it */
+	uint32_t    want;           /* bit f: matches file f of the scene */
+	uint32_t    objs;           /* on file `obj_file`: the objects (1-based) its IDs were bound to, as bits; 0: not checked */
+};
+
+struct e2e_scene {
+	const char *tag;
+	uint8_t fmt;
+	const struct e2e_leaf *leaf;
+	unsigned n_leaf;
+	const struct e2e_cond *cond;
+	unsigned n_cond;
+	unsigned obj_file;
+};
+
+struct e2e_seen {
+	char     name[16][64];
+	uint32_t objs[16];
+	unsigned n;
+};
+
+static int e2e_on_object(const char *name, const void *bytes, uint64_t len, const struct kof_result *res, void *user)
+{
+	struct e2e_seen *s = user;
+	uint32_t i, k;
+
+	(void)name; (void)bytes; (void)len;
+	for (i = 0; res && i < res->n_diag && s->n < 16u; i++) {
+		if (res->diag[i].state != KOF_DIAG_ST_MATCH)
+			continue;
+		snprintf(s->name[s->n], sizeof s->name[0], "%s", res->diag[i].name);
+		s->objs[s->n] = 0;
+		for (k = 0; res->diag[i].form && k < KOF_DIAG_REPORT_MATCH; k++)
+			if (res->diag[i].match[k].obj && res->diag[i].match[k].obj < 32u)
+				s->objs[s->n] |= 1u << res->diag[i].match[k].obj;
+		s->n++;
+	}
+	return 0;
+}
+
+/* The draft of a scene, as the panel's presses make it: the leaf, its values ticked (draft_mblock_val_toggle), its ID (draft_mblock_id_set,
+ * what the ID menu's rows call), its comment; then the conditions. 0 when a step is refused. */
+static int e2e_draft(const struct e2e_scene *sc)
+{
+	unsigned i, k, j;
+
+	header();
+	E.dr.fmt_mask = 1u << sc->fmt;
+	for (i = 0; i < sc->n_leaf; i++) {
+		const struct e2e_leaf *l = &sc->leaf[i];
+		struct mclause c = mcl(l->group, l->attr, l->op, l->num);
+		const struct kof_meta_attr *a = kof_meta_attr(c.attr);
+
+		if (!a || draft_mblock_add(&E, l->group, &c) != (int)i)
+			return 0;
+		for (k = 0; k < 3u && l->words[k]; k++) {
+			const char *w;
+			uint64_t v;
+			int got = 0;
+
+			if (a->type == KOF_MT_NAME) {
+				got = draft_mblock_val_toggle(&E, i, KOF_MV_TEXT, 0, l->words[k]) == 1;
+			} else {
+				for (j = 0; kof_meta_word(a->id, j, &w, &v); j++)
+					if (!strcmp(w, l->words[k]))
+						got = draft_mblock_val_toggle(&E, i, KOF_MV_NUM, v, NULL) == 1;
+			}
+			if (!got)
+				return 0;
+		}
+		/* the ID menu offers New ID while the group has fewer IDs than the file has objects: the file is the scene's (8 at most here) */
+		if (l->id && draft_mblock_id_set(&E, i, l->id, 8) != 0)
+			return 0;
+		if (l->note)
+			snprintf(E.dr.mb[i].note, sizeof E.dr.mb[i].note, "%s", l->note);
+	}
+	for (i = 0; i < sc->n_cond; i++)
+		condition(sc->cond[i].expr, KOF_MALTYPE_BOTNET, "flood");
+	return 1;
+}
+
+/* Every KOF_META line of a generated file reads and prints as itself; how many there were. -1 when one does not. */
+static int e2e_lines(const char *t)
+{
+	const char *p = t;
+	int n = 0;
+
+	while (p && (p = strstr(p, "KOF_META(")) != NULL) {
+		if (!line_round_trips(p, "KOF_META("))
+			return -1;
+		n++;
+		p++;
+	}
+	return n;
+}
+
+static void e2e_scene_run(const struct e2e_scene *sc, const uint8_t *const *file, const size_t *file_n, unsigned n_file)
+{
+	struct scene a, b;
+	struct e2e_seen seen;
+	struct kof_scan_option opt;
+	kof_engine *eng;
+	kof_scanner *scn;
+	char msg[400], ta[64], tb[64];
+	unsigned i, f, k;
+
+	OKF(e2e_draft(sc), "%s: the draft is made as the panel makes it", sc->tag);
+	snprintf(ta, sizeof ta, "%s_a", sc->tag);
+	scene_new(&a, ta);
+	OKF(draft_generate(&E, a.gen, msg, sizeof msg) == (int)sc->n_cond, "%s: every condition is written (%s)", sc->tag, msg);
+	free_draft();
+	/* the same draft again writes the same bytes */
+	OKF(e2e_draft(sc), "%s: the draft again", sc->tag);
+	snprintf(tb, sizeof tb, "%s_b", sc->tag);
+	scene_new(&b, tb);
+	OKF(draft_generate(&E, b.gen, msg, sizeof msg) == (int)sc->n_cond, "%s: written again (%s)", sc->tag, msg);
+	free_draft();
+	for (i = 0; i < sc->n_cond; i++) {
+		char *x = gen_file(&a, sc->cond[i].name), *y = gen_file(&b, sc->cond[i].name);
+
+		OKF(x && y && !strcmp(x, y), "%s: %s is the same bytes from the same draft", sc->tag, sc->cond[i].name);
+		OKF(x && e2e_lines(x) > 0, "%s: %s's KOF_META lines read and print as themselves", sc->tag, sc->cond[i].name);
+		free(x);
+		free(y);
+	}
+	OKF(build(&a) == 0, "%s: the generated files build (see %s)", sc->tag, a.err);
+	eng = keng_open(a.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (!scn) {
+		OKF(0, "%s: the database does not open", sc->tag);
+		keng_close(eng);
+		return;
+	}
+	OKF(kdb_diag_refused(eng) == 0, "%s: no generated record is refused", sc->tag);
+	for (f = 0; f < n_file; f++) {
+		memset(&seen, 0, sizeof seen);
+		memset(&opt, 0, sizeof opt);
+		(void)kof_scan_set_explain(scn, 1);
+		kscan_bytes(scn, file[f], file_n[f], "sample", &opt, e2e_on_object, &seen);
+		for (i = 0; i < sc->n_cond; i++) {
+			char stem[64];
+			int got = 0;
+
+			snprintf(stem, sizeof stem, "%.*s", (int)(strlen(sc->cond[i].name) - 2u), sc->cond[i].name);
+			for (k = 0; k < seen.n; k++)
+				if (!strcmp(seen.name[k], stem)) {
+					got = 1;
+					if (f == sc->obj_file && sc->cond[i].objs)
+						OKF(seen.objs[k] == sc->cond[i].objs, "%s: %s bound its IDs to objects %#x, wanted %#x", sc->tag, stem,
+						    seen.objs[k], sc->cond[i].objs);
+				}
+			OKF(got == (int)((sc->cond[i].want >> f) & 1u), "%s: %s on file %u answered %d (%s)", sc->tag, stem, f, got,
+			    got ? "extra" : "missing");
+		}
+		/* nothing matched that the scene did not write */
+		for (k = 0; k < seen.n; k++)
+			OKF(!strncmp(seen.name[k], "botnet_mirai_flood_", 19), "%s: an unexpected match %s", sc->tag, seen.name[k]);
+	}
+	kscan_free(scn);
+	keng_close(eng);
+}
+
+static void metadata_e2e(void)
+{
+	/* SCENE A, segments: E1 PT_LOAD R+W and a stack R+W+X; E2 PT_LOAD R+W+X and a stack R+W; E3 two PT_LOADs (R+X, R+W), no stack */
+	static const struct e2e_leaf la[] = {
+		{ KOF_MG_ELF_SEGMENT, "type", KOF_MO_IS, 0, { "PT_LOAD" }, 1, "the load segment" },
+		{ KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0, { "PF_R", "PF_W" }, 1, NULL },
+		{ KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0, { "PF_X" }, 1, NULL },
+		{ KOF_MG_ELF_SEGMENT, "type", KOF_MO_IS, 0, { "PT_GNU_STACK" }, 2, "the stack" },
+		{ KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0, { "PF_X" }, 2, NULL },
+		{ KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0, { "PF_R", "PF_W", "PF_X" }, 1, NULL },
+		{ KOF_MG_ELF_SEGMENT, "type", KOF_MO_IS, 0, { "PT_LOAD" }, 0, NULL },
+		{ KOF_MG_ELF_SEGMENT, "flags", KOF_MO_HAS, 0, { "PF_R", "PF_W", "PF_X" }, 0, NULL },
+	};
+	static const struct e2e_cond ca[] = {
+		/* a writable, NOT executable load segment and an executable stack: Not under an ID, two IDs of one group */
+		{ "F1&F2&!F3&F4&F5", "botnet_mirai_flood_01.c", 1u << 0, (1u << 1) | (1u << 2) },
+		/* ONE load segment R+W+X: only E2 (E1's RWX is the stack, not the load) */
+		{ "F6&F1", "botnet_mirai_flood_02.c", 1u << 1, 1u << 1 },
+		/* the same two comparisons without IDs: any segment each - E1 too (what an ID exists to tell apart) */
+		{ "F7&F8", "botnet_mirai_flood_03.c", (1u << 0) | (1u << 1), 0 },
+	};
+	/* SCENE B, sections: E1, E2 .text A+X, .data W+A; E3 .text A only, .data A only */
+	static const struct e2e_leaf lb[] = {
+		{ KOF_MG_ELF_SEGMENT, "type", KOF_MO_IS, 0, { "PT_INTERP", "PT_GNU_STACK" }, 0, NULL },
+		{ KOF_MG_ELF_SECTION, "name", KOF_MO_IS, 0, { ".text", ".nope" }, 0, NULL },
+		{ KOF_MG_ELF_SECTION, "flags", KOF_MO_HAS_ANY, 0, { "SHF_EXECINSTR", "SHF_TLS" }, 1, "code or TLS" },
+		{ KOF_MG_ELF_SECTION, "name", KOF_MO_IS, 0, { ".text" }, 1, NULL },
+		{ KOF_MG_FILE, "filesize", KOF_MO_GT, 0, { NULL }, 0, NULL },
+		{ KOF_MG_ELF_SECTION, "name", KOF_MO_IS, 0, { ".data" }, 2, NULL },
+		{ KOF_MG_ELF_SECTION, "flags", KOF_MO_HAS, 0, { "SHF_WRITE", "SHF_ALLOC" }, 2, NULL },
+	};
+	static const struct e2e_cond cb[] = {
+		/* any of: a stack or an interpreter, and a .text or a .nope */
+		{ "F1&F2", "botnet_mirai_flood_01.c", (1u << 0) | (1u << 1), 0 },
+		/* any of flags, an ID binding it to .text (section 1), a file fact beside them */
+		{ "F3&F4&F5", "botnet_mirai_flood_02.c", (1u << 0) | (1u << 1), 1u << 2 },
+		/* .text and a writable .data (sections 1 and 2) */
+		{ "F4&F6&F7", "botnet_mirai_flood_03.c", (1u << 0) | (1u << 1), (1u << 2) | (1u << 3) },
+	};
+	/* SCENE C, PE sections: P1 .text code+X+R, .data R+W; P2 .text code+X+R+W, .data R */
+	static const struct e2e_leaf lc[] = {
+		{ KOF_MG_PE_SECTION, "name", KOF_MO_IS, 0, { ".text" }, 1, NULL },
+		{ KOF_MG_PE_SECTION, "characteristics", KOF_MO_HAS, 0, { "SECTION_CNT_CODE", "SECTION_MEM_EXECUTE" }, 1, NULL },
+		{ KOF_MG_PE_SECTION, "name", KOF_MO_IS, 0, { ".data" }, 2, NULL },
+		{ KOF_MG_PE_SECTION, "characteristics", KOF_MO_HAS_ANY, 0, { "SECTION_MEM_WRITE", "SECTION_MEM_SHARED" }, 2, NULL },
+		{ KOF_MG_PE_SECTION, "characteristics", KOF_MO_HAS, 0, { "SECTION_MEM_WRITE" }, 1, "W and X in one section" },
+	};
+	static const struct e2e_cond cc[] = {
+		{ "F1&F2&F3&F4", "botnet_mirai_flood_01.c", 1u << 3, (1u << 1) | (1u << 2) },
+		{ "F1&F5", "botnet_mirai_flood_02.c", 1u << 4, 0 },
+	};
+	static const struct e2e_scene scenes[] = {
+		{ "e2e_seg", KOF_FMT_ELF, la, 8, ca, 3, 0 },
+		{ "e2e_sec", KOF_FMT_ELF, lb, 7, cb, 3, 0 },
+		{ "e2e_pe", KOF_FMT_PE, lc, 5, cc, 2, 3 },
+	};
+	static uint8_t f[5][0x2000];
+	const uint8_t *fp[5];
+	size_t fn[5];
+	static const struct mf_seg s1[] = { { 1, 6 }, { 0x6474e551u, 7 } }, s2[] = { { 1, 7 }, { 0x6474e551u, 6 } }, s3[] = { { 1, 5 }, { 1, 6 } };
+	static const uint64_t fl12[] = { 0, 6, 3, 2 }, fl3[] = { 0, 2, 2, 2 };
+	static const char *const nm[] = { NULL, ".text", ".data", NULL };
+	static const struct mf_pesec p1[] = { { ".text", 0x60000020u }, { ".data", 0xc0000040u } },
+				     p2[] = { { ".text", 0xe0000020u }, { ".data", 0x40000040u } };
+	unsigned i;
+
+	fn[0] = mf_make_elf(f[0], sizeof f[0], 5, fl12, nm, s1, 2);
+	fn[1] = mf_make_elf(f[1], sizeof f[1], 5, fl12, nm, s2, 2);
+	fn[2] = mf_make_elf(f[2], sizeof f[2], 5, fl3, nm, s3, 2);
+	fn[3] = mf_make_pe(f[3], sizeof f[3], p1, 2, NULL);
+	fn[4] = mf_make_pe(f[4], sizeof f[4], p2, 2, NULL);
+	for (i = 0; i < 5u; i++) {
+		fp[i] = f[i];
+		OKF(fn[i] != 0, "file %u is made", i);
+	}
+	for (i = 0; i < sizeof scenes / sizeof scenes[0]; i++)
+		e2e_scene_run(&scenes[i], fp, fn, 5);
+}
+
+/*
+ * EVERY LEAF KIND, FROM THE DRAFT TO THE ANSWER (owner, 2026-11-26): a string matcher (M), a block matcher (H), file metadata and
+ * the file format (F) and anomalies (A), several of each, named in conditions with &, |, ! and parentheses; Generate writes each
+ * under its panel name (KOF_DIAG_FACT(F1, ...), KOF_DIAG_ANOMALY(A1, ...), KOF_DIAG_SIMILAR(H1, ...), KOF_DIAG_EXPR(M1 && F1)),
+ * the reader reads it back, the builder builds it and the engine answers it on constructed bytes, each condition both ways.
+ * A block matcher a condition names is that condition's and no file of its own. RED on the old tree: no leaf F, A or H in a
+ * condition existed (the expression held string matcher numbers). What the old tests missed: (a).
+ */
+static void leaves_chain(void)
+{
+	const struct kof_parser *ep = kof_parser_of(KOF_FMT_ELF);
+	static uint8_t x[0x600], y[0x600], bx[BLK + 12u];
+	struct scene sc;
+	char msg[400], *t;
+	kof_engine *eng;
+	kof_scanner *scn;
+	struct seen s;
+	uint64_t word = 0;
+	uint32_t g, blk, b, yes_bit = 64, no_bit = 64;
+	int f1, f2, a1, a2, idx;
+	static const struct { const char *expr; int on_x, on_y; } cases[] = {
+		{ "M1&F1&A1",        1, 0 },     /* a string, a count, an anomaly */
+		{ "M1&F2",           0, 0 },     /* the file is not a PE */
+		{ "(F2|A1)&M1",      1, 0 },
+		{ "!(M1|F2)|A2",     0, 1 },     /* neither on Y, and A2 is raised on neither */
+		{ "F1&!A2&!F2",      1, 1 },     /* facts only: both are ELFs with two segments */
+	};
+	static const struct { const char *expr; int on_bx, on_b; } bcases[] = {
+		{ "M1&H1&F1&!A1",    1, 0 },     /* every kind: a blob has no ELF anomaly, so !A1 */
+		{ "(M1|H1)&A1",      0, 0 },
+		{ "H1&!M1",          0, 1 },
+	};
+	size_t i;
+
+	if (!ep) {
+		OKF(0, "no ELF parser");
+		return;
+	}
+	/* X: an ELF with the marker in its code; Y: the same ELF, nothing in it */
+	make_elf(x, &(struct put){ 0x100, 12u, "alpha-marker" }, 1u);
+	make_elf(y, NULL, 0);
+	{
+		struct kof_obj_ctx ctx;
+		void *view = calloc(1, ep->view_size);
+
+		memset(&ctx, 0, sizeof ctx);
+		if (view && ep->parse(kof_buf_make(x, sizeof x), view, &ctx))
+			word = ep->anomalies(view);
+		free(view);
+	}
+	for (b = 0; b < 64u; b++) {
+		const char *an = ep->anomaly_name(b);
+
+		if (!an || kof_parser_anomaly_bit(ep, an) != (int)b)
+			continue;
+		if (((word >> b) & 1u) && yes_bit == 64)
+			yes_bit = b;
+		if (!((word >> b) & 1u) && no_bit == 64)
+			no_bit = b;
+	}
+	OKF(yes_bit < 64 && no_bit < 64, "the ELF raises an anomaly and leaves one");
+	header();
+	decl_text((const uint8_t *)"alpha-marker", 12u);
+	g = matcher(1, 0, CODE);
+	use(0, g);
+	f1 = draft_fleaf_add(&E, KOF_FACT_SEGMENTS, 2);
+	f2 = draft_fleaf_add(&E, KOF_FACT_FORMAT, KOF_FMT_PE);
+	a1 = draft_aleaf_add(&E, ((uint64_t)KOF_FMT_ELF << 32) | yes_bit);
+	a2 = draft_aleaf_add(&E, ((uint64_t)KOF_FMT_ELF << 32) | no_bit);
+	OKF(f1 == 0 && f2 == 1 && a1 == 0 && a2 == 1, "the leaves are made (%d %d %d %d)", f1, f2, a1, a2);
+	/* a third fact no condition names: in no file */
+	idx = draft_fleaf_add(&E, KOF_FACT_SIZE_MIN, 1);
+	OKF(idx == 2, "a leaf no condition names is still a leaf of the draft");
+	for (i = 0; i < sizeof cases / sizeof cases[0]; i++)
+		condition(cases[i].expr, KOF_MALTYPE_BOTNET, "flood");
+	scene_new(&sc, "leaves");
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 5, "five conditions are five files (%s)", msg);
+	OKF(count_files(sc.gen) == 5u, "and five are there");
+	t = gen_file(&sc, "botnet_mirai_flood_01.c");
+	OKF(t && strstr(t, "KOF_DIAG_FIND(M1, KOF_FIND_ANY, r0, s1);") && strstr(t, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 2);") &&
+	    strstr(t, "KOF_DIAG_ANOMALY(A1, KOF_FMT_ELF, ") && strstr(t, "KOF_DIAG_EXPR(M1 && F1 && A1);") && !strstr(t, "F3"),
+	    "condition 1 is its leaves under their panel names and nothing else");
+	free(t);
+	t = gen_file(&sc, "botnet_mirai_flood_02.c");
+	OKF(t && strstr(t, "KOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_PE);"), "the file format is a fact leaf written by its word");
+	free(t);
+	t = gen_file(&sc, "botnet_mirai_flood_04.c");
+	OKF(t && strstr(t, "KOF_DIAG_EXPR(!(M1 || F2) || A2);"), "a negated group over two kinds");
+	free(t);
+	OKF(build(&sc) == 0, "the generated files build");
+	eng = keng_open(sc.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (!scn) {
+		OKF(0, "the leaves database does not open");
+		keng_close(eng);
+		free_draft();
+		return;
+	}
+	OKF(kdb_diag_refused(eng) == 0, "no generated record is refused");
+	scan(scn, x, sizeof x, &s);
+	for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		char nm[64];
+
+		snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", (unsigned)(i + 1u));
+		OKF(has(&s, nm) == cases[i].on_x, "on X, %s (%s) answered %d", nm, cases[i].expr, has(&s, nm));
+	}
+	scan(scn, y, sizeof y, &s);
+	for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		char nm[64];
+
+		snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", (unsigned)(i + 1u));
+		OKF(has(&s, nm) == cases[i].on_y, "on Y, %s (%s) answered %d", nm, cases[i].expr, has(&s, nm));
+	}
+	kscan_free(scn);
+	keng_close(eng);
+	/* the operator of a fact block's clause changes what is written and what holds: F1 "> 2" on two segments is false */
+	E.dr.mb[0].cl.op = KOF_MO_GT;
+	E.dr.n_cnd = 0;
+	condition("F1", KOF_MALTYPE_BOTNET, "flood");
+	scene_new(&sc, "leaves_op");
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 1, "one file (%s)", msg);
+	t = gen_file(&sc, "botnet_mirai_flood_01.c");
+	OKF(t && strstr(t, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_GT, 2);"), "the comparison is written joined to its fact");
+	free(t);
+	OKF(build(&sc) == 0, "and it builds");
+	eng = keng_open(sc.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (scn) {
+		scan(scn, y, sizeof y, &s);
+		OKF(!has(&s, "botnet_mirai_flood_01"), "two segments are not more than two");
+	}
+	kscan_free(scn);
+	keng_close(eng);
+	free_draft();
+
+	/* MANY MARKERS IN ONE MATCHER (2026-11-26: a condition's elements grow): 200 markers, the last of them in X's code - generated,
+	 * built and answered by Find any */
+	{
+		uint32_t k;
+		char w[16];
+
+		header();
+		g = matcher(1, 0, CODE);
+		for (k = 0; k < 200u; k++) {
+			snprintf(w, sizeof w, k == 199u ? "alpha-marker" : "zq%06u", k);
+			decl_text((const uint8_t *)w, (uint32_t)strlen(w));
+			use(k, g);
+		}
+		condition("M1", KOF_MALTYPE_BOTNET, "flood");
+		scene_new(&sc, "leaves_many");
+		OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 1, "a matcher of 200 markers is written (%s)", msg);
+		t = gen_file(&sc, "botnet_mirai_flood_01.c");
+		OKF(t && count_of(t, "KOF_DEFINE_STR(") == 200 && strstr(t, ", s200);"), "with its 200 markers");
+		free(t);
+		OKF(build(&sc) == 0, "and it builds");
+		eng = keng_open(sc.db);
+		scn = eng ? kscan_new(eng) : NULL;
+		if (scn) {
+			scan(scn, x, sizeof x, &s);
+			OKF(has(&s, "botnet_mirai_flood_01"), "Find any over 200 markers finds the one that is there");
+			scan(scn, y, sizeof y, &s);
+			OKF(!has(&s, "botnet_mirai_flood_01"), "and not on an object that has none");
+		} else {
+			OKF(0, "the many-markers database does not open");
+		}
+		kscan_free(scn);
+		keng_close(eng);
+		free_draft();
+	}
+
+	/* EVERY KIND IN ONE CONDITION, on a blob whose bytes are the block, with the marker after it: M, H, F and A together */
+	header();
+	E.dr.fmt_mask = 1u << KOF_FMT_UNKNOWN;
+	decl_text((const uint8_t *)"alpha-marker", 12u);
+	g = matcher(1, 0, KOF_SCAN_ALL);
+	use(0, g);
+	blk = add_block(0xA11CE5u, "KOF_SCAN_ALL");
+	(void)sim_matcher(blk, 60, KOF_MALTYPE_BOTNET, "flood");
+	OKF(draft_fleaf_add(&E, KOF_FACT_SIZE_MIN, BLK) == 0 && draft_aleaf_add(&E, ((uint64_t)KOF_FMT_ELF << 32) | yes_bit) == 0,
+	    "a size and an anomaly");
+	for (i = 0; i < sizeof bcases / sizeof bcases[0]; i++)
+		condition(bcases[i].expr, KOF_MALTYPE_BOTNET, "flood");
+	scene_new(&sc, "leaves_blob");
+	OKF(draft_generate(&E, sc.gen, msg, sizeof msg) == 3, "three conditions are three files; the block they name is none (%s)", msg);
+	t = gen_file(&sc, "botnet_mirai_flood_01.c");
+	OKF(t && strstr(t, "KOF_DIAG_SIMILAR(H1, 60, b0);") && strstr(t, "KOF_DIAG_EXPR(M1 && H1 && F1 && !A1);") &&
+	    count_of(t, "KOF_MUTATION_BLOCK(") == 1, "a block matcher is the leaf H1 of the condition that names it");
+	free(t);
+	OKF(build(&sc) == 0, "the blob files build");
+	eng = keng_open(sc.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (scn) {
+		make_bytes(bx, 0xA11CE5u);
+		memcpy(bx + BLK, "alpha-marker", 12u);
+		scan(scn, bx, sizeof bx, &s);
+		for (i = 0; i < sizeof bcases / sizeof bcases[0]; i++) {
+			char nm[64];
+
+			snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", (unsigned)(i + 1u));
+			OKF(has(&s, nm) == bcases[i].on_bx, "the block and the marker: %s (%s) answered %d", nm, bcases[i].expr, has(&s, nm));
+		}
+		scan(scn, bx, BLK, &s);
+		for (i = 0; i < sizeof bcases / sizeof bcases[0]; i++) {
+			char nm[64];
+
+			snprintf(nm, sizeof nm, "botnet_mirai_flood_%02u", (unsigned)(i + 1u));
+			OKF(has(&s, nm) == bcases[i].on_b, "the block alone: %s (%s) answered %d", nm, bcases[i].expr, has(&s, nm));
+		}
+	} else {
+		OKF(0, "the blob database does not open");
+	}
+	kscan_free(scn);
+	keng_close(eng);
+	free_draft();
+}
+
 int main(void)
 {
 	if (access(builder, X_OK) != 0) {
@@ -1593,9 +2552,15 @@ int main(void)
 	determinism();
 	free_draft();
 	block_units();
+	shared_block();
 	options();
 	refusals();
 	gate_draft();
+	leaves_chain();
+	structure_chain();
+	metadata_blocks();
+	metadata_ids();
+	metadata_e2e();
 	if (!failures)
 		rm_all(root);       /* a failing run leaves its scratch tree for whoever reads the failure */
 	if (failures) {

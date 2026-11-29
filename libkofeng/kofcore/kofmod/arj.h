@@ -28,7 +28,7 @@
  *             what a decoder must do - and the one this build decodes. The
  *             entry names it in coding[0] and carries the ORIGINAL SIZE in
  *             out_hint, because that coding has no end marker and stops on the
- *             count - see KOF_UNP_LZHUF_ARJ. Decoding is bases/decomp/arj.c's,
+ *             count - see KUNCOAT_METHOD_LZHUF_ARJ. Decoding is bases/decomp/arj.c's,
  *             not the host's.
  *   4         a different coding with no decoder here.
  *

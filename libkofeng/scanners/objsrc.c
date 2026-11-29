@@ -119,9 +119,17 @@ struct kof_objsrc {
 	 * because the calloc'd zero would mean entry 0. */
 	uint32_t           entry_of;
 	uint32_t           kind;
-	/* See kof_src_declare_evidence_only in objsrc.h. Zero (the calloc'd
-	 * default) is the ordinary object: a scan target like any other. */
-	uint8_t            evidence_only;
+	/* See kof_src_declare_stands_for_parent in objsrc.h. Zero for every object
+	 * but the view of a carved, executed payload. */
+	uint8_t            stands_for_parent;
+	/* See kof_src_declare_place in objsrc.h: where in a text parent this object was taken from, when the producer said. */
+	uint8_t            has_place;
+	uint64_t           place_at, place_line, place_col;
+	/* See kof_src_declare_level in objsrc.h: how this object came from its parent (enum kof_child_level, KOF_LEVEL_NONE
+	 * for a root) and what the producing step did to its bytes (KOF_XF_*, and the decoder's method). */
+	uint8_t            level;
+	uint32_t           xf, xf_method;
+	const char        *made_by;
 
 	/* What the producer said this object's regions are - see the note in
 	 * objsrc.h. Empty for every source but a normalised view. */
@@ -144,6 +152,10 @@ struct kof_objsrc {
 	 * see kof_src_declare_fixed. Owned, freed with the source. */
 	struct kof_range     *fixed;
 	uint32_t              n_fixed;
+	/* THE RANGES OF THIS OBJECT THAT ARE STILL CIPHERTEXT, in its own offsets - see
+	 * kof_src_declare_cipher. Owned, freed with the source. */
+	struct kof_range     *cipher;
+	uint32_t              n_cipher;
 
 	/*
 	 * WHAT THE PRODUCER SAYS THE OBJECT IS - the image description carried
@@ -305,15 +317,69 @@ uint32_t kof_src_kind_of(const struct kof_objsrc *s)
 	return s ? s->kind : 0u;
 }
 
-void kof_src_declare_evidence_only(struct kof_objsrc *s, int evidence_only)
+void kof_src_declare_stands_for_parent(struct kof_objsrc *s, int stands)
 {
 	if (s)
-		s->evidence_only = (uint8_t)(evidence_only != 0);
+		s->stands_for_parent = (uint8_t)(stands != 0);
 }
 
-int kof_src_evidence_only_of(const struct kof_objsrc *s)
+int kof_src_stands_for_parent_of(const struct kof_objsrc *s)
 {
-	return s && s->evidence_only;
+	return s && s->stands_for_parent;
+}
+
+void kof_src_declare_place(struct kof_objsrc *s, const struct kof_src_place *at)
+{
+	if (!s)
+		return;
+	s->has_place = (uint8_t)(at != NULL);
+	s->place_at = at ? at->at : 0u;
+	s->place_line = at ? at->line : 0u;
+	s->place_col = at ? at->col : 0u;
+}
+
+int kof_src_place_of(const struct kof_objsrc *s, struct kof_src_place *out)
+{
+	int is = s && s->has_place;
+
+	if (out) {
+		out->at = is ? s->place_at : 0u;
+		out->line = is ? s->place_line : 0u;
+		out->col = is ? s->place_col : 0u;
+	}
+	return is;
+}
+
+void kof_src_declare_level(struct kof_objsrc *s, uint32_t level, uint32_t xf, uint32_t xf_method)
+{
+	if (!s)
+		return;
+	s->level = (uint8_t)level;
+	s->xf = xf;
+	s->xf_method = xf_method;
+}
+
+void kof_src_declare_made_by(struct kof_objsrc *s, const char *name)
+{
+	if (s)
+		s->made_by = name;
+}
+
+const char *kof_src_made_by(const struct kof_objsrc *s)
+{
+	return s ? s->made_by : NULL;
+}
+
+uint32_t kof_src_level_of(const struct kof_objsrc *s)
+{
+	return s ? s->level : (uint32_t)KOF_LEVEL_NONE;
+}
+
+uint32_t kof_src_xf_of(const struct kof_objsrc *s, uint32_t *method)
+{
+	if (method)
+		*method = s ? s->xf_method : 0u;
+	return s ? s->xf : 0u;
 }
 
 uint8_t kof_src_fmt_of(const struct kof_objsrc *s)
@@ -921,6 +987,32 @@ int kof_src_declare_fixed(struct kof_objsrc *s, const struct kof_range *v, uint3
 	return 1;
 }
 
+int kof_src_declare_cipher(struct kof_objsrc *s, const struct kof_range *v, uint32_t n)
+{
+	struct kof_range *own;
+
+	if (!s || !v || !n)
+		return 1;
+	own = malloc((size_t)n * sizeof *own);
+	if (!own) {
+		KOF_TRACE("[src] declare_cipher: %u-entry table could not be allocated, the object carries none\n",
+			  (unsigned)n);
+		return 0;       /* the caller says so: an object that does not know it holds ciphertext is not complete */
+	}
+	memcpy(own, v, (size_t)n * sizeof *own);
+	free(s->cipher);
+	s->cipher = own;
+	s->n_cipher = n;
+	return 1;
+}
+
+const struct kof_range *kof_src_cipher_of(const struct kof_objsrc *s, uint32_t *n)
+{
+	if (n)
+		*n = s ? s->n_cipher : 0u;
+	return s ? s->cipher : NULL;
+}
+
 int kof_src_declare_desc(struct kof_objsrc *s, const struct kof_src_desc *d)
 {
 	void *own;
@@ -1003,6 +1095,7 @@ void kof_src_unref(struct kof_objsrc *s)
 		free(s->syms);
 		free(s->funcs);
 		free(s->fixed);
+		free(s->cipher);
 		free(s->desc_info);
 		kof_prod_unref(s->prod);
 		/* The record's own charge, read before the free and given back after it. */
@@ -1021,6 +1114,33 @@ void kof_src_unref(struct kof_objsrc *s)
 		 * that depth on the C stack. */
 		s = parent;
 	}
+}
+
+int kof_src_rebytes(struct kof_objsrc *s, uint8_t *bytes, uint64_t len)
+{
+	uint64_t old;
+
+	if (!s || !bytes) {
+		free(bytes);
+		return 0;
+	}
+	old = s->produced;
+	kof_unmap_file(s->map, s->map_len);
+	s->map = NULL;
+	s->map_len = 0;
+	free(s->heap);
+	if (s->parent) {
+		kof_src_unref(s->parent);
+		s->parent = NULL;
+	}
+	s->heap = bytes;
+	s->p = bytes;
+	s->n = len;
+	s->produced = len;
+	/* the old bytes are gone now: what they held goes back to the account they came from */
+	if (old && s->on_free)
+		s->on_free(s->on_free_arg, old);
+	return 1;
 }
 
 kof_buf kof_src_buf(const struct kof_objsrc *s)

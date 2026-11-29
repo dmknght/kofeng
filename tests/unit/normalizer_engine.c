@@ -60,12 +60,13 @@
 
 struct eo {
 	char     name[96];
-	uint32_t kind, broken, n;
+	uint32_t kind, level, broken, n;
 	char     find[10][120];
 	uint8_t *bytes;
 	uint64_t len;
 	struct kof_range *fixed;        /* kof_result.fixed, copied */
 	uint32_t n_fixed;
+	uint8_t  stands;                /* kof_result.stands_for_parent */
 };
 
 struct er {
@@ -88,7 +89,9 @@ static int collect(const char *name, const void *bytes, uint64_t len, const stru
 	memset(o, 0, sizeof *o);
 	snprintf(o->name, sizeof o->name, "%s", name ? name : "");
 	o->kind = res->entry_kind;
+	o->level = res->level;
 	o->broken = res->broken;
+	o->stands = res->stands_for_parent;
 	o->n = got.n;
 	for (i = 0; i < got.n && i < 10u; i++)
 		snprintf(o->find[i], sizeof o->find[i], "%s", got.name[i]);
@@ -154,7 +157,7 @@ static const struct eo *view_of(const struct er *r)
 	unsigned i;
 
 	for (i = 1; i < r->n; i++)
-		if (r->o[i].kind == KOF_ENT_NORMALIZED)
+		if (r->o[i].level == KOF_LEVEL_NORMALIZE)
 			return &r->o[i];
 	return NULL;
 }
@@ -362,6 +365,8 @@ static void one_matrix_cell(kof_scanner *sc, unsigned fmt, const struct layout *
 		er_free(&r);
 		return;
 	}
+	/* a PE or ELF view does not stand for its parent: both rows stay (owner, 2026-11-18: "PE,ELF sẽ nghiên cứu sau") */
+	NCKF(!v->stands && !r.o[0].stands, "%s: a PE/ELF view carries stands_for_parent", what);
 	/* the decoded string is on the view and not on the parent */
 	NCKF(!has(&r.o[0], decoded_rule(pe)), "%s: the parent matched the decoded rule", what);
 	NCKF(has(v, decoded_rule(pe)), "%s: the view did not match the decoded rule", what);
@@ -985,7 +990,7 @@ static void strtab_view(void)
 		NCKF(v && memmem(v->bytes, v->len, "NormStrTabCanary-23: some neutral text, 4 words", 47u) != NULL,
 		     "key %02x: the text is not in the view", keys[i]);
 		NCKF(!memmem(img, n, "NormStrTabCanary", 16u), "key %02x: the parent holds the text", keys[i]);
-		NCKF(v && v->len > 0 && v->kind != 0, "key %02x: the view is not marked", keys[i]);
+		NCKF(v && v->len > 0 && v->level == KOF_LEVEL_NORMALIZE, "key %02x: the view is not marked", keys[i]);
 		er_free(&r);
 	}
 	/* fifteen records: below the floor, and nothing else in the object makes a view */

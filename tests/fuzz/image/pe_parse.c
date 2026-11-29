@@ -201,6 +201,17 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 	FZ_CHECK(c, s->info.nsec <= s->info.nsec_claimed, "clamped section count above the claimed one");
 	FZ_CHECK(c, s->info.entry_sec <= s->info.nsec, "entry section index past the table");
 	fz_digest(c, s->info.nsec + ((uint64_t)s->info.nsec_claimed << 16) + (s->info.entry_rva << 32));
+	/* the kind and the start points (pe_kind.c): bounded, one decision, the same answer when asked again */
+	{
+		const struct kgenome_starts was = s->info.starts;
+		const uint8_t kind = s->info.kind;
+
+		FZ_CHECK(c, s->info.starts.n <= KGENOME_STARTS_MAX && kind < KGENOME_PE_K_COUNT, "a start list past its cap or a kind past the enum");
+		FZ_CHECK(c, s->obj.subtype == kgenome_pe_kind_axis(kind), "the prefilter axis is not the kind's");
+		kgenome_pe_kind_decide(f, &s->info);
+		FZ_CHECK(c, s->info.kind == kind && !memcmp(&was, &s->info.starts, sizeof was), "the kind decision moved when asked again");
+		fz_digest(c, kind + ((uint64_t)s->info.starts.n << 8) + ((uint64_t)s->info.starts.n_bad << 16));
+	}
 	ia.c = ea.c = c;
 	ia.n = ea.n = n;
 	ia.calls = ea.calls = 0;
@@ -246,5 +257,5 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 
 FZ_ADAPTER(pe_parse, .name = "kgenome/pe_image", .covers = "kgenome_pe_image_parse kgenome_pe_sniff kgenome_pe_imports kgenome_pe_exports "
 	   "kgenome_pe_imptab_build kgenome_pe_imptab_free kgenome_pe_imptab_is_of kgenome_pe_imp_name kgenome_pe_coff_syms "
-	   "kgenome_pe_export_is_forwarder kgenome_pe_coff_count",
+	   "kgenome_pe_export_is_forwarder kgenome_pe_coff_count kgenome_pe_kind_decide",
 	   .shape = FZ_PARSE, .seeds = seeds, .dict = dict, .parse = parse, .walk = walk);

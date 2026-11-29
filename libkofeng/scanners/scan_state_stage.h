@@ -67,13 +67,15 @@ struct kof_scan_ledger {
 	 */
 	uint64_t emu_insn_left;
 	uint32_t emu_floor_left;
+	/* THE STEPS THIS TREE'S METADATA OBJECT IDS MAY STILL TAKE - KOF_SCAN_META_WORK, see there; charged by objctx_diag_form.c. */
+	uint64_t meta_work_left;
 	/*
 	 * THE BYTES THIS TREE MAY STILL OFFER AS WINDOWS. A window is a child that is a view of
 	 * its parent's bytes: it costs no produced byte, no memory and no budget, but it is
 	 * SCANNED, so many windows aimed at one blob multiply the work with nothing charged.
 	 * What a legitimate tree offers is each object's bytes about once, so the sum cannot
 	 * pass the root plus everything the tree may produce - which is the number the
-	 * produced-bytes budget already is (see kof_scan_budget). Past it oc_window refuses and
+	 * produced-bytes budget already is (see kof_scan_budget). Past it oc_rebuild_window refuses and
 	 * the tree says Limit: a bomb of windows is bounded by the same figure as a bomb of
 	 * decoded bytes, and no archive that lists an entry twice is refused for it. This was
 	 * "twice the archive's length", in zip.c alone, and refused a zip that listed every

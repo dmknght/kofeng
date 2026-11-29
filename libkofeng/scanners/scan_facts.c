@@ -278,10 +278,15 @@ static void view_charge(struct kof_scanner *sc, uint8_t fmt, void *view)
 const void *oc_view_next(const struct kof_obj_ctx *ctx, uint32_t *cursor)
 {
 	const struct kof_view_ops *o = kof_view_ops_of(ctx->format);
+	const void *row;
+	struct kof_scanner *sc = kof_scan_of(ctx);
 
 	if (!o || !ctx->file_header || !cursor)
 		return NULL;
-	return o->next((void *)(uintptr_t)ctx->file_header, cursor);
+	row = o->next((void *)(uintptr_t)ctx->file_header, cursor);
+	if (sc)
+		sc->obj.open.view_row = row;
+	return row;
 }
 
 void sx_views_release(struct kof_scanner *sc)
@@ -556,6 +561,12 @@ void sx_identify(struct kof_scanner *sc, kof_buf buf, struct kof_obj_ctx *ctx,
 #define DENSE_MIN_SEC   (64u << 10)
 #define DENSE_EIGHTHS_R 63u             /* 7.875 bits per byte */
 
+/* KNOWN DEFECT THM2-D1 (2026-11-24, M) [sev L]: sx_dense_code_unread reads a managed (.NET) image's code section - metadata, IL and its
+ * resources, which a .NET packer's payload makes 8.00 bits a byte - as "code this scan never saw" and says UNSUPPORTED of a decrypted assembly.
+ * Trigger: an emulated Themida .NET image whose entry is outside .text (kiskis.exe //0//0 on base: entry 0x525721 in .themida). Effect: a
+ * finished object reads "Unsupported"; since the rebuilt entry is 0 for a managed image (pe_oep) the entry section is not valid and the check
+ * returns early, so it no longer fires there. Reproducer: kofscanner --heur 2 on a read-only copy of fix_std/corp_thm/kiskis.exe (base tree).
+ * Fix: skip an image with a CLR directory (kgenome_pe_info, dir 14): its code section is not native code. */
 void sx_dense_code_unread(struct kof_scanner *sc,
 			      const struct kof_obj_ctx *ctx)
 {
@@ -611,7 +622,7 @@ void sx_lib_facts(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 {
 	sc->cur.lib.n = 0;
 	sc->cur.lib_ok = 0;
-	if (kof_src_kind_of(sc->cur.src) == KOF_ENT_NORMALIZED) {
+	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE) {
 		/*
 		 * A VIEW KNOWS WHERE ITS LIBRARY IS BECAUSE IT WAS TOLD.
 		 *

@@ -6,6 +6,7 @@
  */
 
 #include "objtree.h"
+#include "objctx_int.h"
 #include "../kofcore/kofdebug.h"
 
 /*
@@ -72,7 +73,7 @@ uint32_t kof_objtree_declared(const struct kof_obj_ctx *ctx,
 		KOF_TRACE("[tree] declared carried files: gate closed, deep scan is off\n");
 		return 0;
 	}
-	if (!ctx->entries || !ctx->content || !ctx->content->window)
+	if (!ctx->entries)
 		return 0;
 	n = ctx->entries(ctx, &tab);
 	if (!tab)
@@ -103,7 +104,7 @@ uint32_t kof_objtree_declared(const struct kof_obj_ctx *ctx,
 		 * A coding chain says the range holds the file coded, so
 		 * windowing it hands on compressed bytes under the file's name
 		 * - a child that is not the thing it claims to be. Decoding is
-		 * a module's, through kof_unpack_at, for the same reason the
+		 * a module's, through kuncoat_decompress, for the same reason the
 		 * scattered case is: producing bytes is not pointing at them.
 		 *
 		 * KOF_ENT_F_CODED_UNKNOWN is the same answer with the chain
@@ -167,8 +168,11 @@ uint32_t kof_objtree_declared(const struct kof_obj_ctx *ctx,
 		 * stream, where four rows of twelve were wrong and every one of
 		 * them looked plausible.
 		 */
-		if (ctx->content->name_next)
-			ctx->content->name_next(ctx, e->name_off, e->name_len);
+		struct kof_rebuild_id_req id = { sizeof id, 0, 0, 0, 0, { 0, 0 }, 0, 0, NULL };
+		const struct oc_rebuild_req h = { &id, KOF_LEVEL_CONTAINER, 0, 0, NULL };
+
+		id.name_off = e->name_off;
+		id.name_len = e->name_len;
 		/*
 		 * AND WHAT THE PARSER WAS WILLING TO CALL IT.
 		 *
@@ -181,23 +185,24 @@ uint32_t kof_objtree_declared(const struct kof_obj_ctx *ctx,
 		 * attachment whose contents the container does not know, and
 		 * the sniff chain then decides.
 		 */
-		if (ctx->content->child_format)
-			ctx->content->child_format(ctx, e->format);
+		id.fmt = e->format;
 		/* And what it is for, which also names it when name_next above
 		 * found nothing - see child_kind. */
-		if (ctx->content->child_kind)
-			ctx->content->child_kind(ctx, e->kind);
+		id.kind = e->kind;
 		/* And which entry it is, so a host can show one row for the
 		 * declared extent and its content rather than two. */
-		if (ctx->content->child_entry)
-			ctx->content->child_entry(ctx, e->index);
+		id.entry = e->index;
+		id.entry_set = 1;
+		/* All of it in the one declaration every producer makes, a module's or the host's, with the
+		 * level the host's own producer says: these are the members the parse declared. */
+		(void)oc_rebuild_host(ctx, &h);
 
 		/*
 		 * A window and not an emit: the bytes are in the parent
 		 * already, and copying them would charge the budget for
 		 * something the scanner can look at through a different offset.
 		 */
-		if (!ctx->content->window(ctx, e->off, e->len)) {
+		if (!oc_rebuild_window(ctx, e->off, e->len)) {
 			KOF_TRACE("[tree] entry %u: window refused, kid_push has said why\n", (unsigned)i);
 			break;      /* refused, and kid_push has said why */
 		}

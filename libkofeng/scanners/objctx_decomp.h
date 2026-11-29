@@ -73,8 +73,8 @@ struct sink_carry {
 /*
  * A sink that stops once the expansion bound is reached.
  *
- * Wrapping rather than checking inside oc_emit because the bound depends on the
- * INPUT to one decode, which oc_emit has no way to see - it is handed bytes, not
+ * Wrapping rather than checking inside oc_rebuild_write because the bound depends on the
+ * INPUT to one decode, which oc_rebuild_write has no way to see - it is handed bytes, not
  * the stream they came from.
  */
 struct expand_sink {

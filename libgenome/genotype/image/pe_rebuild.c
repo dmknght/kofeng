@@ -414,6 +414,11 @@ uint32_t kgenome_pe_layout_of(kof_buf img, struct kgenome_sec_decl *out, uint32_
 			/* SECURITY's "RVA" is a file offset into a file this
 			 * child is not, and BASERELOC names the packer's own
 			 * table. Neither survives the move. */
+			/* KNOWN DEFECT THM8-D1 (2026-11-24, M) [sev L]: kgenome_pe_layout_of drops BASERELOC also when the header in the image is the
+			 * program's own, restored by the protector before the hand-over. Trigger: a Themida .NET i386 run (update_v101 //0//0). Effect:
+			 * the run's image header has 5: 0x1bff0/0xc (the stub's own table), the child has none; a dumper keeps the header the process has.
+			 * Reproducer: fix_thm8/work/inv/probe with PROBE_IMG on m7_update_v101.exe/obj01.bin vs dumpkids obj02. Fix: the rebuild says
+			 * whose header it wrote (a run's in-memory header) and that header's BASERELOC is kept; a packer's stays dropped. */
 			if (i == KGENOME_PE_DIR_SECURITY ||
 			    i == KGENOME_PE_DIR_BASERELOC)
 				continue;
@@ -516,6 +521,21 @@ static uint64_t pi_len(const char *s)
  * size first and this checks again: the size is computed from the same pool,
  * but the image may be smaller than the layout the caller promised.
  */
+/*
+ * A NEW DESCRIPTOR WHERE THE SLOTS STOP BEING CONSECUTIVE, not only where the library changes.
+ *
+ * A descriptor names ONE IAT, FirstThunk, and its n-th lookup entry binds the n-th slot after it: so
+ * the entries of one descriptor must sit in consecutive slots. Two runs of the same library with
+ * something between them - a table a loader rebuilt, where a zero or a slot of its own separates the
+ * blocks (THM imports, fis_0D43BB34: kernel32 30 slots at 0x49a320, a foreign value, kernel32 8 more at
+ * 0x49a418) - were written as one descriptor, and the second run's names were bound to the slots right
+ * after the first run's, which hold something else. A slot the caller did not know (0) follows anything.
+ */
+static int pi_gap(const struct kgenome_imp_decl *d, uint64_t prev_slot, uint32_t step)
+{
+	return prev_slot && d->iat_rva && d->iat_rva != prev_slot + step;
+}
+
 static uint64_t pi_walk(uint8_t *img, uint64_t img_n, uint64_t base,
 			const struct kgenome_imp_decl *imp, uint32_t n,
 			const char *pool, uint64_t pool_n, int is64)
@@ -534,7 +554,7 @@ static uint64_t pi_walk(uint8_t *img, uint64_t img_n, uint64_t base,
 	const uint32_t step = is64 ? 8u : 4u;
 	const uint64_t ord_flag = is64 ? 0x8000000000000000ull : 0x80000000ull;
 	uint32_t i, nmod = 0, nfn = 0;
-	uint64_t strn = 0, ilt, str, w_ilt, w_str;
+	uint64_t strn = 0, ilt, str, w_ilt, w_str, prev_slot = 0;
 	const char *prev = NULL;
 
 	if (!imp || !n || !pool)
@@ -547,11 +567,12 @@ static uint64_t pi_walk(uint8_t *img, uint64_t img_n, uint64_t base,
 		if (!d || !*d)
 			return 0;
 		if (!prev || pi_len(d) != pi_len(prev) ||
-		    memcmp(d, prev, (size_t)pi_len(d)) != 0) {
+		    memcmp(d, prev, (size_t)pi_len(d)) != 0 || pi_gap(&imp[i], prev_slot, step)) {
 			nmod++;
 			strn += pi_len(d) + 1u;
 			prev = d;
 		}
+		prev_slot = imp[i].iat_rva;
 		if (!imp[i].ordinal) {
 			const char *f = pi_str(pool, pool_n, imp[i].fn_off);
 
@@ -603,6 +624,7 @@ static uint64_t pi_walk(uint8_t *img, uint64_t img_n, uint64_t base,
 	w_ilt = ilt;
 	w_str = str;
 	prev = NULL;
+	prev_slot = 0;
 	nmod = 0;
 	for (i = 0; i < n; i++) {
 		const char *d = pi_str(pool, pool_n, imp[i].dll_off);
@@ -618,7 +640,7 @@ static uint64_t pi_walk(uint8_t *img, uint64_t img_n, uint64_t base,
 		if (!d || !*d)
 			return 0;
 		if (!prev || pi_len(d) != pi_len(prev) ||
-		    memcmp(d, prev, (size_t)pi_len(d)) != 0) {
+		    memcmp(d, prev, (size_t)pi_len(d)) != 0 || pi_gap(&imp[i], prev_slot, step)) {
 			uint64_t desc;
 
 			/*
@@ -683,6 +705,7 @@ static uint64_t pi_walk(uint8_t *img, uint64_t img_n, uint64_t base,
 			else
 				kof_st_le32(img + imp[i].iat_rva, (uint32_t)ent);
 		}
+		prev_slot = imp[i].iat_rva;
 		w_ilt += step;
 	}
 	return str + strn;

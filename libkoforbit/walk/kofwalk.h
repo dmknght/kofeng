@@ -66,7 +66,16 @@ enum kof_walk_kind {
 	 * at one instant, so there is nothing to key a cache on and nothing
 	 * to come back to - it is scanned now or not at all.
 	 */
-	KOF_WALK_BYTES
+	KOF_WALK_BYTES,
+
+	/*
+	 * A REGION WAS ENTERED, only when kof_walk_option.want_regions asks. `addr` and `len` are the region,
+	 * `label` its word, and `plat` the collector's own region row (struct kofa_region on Linux, struct
+	 * kofw_region on Windows), borrowed until the next call. Nothing is to be scanned for it: it is how a
+	 * caller that judges regions (CA's memory anomalies) sees every region this walk passes, in the same
+	 * walk that scans them, instead of opening the address space a second time.
+	 */
+	KOF_WALK_REGION
 };
 
 struct kof_walk_item {
@@ -124,6 +133,9 @@ struct kof_walk_item {
 	 * what came from the running process rather than from a file.
 	 */
 	const char *label;
+
+	/* KOF_WALK_REGION: the collector's own region row - see that kind. NULL otherwise. */
+	const void *plat;
 };
 
 /*
@@ -208,6 +220,10 @@ struct kof_walk_option {
 	 * file. There is nothing there for the comparison to find yet.
 	 */
 	int compare_modules;
+
+	/* Also hand out a KOF_WALK_REGION item for every region the walk enters. Off when zeroed, so a caller
+	 * that never asked sees exactly the items it saw before. */
+	int want_regions;
 };
 
 /*

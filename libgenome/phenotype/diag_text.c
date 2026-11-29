@@ -106,6 +106,9 @@ int kgenome_dtx_identc(const struct kgenome_dtx *x, uint8_t c)
 {
 	const char *e;
 
+	/* KNOWN DEFECT DTX-HI-1 (2026-11-22, M) [sev L]: kgenome_dtx_identc takes every byte >= 0x80 as a name byte in every row; perl (no `use utf8`) and sh end a name there.
+	 * Trigger: a perl or sh string "$a<e-acute>" (UTF-8 C3 A9 after the name). Effect: the variable is read as `a<e-acute>` and its value is not found.
+	 * Reproducer: tests/lib/genome/diag_text_interp_esc.c (rows pinned DTX-HI-1). Fix: a row flag for "high bytes are name bytes", off for perl and sh. */
 	if (kof_is_word_byte(c) || c >= 0x80u)
 		return 1;
 	e = x->lang->ident_extra;
@@ -566,8 +569,6 @@ int32_t kgenome_dtx_add_node(struct kgenome_dtx *x, uint32_t tok, uint16_t cap, 
 		return -1;
 	if (x->on_node && name)
 		x->on_node(x->user, name);
-	if (x->obf)
-		kgenome_dtx_obf_node(x, tok, cap);
 	if (x->stages & KGENOME_DTX_ST_PATH)
 		kgenome_dtx_ident_note(x, (int32_t)(x->s->n_hit - 1u), tok);
 	return (int32_t)(x->s->n_hit - 1u);

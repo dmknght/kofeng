@@ -169,10 +169,11 @@ void draw_hex(struct out *o, struct view *v)
  */
 int cmatch_ok(struct view *v, uint32_t c, uint32_t m)
 {
-	if (cnd_uses(&v->ed, &v->ed.dr.cnd[c], m))
+	uint8_t k;
+	uint32_t n;
+
+	/* A leaf of the draft, of any kind (owner, 2026-11-26: the condition is every leaf's), that this condition does not name. */
+	if (!kofeditor_leaf_of(&v->ed, m, &k, &n))
 		return 0;
-	/* A condition is made of string matchers: a block matcher is a unit of its own. */
-	if (grp_tab(&v->ed, m) != DT_PATTERNS)
-		return 0;
-	return 1;
+	return !cnd_uses(&v->ed, &v->ed.dr.cnd[c], m);
 }

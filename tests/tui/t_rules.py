@@ -27,15 +27,16 @@ def thresholds(v):
 # ------------------------------------------------------------------- matchers
 @case(A)
 def matcher_menu_kinds():
+    """[+ Matcher] adds a string matcher at once (owner 2026-11-25): no kind menu, find_at is the matcher's [+ Offset]."""
     with ko() as v:
         add_string(v, 'GCC')
         p = prow(v, '[+ Matcher]')
         v.click(*p)
-        for kind in ('find_str', 'find_at (offset)'):
-            check(v.has(kind, rows=(p[1] - 6, v.rows)), 'matcher kind %r not offered' % kind)
-        check(not v.has('find_similar'), 'find_similar is not a string matcher: ticking a block makes it')
-        v.esc()
-        check(not v.has('find_at (offset)'), 'menu stayed open after Esc')
+        rows = matcher_rows(v)
+        check(rows, 'no matcher row after [+ Matcher]')
+        y = rows[-1][1] + 1
+        check('Find any' in v.row(y) and '[+ Offset]' in v.row(y), 'second row: %r' % v.row(y)[:70])
+        check(not v.has('find_at (offset)') and not v.has('find_similar'), 'a kind menu is drawn')
 
 
 @case(A)
@@ -43,13 +44,14 @@ def add_find_str_matcher_row_and_remove_button():
     with ko() as v:
         add_string(v, 'GCC')
         add_matcher(v, 'find_str')
-        y = [y for y in panel(v) if re.match(r'\s+1\.\s+find_str', v.row(y))]
+        y = [y for k, y in matcher_rows(v) if k == 1]
         check(y, 'matcher row missing: %r' % [l[:60] for l in lines(v)][-9:])
         y = y[0]
-        check('Threshold' in v.row(y) and '[comment...]' in v.row(y), v.row(y)[:70])
+        check('[+]' in v.row(y) and '[comment...]' in v.row(y), v.row(y)[:70])
+        check('Find any' in v.row(y + 1), v.row(y + 1)[:70])
         x = v.row(y).rindex('[x]') + 1
         v.click(x, y)
-        check(not [1 for l in lines(v) if re.match(r'\s+1\.\s+find_str', l)], 'matcher not removed by [x]')
+        check(not matcher_rows(v), 'matcher not removed by [x]')
 
 
 @case(A)
@@ -57,14 +59,11 @@ def marker_popup_adds_marker_and_scopes_matcher_region():
     with ko() as v:
         add_string(v, 'GCC: (Debian')
         add_matcher(v, 'find_str')
-        y = [y for y in panel(v) if 'Markers: none yet' in v.row(y)][0]
-        v.click(v.row(y).index('[+ String]') + 3, y)
-        check(v.has('  1  str'), 'marker popup does not list the string')
-        x, yy = v.find('  1  str')
-        v.click(x + 4, yy)
-        check('Markers: 1' in txt(v), 'marker not attached: %r' % [l[:40] for l in lines(v)][-8:])
+        matcher_add_string(v, 1, 1)
+        y = matcher_rows(v)[0][1]
+        check(re.search(r'Region: \S+\s+1 \[\+\]', v.row(y)), 'marker not attached: %r' % v.row(y)[:70])
         check('WHOLE-FILE' in txt(v), 'matcher/region not scoped to WHOLE-FILE')
-        check('== 1 of 1' in txt(v), 'threshold not derived: %r' % txt(v)[-300:])
+        check('Find any' in v.row(y + 1) and ' of ' not in v.row(y + 1), 'mode row: %r' % v.row(y + 1)[:70])
 
 
 @case(A)
@@ -72,10 +71,10 @@ def marker_popup_esc_leaves_matcher_empty():
     with ko() as v:
         add_string(v, 'GCC')
         add_matcher(v, 'find_str')
-        y = [y for y in panel(v) if 'Markers: none yet' in v.row(y)][0]
-        v.click(v.row(y).index('[+ String]') + 3, y)
+        y = matcher_rows(v)[0][1]
+        v.click(v.row(y).index('[+]') + 1, y)
         v.esc()
-        check('Markers: none yet' in txt(v))
+        check(re.search(r'Region: \S+\s+\[\+\]', v.row(matcher_rows(v)[0][1])), 'a string was attached')
 
 
 @case(A)
@@ -84,17 +83,11 @@ def two_markers_one_matcher_threshold_counts():
         add_string(v, 'GCC: (Debian')
         add_string(v, 'GNU')
         add_matcher(v, 'find_str')
-        for n in (1, 2):
-            y = [y for y in panel(v) if re.search(r'Markers: (none yet|\d)', v.row(y)) and '[+ String]' in v.row(y)
-                 or 'Markers:' in v.row(y)][0]
-            xs = v.row(y).index('[+ String]') + 3 if '[+ String]' in v.row(y) else None
-            if xs is None:
-                break
-            v.click(xs, y)
-            p = v.find('  %d  str' % n)
-            if p:
-                v.click(p[0] + 4, p[1])
-        check(re.search(r'of 2', txt(v)) or re.search(r'of 1', txt(v)), 'threshold text: %r' % txt(v)[-200:])
+        matcher_add_string(v, 1, 1)
+        matcher_add_string(v, 1, 2)
+        y = matcher_rows(v)[0][1]
+        check(re.search(r'1, 2 \[\+\]', v.row(y)), 'two strings: %r' % v.row(y)[:70])
+        check(' of ' not in v.row(y + 1), 'an "of N" is drawn: %r' % v.row(y + 1)[:70])
 
 
 @case(A)
@@ -102,7 +95,7 @@ def matcher_comment_field_on_find_str():
     with ko() as v:
         add_string(v, 'GCC')
         add_matcher(v, 'find_str')
-        y = [y for y in panel(v) if 'Threshold' in v.row(y)][0]
+        y = matcher_rows(v)[0][1]
         x = v.row(y).index('[comment...]') + 4
         v.click(x, y)
         v.type('my note'); v.key('enter')
@@ -132,7 +125,7 @@ def condition_matcher_popup_adds_reference():
         p = v.find('find_str', rows=(y, y + 5))
         check(p, 'condition has no matcher to pick')
         v.click(*p)
-        check('Matchers: 1' in txt(v), 'matcher not referenced: %r' % txt(v)[-200:])
+        check('Matchers: M1' in txt(v), 'matcher not referenced: %r' % txt(v)[-200:])   # the leaf name M1 (2026-11-26), was `1`
 
 
 # ---------------------------------------------------------------------- diagnose

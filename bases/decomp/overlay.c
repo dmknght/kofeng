@@ -177,11 +177,11 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * Past the two header bytes; DEFLATE says where it ends.
 	 */
 	if (zlib_header(ctx, pe->overlay_off)) {
-		if (!kof_unpack_deflate(pe->overlay_off + 2u,
-					pe->overlay_len - 2u))
+		if (!kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_DEFLATE, .off = pe->overlay_off + 2u, .len =
+					pe->overlay_len - 2u }))
 			return;
-		if (!kunp_rcstruct_done())
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_LIMIT);
+		if (!kof_rebuild_done())
+			KOF_REBUILD_BROKEN(KOF_BROKEN_LIMIT);
 		return;
 	}
 
@@ -199,6 +199,6 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * declared extent runs past the end yields a shorter child rather than a
 	 * read past the mapping - the same rule every other byte accessor follows.
 	 */
-	if (!kunp_rcstruct_window(pe->overlay_off, pe->overlay_len))
-		KUNP_RCSTRUCT_BROKEN(KOF_UNP_LIMIT);
+	if (!kof_rebuild_window(pe->overlay_off, pe->overlay_len))
+		KOF_REBUILD_BROKEN(KOF_BROKEN_LIMIT);
 }

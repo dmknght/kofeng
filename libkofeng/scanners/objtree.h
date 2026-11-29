@@ -24,7 +24,7 @@
  *
  * WHAT IT DOES NOT DO: decoding. A codec turns coded bytes into original bytes
  * and knows nothing about trees; this decides what to hand a codec and what to
- * do with what comes back. See kof_unpack_at for the other side of that line.
+ * do with what comes back. See kuncoat_decompress for the other side of that line.
  *
  * THE TWO SOURCES OF A CHILD, and both are here because the ORDER between them
  * is the policy:

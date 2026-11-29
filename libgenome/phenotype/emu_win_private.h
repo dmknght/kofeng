@@ -178,11 +178,29 @@ enum {
 
 #define KGENOME_EMU_WIN_API_COUNT ((unsigned)KGENOME_EMU_WIN_API__LAST)
 
+/* The process and thread ids the environment's process has (GetCurrentProcessId, GetCurrentThreadId). */
+#define KGENOME_EMU_WIN_PID 0x1000u
+#define KGENOME_EMU_WIN_TID 0x2000u
+/* ...and its parent's, explorer.exe (ProcessBasicInformation, the process list of emu_win_query.c) */
+#define KGENOME_EMU_WIN_PARENT_PID 0x400u
+
+/* The questions about the machine a listed export without a model of its own still answers (emu_win_query.c);
+ * *mine 0 for a name that is not one of them. */
+uint64_t kgenome_emu_win_query_do(struct kgenome_emu *e, const char *name, int *mine);
+/* GetFileAttributes: the attributes of the file argument 0 names, INVALID_FILE_ATTRIBUTES when the machine has none */
+uint64_t kgenome_emu_win_file_attr(struct kgenome_emu *e, int wide);
+/* An initialised CRITICAL_SECTION at argument 0: LockCount -1, the rest 0 (emu_winapi.c) */
+void kgenome_emu_win_cs_init(struct kgenome_emu *e);
 uint64_t kgenome_emu_win_miss_thunk(struct kgenome_emu *e);
 uint64_t kgenome_emu_win_fake_lib(struct kgenome_emu *e, const char *name);
 uint64_t kgenome_emu_win_fake_find(const struct kgenome_emu *e, const char *name);
 #define KGENOME_EMU_HBLK_FREED (~(uint64_t)0)
 int kgenome_emu_win_heap_note(struct kgenome_emu *e, uint64_t va, uint64_t size);
+/* HeapAlloc's block, from the process heap's region or fresh pages (emu_win.c, kgenome_emu_win_heap_make) */
+uint64_t kgenome_emu_win_heap_alloc(struct kgenome_emu *e, uint64_t sz);
+/* The first block of the heap's region starts past the _HEAP structure (0x5a0 bytes on i386, 0x740 on amd64 in the
+ * build the machine reports), on its granule `g` (8 / 16). */
+#define KGENOME_EMU_WIN_HEAP_FIRST(g) ((g) == 16u ? 0x800u : 0x600u)
 struct kgenome_emu_hblk *kgenome_emu_win_heap_find(const struct kgenome_emu *e, uint64_t va);
 int kgenome_emu_win_is_fake(const struct kgenome_emu *e, uint64_t h);
 uint64_t kgenome_emu_win_mod_of(struct kgenome_emu *e, const char *name);
@@ -203,5 +221,6 @@ void kgenome_emu_win_event_note(struct kgenome_emu *e, unsigned api, uint64_t re
 uint64_t kgenome_emu_win_sock_new(struct kgenome_emu *e);
 int kgenome_emu_win_sock_first_read(struct kgenome_emu *e, uint64_t s);
 uint64_t kgenome_emu_winapi_do(struct kgenome_emu *e, unsigned id, int *stop_out);
+uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *stop_out, int *mine);
 
 #endif /* KGENOME_EMU_WIN_PRIVATE_H */

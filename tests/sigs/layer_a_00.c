@@ -29,12 +29,12 @@ KOF_DEFINE_UNPACK
 	for (i = SKIP; i < ctx->obj_size; i++) {
 		buf[k++] = (uint8_t)(kof_u8(i) ^ 0x5au);
 		if (k == sizeof buf) {
-			if (!kunp_rcstruct_write(buf, k))
+			if (!kof_rebuild_write(buf, k))
 				return;
 			k = 0;
 		}
 	}
-	if (k && !kunp_rcstruct_write(buf, k))
+	if (k && !kof_rebuild_write(buf, k))
 		return;
-	kunp_rcstruct_done();
+	kof_rebuild_done();
 }

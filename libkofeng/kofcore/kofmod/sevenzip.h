@@ -315,7 +315,7 @@ static inline const struct kof_7z_info *kof_7z(const struct kof_obj_ctx *ctx)
 
 /*
  * THE NEXT FOLDER OF THE ARCHIVE, in the order the header lists them: row `*cursor`, and the
- * cursor is advanced; NULL at the end. The folder's index - what kunp_static_entry takes - is the
+ * cursor is advanced; NULL at the end. The folder's index - what kuncoat_decompress_entry takes - is the
  * cursor minus one after the call. See kof_zip_next, which this is the same walk as.
  */
 static inline const struct kof_7z_folder *kof_7z_next(const struct kof_obj_ctx *ctx,

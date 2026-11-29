@@ -126,20 +126,27 @@ uint32_t kof_script_places(const struct kgenome_script_islands *isl, struct kgen
 	return L->n;
 }
 
-void kof_script_obf(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n, struct kgenome_diag_text_obf_set *out)
+void kof_script_line_col(const uint8_t *p, uint64_t n, uint64_t at, struct kof_line_cur *cur, uint64_t *line, uint64_t *col)
 {
-	struct kgenome_diag_text_place *isl = NULL;
-	struct kgenome_script_parts parts;
-	struct kgenome_diag_text_req rq = { .base = p, .size = n, .lang = kof_script_textual_lang(ctx->subtype), .apply = kof_script_apply,
-					    .obf = out };
+	uint64_t i, l, start;
 
-	memset(out, 0, sizeof *out);
-	if (!rq.lang || !p || !n)
-		return;
-	kof_script_parts_build(ctx, p, n, KGENOME_SCRIPT_PART_ISLANDS, &parts);
-	rq.n_obf_isl = kof_script_places(&parts.isl, &isl);
-	rq.obf_isl = isl;
-	kgenome_diag_text_obf(&rq);
-	free(isl);
-	kgenome_script_parts_free(&parts);
+	if (at > n)
+		at = n;
+	if (!cur->line || cur->i > at)
+		cur->i = 0, cur->line = 1, cur->start = 0;
+	i = cur->i;
+	l = cur->line;
+	start = cur->start;
+	for (; i < at; i++) {
+		/* a CR followed by its LF is one break, counted at the LF */
+		if (p[i] == '\n' || (p[i] == '\r' && !(i + 1u < n && p[i + 1u] == '\n'))) {
+			l++;
+			start = i + 1u;
+		}
+	}
+	cur->i = i;
+	cur->line = l;
+	cur->start = start;
+	*line = l;
+	*col = at - start + 1u;
 }

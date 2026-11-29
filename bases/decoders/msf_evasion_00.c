@@ -223,7 +223,7 @@ KOF_DEFINE_UNPACK
 		capsid.max_out = 0;
 		for (p = 0; p < HEAD_N; p++)
 			zero[p] = 0;
-		if (kunp_capsid_apply(&capsid, zero, HEAD_N, ks, HEAD_N) != HEAD_N)
+		if (kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .in = zero, .n = HEAD_N, .buf = ks, .cap = HEAD_N }) != HEAD_N)
 			continue;
 
 		for (p = 0; p + HEAD_N <= n_obj; p++) {
@@ -273,10 +273,10 @@ KOF_DEFINE_UNPACK
 	capsid.key = key;
 	capsid.key_len = klen;
 	capsid.max_out = 0;
-	if (!kunp_decrypt(&capsid, ct, size))
+	if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ct, .len = size }))
 		return;                 /* the host has stopped taking bytes */
 
-	kunp_rcstruct_supersedes();
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	kof_rebuild_supersedes();
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

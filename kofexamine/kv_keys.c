@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "kv.h"
+#include "../libkofeng/detectors/linkage/kofmeta.h"
 
 
 /*
@@ -119,6 +120,9 @@ int field_key(struct view *v, char *buf, size_t cap, int k,
 
 			if (c2 < 0x20 || c2 >= 0x7f)
 				continue;   /* a field holds a line */
+			/* and only what it would take typed (metaid: a paste skipped `accept`, so "12ab" went into a number) */
+			if (accept && !accept((unsigned char)c2))
+				continue;
 			memmove(buf + v->caret + 1u, buf + v->caret,
 				n - v->caret + 1u);
 			buf[v->caret++] = c2;
@@ -158,6 +162,32 @@ int field_key(struct view *v, char *buf, size_t cap, int k,
 		buf[v->caret++] = (char)k;
 	}
 	return 1;
+}
+
+/*
+ * A FIELD OPENED BY A PRESS ON A VALUE: it gets the caret with what it holds SELECTED, so the first key typed replaces the value and
+ * Ctrl+A, the arrows and the rest are field_key's (the number boxes kept a "fresh" flag and an editor of their own for this). edit_prev is
+ * set so field_key's "a field just opened" step does not clear the selection on the first key.
+ */
+void field_open_selected(struct view *v, int edit, const char *buf)
+{
+	v->edit = edit;
+	v->edit_prev = edit;
+	v->caret = (uint32_t)strlen(buf);
+	fsel_set(v, 0, v->caret);
+}
+
+/* A metadata leaf's number takes what its attribute is read from (kof_meta_num_read): a real one digits and '.', a whole one decimal or
+ * 0x hex. */
+static int num_real_char(int c)
+{
+	return (c >= '0' && c <= '9') || c == '.';
+}
+
+/* The Go to field: an offset, hex or with its prefixes (0x, 0n) - see goto_value. */
+static int goto_char(int c)
+{
+	return at_digit(c) || c == 'n' || c == 'N';
 }
 
 /*
@@ -592,44 +622,36 @@ int handle_chooser_key(struct view *v, int k)
 		return 1;
 	} else if (v->edit) {
 		/*
-		 * One editor, several fields. The code says which: 4+i a
-		 * condition's custom variant, 103+i a condition's
-		 * expression, 200+i an optional size, 300+i a matcher's
-		 * comment, 400+i a condition's comment.
+		 * One editor, several fields. The code says which: 103+i a
+		 * condition's comment, 200+i an optional size, 300+i a
+		 * matcher's comment.
 		 *
 		 * Each band is tested as a band, not as "at least". The size
 		 * editor used to claim everything from 200 up, so the comment
 		 * boxes added above it opened, took the caret, and then
 		 * silently dropped every key that was not a digit.
 		 */
-		if (v->edit >= 200 && v->edit < 200 + OPT_COUNT) {
+		if ((v->edit >= 200 && v->edit < 200 + OPT_COUNT) ||
+		    (v->edit >= ED_MBVAL && v->edit < ED_MBVAL + MAX_GROUP)) {
 			/*
-			 * A size, typed as digits and nothing else.
-			 *
-			 * Bounded on the way in rather than checked on the way
-			 * out: a field that accepts a number it will refuse is
-			 * a field that wastes the typing. Sixteen digits is far
-			 * past any object this engine will be handed, and a
-			 * minus sign is simply not a character a size has.
+			 * A number - an option's value, or a metadata leaf's (ED_MBVAL): the one text field (field_key: Ctrl+A, copy, paste, the
+			 * arrows, typing over the selection it opened with), taking only what the number is written with, and committed when it
+			 * closes (Enter or Esc) - the option's as a decimal, the leaf's read by the engine (kof_meta_num_read: an entropy is a real
+			 * number, 7.255). Bounded on the way in: 16 characters, past any object this engine is handed.
 			 */
-			int oi = (v->edit - 200) % OPT_COUNT;
-			size_t nn = strlen(v->num);
+			const int leaf = v->edit >= ED_MBVAL;
+			int oi = leaf ? (v->edit - ED_MBVAL) % MAX_GROUP : (v->edit - 200) % OPT_COUNT;
+			const struct kof_meta_attr *ma = leaf && (uint32_t)oi < v->ed.dr.n_mb ? kof_meta_attr(v->ed.dr.mb[oi].cl.attr) : NULL;
+			int r2 = field_key(v, v->num, 18u, k, !leaf ? mtn_digit : ma && ma->real ? num_real_char : at_digit);
+			uint64_t got;
 
-			if (k == 27 || k == '\r' || k == '\n') {
-				v->ed.dr.opt_val[oi] = strtoull(v->num, NULL, 10);
-				v->edit = 0;
-			} else if ((k == 127 || k == 8) && nn) {
-				v->num[nn - 1u] = 0;
-			} else if (k >= '0' && k <= '9' && nn < 16u) {
-				if (v->num_fresh) {
-					v->num[0] = 0;
-					nn = 0;
-				}
-				v->num[nn] = (char)k;
-				v->num[nn + 1u] = 0;
+			if (!v->edit) {
+				if (!leaf)
+					v->ed.dr.opt_val[oi] = strtoull(v->num, NULL, 10);
+				else if (ma && kof_meta_num_read(ma->id, v->num, strlen(v->num), &got))
+					v->ed.dr.mb[oi].cl.num = got;
 			}
-			v->num_fresh = 0;
-			return 1;
+			return r2;
 		}
 		/*
 		 * Esc closes the box whether or not the field has the caret.
@@ -645,70 +667,20 @@ int handle_chooser_key(struct view *v, int k)
 		}
 		if (v->edit == 520) {
 			/*
-			 * The Go to field: hex digits, the two prefixes, and
-			 * the editing a one-line number needs and no more.
-			 * Enter jumps, Esc closes without moving - the same
-			 * pair every other prompt here uses.
+			 * The Go to field: the one text field (field_key), taking what an offset is written with (goto_char). Enter jumps and
+			 * leaves the box up when the offset is refused (goto_take says why); Esc closes without moving - the same pair every
+			 * other prompt here uses.
 			 */
-			size_t nn = strlen(v->gotobuf);
-
-			if (v->edit != v->edit_prev) {
-				v->edit_prev = v->edit;
-				v->caret = (uint32_t)nn;
-				fsel_clear(v);
-			}
 			if (k == 27) {
 				v->goto_open = 0;
 				v->edit = 0;
-			} else if (k == '\r' || k == '\n') {
-				goto_take(v);
-			} else if ((k == 127 || k == 8) && nn) {
-				v->gotobuf[nn - 1u] = 0;
-				v->caret = (uint32_t)(nn - 1u);
-			} else if (k == 0x16 || k == K_PASTE) {
-				/* An offset is exactly the kind of thing that
-				 * gets copied out of a report and pasted in
-				 * here, so it takes the system clipboard like
-				 * every other field - see paste_src. Only the
-				 * characters an offset can hold are kept, so a
-				 * pasted "0x1a2b\n" arrives clean. */
-				const char *src;
-				size_t sn = paste_src(k, &src), i;
-
-				for (i = 0; i < sn &&
-				     nn + 1u < sizeof v->gotobuf; i++) {
-					char c2 = src[i];
-
-					if (!((c2 >= '0' && c2 <= '9') ||
-					      (c2 >= 'a' && c2 <= 'f') ||
-					      (c2 >= 'A' && c2 <= 'F') ||
-					      c2 == 'x' || c2 == 'X' ||
-					      c2 == 'n' || c2 == 'N'))
-						continue;
-					if (v->num_fresh) {
-						v->gotobuf[0] = 0;
-						nn = 0;
-						v->num_fresh = 0;
-					}
-					v->gotobuf[nn++] = c2;
-					v->gotobuf[nn] = 0;
-				}
-				v->caret = (uint32_t)nn;
-			} else if (((k >= '0' && k <= '9') ||
-				    (k >= 'a' && k <= 'f') ||
-				    (k >= 'A' && k <= 'F') ||
-				    k == 'x' || k == 'X' || k == 'n' || k == 'N')
-				   && nn + 1u < sizeof v->gotobuf) {
-				if (v->num_fresh) {
-					v->gotobuf[0] = 0;
-					nn = 0;
-				}
-				v->gotobuf[nn] = (char)k;
-				v->gotobuf[nn + 1u] = 0;
-				v->caret = (uint32_t)(nn + 1u);
+				return 1;
 			}
-			v->num_fresh = 0;
-			return 1;
+			if (k == '\r' || k == '\n') {
+				goto_take(v);
+				return 1;
+			}
+			return field_key(v, v->gotobuf, sizeof v->gotobuf, k, goto_char);
 		}
 		/* Esc closes the Open dialog outright, whether or not the field
 		 * has the caret - the same rule the Go to box has above. */
@@ -856,6 +828,25 @@ int handle_chooser_key(struct view *v, int k)
 			}
 			return r2;
 		}
+		/* THE END OF A RANGE, the same box and the same rule as the step above (Find in range). */
+		if (v->edit >= ED_AT_END &&
+		    v->edit < ED_AT_END + (int)MAX_GROUP) {
+			uint32_t gi = (uint32_t)(v->edit - ED_AT_END);
+			int r2 = field_key(v, v->at_buf, sizeof v->at_buf, k,
+					   at_digit);
+
+			if (gi < v->ed.dr.n_grp && v->at_buf[0]) {
+				struct group *q = &v->ed.dr.grp[gi];
+				unsigned long long got =
+					strtoull(v->at_buf, NULL, 0);
+
+				q->at_end = q->at_end < 0 ? -(int64_t)got
+							  : (int64_t)got;
+				q->at_auto = 0;
+				grp_at_fix_sign(q);
+			}
+			return r2;
+		}
 		if (v->edit >= ED_GRP_PCT &&
 		    v->edit < ED_GRP_PCT + (int)MAX_GROUP) {
 			uint32_t bi = (uint32_t)(v->edit - ED_GRP_PCT);
@@ -883,15 +874,17 @@ int handle_chooser_key(struct view *v, int k)
 				v->ed.dr.grp[bi].pct = (uint8_t)got;
 			return r2;
 		}
-		if (v->edit == 501) {
-			buf = v->ed.dr.note;
-			cap = sizeof v->ed.dr.note;
+		if (v->edit >= ED_MBNOTE && v->edit < ED_MBNOTE + MAX_GROUP) {
+			/* a metadata leaf's comment (struct mblock.note) */
+			buf = v->ed.dr.mb[(v->edit - ED_MBNOTE) % MAX_GROUP].note;
+			cap = sizeof v->ed.dr.mb[0].note;
 		} else if (v->edit >= 300) {
 			buf = v->ed.dr.grp[(v->edit - 300) % MAX_GROUP].note;
 			cap = sizeof v->ed.dr.grp[0].note;
 		} else if (v->edit >= 103) {
-			buf = v->ed.dr.cnd[(v->edit - 103) % MAX_GROUP].expr;
-			cap = sizeof v->ed.dr.cnd[0].expr;
+			/* a condition's comment (owner, 2026-11-27); the band held its typed expression, which is gone */
+			buf = v->ed.dr.cnd[(v->edit - 103) % MAX_GROUP].note;
+			cap = sizeof v->ed.dr.cnd[0].note;
 		} else {
 			return -1;      /* no other box is open here */
 		}

@@ -216,6 +216,7 @@ static size_t build_arj(uint8_t *f, const char *name)
 struct seen {
 	const char *want_name;
 	int objects, matched, named;
+	int container;          /* matched children whose level the engine stamped CONTAINER (a declared member) */
 };
 
 static int on_object(const char *name, const void *bytes, uint64_t len,
@@ -223,10 +224,10 @@ static int on_object(const char *name, const void *bytes, uint64_t len,
 {
 	struct seen *s = user;
 
-	(void)res;
 	s->objects++;
 	if (bytes && len == BODY_LEN && memcmp(bytes, body, (size_t)len) == 0) {
 		s->matched++;
+		s->container += res->level == KOF_LEVEL_CONTAINER;
 		if (name && strstr(name, s->want_name))
 			s->named++;
 	}
@@ -255,6 +256,9 @@ static void one(struct kof_scanner *sc, const char *what, const uint8_t *f,
 	else if (!s.named)
 		fail(what, "the child carries no name, though the archive has "
 		     "one for it");
+	else if (s.container != s.matched)
+		fail(what, "a member's level is not CONTAINER (the engine's stamp, "
+		     "kof_result.level)");
 }
 
 /*

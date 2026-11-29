@@ -83,7 +83,8 @@ int kgenome_emu_unp_map_flat(struct kgenome_emu *e, struct kgenome_emu_unp_map *
 /*
  * WHERE TO START, in order of how much the file is trusted for it.
  *
- * `declared` is the entry the header names, already placed (0 for none). It
+ * `declared` is the object's first start point (kgenome_elf_info.starts, kgenome_pe_info.starts), already placed
+ * (0 for none). It
  * has to be ON BYTES THE FILE ACTUALLY HOLDS, and being mapped is not that: a
  * truncated object still has every address its header declares - the mapped
  * span covers them - so the declared entry reads back as sixteen zero bytes and
@@ -97,14 +98,13 @@ int kgenome_emu_unp_map_flat(struct kgenome_emu *e, struct kgenome_emu_unp_map *
  * `flat_is_backed` is the format's word on a flat map: an ELF's counts as file
  * bytes throughout, so any entry passes; a PE's is held to the range it mapped.
  *
- * A readable header that declares NO entry is a STATEMENT, not a gap, and
+ * A readable header with NO start point is a STATEMENT, not a gap, and
  * guessing past it would substitute a worse fact: only a header that could not
  * be read at all (m->improvised) earns the guess - the lowest executable
- * address, else the lowest one. `no_entry` is the sentence for the refusal.
+ * address, else the lowest one.
  * Returns 0 with rep->refused set when the run is not worth starting.
  */
-int kgenome_emu_unp_map_entry(struct kgenome_emu_unp_map *m, uint64_t declared,
-			      int flat_is_backed, const char *no_entry,
+int kgenome_emu_unp_map_entry(struct kgenome_emu_unp_map *m, uint64_t declared, int flat_is_backed,
 			      struct kgenome_emu_unp_report *rep, uint64_t *out)
 {
 	uint64_t entry = declared;
@@ -118,14 +118,13 @@ int kgenome_emu_unp_map_entry(struct kgenome_emu_unp_map *m, uint64_t declared,
 				backed = 1;
 		if (!backed) {
 			if (rep)
-				rep->refused = "the entry point is past the "
-					       "bytes the file actually holds";
+				rep->refused = KGENOME_EMU_UNP_REFUSED_PAST_BYTES;
 			return 0;
 		}
 	} else {
 		if (!m->improvised) {
 			if (rep)
-				rep->refused = no_entry;
+				rep->refused = KGENOME_EMU_UNP_REFUSED_NO_ENTRY;
 			return 0;
 		}
 		entry = m->lowest_x ? m->lowest_x : m->base_lo;
@@ -133,4 +132,13 @@ int kgenome_emu_unp_map_entry(struct kgenome_emu_unp_map *m, uint64_t declared,
 	}
 	*out = entry;
 	return 1;
+}
+
+const char *kgenome_emu_unp_refused_name(unsigned refused)
+{
+	switch (refused) {
+	case KGENOME_EMU_UNP_REFUSED_PAST_BYTES: return "the entry point is past the bytes the file actually holds";
+	case KGENOME_EMU_UNP_REFUSED_NO_ENTRY:   return "the object has no start point (no entry, constructor or TLS callback)";
+	default:                                 return "-";
+	}
 }

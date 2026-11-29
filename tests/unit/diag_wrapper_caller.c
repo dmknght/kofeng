@@ -194,9 +194,12 @@ int main(void)
 		if (h->cap == KGENOME_NUCLEO_NET_CONNECT) {
 			n_net++;
 			saw_connect += h->at == 0x54u + 3u;     /* the call that pushed 3 */
+			/* lgdraw: the node names the call the program made, the multiplexer (its operation is the capability) */
+			CK(kgenome_diag_hit_call(h) && !strcmp(kgenome_diag_hit_call(h), "socketcall"));
 		} else if (h->cap == KGENOME_NUCLEO_NET_WRITE) {
 			n_net++;
 			saw_send += h->at == 0x54u + 14u;       /* the call that pushed 9 */
+			CK(kgenome_diag_hit_call(h) && !strcmp(kgenome_diag_hit_call(h), "socketcall"));
 		} else if (h->bits & KGENOME_DIAG_H_OPAQUE) {
 			n_opaque++;
 		}
@@ -449,28 +452,33 @@ int main(void)
 		const struct kgenome_diag_hit *rd = NULL;
 		int opened = -1;
 
+		/* PHP-D7 (2026-11-17): the program reaches C (S: call C). W at 0 and nothing calling C made C and F code no walk reaches: since LE-D1
+		 * (lin) such code is a unit of trust NONE, where calls are nodes and no value is carried (diag_wrapper.c pass B, TODO(owner) there),
+		 * so the case tested an unreachable helper. Moving the entry to C instead made no node at all (PHP-D8, before lin too). */
 		memset(code, 0x90, sizeof code);
-		memcpy(code, gen, sizeof gen);                      /* W at 0      */
-		code[12] = 0x6a; code[13] = 0x00;                   /* F: push 0   */
-		code[14] = 0x6a; code[15] = 0x05;                   /*    push 5   */
-		callrel(code, 16, 0);                               /*    call W   */
-		code[21] = 0x83; code[22] = 0xc4; code[23] = 0x08;
-		code[24] = 0xc3;
-		callrel(code, 32, 12);                              /* C: call F   */
-		code[37] = 0x50;                                    /*    push eax */
-		code[38] = 0x6a; code[39] = 0x03;                   /*    push 3   */
-		callrel(code, 40, 0);                               /*    call W   */
-		code[45] = 0x83; code[46] = 0xc4; code[47] = 0x08;
-		code[48] = 0xc3;
-		n = elf32(b, sizeof b, code, 49);
+		callrel(code, 0, 36);                               /* S: call C   */
+		code[5] = 0xc3;                                     /*    ret      */
+		memcpy(code + 6, gen, sizeof gen);                  /* W at 6      */
+		code[20] = 0x6a; code[21] = 0x00;                   /* F: push 0   */
+		code[22] = 0x6a; code[23] = 0x05;                   /*    push 5   */
+		callrel(code, 24, 6);                               /*    call W   */
+		code[29] = 0x83; code[30] = 0xc4; code[31] = 0x08;
+		code[32] = 0xc3;
+		callrel(code, 36, 20);                              /* C: call F   */
+		code[41] = 0x50;                                    /*    push eax */
+		code[42] = 0x6a; code[43] = 0x03;                   /*    push 3   */
+		callrel(code, 44, 6);                               /*    call W   */
+		code[49] = 0x83; code[50] = 0xc4; code[51] = 0x08;
+		code[52] = 0xc3;
+		n = elf32(b, sizeof b, code, 53);
 		s = scan(b, n, &ctx, "returned descriptor");
 		for (i = 0; s && i < count(s); i++) {
 			const struct kgenome_diag_hit *h = kgenome_diag_scan_at(s, i);
 
-			if (h->cap == KGENOME_NUCLEO_FILE_OPEN && h->at == 0x54u + 16u &&
+			if (h->cap == KGENOME_NUCLEO_FILE_OPEN && h->at == 0x54u + 24u &&
 			    !(h->bits & KGENOME_DIAG_H_SUPERSEDED))
 				opened = (int)i;
-			if (h->cap == KGENOME_NUCLEO_MEM_READ && h->at == 0x54u + 40u)
+			if (h->cap == KGENOME_NUCLEO_MEM_READ && h->at == 0x54u + 44u)
 				rd = h;
 		}
 		CK(opened >= 0);
@@ -517,6 +525,8 @@ int main(void)
 				nb++;
 				for (k = 0; k < h->n_in; k++)
 					linked += open >= 0 && h->in[k].from == (uint16_t)open;
+				/* lgdraw: the non-blocking node is the same call as the open: socket */
+				CK(kgenome_diag_hit_call(h) && !strcmp(kgenome_diag_hit_call(h), "socket"));
 			}
 		}
 		CK(open >= 0);

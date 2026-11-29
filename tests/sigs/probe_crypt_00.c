@@ -56,85 +56,85 @@ KOF_DEFINE_UNPACK
 	switch (kof_u8(8)) {
 	case 1:
 		c.algo = KOF_CAPSID_XOR_KEY; c.k32 = 0; c.key = key_abc; c.key_len = 3; c.max_out = 0;
-		n = kunp_capsid_apply(&c, in7, 7, out, sizeof out);
+		n = kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out });
 		kof_debug("Probe.n", n);
 		kof_debug("Probe.b0", pack8(out));
 		kof_debug("Probe.guard", out[7]);
 		break;
 	case 2:
 		c.algo = KOF_CAPSID_XOR_KEY; c.k32 = 0; c.key = key_abc; c.key_len = 3; c.max_out = 0;
-		kof_debug("Probe.n", kunp_capsid_apply(&c, in7, 7, out, 3));
+		kof_debug("Probe.n", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = 3 }));
 		kof_debug("Probe.b0", pack8(out));
-		kof_debug("Probe.zero_cap", kunp_capsid_apply(&c, in7, 7, out, 0));
-		kof_debug("Probe.zero_in", kunp_capsid_apply(&c, in7, 0, out, sizeof out));
+		kof_debug("Probe.zero_cap", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = 0 }));
+		kof_debug("Probe.zero_in", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 0, .buf = out, .cap = sizeof out }));
 		c.max_out = 2;
-		kof_debug("Probe.max_out", kunp_capsid_apply(&c, in7, 7, out, sizeof out));
+		kof_debug("Probe.max_out", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out }));
 		break;
 	case 3:
 		c.algo = KOF_CAPSID_XOR_KEY; c.k32 = 0; c.key = key_abc; c.key_len = 0; c.max_out = 0;
-		kof_debug("Probe.keylen0", kunp_capsid_apply(&c, in7, 7, out, sizeof out));
+		kof_debug("Probe.keylen0", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out }));
 		c.key = 0; c.key_len = 3;
-		kof_debug("Probe.nullkey", kunp_capsid_apply(&c, in7, 7, out, sizeof out));
+		kof_debug("Probe.nullkey", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out }));
 		c.key = 0; c.key_len = 0xffffffffu;
-		kof_debug("Probe.hugekey", kunp_capsid_apply(&c, in7, 7, out, sizeof out));
+		kof_debug("Probe.hugekey", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out }));
 		c.algo = 99;
-		kof_debug("Probe.algo99", kunp_capsid_apply(&c, in7, 7, out, sizeof out));
+		kof_debug("Probe.algo99", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out }));
 		c.algo = KOF_CAPSID_NONE;
-		kof_debug("Probe.none", kunp_capsid_apply(&c, in7, 7, out, sizeof out));
+		kof_debug("Probe.none", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out }));
 		c.algo = 0xffffffffu;
-		kof_debug("Probe.algomax", kunp_capsid_apply(&c, in7, 7, out, sizeof out));
+		kof_debug("Probe.algomax", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out }));
 		break;
 	case 4:
 		c.algo = KOF_CAPSID_XOR_COUNTER; c.k32 = 0xfe; c.key = 0; c.key_len = 0; c.max_out = 0;
-		n = kunp_capsid_apply(&c, in7, 7, out, sizeof out);
+		n = kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = in7, .n = 7, .buf = out, .cap = sizeof out });
 		kof_debug("Probe.n", n);
 		kof_debug("Probe.b0", pack8(out));
 		break;
 	case 5:
 		c.algo = KOF_CAPSID_PLACEHOLDER_SUB; c.k32 = 'A'; c.key = subs; c.key_len = 2; c.max_out = 0;
-		n = kunp_capsid_apply(&c, templ, 5, out, sizeof out);
+		n = kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = templ, .n = 5, .buf = out, .cap = sizeof out });
 		kof_debug("Probe.n", n);
 		kof_debug("Probe.b0", pack8(out));
 		c.key_len = 0;
-		kof_debug("Probe.nosubs", kunp_capsid_apply(&c, templ, 5, out, sizeof out));
+		kof_debug("Probe.nosubs", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = templ, .n = 5, .buf = out, .cap = sizeof out }));
 		break;
 	case 6:
 		c.algo = KOF_CAPSID_RC4; c.k32 = 0; c.key = key_rc4; c.key_len = 3; c.max_out = 0;
-		n = kunp_capsid_apply(&c, plain, 9, out, sizeof out);
+		n = kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = plain, .n = 9, .buf = out, .cap = sizeof out });
 		kof_debug("Probe.n", n);
 		kof_debug("Probe.b0", pack8(out));
 		kof_debug("Probe.b1", pack8(out + 8));
 		c.key_len = 0;
-		kof_debug("Probe.keylen0", kunp_capsid_apply(&c, plain, 9, out, sizeof out));
+		kof_debug("Probe.keylen0", kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = plain, .n = 9, .buf = out, .cap = sizeof out }));
 		break;
 	case 7:
 		c.algo = KOF_CAPSID_X86_SUB_CHAIN; c.k32 = 0; c.key = 0; c.key_len = 0; c.max_out = 0;
-		n = kunp_capsid_apply(&c, chain, 24, out, sizeof out);
+		n = kuncoat_decrypt_apply(&(struct kuncoat_decrypt_req){ .cipher = &c, .in = chain, .n = 24, .buf = out, .cap = sizeof out });
 		kof_debug("Probe.n", n);
 		kof_debug("Probe.b0", pack8(out));
 		break;
 	case 8:
 		/* a cipher over the OBJECT, from 16 to the end, into this module's buffer */
 		c.algo = KOF_CAPSID_XOR_KEY; c.k32 = 0; c.key = key_abc; c.key_len = 3; c.max_out = 0;
-		n = kunp_decrypt_peek(&c, 16, 7, out, sizeof out);
+		n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = 16, .len = 7, .buf = out, .cap = sizeof out });
 		kof_debug("Probe.n", n);
 		kof_debug("Probe.b0", pack8(out));
-		kof_debug("Probe.past", kunp_decrypt_peek(&c, ctx->obj_size, 7, out, sizeof out));
-		kof_debug("Probe.wrap", kunp_decrypt_peek(&c, 16, 0xffffffffffffffffull, out, sizeof out));
-		kof_debug("Probe.max", kunp_decrypt_peek(&c, 0xffffffffffffffffull, 7, out, sizeof out));
-		kof_debug("Probe.nocap", kunp_decrypt_peek(&c, 16, 7, out, 0));
+		kof_debug("Probe.past", kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = ctx->obj_size, .len = 7, .buf = out, .cap = sizeof out }));
+		kof_debug("Probe.wrap", kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = 16, .len = 0xffffffffffffffffull, .buf = out, .cap = sizeof out }));
+		kof_debug("Probe.max", kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = 0xffffffffffffffffull, .len = 7, .buf = out, .cap = sizeof out }));
+		kof_debug("Probe.nocap", kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = 16, .len = 7, .buf = out, .cap = 0 }));
 		break;
 	case 9:
 		/* the same cipher, producing a child */
 		c.algo = KOF_CAPSID_XOR_KEY; c.k32 = 0; c.key = key_abc; c.key_len = 3; c.max_out = 0;
-		kof_debug("Probe.decrypt", kunp_decrypt(&c, 16, 7));
-		kof_debug("Probe.past", kunp_decrypt(&c, ctx->obj_size, 7));
-		kof_debug("Probe.done", kunp_rcstruct_done());
+		kof_debug("Probe.decrypt", kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = 16, .len = 7 }));
+		kof_debug("Probe.past", kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = ctx->obj_size, .len = 7 }));
+		kof_debug("Probe.done", kof_rebuild_done());
 		break;
 	case 10:
 		/* the additive dword cipher, over the object */
 		c.algo = KOF_CAPSID_XOR_ADD32; c.k32 = 0x11223344u; c.key = 0; c.key_len = 0; c.max_out = 0;
-		n = kunp_decrypt_peek(&c, 16, 16, out, sizeof out);
+		n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &c, .off = 16, .len = 16, .buf = out, .cap = sizeof out });
 		kof_debug("Probe.n", n);
 		kof_debug("Probe.b0", pack8(out));
 		kof_debug("Probe.b1", pack8(out + 8));

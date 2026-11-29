@@ -37,7 +37,7 @@
  * AND WHEN THERE IS NO IMAGE, THE SURPLUS IS THE RESULT. A stub that never
  * assembles a PE - a shellcode decoder, a packer that runs its payload from the
  * heap - leaves only surplus, and then that is what was recovered rather than a
- * leftover beside something better. It goes out raw, one child per region.
+ * leftover beside something better. It goes out as ONE object all the same: one run, one child.
  */
 
 #ifndef KOF_EMU_HARVEST_H
@@ -84,8 +84,13 @@ static uint64_t eh_up(uint64_t n)
 }
 
 /*
- * Fold what a run left into objects. `n` is what kunp_emu_run answered.
- * Answers how many objects were produced.
+ * Fold what a run left into ONE object. `n` is what kgenome_emu_ask_run answered.
+ * Answers how many objects were produced (0 or 1).
+ *
+ * ONE RUN IS ONE CHILD, of the UNPACK layer of this object, holding EVERY region the run left (owner,
+ * 2026-11-23: one layer of children a parent, and a layer is never made by deleting what was
+ * recovered). Folding the regions into one object is what keeps them: a child per region would be
+ * several productions of one layer, and the same-object rule (oc_kid_push) keeps one of them.
  */
 static uint32_t eh_fold(const struct kof_obj_ctx *ctx, uint32_t n)
 {
@@ -100,12 +105,46 @@ static uint32_t eh_fold(const struct kof_obj_ctx *ctx, uint32_t n)
 		n = EH_MAX;
 
 	for (i = 0; i < n; i++) {
-		if (!kunp_emu_region(i, &va[i], &len[i], &kind[i])) {
+		if (!kgenome_emu_ask_region(i, &va[i], &len[i], &kind[i])) {
 			len[i] = 0;
 			continue;
 		}
+		if (kind[i] == KOF_EMU_RGN_HOSTFILE)
+			len[i] = 0;             /* the host's own EMBEDDED child (routine v2): not this module's */
 		if (kind[i] == KOF_EMU_RGN_IMAGE && img == EH_MAX)
 			img = i;
+	}
+
+	/*
+	 * ROUTINE V2 (a forced run): the ENGINE built the product into a complete file (KOF_EMU_RGN_FILE):
+	 * the first is this object's child, every other a whole executable the run built in memory, a child of its own,
+	 * never a section of this one. Each goes out exactly as long as it is (no page rounding, 2.4), in FILE layout and
+	 * with the header the engine already wrote: no section table is declared, so the host writes no header over it
+	 * (the host's own writer lays a child out in MEMORY layout - see the report, finding P1).
+	 */
+	for (i = 0; i < n; i++) {
+		char lab[8] = { 'f', 'i', 'l', 'e', 0, 0, 0, 0 };
+
+		if (!len[i] || kind[i] != KOF_EMU_RGN_FILE)
+			continue;
+		lab[4] = (char)('0' + (i / 10u) % 10u);
+		lab[5] = (char)('0' + i % 10u);
+		kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req),
+							     .label = made ? lab : NULL });
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ "", 0, len[i], KOF_REBUILD_PERM_R,
+					  KGENOME_SECF_DATA | KGENOME_SECF_REBUILT }) >= 0 &&
+		    kof_rebuild_image() && kof_rebuild_at(0) && kof_rebuild_take(i)) {
+			kof_rebuild_reset();
+			if (kof_rebuild_done())
+				made++;
+		}
+		len[i] = 0;
+	}
+	if (img == EH_MAX && made) {
+		for (i = 0; i < n && !len[i]; i++)
+			;
+		if (i == n)
+			return made;
 	}
 
 	/*
@@ -139,45 +178,95 @@ static uint32_t eh_fold(const struct kof_obj_ctx *ctx, uint32_t n)
 	 */
 	if (img == EH_MAX) {
 		uint64_t base = eh_elf_base(ctx);
-		uint64_t hdr = ctx->arch == KGENOME_ARCH_X86_64 ? KUNP_HDR_ELF64
-							    : KUNP_HDR_ELF32;
+		uint64_t hdr = ctx->arch == KGENOME_ARCH_X86_64 ? KOF_REBUILD_HDR_ELF64
+							    : KOF_REBUILD_HDR_ELF32;
+		uint32_t first = EH_MAX;
+		int is_image;
 
-		for (i = 0; i < n; i++) {
-			int is_image;
-
-			if (!len[i])
-				continue;
-			if (ctx->format != KOF_FMT_ELF) {
-				kunp_rcstruct_name(0, 0);
-				if (!kunp_emu_take(i))
+		/*
+		 * NOT AN ELF: the regions, in the order the run left them, as ONE raw object - there is no
+		 * header to lend (see `as_format`), and a region is still the bytes it was.
+		 */
+		if (ctx->format != KOF_FMT_ELF) {
+			kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = 0, .name_len = 0 });
+			for (i = 0; i < n; i++) {
+				if (!len[i])
+					continue;
+				if (!kof_rebuild_take(i))
 					break;
-				kunp_rcstruct_done();
-				made++;
-				continue;
+				made = 1;
 			}
-			is_image = base && va[i] == base;
-			if (is_image && len[i] <= hdr)
-				continue;       /* nothing behind the header */
-			if (kunp_rcstruct_section(".text", hdr,
-						  is_image ? len[i] - hdr
-							   : len[i],
-						  KUNP_PERM_R | KUNP_PERM_W |
-						  KUNP_PERM_X,
-						  KGENOME_SECF_CODE |
-						  KGENOME_SECF_REBUILT) < 0)
-				break;
-			kunp_rcstruct_as(KOF_FMT_ELF, ctx->arch,
-					 is_image ? va[i] : va[i] - hdr);
-			if (!kunp_rcstruct_image())
-				break;
-			kunp_rcstruct_entry(hdr);
-			if (!kunp_rcstruct_at(is_image ? 0u : hdr) ||
-			    !kunp_emu_take(i))
-				break;
-			kunp_rcstruct_done();
-			made++;
+			if (made)
+				kof_rebuild_done();
+			return made;
 		}
-		return made;
+		/*
+		 * AN ELF: the first region is the program (.text, with the header it is given or the one it
+		 * damaged), every other region a section behind it named by its guest page, as the image
+		 * path below names the surplus.
+		 */
+		for (i = 0; i < n && first == EH_MAX; i++)
+			if (len[i] && !(base && va[i] == base && len[i] <= hdr))
+				first = i;
+		if (first == EH_MAX)
+			return 0;
+		is_image = base && va[first] == base;
+		at = eh_up(is_image ? len[first] : hdr + len[first]);
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", hdr,
+					  is_image ? len[first] - hdr : len[first],
+					  KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X,
+					  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT }) < 0)
+			return 0;
+		total = at;
+		for (i = 0; i < n; i++) {
+			char nm[9];
+			unsigned k;
+			uint64_t pg = va[i] >> 12;
+
+			if (i == first || !len[i] || (base && va[i] == base && len[i] <= hdr))
+				continue;
+			nm[0] = 'e';
+			for (k = 0; k < 6u; k++)
+				nm[6u - k] = "0123456789abcdef"[(pg >> (4u * k)) & 0xfu];
+			nm[7] = (char)('a' + (i < 26u ? i : 25u));
+			nm[8] = 0;
+			if (kof_rebuild_section(&(struct kof_rebuild_section_req){ nm, total, eh_up(len[i]),
+						  kind[i] == KOF_EMU_RGN_EXEC
+						  ? (KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X)
+						  : (KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W),
+						  (kind[i] == KOF_EMU_RGN_EXEC ? KGENOME_SECF_CODE : KGENOME_SECF_DATA) |
+						  KGENOME_SECF_REBUILT }) < 0)
+				return 0;
+			total += eh_up(len[i]);
+		}
+		kof_rebuild_as(KOF_FMT_ELF, ctx->arch, is_image ? va[first] : va[first] - hdr);
+		if (!kof_rebuild_image()) {
+			/* over the object cap with the other regions: the program alone, the cut said (as below) */
+			kof_rebuild_reset();
+			if (kof_rebuild_section(&(struct kof_rebuild_section_req){ ".text", hdr,
+						  is_image ? len[first] - hdr : len[first],
+						  KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X,
+						  KGENOME_SECF_CODE | KGENOME_SECF_REBUILT }) < 0)
+				return 0;
+			kof_rebuild_as(KOF_FMT_ELF, ctx->arch, is_image ? va[first] : va[first] - hdr);
+			if (!kof_rebuild_image())
+				return 0;
+			for (i = 0; i < n; i++)
+				if (i != first)
+					len[i] = 0;
+		}
+		kof_rebuild_entry_point(hdr);
+		if (!kof_rebuild_at(is_image ? 0u : hdr) || !kof_rebuild_take(first))
+			return 0;
+		for (i = 0; i < n; i++) {
+			if (i == first || !len[i] || (base && va[i] == base && len[i] <= hdr))
+				continue;
+			if (!kof_rebuild_at(at) || !kof_rebuild_take(i))
+				break;
+			at += eh_up(len[i]);
+		}
+		kof_rebuild_done();
+		return 1u;
 	}
 
 	/*
@@ -192,12 +281,29 @@ static uint32_t eh_fold(const struct kof_obj_ctx *ctx, uint32_t n)
 		if (i != img && len[i])
 			total += eh_up(len[i]);
 
-	if (kunp_rcstruct_section("", 0, total, KUNP_PERM_R,
-				  KGENOME_SECF_DATA | KGENOME_SECF_REBUILT) < 0)
+	if (kof_rebuild_section(&(struct kof_rebuild_section_req){ "", 0, total, KOF_REBUILD_PERM_R,
+				  KGENOME_SECF_DATA | KGENOME_SECF_REBUILT }) < 0)
 		return 0;
-	if (!kunp_rcstruct_image())
-		return 0;
-	if (!kunp_rcstruct_at(0) || !kunp_emu_take(img))
+	if (!kof_rebuild_image()) {
+		/*
+		 * OVER THE OBJECT CAP WITH THE SURPLUS: THE IMAGE ALONE. The host refused the span
+		 * and said so (a cut on this object); the image is the program and the surplus is
+		 * what the loader left beside it, so the image is asked for again on its own and
+		 * the surplus is dropped - it was said. Measured on a Themida run (fis_0D43BB34):
+		 * image 16.7 MB plus 4 MB of loader allocations, over the 16 MiB cap, and the
+		 * decrypted program was lost with the rest.
+		 */
+		kof_rebuild_reset();
+		for (i = 0; i < n; i++)
+			if (i != img)
+				len[i] = 0;
+		total = eh_up(len[img]);
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ "", 0, total, KOF_REBUILD_PERM_R,
+					  KGENOME_SECF_DATA | KGENOME_SECF_REBUILT }) < 0 ||
+		    !kof_rebuild_image())
+			return 0;
+	}
+	if (!kof_rebuild_at(0) || !kof_rebuild_take(img))
 		return 0;
 
 	/*
@@ -217,7 +323,7 @@ static uint32_t eh_fold(const struct kof_obj_ctx *ctx, uint32_t n)
 	 * carries no readable header is not a file; the span declared above
 	 * stands, and the surplus goes behind the image as sized.
 	 */
-	at = kunp_rcstruct_layout_of_image();
+	at = kof_rebuild_layout_of_image();
 	if (!at)
 		at = eh_up(len[img]);
 
@@ -228,7 +334,7 @@ static uint32_t eh_fold(const struct kof_obj_ctx *ctx, uint32_t n)
 
 		if (i == img || !len[i])
 			continue;
-		if (!kunp_rcstruct_at(at) || !kunp_emu_take(i))
+		if (!kof_rebuild_at(at) || !kof_rebuild_take(i))
 			break;
 		/*
 		 * NAMED BY WHERE THE RUN PUT IT, AND BY WHICH TIME.
@@ -271,18 +377,18 @@ static uint32_t eh_fold(const struct kof_obj_ctx *ctx, uint32_t n)
 		 * ran at - so the address the bytes went to is also the address
 		 * they are read at, and one number serves as both.
 		 */
-		if (kunp_rcstruct_section(nm, at, eh_up(len[i]),
+		if (kof_rebuild_section(&(struct kof_rebuild_section_req){ nm, at, eh_up(len[i]),
 					  kind[i] == KOF_EMU_RGN_EXEC
-					  ? (KUNP_PERM_R | KUNP_PERM_X)
-					  : (KUNP_PERM_R | KUNP_PERM_W),
+					  ? (KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_X)
+					  : (KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W),
 					  (kind[i] == KOF_EMU_RGN_EXEC
 					   ? KGENOME_SECF_CODE
 					   : KGENOME_SECF_DATA) |
-					  KGENOME_SECF_REBUILT) < 0)
+					  KGENOME_SECF_REBUILT }) < 0)
 			break;
 		at += eh_up(len[i]);
 	}
-	kunp_rcstruct_done();
+	kof_rebuild_done();
 	return 1u;
 }
 

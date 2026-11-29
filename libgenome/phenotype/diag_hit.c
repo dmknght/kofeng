@@ -63,12 +63,66 @@ struct kgenome_diag_hit *kgenome_diag_hit_add(struct kgenome_diag_scan *s, uint6
 	return h;
 }
 
+void kgenome_diag_hit_site(struct kgenome_diag_hit *h, uint64_t at, unsigned op, int indirect, unsigned len)
+{
+	if (!h)
+		return;
+	h->at = at;
+	h->ilen = (uint8_t)(len > 255u ? 255u : len);
+	switch (op) {
+	case KGENOME_CELL_CALL:
+		h->ikind = KGENOME_DIAG_I_CALL;
+		break;
+	case KGENOME_CELL_JMP:
+	case KGENOME_CELL_JCC:
+		h->ikind = indirect ? KGENOME_DIAG_I_BRANCH : KGENOME_DIAG_I_TAILJMP;
+		break;
+	case KGENOME_CELL_SYSCALL:
+	case KGENOME_CELL_INT:
+		h->ikind = KGENOME_DIAG_I_KENTRY;
+		break;
+	default:
+		h->ikind = KGENOME_DIAG_I_MEM;
+	}
+}
+
+void kgenome_diag_hit_insn(struct kgenome_diag_hit *h, const struct kgenome_cell_insn *in)
+{
+	if (in)
+		kgenome_diag_hit_site(h, in->at, in->op, (in->flags & KGENOME_CELL_F_INDIRECT) != 0, in->len);
+}
+
+/*
+ * WHAT A STORE PUT THERE, when the instruction carries it - see
+ * KGENOME_DIAG_H_VAL.
+ *
+ * ONE PLACE, because four rules make a field node - the emulate route's three (a RIP-relative object, a base register holding one,
+ * the token region: diag_emu_step.c) and the lineage stage's store through a produced pointer (diag_lineage_solve.c, lgfix1) - and a
+ * value recorded by some of them is a diagnose that matches on some builds of the same program.
+ *
+ * `mi` is the operand that is the memory: 0 for a store, and only a store
+ * writes anything. The source has to be an IMMEDIATE; a register source is
+ * a value the model may have lost, and a lost value reads as zero.
+ */
+void kgenome_diag_hit_field_value(struct kgenome_diag_hit *fh, const struct kgenome_cell_insn *ci,
+			unsigned mi)
+{
+	if (!fh || mi != 0u || ci->n_op < 2u || ci->o[1].kind != KGENOME_CELL_O_IMM)
+		return;
+	fh->val = ci->o[1].imm;
+	fh->bits |= KGENOME_DIAG_H_VAL;
+}
+
 void kgenome_diag_hit_nonblock(struct kgenome_diag_scan *s, uint64_t at, uint16_t open_idx)
 {
 	struct kgenome_diag_hit *n = kgenome_diag_hit_add(s, at, KGENOME_NUCLEO_FD_NONBLOCK, 0);
 
-	if (n)
+	if (n) {
+		/* the call is the open's own (its type said SOCK_NONBLOCK): the same name (read after the add, which may move the table) */
+		if (open_idx < s->n_hit)
+			n->callee = kgenome_diag_hit_call(&s->hit[open_idx]);
 		kgenome_diag_note_in(s, n, open_idx, KGENOME_DIAG_ROLE_FD, KGENOME_DIAG_KIND_PRODUCED);
+	}
 }
 
 /* ---- where a value came from ---------------------------------------------
@@ -138,6 +192,30 @@ int kgenome_diag_arg_regs(const struct kgenome_obj *obj, const uint8_t **out)
 uint8_t kgenome_diag_role_of_arg(uint16_t cap, unsigned i)
 {
 	return kgenome_nucleo_cap_role(cap, i);
+}
+
+const char *kgenome_diag_hit_call(const struct kgenome_diag_hit *h)
+{
+	if (!h)
+		return NULL;
+	if (h->row)
+		return kgenome_nucleo_name_of(h->row);
+	return h->callee;
+}
+
+unsigned kgenome_diag_hit_param(const struct kgenome_diag_hit *h, uint8_t role)
+{
+	unsigned i, k;
+
+	if (!h || role == KGENOME_DIAG_ROLE_NUMBER || role == KGENOME_DIAG_ROLE_CONTENT)
+		return KGENOME_DIAG_PARAM_NONE;
+	k = kgenome_nucleo_call_arg(h->cap, h->row, role);
+	if (k != KGENOME_NUCLEO_ARG_NONE)
+		return k;
+	for (i = 0; i < 8u; i++)
+		if (kgenome_nucleo_call_role(h->cap, h->row, i) != KGENOME_DIAG_ROLE_NONE)
+			return KGENOME_DIAG_PARAM_UNKNOWN;
+	return KGENOME_DIAG_PARAM_NONE;
 }
 
 struct kgenome_diag_hit *kgenome_diag_hit_of(struct kgenome_diag_scan *s, uint32_t i)
@@ -338,30 +416,44 @@ const struct kgenome_diag_in *kgenome_diag_in_at(const struct kgenome_diag_scan 
 	return NULL;
 }
 
-int kgenome_diag_in_flag(struct kgenome_diag_scan *s, uint32_t node, uint32_t k, uint8_t flag)
+/* The k-th input of `node` (kgenome_diag_in_at's order), to change in place; NULL when there is none. */
+static struct kgenome_diag_in *in_mut(struct kgenome_diag_scan *s, uint32_t node, uint32_t k)
 {
 	uint32_t n, lo, i;
 
 	if (!s || node >= s->n_hit)
-		return 0;
-	if (k < s->hit[node].n_in) {
-		s->hit[node].in[k].flags |= flag;
-		return 1;
-	}
+		return NULL;
+	if (k < s->hit[node].n_in)
+		return &s->hit[node].in[k];
 	k -= s->hit[node].n_in;
 	if (s->n_xin_ord == s->n_xin) {
 		lo = xin_run(s, node, &n);
-		if (k >= n)
-			return 0;
-		s->xin[s->xin_ord[lo + k]].in.flags |= flag;
-		return 1;
+		return k < n ? &s->xin[s->xin_ord[lo + k]].in : NULL;
 	}
 	for (i = 0; i < s->n_xin; i++)
-		if (s->xin[i].hit == node && !k--) {
-			s->xin[i].in.flags |= flag;
-			return 1;
-		}
-	return 0;
+		if (s->xin[i].hit == node && !k--)
+			return &s->xin[i].in;
+	return NULL;
+}
+
+int kgenome_diag_in_flag(struct kgenome_diag_scan *s, uint32_t node, uint32_t k, uint8_t flag)
+{
+	struct kgenome_diag_in *x = in_mut(s, node, k);
+
+	if (!x)
+		return 0;
+	x->flags |= flag;
+	return 1;
+}
+
+int kgenome_diag_in_may(struct kgenome_diag_scan *s, uint32_t node, uint32_t k)
+{
+	struct kgenome_diag_in *x = in_mut(s, node, k);
+
+	if (!x || x->how != KGENOME_DIAG_LINK_PROVEN)
+		return 0;
+	x->how = KGENOME_DIAG_LINK_MAY;
+	return 1;
 }
 
 /* The input (from, role, kind) of the node, wherever it is kept, or NULL. */

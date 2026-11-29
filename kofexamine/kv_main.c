@@ -112,6 +112,7 @@ static void session_put(struct view *v, const struct kv_session *k)
 	snprintf(v->pathdir, sizeof v->pathdir, "%s", k->pathdir);
 	snprintf(v->syndir, sizeof v->syndir, "%s", k->syndir);
 	v->fam = k->fam;
+	v->ed.cat = v->fam ? &v->fam->cat : NULL;
 	v->tag = k->tag;
 	v->heur_off = k->heur_off;
 	v->scr_last = k->scr_last;
@@ -339,10 +340,12 @@ static void file_close(struct view *v)
 		free(o->diag);
 		free(o->lineage);
 		free(o->lineage_in);
+		free(o->obf);
 		kgenome_funcs_free(&o->funcs);
 		kof_codenotes_free(&o->notes);
 		kgenome_callnames_free(&o->calls, NULL);
 		kof_inspect_free(o->fmt, o->info);
+		free(o->img);
 		free(o->sym);
 		dash_drop(o);
 		free(o->fixed);
@@ -433,6 +436,7 @@ static void view_free(struct view *v)
 	fam_free(v);
 	tags_free(v);
 	cfgd_free(v);
+	obfd_free(v);
 	free(v);
 }
 

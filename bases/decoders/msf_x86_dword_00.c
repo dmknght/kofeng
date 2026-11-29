@@ -317,8 +317,8 @@ KOF_DEFINE_UNPACK
 		capsid.k32 = key;
 		/* No count in the stub - it stops at the first zero plaintext dword -
 		 * so the length is what the cipher yields when it is run. */
-		call_len = kunp_decrypt_peek(&capsid, body, BODY_MAX, scratch,
-					     BODY_MAX);
+		call_len = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = body, .len = BODY_MAX, .buf = scratch, .cap =
+					     BODY_MAX });
 	} else {
 		if (cnt > BODY_MAX / 4u ||
 		    !kof_in_obj(body, (uint64_t)cnt * 4u))
@@ -332,11 +332,11 @@ KOF_DEFINE_UNPACK
 		return;
 	if (!msf_emit_hdr(ctx, (uint32_t)call_len))
 		return;
-	if (!kunp_decrypt(&capsid, body, coding[found].code == C_ADDITIVE
-				      ? (uint64_t)BODY_MAX : call_len))
+	if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = body, .len =  coding[found].code == C_ADDITIVE
+				      ? (uint64_t)BODY_MAX : call_len }))
 		return;                 /* the host has stopped taking bytes */
 
-	kunp_rcstruct_supersedes();
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	kof_rebuild_supersedes();
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

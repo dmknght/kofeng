@@ -547,6 +547,7 @@ struct use_ent {
 	uint16_t prod, node;    /* the producer; the consumer */
 	uint16_t k;             /* the index of the input (kgenome_diag_in_at order) */
 	uint8_t  cls, role;
+	uint8_t  chained;       /* the previous entry dominates this one: this consumer is drawn from it (set by the first pass, read by the second) */
 };
 
 static int use_ent_cmp(const void *a, const void *b)
@@ -567,10 +568,25 @@ static int use_ent_cmp(const void *a, const void *b)
 /* The dominators of the frames asked so far (one function's per entry, a handful per object: the chain is between consumers of one value). */
 struct use_dom {
 	uint32_t fi;
+	int owned;                      /* the frame is `own` (the cache was at its bound: made for this use, kgenome_frame_of_extent), else `fr` is the cache's */
 	const struct kgenome_frame *fr;
+	struct kgenome_frame own;
 	struct kgenome_dom d;
 	enum kgenome_status st;
 };
+
+/* The frame of entry u: `own` is read through here, never through a pointer kept across a realloc of the array. */
+static const struct kgenome_frame *use_frame(const struct use_dom *u)
+{
+	return u->owned ? &u->own : u->fr;
+}
+
+/* A resource refusal in the use chain changes which links are drawn: the scan says so (rule 4), "not established" for a scope limit (a switch, no graph) does not. */
+static void use_said(struct kgenome_diag_scan *s, enum kgenome_status st)
+{
+	if (st == KGENOME_NOMEM || st == KGENOME_OVER_BUDGET || st == KGENOME_TRUNCATED)
+		kgenome_diag_note(s, st);
+}
 
 struct use_ctx {
 	struct kgenome_diag_scan *s;
@@ -616,8 +632,10 @@ static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t fi)
 		const uint32_t nc = c->cap_dom ? 2u * c->cap_dom : 8u;
 		struct use_dom *nv = realloc(c->dom, (size_t)nc * sizeof *nv);
 
-		if (!nv)
+		if (!nv) {
+			use_said(c->s, KGENOME_NOMEM);
 			return NULL;
+		}
 		c->dom = nv;
 		c->cap_dom = nc;
 	}
@@ -625,8 +643,17 @@ static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t fi)
 	memset(u, 0, sizeof *u);
 	u->fi = fi;
 	u->st = KGENOME_BAD_INPUT;
-	fr = kgenome_frame_get(kgenome_diag_frames(c->s), &c->src, fi);
-	if (!fr || fr->state != KGENOME_FRAME_OK || !fr->cfg.n_all)
+	/* PHP-D3 (2026-11-17): the cache's frame, or, at the cache's bound, one made for this use as the lineage solve does (kgenome_frame_of_extent);
+	 * NULL only when nothing could be allocated, which the scan says. */
+	fr = kgenome_frame_of_extent(kgenome_diag_frames(c->s), &c->src, c->fs->v[fi].off, c->fs->v[fi].len, &u->own);
+	u->owned = fr == &u->own;
+	if (!fr) {
+		use_said(c->s, KGENOME_NOMEM);
+		return u;
+	}
+	if (fr->state == KGENOME_FRAME_NOMEM || fr->state == KGENOME_FRAME_OVER_BUDGET)
+		use_said(c->s, fr->state == KGENOME_FRAME_NOMEM ? KGENOME_NOMEM : KGENOME_OVER_BUDGET);
+	if (fr->state != KGENOME_FRAME_OK || !fr->cfg.n_all)
 		return u;
 	for (b = 0; b < fr->cfg.n_all; b++) {
 		if (fr->cfg.b[b].term == KGENOME_CFG_T_SWITCH)
@@ -634,8 +661,10 @@ static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t fi)
 		m += fr->cfg.b[b].out_deg;
 	}
 	ed = malloc(((size_t)m + 1u) * sizeof *ed);
-	if (!ed)
+	if (!ed) {
+		use_said(c->s, KGENOME_NOMEM);
 		return u;
+	}
 	m = 0;
 	kgenome_diag_noret_settle(c->s);
 	for (b = 0; b < fr->cfg.n_all; b++)
@@ -645,7 +674,9 @@ static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t fi)
 				ed[m++].to = fr->cfg.b[b].succ[i];
 			}
 	u->st = kgenome_dom_make(&(const struct kgenome_dom_req){ .n = fr->cfg.n_all, .entry = 0, .m = m, .edge = ed, .stride = sizeof *ed }, &u->d);
-	u->fr = fr;
+	use_said(c->s, u->st);
+	if (!u->owned)
+		u->fr = fr;
 	free(ed);
 	return u;
 }
@@ -682,13 +713,34 @@ static int use_dominates(struct use_ctx *c, uint32_t a, uint32_t b)
 	if (fa == KGENOME_FUNCS_NONE || fa != fb || xa >= xb)
 		return 0;
 	u = use_dom_of(c, fa);
-	if (!u || !u->fr || u->st != KGENOME_OK)
+	if (!u || !use_frame(u) || u->st != KGENOME_OK)
 		return 0;
-	ba = use_block(u->fr, xa);
-	bb = use_block(u->fr, xb);
-	if (ba == KGENOME_CFG_NONE || bb == KGENOME_CFG_NONE || !u->fr->cfg.b[ba].reach || !u->fr->cfg.b[bb].reach)
+	ba = use_block(use_frame(u), xa);
+	bb = use_block(use_frame(u), xb);
+	if (ba == KGENOME_CFG_NONE || bb == KGENOME_CFG_NONE || !use_frame(u)->cfg.b[ba].reach || !use_frame(u)->cfg.b[bb].reach)
 		return 0;
 	return ba == bb || kgenome_dom_dominates(&u->d, ba, bb);
+}
+
+/* 1: node a's site runs before node b's on every path into b, WHATEVER their addresses (a's block dominates b's, or one block and a first):
+ * the order of the program, not of the file. 0: not established (as use_dominates). */
+static int use_runs_before(struct use_ctx *c, uint32_t a, uint32_t b)
+{
+	const uint64_t xa = c->s->hit[a].at, xb = c->s->hit[b].at;
+	const uint32_t fa = kgenome_funcs_at(c->fs, xa), fb = kgenome_funcs_at(c->fs, xb);
+	const struct use_dom *u;
+	uint32_t ba, bb;
+
+	if (fa == KGENOME_FUNCS_NONE || fa != fb || xa == xb)
+		return 0;
+	u = use_dom_of(c, fa);
+	if (!u || !use_frame(u) || u->st != KGENOME_OK)
+		return 0;
+	ba = use_block(use_frame(u), xa);
+	bb = use_block(use_frame(u), xb);
+	if (ba == KGENOME_CFG_NONE || bb == KGENOME_CFG_NONE || !use_frame(u)->cfg.b[ba].reach || !use_frame(u)->cfg.b[bb].reach)
+		return 0;
+	return ba == bb ? xa < xb : kgenome_dom_dominates(&u->d, ba, bb);
 }
 
 /* Does node `to` already have an input from `from` that is drawn for the same relation (the role, or the content link)? */
@@ -715,13 +767,13 @@ static int use_has_link(const struct kgenome_diag_scan *s, uint32_t to, uint32_t
  * not dominate (another arm, another function, no frame) keeps its direct link drawn. Nothing is deleted: the rows list every link.
  * The scripts' route has no frame: its links are not chained (limit; next: the text route's own statement order).
  */
-static void use_chain_settle(struct kgenome_diag_scan *s, const struct kgenome_obj *obj)
+static void use_chain_settle(struct kgenome_diag_scan *s, struct use_ctx *cp)
 {
-	struct use_ctx c;
+	struct use_ctx c = *cp;
 	struct use_ent *v;
 	uint32_t i, q, n = 0, j, added = 0;
 
-	if (!obj || !s->n_hit)
+	if (!s->n_hit)
 		return;
 	for (i = 0; i < s->n_hit; i++)
 		for (q = 0; q < kgenome_diag_in_count(s, i); q++) {
@@ -754,41 +806,89 @@ static void use_chain_settle(struct kgenome_diag_scan *s, const struct kgenome_o
 			v[n].node = (uint16_t)i;
 			v[n].k = (uint16_t)q;
 			v[n].cls = (uint8_t)use_class(x->role);
+			v[n].chained = 0;
 			v[n++].role = x->role;
 		}
 	qsort(v, n, sizeof *v, use_ent_cmp);
-	memset(&c, 0, sizeof c);
-	c.s = s;
-	c.fs = kgenome_diag_funcs(s, obj);
-	c.src = (struct kgenome_frame_src){ .obj = obj, .base = s->base, .size = s->size, .fs = c.fs, .wk = s->walk };
-	/* first the bits (the inputs' order is what kgenome_diag_in_at reads; the links added below go after every one of them) */
+	/* first the bits (the inputs' order is what kgenome_diag_in_at reads; the links added below go after every one of them). The decision is the
+	 * PAIR's and is kept on its later entry (`chained`), which no other pair reads. LG-DIAM-1 (2026-11-26): it was kept by zeroing the EARLIER
+	 * entry's class, which is also the later entry of the pair before it - so when the last of several dominated uses was followed by one it does not
+	 * dominate (diamorphine's give_root: four stores through prepare_creds' result, then commit_creds on another block), the class compare of the
+	 * pair before failed in the second pass: the use's direct link was flagged undrawn and its link from the previous use never added - no edge. */
 	for (j = 1; j < n; j++) {
-		const struct use_ent *p = &v[j - 1u], *e = &v[j];
+		const struct use_ent *p = &v[j - 1u];
+		struct use_ent *e = &v[j];
 
 		if (p->prod != e->prod || p->cls != e->cls || p->node == e->node || !c.fs)
 			continue;
-		if (use_dominates(&c, p->node, e->node))
+		/* ONE SITE IS ONE VALUE ONLY INSIDE ONE CALL OF ITS FUNCTION (LGC-2a, lgfix1): a producer of another function reaches these consumers
+		 * through a summary, and two calls of that function make two values from the one site - the ground truth's C4 (c4_mk called twice:
+		 * two sockets) was drawn connect -> write "the same descriptor". Not chained; next: the value identity of D1 (the call it came through). */
+		if (kgenome_funcs_at(c.fs, s->hit[e->prod].at) != kgenome_funcs_at(c.fs, s->hit[e->node].at))
+			continue;
+		if (use_dominates(&c, p->node, e->node)) {
 			(void)kgenome_diag_in_flag(s, e->node, e->k, KGENOME_DIAG_IN_UNDRAWN);
-		else
-			v[j - 1u].cls = 0;      /* not chained: said to the second pass by the pair's class */
+			e->chained = 1;
+		}
 	}
 	for (j = 1; j < n; j++) {
 		const struct use_ent *p = &v[j - 1u], *e = &v[j];
 
-		if (!p->cls || p->prod != e->prod || p->cls != e->cls || p->node == e->node || !c.fs)
+		if (!e->chained)
 			continue;
 		if (!use_has_link(s, e->node, p->node, e->role)) {
 			(void)kgenome_diag_note_in_how(s, &s->hit[e->node], p->node, e->role, KGENOME_DIAG_KIND_SHARED, KGENOME_DIAG_LINK_PROVEN);
 			added++;
 		}
 	}
-	for (i = 0; i < c.n_dom; i++)
-		kgenome_dom_free(&c.dom[i].d, NULL);
-	free(c.dom);
+	*cp = c;                /* the dominators asked are kept for the next pass (order_settle) */
 	kgenome_ledger_release(&s->led, (uint64_t)n * sizeof *v);
 	free(v);
 	if (added)
 		kgenome_diag_links_settle(s);
+}
+
+/*
+ * A LINK THAT COMES ROUND A LOOP (KGENOME_DIAG_IN_RETREAT), decided by the function's graph - LGC-9 (lgfix1): the Lineage tab called a link
+ * "retreating" when its producer's site has the higher ADDRESS, so an arm the compiler laid after its join (gcc -O2's else arm) was drawn as
+ * a loop. A producer P reaches its consumer C round a loop exactly when C runs before P on every path into P: C's block dominates P's, or
+ * one block holds both with C first. Another function, no frame, a switch: not established, no bit (the viewer then orders by address).
+ */
+static void retreat_settle(struct kgenome_diag_scan *s, struct use_ctx *c)
+{
+	uint32_t i, q;
+
+	if (!c->fs)
+		return;
+	for (i = 0; i < s->n_hit; i++)
+		for (q = 0; q < kgenome_diag_in_count(s, i); q++) {
+			const struct kgenome_diag_in *x = kgenome_diag_in_at(s, i, q);
+
+			if (x && x->from < s->n_hit && x->from != i && use_runs_before(c, i, x->from))
+				(void)kgenome_diag_in_flag(s, i, q, KGENOME_DIAG_IN_RETREAT);
+		}
+}
+
+/* The passes that read a function's dominators, with one set of them (the use chain, then the loop bit). */
+static void order_settle(struct kgenome_diag_scan *s, const struct kgenome_obj *obj)
+{
+	struct use_ctx c;
+	uint32_t i;
+
+	if (!obj || !s->n_hit)
+		return;
+	memset(&c, 0, sizeof c);
+	c.s = s;
+	c.fs = kgenome_diag_funcs(s, obj);
+	c.src = (struct kgenome_frame_src){ .obj = obj, .base = s->base, .size = s->size, .fs = c.fs, .wk = s->walk };
+	use_chain_settle(s, &c);
+	retreat_settle(s, &c);
+	for (i = 0; i < c.n_dom; i++) {
+		kgenome_dom_free(&c.dom[i].d, NULL);
+		if (c.dom[i].owned)
+			kgenome_frame_release(&c.dom[i].own, &c.src.mem);
+	}
+	free(c.dom);
 }
 
 /*
@@ -905,9 +1005,14 @@ struct kgenome_diag_scan *kgenome_diag_scan_with_inputs(const struct kgenome_obj
 	kgenome_diag_links_settle(s);
 	caps_settle(s);
 	exec_content_settle(s);
-	use_chain_settle(s, obj);
+	order_settle(s, obj);
 	kgenome_diag_nodes_keep(s);     /* (only when the table refused a node) */
 	return s;
+}
+
+struct kgenome_diag_scan *kgenome_diag_scan_empty(const uint8_t *base, uint64_t size, const struct kgenome_budget *b, enum kgenome_status *refused)
+{
+	return scan_new(base, size, 0, b, refused);
 }
 
 struct kgenome_diag_scan *kgenome_diag_scan_text(const struct kgenome_diag_text_req *rq)
@@ -1108,12 +1213,52 @@ static void rcall_put(void *user, uint64_t at, uint64_t target, const char *name
 		g->cap = nc;
 	}
 	r = &g->v[g->n++];
-	r->at = at;
+	r->at = at;             /* the instruction's first byte is decided after the gather (rcall_insn) */
+	r->end = at;
+	r->len = 0;
+	r->op = 0;
 	r->target = target;
 	/* An internal call names a capability only by accident. */
 	r->cap = (target || !name) ? (uint16_t)KGENOME_NUCLEO_NONE
 				   : kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_ELF, name);
 	r->name = r->cap != KGENOME_NUCLEO_NONE ? kgenome_nucleo_name_id(KGENOME_NUCLEO_T_ELF, name) : 0u;
+}
+
+/*
+ * THE BRANCH INSTRUCTION A CALL RELOCATION SITS IN: its first byte is the site (kgenome_diag_hit.at, one convention for every route).
+ * The relocation names the hole, and kgenome_elf_reloc_call_at says where the decoder reads the unlinked branch as going: the end of a
+ * call on x86 (the hole is the last four bytes), the instruction plus eight on ARM. On x86 the instruction is DECODED: the shortest
+ * branch (call, jmp, jcc) that starts at most 11 bytes before `end` and ends exactly there - `e8 rel32` (5), `0f 8x rel32` and
+ * `ff 15 / ff 25 [rip]` (6), with a prefix or REX more. On ARM the `bl` is the four bytes eight before `end`. Anything else keeps
+ * `at` = `end` with `op` 0: a site no branch was found for is said, not placed.
+ */
+static void rcall_insn(struct kgenome_diag_scan *s, const struct kgenome_obj *obj, struct kgenome_diag_rcall *r)
+{
+	if (obj->arch == KGENOME_ARCH_X86_64 || obj->arch == KGENOME_ARCH_X86) {
+		struct kgenome_cell_space sp;
+		unsigned back;
+
+		kgenome_cell_space_init(&sp, obj, s->base, s->size);
+		for (back = 5u; back <= 11u && back <= r->end; back++) {
+			struct kgenome_cell_cur k;
+			struct kgenome_cell_insn in;
+
+			memset(&k, 0, sizeof k);
+			if (!kgenome_cell_seek(&k, r->end - back, 0) || !kgenome_cell_step(&k, &sp, &in))
+				continue;
+			if (in.at == r->end - back && in.at + in.len == r->end &&
+			    (in.op == KGENOME_CELL_CALL || in.op == KGENOME_CELL_JMP || in.op == KGENOME_CELL_JCC)) {
+				r->at = in.at;
+				r->len = in.len;
+				r->op = (uint8_t)in.op;
+				return;
+			}
+		}
+	} else if (obj->arch == KGENOME_ARCH_ARM && r->end >= 8u) {
+		r->at = r->end - 8u;
+		r->len = 4u;
+		r->op = KGENOME_CELL_CALL;
+	}
 }
 
 const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan *s,
@@ -1140,6 +1285,12 @@ const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan 
 		if (g.oom) {
 			s->halt = 1;
 			kgenome_diag_note(s, KGENOME_NOMEM);
+		}
+		{
+			uint32_t i;
+
+			for (i = 0; i < g.n; i++)
+				rcall_insn(s, obj, &g.v[i]);
 		}
 		s->rcall = g.v;
 		s->n_rcall = g.n;

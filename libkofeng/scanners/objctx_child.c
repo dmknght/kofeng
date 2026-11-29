@@ -6,7 +6,7 @@
  * symbols, what is to be done to it - and emits its bytes, and the engine closes
  * that into one object and queues it. This unit is the whole life of that
  * declaration: the pending set a module writes to (pend_*), the sink its bytes
- * land in, the close (oc_child) that spends everything, and the quota that
+ * land in, the close (oc_rebuild_done) that spends everything, and the quota that
  * bounds it (the child cap, the memory ceiling, the per-object cap).
  *
  * THE RULE THAT HOLDS IT TOGETHER: every pending declaration is spent by the
@@ -99,7 +99,7 @@
  * Decompression, as a host service.
  *
  * The decoder writes into the same sink an ordinary emit does, so nothing here
- * enforces a limit: oc_emit already refuses past the object cap, past the resident
+ * enforces a limit: oc_rebuild_write already refuses past the object cap, past the resident
  * ceiling and past the total budget, and a refusal propagates back as a zero from
  * the sink, which stops the decoder where it stands. That is the property worth
  * stating plainly - a decompression bomb is not recognised, it is simply a stream
@@ -107,7 +107,7 @@
  * cut short.
  */
 /*
- * Close the object being emitted and start the next: the body of oc_child, shared with
+ * Close the object being emitted and start the next: the body of oc_rebuild_done, shared with
  * the close a cut makes (oc_entry_cut_close), which must not clear the cut latch.
  */
 static int child_close(const struct kof_obj_ctx *ctx)
@@ -121,17 +121,20 @@ static int child_close(const struct kof_obj_ctx *ctx)
 		return 0;
 	if (sc->sink.len + sc->sink.spilled == 0) {
 		KOF_TRACE("[child] close: nothing was emitted, not a child\n");
+		sc->sink.xf = sc->sink.xf_method = 0;   /* what was tried made nothing: it is no child's history */
+		sc->sink.from = 0;
+		sc->sink.from_set = 0;
 		return 0;              /* nothing was emitted; not a child */
 	}
 
 	/*
-	 * THE HEADER, WRITTEN HERE AND NOWHERE ELSE - see oc_image.
+	 * THE HEADER, WRITTEN HERE AND NOWHERE ELSE - see oc_rebuild_image.
 	 *
 	 * Last, because a declaration is allowed to be corrected until the
 	 * child closes: the entry point is often readable only after the
 	 * content exists, and a section's kind only after it has been filled.
 	 * mpress_pe.c does both by hand today, through thirteen
-	 * kunp_rcstruct_poke calls into a header it wrote itself.
+	 * kof_rebuild_poke calls into a header it wrote itself.
 	 */
 	if (sc->pend.image && sc->sink.mem && sc->pend.n_sec) {
 		const struct kgenome_pe_info *tmpl =
@@ -304,6 +307,14 @@ static int child_close(const struct kof_obj_ctx *ctx)
 	sc->sink.at = 0;
 	cut = sc->sink.cut;
 	sc->sink.cut = 0;
+	/* What the primitives did to these bytes and where they were read from: the child's, from here on. */
+	sc->pend.xf = sc->sink.xf;
+	sc->pend.xf_method = sc->sink.xf_method;
+	sc->pend.from = sc->sink.from;
+	sc->pend.from_set = sc->sink.from_set;
+	sc->sink.xf = sc->sink.xf_method = 0;
+	sc->sink.from = 0;
+	sc->sink.from_set = 0;
 
 	/*
 	 * The bytes were charged to the sink and are now the child's. Ownership of
@@ -332,7 +343,7 @@ static int child_close(const struct kof_obj_ctx *ctx)
 	/* An entry that met its own bound carries the fact itself - see oc_entry_cut. */
 	if (cut)
 		kof_src_mark_cut(kid, cut);
-	return oc_kid_push(sc, ctx, kid);
+	return oc_kid_push(sc, kid);
 }
 
 /*
@@ -347,7 +358,7 @@ static int child_close(const struct kof_obj_ctx *ctx)
  * 1. A close that really cannot make a child (quota, allocation) leaves the latch
  * unset and answers 0 as before.
  */
-int oc_child(const struct kof_obj_ctx *ctx)
+int oc_rebuild_done(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	int made = child_close(ctx);
@@ -362,7 +373,7 @@ int oc_child(const struct kof_obj_ctx *ctx)
 /*
  * THE CLOSE OF AN ENTRY THAT MET ITS OWN BOUND, from the emit that met it: what was
  * decoded so far becomes the child and carries LIMIT, and the sink refuses the rest of
- * this entry (oc_emit) until the module starts the next one (oc_entry_begin, or its own
+ * this entry (oc_rebuild_write) until the module starts the next one (oc_entry_begin, or its own
  * close). Never sticky: nothing here says anything about the entry after it.
  */
 void oc_entry_cut_close(const struct kof_obj_ctx *ctx)
@@ -394,7 +405,7 @@ void oc_entry_cut_close(const struct kof_obj_ctx *ctx)
  * region and got a prefix of it. Whether that is worth calling the object broken is
  * the module's judgement, because only it knows whether the rest mattered.
  */
-uint64_t oc_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_t cap)
+uint64_t oc_rebuild_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_t cap)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	struct kof_ext_buf *eb = kof_scan_ext_buf(sc, 1);
@@ -410,6 +421,7 @@ uint64_t oc_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_t cap)
 
 	n = kof_scan_resolve_range(ctx, mask, eb);
 	ext = eb->v;
+	oc_rebuild_mark(sc, KOF_XF_GATHERED, 0, n ? &ext[0].off : NULL);
 	KOF_TRACE("[child] gather mask=%x: %u range(s), cap=%llu\n", (unsigned)mask, (unsigned)n,
 		  (unsigned long long)cap);
 	for (i = 0; i < n; i++) {
@@ -430,7 +442,7 @@ uint64_t oc_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_t cap)
 				if (want > cap - done)
 					want = cap - done;
 			}
-			if (!oc_emit(ctx, s.p + at, (uint32_t)want)) {
+			if (!oc_rebuild_write(ctx, s.p + at, (uint32_t)want)) {
 				KOF_TRACE("[child] gather mask=%x: stopped, the host took no more at %llu byte(s)\n",
 					  (unsigned)mask, (unsigned long long)done);
 				return done;
@@ -454,52 +466,17 @@ uint64_t oc_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_t cap)
  * mutates it fails.
  */
 /*
- * What the next child is, from a producer that knows.
- *
- * A store and nothing else; oc_kid_push is what spends it, and clears it whether
- * the child was accepted or refused. Unconditional like oc_name_next: a call
- * with KOF_FMT_UNKNOWN is a producer saying "I will not name this one", and it
- * has to CLEAR what a previous call left rather than leave it standing.
- */
-void oc_child_format(const struct kof_obj_ctx *ctx, uint8_t fmt)
-{
-	kof_scan_of(ctx)->pend.fmt = fmt;
-}
-
-/* What the next child is for. Stored and spent by oc_kid_push, like the two
- * beside it, and cleared there whatever happens to the child. */
-void oc_child_kind(const struct kof_obj_ctx *ctx, uint32_t kind)
-{
-	kof_scan_of(ctx)->pend.kind = kind;
-}
-
-/* The next child is evidence, not a scan target of its own - see
- * kof_src_declare_evidence_only in objsrc.h. Stored and spent by oc_kid_push,
- * like `kind` beside it, and cleared there whatever happens to the child. */
-void oc_child_evidence_only(const struct kof_obj_ctx *ctx)
-{
-	kof_scan_of(ctx)->pend.evidence_only = 1;
-}
-
-/* Which entry the next child is the content of. Stored and spent by oc_kid_push,
- * like the two beside it. */
-void oc_child_entry(const struct kof_obj_ctx *ctx, uint32_t index)
-{
-	kof_scan_of(ctx)->pend.entry = index;
-}
-
-/*
  * THE NEXT CHILD IS TOLD WHAT IT IS, not asked (scan_norm.c's own header comment on this,
  * at length: a view's header is the parent's byte for byte and reading it back gives the
  * wrong answer). `img`/`img_len` is a copy of the format's own header struct (a PE/ELF
  * image description, a `struct kof_script_info`): copied into scanner-owned storage here so
  * the caller's own copy (a stack local, an island's single-use one) need not outlive this
- * call. Spent by oc_kid_push like `kind`/`evidence_only` beside it - kof_src_declare_desc,
+ * call. Spent by oc_kid_push like `kind`/`stands_for_parent` beside it - kof_src_declare_desc,
  * read back by sx_inherit_image when the child becomes current. A copy that cannot be
  * afforded leaves the child raw (OC_LIMIT, as every other over-ceiling answer does) rather
  * than silently describing it wrong.
  */
-void oc_child_desc(const struct kof_obj_ctx *ctx, uint8_t fmt, uint8_t arch, uint8_t subtype,
+void oc_rebuild_desc(const struct kof_obj_ctx *ctx, uint8_t fmt, uint8_t arch, uint8_t subtype,
 		   uint64_t entry_off, const void *img, uint32_t img_len)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -584,7 +561,8 @@ static uint64_t oc_name_limit(uint8_t fmt)
 	}
 }
 
-void oc_note_next(const struct kof_obj_ctx *ctx, const char *text)
+/* The name the producer composed, judged against the container's standard like a name read from it. */
+static void name_text(const struct kof_obj_ctx *ctx, const char *text)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	size_t n;
@@ -609,7 +587,7 @@ void oc_note_next(const struct kof_obj_ctx *ctx, const char *text)
  * still in memory behind it. One address space to the module - see
  * produced_read in kofsig.h.
  */
-uint32_t oc_produced_read(const struct kof_obj_ctx *ctx, uint64_t off,
+uint32_t oc_rebuild_read(const struct kof_obj_ctx *ctx, uint64_t off,
 				void *out, uint32_t cap)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -642,7 +620,7 @@ uint32_t oc_produced_read(const struct kof_obj_ctx *ctx, uint64_t off,
 }
 
 /* And the same span, written over. Never past what exists. */
-int oc_produced_poke(const struct kof_obj_ctx *ctx, uint64_t off,
+int oc_rebuild_poke(const struct kof_obj_ctx *ctx, uint64_t off,
 			   const void *bytes, uint32_t n)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -671,7 +649,8 @@ int oc_produced_poke(const struct kof_obj_ctx *ctx, uint64_t off,
 }
 
 
-void oc_name_next(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len)
+/* The name from a range of this object; clears the pending name first, whatever the range holds. */
+static void name_range(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	kof_buf s = kof_slice(oc_mc(ctx)->data, off, len);
@@ -700,9 +679,81 @@ void oc_name_next(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len)
 }
 
 /*
+ * WHAT THE NEXT CHILD IS - the ONE declaration of a child (owner, 2026-11-23: one source). The body
+ * of the module's kof_rebuild_id slot, and what every producer of the HOST calls too (through
+ * oc_rebuild_host), so a child's name, kind, format and entry reach it by one path whoever made it.
+ *
+ * A store and nothing else, spent by oc_kid_push, which clears it whether the child was made or
+ * refused. WHOLE: every field is set from the request, a field not given is cleared - a claim left
+ * from an earlier call would be worn by the wrong child (the off-by-one that once put an image's
+ * name on a later content stream). A request shorter than what this host reads is refused, 0.
+ */
+int oc_rebuild_id(const struct kof_obj_ctx *ctx, const struct kof_rebuild_id_req *rq)
+{
+	struct kof_scanner *sc = kof_scan_of(ctx);
+
+	if (!rq || rq->size < (uint32_t)sizeof *rq) {
+		KOF_TRACE("[child] id: refused, a request of %u byte(s) where %u are read\n",
+			  rq ? (unsigned)rq->size : 0u, (unsigned)sizeof *rq);
+		return 0;
+	}
+	name_range(ctx, rq->name_off, rq->name_len);
+	if (!rq->name_len && !sc->pend.name_bad && rq->label)
+		name_text(ctx, rq->label);
+	sc->pend.kind = rq->kind;
+	sc->pend.fmt = rq->fmt;
+	sc->pend.entry = rq->entry_set ? rq->entry : KOF_ENTRY_NONE;
+	return 1;
+}
+
+/*
+ * WHETHER THE NEXT CHILD HOLDS ALL OF WHAT IT IS OF - the body of kof_rebuild_state. Spent by
+ * oc_kid_push onto the CHILD's own object (kof_src_mark_cut with the reason's KOF_BROKEN_*), never
+ * onto this one: what is missing from a child that exists is the child's fact.
+ */
+int oc_rebuild_state(const struct kof_obj_ctx *ctx, const struct kof_rebuild_state_req *rq)
+{
+	struct kof_scanner *sc = kof_scan_of(ctx);
+
+	if (!rq || rq->size < (uint32_t)sizeof *rq)
+		return 0;
+	sc->pend.state = rq->state;
+	sc->pend.reason = rq->state == KOF_REBUILD_PARTIAL ? rq->reason : 0u;
+	sc->pend.patch = rq->patch != 0;
+	sc->pend.patch_at = rq->patch ? rq->at : 0u;
+	return 1;
+}
+
+/*
+ * A CHILD OF THE HOST'S OWN MAKING, declared - the declared entries of a parse (kof_objtree_declared),
+ * the objects an executable carries (kof_objtree_embedded), the normalised view (sx_norm_emit), a
+ * script's form and its islands (objctx_script.c). The same oc_rebuild_id a module reaches through
+ * its slot, and the facts only the host may say: the LEVEL, which a module never states (its level is
+ * its step), whether the child is evidence only, whether it stands for this object, where in this
+ * object (a text) it was taken from, and what the host did to its bytes that no primitive records
+ * (KOF_XF_EVALUATED: an island's text was computed). A host producer that does not call this before
+ * its bytes has no level, and its child is refused (oc_kid_push).
+ */
+int oc_rebuild_host(const struct kof_obj_ctx *ctx, const struct oc_rebuild_req *rq)
+{
+	struct kof_scanner *sc = kof_scan_of(ctx);
+
+	if (rq->id && !oc_rebuild_id(ctx, rq->id))
+		return 0;
+	sc->pend.level = (uint8_t)rq->level;
+	sc->pend.stands_for_parent = rq->stands_for_parent;
+	sc->pend.place_set = rq->place != NULL;
+	sc->pend.place_at = rq->place ? rq->place->at : 0u;
+	sc->pend.place_line = rq->place ? rq->place->line : 0u;
+	sc->pend.place_col = rq->place ? rq->place->col : 0u;
+	sc->sink.xf |= rq->xf;
+	return 1;
+}
+
+/*
  * Two vtables, differing only in whether the producer entries are there.
  *
- * A detector gets NULLs, so kunp_rcstruct_write and kunp_rcstruct_window answer zero for it, and
+ * A detector gets NULLs, so kof_rebuild_write and kof_rebuild_window answer zero for it, and
  * the rule that only an unpacker produces children is carried by the pointers
  * rather than by a check somewhere that could be missed. Same shape as
  * resolve_scan being NULL when nothing identified the object.
@@ -889,7 +940,7 @@ void kof_scan_scratch(struct kof_scanner *sc, const struct kof_scan_option *opt)
  *
  * What the quota bounds is therefore a count, and the COST of a bomb of tiny entries is
  * bounded by the other budgets, none of which this number moves: a child that is a window
- * costs no byte of produced budget, so oc_window charges it against the tree's window
+ * costs no byte of produced budget, so oc_rebuild_window charges it against the tree's window
  * allowance (kof_scan_ledger.window_left: the root plus the produced-bytes budget, for every
  * container alike), decoded children are charged to the produced-bytes and resident ceilings
  * as ever, and a label comes out of the names quota. Measured on the 5-byte chm above with
@@ -937,6 +988,7 @@ void kof_scan_budget(struct kof_scanner *sc, uint64_t obj_size,
 	sc->ledger.emu_left = KOF_SCAN_EMU_MAX;
 	sc->ledger.emu_insn_left = oc_emu_tree_insn(obj_size, opt->max_emu_insn);
 	sc->ledger.emu_floor_left = KOF_SCAN_EMU_FLOOR_RUNS;
+	sc->ledger.meta_work_left = KOF_SCAN_META_WORK;
 	sc->ledger.resident = 0;
 	sc->ledger.names = 0;
 	sc->ledger.names_max = KOF_SCAN_NAMES;
@@ -987,11 +1039,11 @@ void kof_scan_kids_reset(struct kof_scanner *sc)
 {
 	uint32_t i;
 
+	oc_kid_index_clear(sc);
 	for (i = 0; i < sc->child.n; i++)
 		kof_src_unref(sc->child.list[i]);
 	sc->child.n = 0;
-	sc->child.n_views = 0;        /* counted out of n_kids - see scan.h */
-	sc->child.n_carved = 0;
+	memset(sc->child.n_lvl, 0, sizeof sc->child.n_lvl);
 
 	kof_scan_sink_discard(sc);
 }
@@ -1018,6 +1070,9 @@ void kof_scan_sink_discard(struct kof_scanner *sc)
 	sc->sink.at = 0;
 	sc->sink.cut = 0;
 	sc->sink.refuse = 0;
+	sc->sink.xf = sc->sink.xf_method = 0;
+	sc->sink.from = 0;
+	sc->sink.from_set = 0;
 }
 
 /*

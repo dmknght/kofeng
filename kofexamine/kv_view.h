@@ -15,6 +15,7 @@
 struct kv_fam_ui;
 struct kv_tag_ui;
 struct kv_cfg_ui;
+struct kv_obf_ui;
 
 /* What dis_format keeps from one row to the next (kv_disasm.c): the last instruction that set the flags, and where the next one would start. One per walk of rows. */
 struct dis_flow {

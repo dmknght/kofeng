@@ -512,7 +512,7 @@ uint32_t oc_broken_of_status(enum kuncoat_status st)
  * to detectors as well: a detector that could not follow a structure has the same
  * thing to say, and the answer it must not give is "clean".
  */
-void oc_incomplete(const struct kof_obj_ctx *ctx, uint32_t reason)
+void oc_rebuild_broken(const struct kof_obj_ctx *ctx, uint32_t reason)
 {
 	/* The module's vocabulary is the host's; a value outside it is recorded as
 	 * the least specific reason rather than stored and printed as a number. */
@@ -541,35 +541,12 @@ static void c_debug(const struct kof_obj_ctx *ctx, uint32_t name_id, uint64_t va
 	text = kof_db_name(sc->eng, sc->mod.cur, name_id);
 	if (!text)
 		text = "unknown";
-	/*
-	 * THE MODULE NAMING ITSELF, KEPT - see kof_scanner.obj.open.mod_tag.
-	 *
-	 * "MPRESS.PE.lc" carries the module's name in front of the field, and
-	 * this is the only place the engine ever sees it. Taken here so a
-	 * child can be stamped with it at the push, rather than left for a
-	 * tool to guess at from whichever note happened to arrive last.
-	 */
-	{
-		const char *dot = text, *last = 0;
-
-		for (; *dot; dot++)
-			if (*dot == '.')
-				last = dot;
-		if (last && last != text) {
-			size_t n = (size_t)(last - text);
-
-			if (n >= sizeof sc->obj.open.mod_tag)
-				n = sizeof sc->obj.open.mod_tag - 1u;
-			memcpy(sc->obj.open.mod_tag, text, n);
-			sc->obj.open.mod_tag[n] = 0;
-			sc->obj.open.mod_tag_of = sc->mod.cur;
-		}
-	}
 	if (!sc->debug_cb)
 		return;
-	/* The field, not the whole name: consumers ask "which version" without
-	 * caring which module answered, the same way they always did - only
-	 * without finding the dot themselves once per fact per object. */
+	/* The id is the FIELD's (kof_fact_id hashes what follows the last dot), so
+	 * a consumer asks "which version" without caring which module answered and
+	 * without finding the dot itself; `what` is the whole name as written. A
+	 * note is a note: nothing here names the module or the object. */
 	sc->debug_cb(kof_fact_id(text), text, value, sc->debug_user);
 }
 
@@ -726,9 +703,10 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
 			 * structure and not from symbols - the files this has
 			 * to work on are stripped.
 			 *
-			 *   the entry point               _start
-			 *   .init_array, .fini_array      frame_dummy and
-			 *                                 __do_global_dtors_aux
+			 *   the start points              _start, DT_INIT,
+			 *   (kgenome_elf_info.starts)     the preinit and init
+			 *                                 arrays (frame_dummy)
+			 *   .fini_array                   __do_global_dtors_aux
 			 *   every executable section the
 			 *   entry is not in (flags, no name) .init .fini .plt
 			 *
@@ -736,8 +714,9 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
 			 * inside the map - which is the only way the tm_clones
 			 * pair is ever found, since nothing names them.
 			 */
-			if (sc->obj.diag.use && e->entry_addr)
-				kgenome_xref_startup(sc->obj.diag.use, e->entry_addr);
+			/* the declared bit 0 of an ARM Thumb pointer put back: the map was always handed the pointer as written */
+			for (i = 0; sc->obj.diag.use && i < e->starts.n && i < KGENOME_STARTS_MAX; i++)
+				kgenome_xref_startup(sc->obj.diag.use, e->starts.v[i].at | e->starts.v[i].thumb);
 			for (i = 0; sc->obj.diag.use && i < e->sec_count &&
 				    i < KGENOME_ELF_MAX_SECTIONS; i++) {
 				const struct kgenome_elf_sec *sec = &e->sec[i];
@@ -746,8 +725,8 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
 
 				if (kgenome_elf_sec_is_stub(e, i))
 					kgenome_xref_startup(sc->obj.diag.use, sec->mem_addr);
-				if (sec->type != 14u && sec->type != 15u)
-					continue;   /* INIT_ARRAY, FINI_ARRAY */
+				if (sec->type != 15u)
+					continue;   /* FINI_ARRAY: the init arrays are start points, above */
 				/*
 				 * THE LOOP'S LENGTH IS THE OBJECT'S, NOT THE
 				 * SECTION HEADER'S.
@@ -778,6 +757,11 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
 				 * the same check once - the accessor every
 				 * other reader in this engine uses.
 				 */
+				/* KNOWN DEFECT KIND-D4 (2026-11-23, R) [sev M]: c_data_xref's raw .fini_array read takes the word width from the architecture
+				 * (4 only for x86) and little-endian always, so a 32-bit ARM/MIPS or a big-endian ELF hands the map wrong addresses.
+				 * Trigger: an ELF32 ARM or a big-endian MIPS object with a .fini_array. Effect: destructors are not named startup, junk is.
+				 * Reproducer: none built (the map is internal). Fix: read the array through the lib's one reader of the loader tables
+				 * (kgenome_elf_loader_arrays, mask FINI), shared with range_facts.c's startup_elf, which reads class and byte order right. */
 				for (k = 0; k + w <= have; k += w) {
 					uint64_t v = 0;
 					uint32_t v32 = 0;
@@ -1211,7 +1195,7 @@ static const struct kof_content kof_detect_vtable = {
 	c_find_str_in, c_csum, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 	NULL, NULL, NULL, c_find_str_where,
 	NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-	NULL, NULL, NULL, NULL, NULL, NULL, oc_incomplete, NULL, oc_syms,
+	NULL, NULL, NULL, NULL, NULL, NULL, oc_rebuild_broken, NULL, oc_syms,
 	c_data_xref,
 	/* Answered for a detector too. The answer is about the database and
 	 * not about who is asking, and a rule that wants to know whether its
@@ -1225,7 +1209,7 @@ static const struct kof_content kof_detect_vtable = {
 	NULL,
 	/* as_format - nor an image to write a header for. */
 	NULL,
-	/* packer_build - a detector names families, not builds. */
+	/* packer_build - a detector opens nothing, so it has no version to give. */
 	NULL,
 	/* emu_reg, emu_read - a detector drives no interpreter, so there is
 	 * never a machine of its own to read. */
@@ -1263,26 +1247,33 @@ static const struct kof_content kof_detect_vtable = {
 	oc_capsid_apply,
 	/* diag32, diag_share32, diag_str32 - the diagnose questions by full id. */
 	oc_diag32, oc_diag_share32, oc_diag_str32,
-	oc_view_next
+	oc_view_next,
+	/* norm_patch - a detector says nothing about what the object's bytes hold. */
+	NULL,
+	/* rebuild_id, rebuild_state - a detector produces nothing. */
+	NULL, NULL,
+	/* meta_query - the file metadata query, the one a diagnose's KOF_META leaf asks */
+	oc_meta_query
 };
 
 static const struct kof_content kof_unpack_vtable = {
 	c_rd8, c_rd16, c_rd32, c_rd64, c_memeq, c_find_str, c_find_str_at,
-	c_find_str_in, c_csum, oc_window, oc_emit, oc_child, oc_unpack,
-	oc_unpack_peek, oc_child_format, oc_child_kind, oc_child_want, oc_emu_watch, oc_child_entry,
+	c_find_str_in, c_csum, oc_rebuild_window, oc_rebuild_write_slot, oc_rebuild_done, oc_unpack,
+	/* child_format, child_kind (retired: kof_rebuild_id) */
+	oc_unpack_peek, NULL, NULL, oc_rebuild_want, oc_rebuild_oep_range, NULL /* child_entry, retired */,
 	oc_unpack_chain, c_find_str_where,
-	oc_gather, oc_name_next, oc_note_next,
-	oc_produced_read, oc_produced_poke, oc_derive, oc_image, oc_at,
-	oc_section, oc_sections_reset, oc_child_entry_rva,
-	oc_child_dir, oc_layout_of_produced,
-	oc_emu_run, oc_emu_region, oc_emu_take, oc_opened_already, oc_incomplete,
+	oc_rebuild_gather, NULL, NULL /* name_next, note_next: retired, kof_rebuild_id */,
+	oc_rebuild_read, oc_rebuild_poke, oc_rebuild_derive, oc_rebuild_image, oc_rebuild_at,
+	oc_rebuild_section, oc_rebuild_reset, oc_rebuild_entry_point,
+	oc_rebuild_dir, oc_rebuild_layout_of_image,
+	oc_emu_run, oc_emu_region, oc_rebuild_take, oc_rebuild_opened, oc_rebuild_broken,
 	oc_unpack_entry, oc_syms, c_data_xref, c_fmt_wanted, c_region_shape,
 	c_region_entropy, c_entropy_at, c_mutation_score,
 	NULL, NULL /* was c_pth_match */, NULL /* was c_mutation_shape */,
 	NULL, NULL, NULL, NULL, NULL, NULL, NULL /* the repair, retired */,
-	oc_supersede, oc_as_format, oc_packer_build, oc_emu_reg, oc_emu_read,
+	oc_rebuild_supersedes, oc_rebuild_as, oc_rebuild_build, oc_emu_reg, oc_emu_read,
 	oc_emu_watch_insn, oc_emu_resume,
-	oc_import, oc_import_bytes, oc_import_at,
+	oc_rebuild_import, oc_rebuild_import_bytes, oc_rebuild_import_at,
 	oc_emu_slice, oc_emu_stop,
 	c_dis_seek, c_dis_next, c_dis_reg,
 	oc_emu_region_read, c_infected,
@@ -1298,7 +1289,10 @@ static const struct kof_content kof_unpack_vtable = {
 	oc_capsid_apply,
 	/* diag32 is unplugged here as diag is; the other two are asked by name. */
 	NULL, oc_diag_share32, oc_diag_str32,
-	oc_view_next
+	oc_view_next,
+	oc_norm_patch,
+	oc_rebuild_id, oc_rebuild_state,
+	oc_meta_query
 };
 
 /*

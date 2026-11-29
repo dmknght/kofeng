@@ -12,3 +12,4 @@
 	/* Manage > Syndromes: the session's tag catalog and its dialogs (kv_tags.h); NULL until first opened. */
 	struct kv_tag_ui *tag;
 	struct kv_cfg_ui *cfgd;         /* the CFG dialog of a function (kv_cfgdlg.c), made when a function's name is pressed */
+	struct kv_obf_ui *obfd;         /* the small dialog of an obfuscation algorithm (kv_obfdlg.c), made when its name is pressed on a script's dashboard */

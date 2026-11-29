@@ -156,6 +156,14 @@ static inline int kof_mutation_same_block(const uint32_t *a, uint32_t na,
  * nothing is served by forcing them to agree.
  */
 
+/*
+ * DESIGN (owner 2026-11-29), not built: the KIND of a block's hashes is carried IN THE PACK, not inferred from its region:
+ * window MinHash over data bytes vs CFG shape of a function (today told apart only by the region and the CFG key seed,
+ * KGENOME_CFG_KEY_SEED; the viewer's M:/C: is derived). Candidate carrier with no layout change: the reserved `norm`
+ * byte (0 = window MinHash, as every existing pack; 1 = CFG) - a loader already refuses any other value, so an older
+ * engine refuses a CFG-tagged block instead of misreading it. The matcher then uses a block only at its stage (data
+ * blocks at the structure phase, CFG blocks at the code phase; see the note above `pipeline[]`, scan_pipeline.c).
+ */
 struct kof_mutation_block {
 	uint32_t first_hash;      /* into the pack's hash pool */
 	uint32_t n_hash;

@@ -9,6 +9,7 @@
 #define KOFENG_SCAN_STATE_LIFE_H
 
 #include "scan_types.h"
+#include "../detectors/linkage/kofmeta.h"
 
 /*
  * sc->obj.sym
@@ -142,6 +143,9 @@ struct kof_scan_obj_diag {
 	 * swept yet", exactly as sym_done does.
 	 */
 	struct kgenome_xref *use;
+	/* THE ENTROPY OF EACH OF THE OBJECT'S SECTIONS AND SEGMENTS, made the first time a metadata query asks for one and read by every
+	 * query after (kof_meta_query, objctx_diag_form.c's meta_ask): once per object, wiped with it. */
+	struct kof_meta_cache meta;
 };
 
 /*
@@ -156,6 +160,10 @@ struct kof_scan_obj_emu {
 	/* Whether the emulator has produced a child from the object in hand.
 	 * Cleared per object and published in kof_result.emu_unpacked. */
 	uint8_t produced;
+	/* How many bytes of the object's ciphertext (kof_src_cipher_of) went into a child DECRYPTED: an
+	 * emulated image that changed them (THM-10). Non-zero: the object is not reported Encrypted -
+	 * what is still ciphertext is said on the child that holds it (obj_encrypted). */
+	uint64_t cipher_decrypted;
 	/*
 	 * HOW MANY INSTRUCTIONS A RUN MAY GO BEFORE HANDING CONTROL BACK.
 	 *
@@ -257,15 +265,51 @@ struct kof_scan_obj_text {
 	 * were asked for: malloc'ed alongside `consts`, freed with it. NULL when none was asked, or
 	 * the small allocation for the set itself could not be made (oc_scan_limit says so). */
 	struct kgenome_diag_text_island_set *islands;
-	/* the obfuscation measure of the text (kgenome_diag_text_obf, EXPERIMENTAL 2026-11-13): asked of every walk, freed with the scan; `obf_told` keeps the fact
-	 * (oc_text_obf_tell) to one per object however many walks the object's stages made */
-	struct kgenome_diag_text_obf_set *obf;
-	uint8_t        obf_told;
-	/* the object in hand when it is a script, whose islands (oc_script_islands: the engine's table) the measure is handed - borrowed for the object's
-	 * life, NULL for any other object: set by oc_text_page, kept across scans of the text and wiped with the object */
-	const struct kof_obj_ctx *page_ctx;
 	/* how many scans of the text were made for this object (one is the aim; a stage that finds the scan not what it needs makes its own: tests/unit/text_scan_hold.c reads it) */
 	uint8_t        made;
+};
+
+/*
+ * sc->obj.npatch
+ *
+ * what a module said the object's bytes hold once a cipher is undone (the `norm_patch` slot): the input of the
+ * DECRYPT step of the normalised view, which writes each range 1:1 before the view's own passes run
+ * (scan_norm.c, norm_decode). Ranges in increasing order of offset, none overlapping; `pool` holds every range's
+ * plaintext back to back (`at` into it, `n` bytes, the rest of the range zero). `carried` is set when a view
+ * was made from them: an object that declared ranges and made no view reports it (sx_norm_patch_end).
+ * Per object; freed by sx_obj_begin and kof_scan_free (sx_norm_patch_drop), and what it holds is charged to
+ * this scanner's ceiling (`charged`) while it is held.
+ *
+ * Owner: scan_norm_patch.c. Files that touch it: scan_norm.c (reads), scan.c (drops), scan_pipeline.c (ends).
+ */
+struct kof_norm_patch {
+	uint64_t off, len;      /* the object's range */
+	uint64_t at;            /* where its plaintext starts in `pool` */
+	uint32_t n;             /* plaintext bytes; len - n zeros follow */
+};
+
+struct kof_scan_obj_npatch {
+	struct kof_norm_patch *p;
+	uint32_t n, cap;
+	uint8_t *pool;
+	uint64_t pool_n, pool_cap;
+	uint64_t charged;
+	uint8_t  carried;
+};
+
+/*
+ * sc->obj.obf
+ *
+ * the obfuscation scores of ONE script object (kof_result.obf), made once by the SCORE stage and lent to the result until the object ends.
+ * Per object; freed by sx_obj_begin and kof_scan_free (sx_script_score_drop), charged to this scanner's ceiling while held.
+ *
+ * Owner: scan_forms.c. Files that touch it: scan.c (drops), scan_pipeline.c (the stage).
+ */
+struct kof_obf_score;
+struct kof_scan_obj_obf {
+	struct kof_obf_score *v;
+	uint32_t n;
+	uint64_t charged;
 };
 
 /*
@@ -279,20 +323,6 @@ struct kof_scan_obj_text {
  * scan_facts.c.
  */
 struct kof_scan_obj_open {
-	/*
-	 * The name the module currently running last called itself, and which
-	 * module that was. Kept so a child can be stamped with its producer's
-	 * own name rather than with a file path: a reader knows "MPRESS.PE",
-	 * and "unp/mpress_pe.c" is this project's directory layout leaking
-	 * onto their screen.
-	 *
-	 * `mod_tag_of` is what stops it being inherited. Without it a module
-	 * that emits no debug note at all would be labelled with whatever the
-	 * previous one said, which is the defect this whole field exists to
-	 * remove.
-	 */
-	char mod_tag[KOF_MOD_TAG];
-	const struct kof_module *mod_tag_of;
 	/*
 	 * A BOUND CUT THIS OBJECT'S EVIDENCE - see oc_scan_limit. Not `broken`: that
 	 * one is read by the open stages, and an unpack loop stops on any value of it
@@ -311,36 +341,33 @@ struct kof_scan_obj_open {
 	 */
 	uint8_t damaged;
 	/*
-	 * And which module opened THE OBJECT BEING SCANNED - see
-	 * kof_result.opened_by. Set where that module produces a child,
-	 * because producing one is what "opened it" means, and cleared per
-	 * object beside sc->broken.
+	 * THE PACKER OF THIS OBJECT, AS TWO VALUES AND NO TEXT - see kof_result.opened_by and
+	 * kof_result.packer_build. `opened_by` is the module that opened the object (the first one
+	 * to produce a child from it, set at the push): its NAME is what it declared with
+	 * KOF_TARGET_CONTENT (kof_db_content), so the name is read from the module and not
+	 * copied or composed. `packer_build` is the VERSION that module read out of the file,
+	 * committed from `pend_build` at the same push, or empty. Cleared per object.
 	 */
-	char opened_by[KOF_MOD_TAG];
-	/*
-	 * AND WHICH BUILD OF THE PACKER IT IS, as the module that recognised it
-	 * said - see kof_result.packer_build. Copied rather than pointed at: a
-	 * module's string lives in its blob and the answer has to outlive the
-	 * call. Cleared per object, beside opened_by.
-	 */
+	const struct kof_module *opened_by;
 	char packer_build[48];
 	/*
-	 * AND WHAT THE MODULE CURRENTLY RUNNING SAID, WHICH IS NOT THE SAME
-	 * THING.
+	 * THE VERSION THE MODULE CURRENTLY RUNNING SAID (oc_rebuild_build), WAITING.
 	 *
-	 * Every unpacker in the database is offered every object, so several
-	 * speak about one file and only one of them opens it. A build written
-	 * straight through was therefore the LAST module to guess rather than
-	 * the one that was right: on 111.exe, which is MPRESS, VMProtect's
-	 * module ran afterwards, found no props pair, and overwrote
-	 * "MPRESS 2.12-2.19 LZMA" with "VMProtect 3.9+".
-	 *
-	 * So a module's claim waits here and is committed where `opened_by` is
-	 * - producing a child is what makes a claim about the object worth
-	 * keeping. Cleared per module, like the rest of the pending set.
+	 * Every unpacker in the database is offered every object, so several speak about one
+	 * file and only one of them opens it: on 111.exe, which is MPRESS, VMProtect's module ran
+	 * afterwards, found no props pair and would have overwritten MPRESS's version with its
+	 * own. So a version waits here and is committed only where the module that said it
+	 * produces a child. It is cleared at the end of every unpack module's turn
+	 * (unpack_turn), which is what makes it the running module's and needs no owner beside it.
 	 */
 	char pend_build[48];
-	const struct kof_module *pend_build_of;
+	/*
+	 * THE ROW OF THIS OBJECT'S VIEW THAT A MODULE'S WALK HANDED OUT LAST (oc_view_next):
+	 * the entry a module opens next, which is how the host knows what the container states
+	 * about the child without the module saying it (oc_pend_crc). A pointer into the view's
+	 * own table, valid for this object only; cleared in obj_begin.
+	 */
+	const void *view_row;
 	/*
 	 * WHETHER A MODULE SAID THIS OBJECT IS ONLY A WRAPPER - see `supersede`
 	 * in kofsig.h. Per object, cleared in obj_begin; read where the walk
@@ -409,6 +436,8 @@ struct kof_scan_obj {
 	struct kof_scan_obj_text text;
 	struct kof_scan_obj_emu emu;
 	struct kof_scan_obj_open open;
+	struct kof_scan_obj_npatch npatch;
+	struct kof_scan_obj_obf obf;
 };
 
 /*

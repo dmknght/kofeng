@@ -19,15 +19,6 @@
 	 */
 
 	/*
-	 * How far the comment is scrolled inside its own box.
-	 *
-	 * Its own, not the panel's: the box is one field on a row of fields and
-	 * sliding the whole row to read the end of it would take the buttons
-	 * off the screen. Follows the caret while the field is being typed
-	 * into, so what is being written is always the part on show.
-	 */
-	uint32_t    note_off;
-	/*
 	 * Where the caret is in whatever field is being typed into, and which
 	 * field that was last time round.
 	 *

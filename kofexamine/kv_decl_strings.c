@@ -5,7 +5,6 @@
 
 /* Defined below; a row registers its own callback before the callback is written. */
 static void hit_row_str(struct view *v, uint32_t i);
-static void hit_row_markers(struct view *v, uint32_t g);
 static void hit_row_strhdr(struct view *v, uint32_t arg);
 static void hit_row_addstr(struct view *v, uint32_t arg);
 static void draw_tag_cell(struct out *o, struct view *v, const char *tag);
@@ -90,11 +89,16 @@ static void hit_row_str(struct view *v, uint32_t i)
 	}
 }
 
-static void hit_row_markers(struct view *v, uint32_t g)
+
+/*
+ * THE STRING LIST OF A MATCHER, wherever its row draws it (owner, 2026-11-25: the matcher's first row, "Region: <region>
+ * <string id> [+]"): the [+] offers a string the matcher has not taken, and a string's id takes it back out. 1 when the
+ * click was on one of them.
+ */
+int hit_matcher_strings(struct view *v, uint32_t g)
 {
 	uint32_t i, slot;
 
-	v->ed.dr.cur_grp = g;
 	/*
 	 * THE BUTTON THAT ADDS ONE, at the end of the row: it offers the
 	 * markers this matcher has not taken.
@@ -102,7 +106,7 @@ static void hit_row_markers(struct view *v, uint32_t g)
 	if (v->p_c0[g][0] > 0 && g_mx >= v->p_c0[g][0] &&
 	    g_mx <= v->p_c0[g][1]) {
 		ch_open(v, CH_MARKER, g, g_my, g_mx);
-		return;
+		return 1;
 	}
 	/*
 	 * A MARKER ON THIS ROW IS TAKEN BACK OUT BY CLICKING IT.
@@ -115,10 +119,10 @@ static void hit_row_markers(struct view *v, uint32_t g)
 	 * of the arithmetic and it is the one that painted the row.
 	 */
 	if (!v->grp_it[g])
-		return;
+		return 0;
 	slot = glist_hit(v->grp_it[g], v->cap_str_col);
 	if (slot >= v->cap_str_col)
-		return;
+		return 0;
 	/* The slot is a position in the row, so the marker it names is found
 	 * by walking the declarations in the order the row drew them. */
 	for (i = 0; i < v->ed.dr.n_decl; i++) {
@@ -126,9 +130,10 @@ static void hit_row_markers(struct view *v, uint32_t g)
 			continue;
 		if (!slot--) {
 			v->ed.dr.decl[i].grp &= ~(1u << g);
-			return;
+			return 1;
 		}
 	}
+	return 0;
 }
 
 /* The Intron heading carries [Update string regions] - see where it is
@@ -612,24 +617,34 @@ int draw_decl_strings(struct out *o, struct view *v, int r)
  */
 void draw_grp_note(struct out *o, struct view *v, uint32_t g)
 {
-	const struct group *q = &v->ed.dr.grp[g];
+	struct group *q = &v->ed.dr.grp[g];
 	int room;
 
 	out_str(o, "   ");
-	v->grp_nt[g][0] = 1 + (int)o->col_hint;
 	/* Up to the remove control, which keeps the right hand end of every
 	 * matcher row. */
-	room = g_cols - v->grp_nt[g][0] - 7;
+	room = g_cols - (1 + (int)o->col_hint) - 7;
 	if (room < 8)
 		room = 8;
 	/* Hugging, like every other box - see field_room. The [x] that ends
 	 * the row is drawn at an absolute column. */
-	room = field_room(q->note, "comment...", v->edit == 300 + (int)g, room);
-	out_fmt(o, "%s[", v->edit == 300 + (int)g ? A_SEL : A_DIM);
-	field_draw(o, q->note, v->caret, &v->ed.dr.grp[g].note_off, room,
-		   v->edit == 300 + (int)g, "comment...");
+	draw_note_box(o, v, q->note, &q->note_off, 300 + (int)g, "comment...", room, v->grp_nt[g]);
+}
+
+/*
+ * ONE COMMENT BOX, every row's (a matcher's, a condition's, a metadata leaf's): "[text]" hugging what it holds up to `room` (field_room),
+ * typed in edit code `edit`, its columns into span[0..1] for the press that gives it the caret. The caller places it and sizes `room`.
+ */
+void draw_note_box(struct out *o, struct view *v, char *note, uint32_t *off, int edit, const char *ph, int room, int span[2])
+{
+	int on = v->edit == edit;
+
+	span[0] = 1 + (int)o->col_hint;
+	room = field_room(note, ph, on, room);
+	out_fmt(o, "%s[", on ? A_SEL : A_DIM);
+	field_draw(o, note, v->caret, off, room, on, ph);
 	out_str(o, "]" A_OFF);
-	v->grp_nt[g][1] = (int)o->col_hint;
+	span[1] = (int)o->col_hint;
 }
 
 /*
@@ -652,47 +667,45 @@ static void draw_tag_cell(struct out *o, struct view *v, const char *tag)
 }
 
 /*
- * THE TYPE AND TAG CELLS OF ONE DIAGNOSE UNIT, `Type: Botnet   Tag: flood`: the ONE function that draws them and
- * registers their hit zones, for a Patterns condition row and a Blocks matcher row alike (the unit is
- * `is_grp`/`idx`, the same pair the unit list uses). The type is greyed while the header has no variant (nothing
- * to choose from) and `?` in the warning colour while a variant is chosen and the unit has none. Call it AFTER the
- * row's own whole-row zone, so the cells win where they overlap (see hit_at). The zones carry the unit encoded the
- * way the chooser takes it (CH_UNIT_GRP for a matcher).
+ * THE VERDICT CELLS OF ONE DIAGNOSE UNIT, `Family: Mirai   Variant: A   Tag: flood` (owner, 2026-11-27: "[family] [variant] [tag]",
+ * each chosen from a menu): the ONE function that draws them and registers their hit zones, for a condition's verdict row and a Blocks
+ * matcher row alike (the unit is `is_grp`/`idx`, the same pair the unit list uses). The variant is greyed until a family is chosen and
+ * red when the catalog no longer has it. There is no type cell: the type is the variant's (kof_famcat_variant_type). Call it AFTER the
+ * row's own whole-row zone, so the cells win where they overlap (see hit_at). The zones carry the unit encoded the way the chooser takes
+ * it (CH_UNIT_GRP for a matcher).
  */
 void unit_cells(struct out *o, struct view *v, int y, int is_grp, uint32_t idx)
 {
-	uint8_t utype = is_grp ? v->ed.dr.grp[idx].utype : v->ed.dr.cnd[idx].utype;
+	const char *fam = is_grp ? v->ed.dr.grp[idx].family : v->ed.dr.cnd[idx].family;
+	const char *var = is_grp ? v->ed.dr.grp[idx].variant : v->ed.dr.cnd[idx].variant;
 	const char *tag = is_grp ? v->ed.dr.grp[idx].tag : v->ed.dr.cnd[idx].tag;
 	uint32_t unit = is_grp ? (CH_UNIT_GRP | idx) : idx;
-	int ty0, ty1, tg0, tg1;
+	int f0, f1, v0, v1, tg0, tg1;
+	char lt[KOF_NAME_MAX + 1];
 
-	out_str(o, A_DIM "Type: " A_OFF);
-	ty0 = 1 + (int)o->col_hint;
-	if (utype)
-		out_fmt(o, "%s%s" A_OFF, A_ID, kof_maltype_name((uint32_t)utype - 1u));
+	out_str(o, A_DIM "Family: " A_OFF);
+	f0 = 1 + (int)o->col_hint;
+	if (fam[0])
+		out_fmt(o, "%s%s" A_OFF, A_ID, fam);
 	else
-		out_fmt(o, "%s?" A_OFF, decl_var_types(v) ? A_WARN : "\033[90m");
-	ty1 = (int)o->col_hint;
+		out_fmt(o, "%s?" A_OFF, A_WARN);
+	f1 = (int)o->col_hint;
+	out_str(o, A_DIM "   Variant: " A_OFF);
+	v0 = 1 + (int)o->col_hint;
+	unit_variant_text(v, var, lt, sizeof lt);
+	if (!fam[0])
+		out_str(o, "\033[90m?" A_OFF);
+	else
+		out_fmt(o, "%s%s" A_OFF, unit_variant_gone(v, var) ? A_BAD : var[0] ? A_ID : A_WARN, lt[0] ? lt : "?");
+	v1 = (int)o->col_hint;
 	out_str(o, A_DIM "   Tag: " A_OFF);
 	tg0 = 1 + (int)o->col_hint;
 	draw_tag_cell(o, v, tag);
 	tg1 = (int)o->col_hint;
-	hit_add(v, y, ty0, ty1, hit_unit_type, unit);
+	hit_add(v, y, f0, f1, hit_unit_family, unit);
+	if (fam[0])
+		hit_add(v, y, v0, v1, hit_unit_variant, unit);
 	hit_add(v, y, tg0, tg1, hit_unit_tag, unit);
-}
-
-void glist_begin(struct grp_list *L, struct out *o, struct view *v,
-			int y, uint32_t g, const char *title,
-			int (*span)[2], uint32_t cap)
-{
-	uint32_t i;
-
-	L->o = o; L->v = v; L->y = y; L->g = g;
-	L->span = span; L->cap = cap; L->n = 0;
-	for (i = 0; i < cap; i++)
-		span[i][0] = span[i][1] = -1;
-	row_start(o, y, 1);
-	out_fmt(o, A_DIM "     %s: " A_OFF, title);
 }
 
 void glist_item(struct grp_list *L, const char *text)
@@ -707,24 +720,6 @@ void glist_item(struct grp_list *L, const char *text)
 	L->n++;
 }
 
-/*
- * `can_add` is the caller's answer to "is there anything left to offer": a
- * free declaration slot.
- */
-void glist_end(struct grp_list *L, int can_add, const char *label)
-{
-	struct view *v = L->v;
-
-	if (!L->n)
-		out_str(L->o, A_DIM "none yet" A_OFF);
-	v->p_c0[L->g][0] = v->p_c0[L->g][1] = -1;
-	if (can_add) {
-		v->p_c0[L->g][0] = 1 + (int)L->o->col_hint;
-		out_fmt(L->o, "   " A_ID "[+ %s]" A_OFF, label);
-		v->p_c0[L->g][1] = (int)L->o->col_hint;
-	}
-	hit_add(v, L->y, 0, g_cols - 1, hit_row_markers, L->g);
-}
 
 /* The row is scrolled out: it has no click targets this frame. */
 void glist_gone(struct view *v, uint32_t g)
@@ -772,7 +767,9 @@ void ghead_lead(struct out *o, struct view *v, int y, uint32_t g,
 	 * after it win where they overlap - see hit_at.
 	 */
 	hit_add(v, y, 0, g_cols - 1, hit_row_matcher, g);
-	snprintf(lead, sizeof lead, "  %u.", grp_loc(&v->ed, g));
+	/* The matcher by its leaf name (H1), the word a condition writes (kofeditor_leaf_name). */
+	lead[0] = lead[1] = ' ';
+	kofeditor_leaf_name(LEAF_H, grp_loc(&v->ed, g), lead + 2, sizeof lead - 2u);
 	out_fmt(o, "%s%-6.6s" A_OFF,
 		g == v->ed.dr.cur_grp ? A_SEL : A_DIM, lead);
 	v->grp_rl[g][0] = v->grp_rl[g][1] = -1;
@@ -789,4 +786,10 @@ void grp_spans_off(struct view *v, uint32_t g)
 	v->grp_of[g][0] = v->grp_of[g][1] = -1;
 	v->grp_th[g][0] = v->grp_th[g][1] = -1;
 	v->grp_nt[g][0] = v->grp_nt[g][1] = -1;
+	v->grp_md[g][0] = v->grp_md[g][1] = -1;
+	v->grp_ob[g][0] = v->grp_ob[g][1] = -1;
+	v->grp_an[g][0] = v->grp_an[g][1] = -1;
+	v->grp_fa[g][0] = v->grp_fa[g][1] = -1;
+	v->grp_sg2[g][0] = v->grp_sg2[g][1] = -1;
+	v->grp_of2[g][0] = v->grp_of2[g][1] = -1;
 }

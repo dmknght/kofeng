@@ -13,7 +13,7 @@
  * The right answer is therefore to say so. Without this a context-keyed sample
  * reaches the end of every module, gets nothing, and is reported as an unknown
  * packer - which is wrong twice: the encoder is known, and trying is pointless.
- * With it the object is named and KOF_UNP_ENCRYPTED is on the record, which is
+ * With it the object is named and KOF_BROKEN_ENCRYPTED is on the record, which is
  * the value the ABI has for exactly this: content encrypted with no key
  * available. Same shape, and the same reasoning, as midgetpack_00.c.
  *
@@ -62,7 +62,7 @@ KOF_TARGET_CONTENT("Context-Key");
  *
  * THIS WAS LEFT OFF ONCE, with the reasoning that a module producing no child
  * can never be the one that opens an object and so gains nothing by running
- * early. That missed the other way a module ends a pass: KUNP_RCSTRUCT_BROKEN goes
+ * early. That missed the other way a module ends a pass: KOF_REBUILD_BROKEN goes
  * through the host's `incomplete` hook to sc->broken, and the general pass
  * begins each iteration with `if (sc->broken) break`. So recognising the
  * encoder in the family pass stops the remaining unpackers from being entered
@@ -169,7 +169,7 @@ KOF_DEFINE_UNPACK
 			 * against noise, and the object panel would carry an
 			 * entry that can never say anything.
 			 */
-			KUNP_RCSTRUCT_BROKEN(KOF_UNP_ENCRYPTED);
+			KOF_REBUILD_BROKEN(KOF_BROKEN_ENCRYPTED);
 		}
 	}
 }

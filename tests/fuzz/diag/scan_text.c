@@ -599,21 +599,19 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 		kgenome_diag_text_islands_free(&iset);
 	}
 	/*
-	 * THE OBFUSCATION MEASURE (2026-11-13), over the SAME attacked text: every record's classes partition no more than its effects, a record's value is
-	 * at most log2(1 + kmax) bits a effect, the text's value is the highest record's, and a layer's record names a call site inside the text.
-	 * ONE RECORD PER ISLAND (2026-11-14): the file's records come first, its islands inside the text, in order and none overlapping the next; a layer is
-	 * a LAYER record; every capability list is ascending with no repeat.
+	 * THE OBFUSCATION SCORES (2026-11-22: MaLeWo, 3-g Jen-Shannon), over the SAME attacked text with islands made of its bytes: the FILE record first and
+	 * covering the text; island records only when two or more islands were named, each the caller's island by the rule the header states (not empty,
+	 * after the last one taken, inside the text), and the set says TRUNCATED when one was not taken; a number is finite, never negative, and 0 unless
+	 * the record is SCORED; a language with no model says NO_MODEL; and the same request answers the same bits twice.
 	 */
 	{
-		struct kgenome_diag_text_obf_set os;
+		struct kgenome_diag_text_obf_set os, again;
 		struct kgenome_diag_text_place pl[8], took[8];
-		struct kgenome_diag_text_req oq = { .base = (const uint8_t *)text, .size = tn, .lang = lang, .apply = rq.apply, .obf = &os, .obf_isl = pl };
-		uint32_t oi, ci, best = 0, n_took = 0, n_isl = 0, k;
-		uint64_t isl_end = 0, pe = 0;
-		int seen_layer = 0, refused = 0, measured = 0;
+		struct kgenome_diag_text_obf_req oq = { .in = (const uint8_t *)text, .n = tn, .lang = lang, .isl = pl };
+		uint32_t oi, n_took = 0, n_isl = 0, k;
+		uint64_t pe = 0;
+		int refused = 0;
 
-		/* the caller's islands, made from the attacked bytes: anywhere, any length, out of order and overlapping as often as not. The oracle of what
-		 * the measure must take is its rule as the header states it: not empty, after the last one taken, inside the text */
 		for (k = 0; k < 8u && 2u * k + 1u < tn; k++) {
 			pl[k].off = ((uint64_t)(uint8_t)text[2u * k] * (tn + 8u)) / 256u;
 			pl[k].len = ((uint64_t)(uint8_t)text[2u * k + 1u] * (tn + 8u)) / 256u;
@@ -623,39 +621,34 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 			} else
 				refused = 1;
 		}
-		oq.n_obf_isl = k;
-		kgenome_diag_text_obf(&oq);
-		/* the file is measured when the route read it (a record of layer 0 exists): only then were the islands asked for */
-		for (oi = 0; oi < os.n; oi++)
-			measured |= os.v[oi].layer == 0u;
-		FZ_CHECK(c, !measured || !refused || os.status != KGENOME_OK, "an island the measure could not take, and the set says OK");
+		oq.n_isl = k;
+		kgenome_diag_text_obf(&oq, &os);
+		kgenome_diag_text_obf(&oq, &again);
+		/* the set itself refused (an injected allocation failure): no record, and the status says so */
+		FZ_CHECK(c, os.n >= 1u || (!os.v && os.status == KGENOME_NOMEM), "an empty set that does not say NOMEM");
+		FZ_CHECK(c, !os.n || (os.v[0].kind == KGENOME_DIAG_TEXT_OBF_FILE && os.v[0].at == 0u && os.v[0].len == tn), "no FILE record first, or not the text");
+		/* deterministic when nothing was refused on the way (the kit's injected failures make one of the two calls shorter) */
+		if (!c->failk)
+			FZ_CHECK(c, os.n == again.n && os.status == again.status && (!os.n || !memcmp(os.v, again.v, os.n * sizeof *os.v)), "the same request answered twice differently");
+		FZ_CHECK(c, k >= 2u || os.n <= 1u, "an island record when fewer than two islands were named");
+		FZ_CHECK(c, k < 2u || !refused || !os.n || os.v[0].state == KGENOME_DIAG_TEXT_OBF_NO_MODEL || os.status != KGENOME_OK, "an island the scores could not take, and the set says OK");
 		for (oi = 0; oi < os.n; oi++) {
 			const struct kgenome_diag_text_obf_rec *r = &os.v[oi];
-			uint32_t m = kgenome_diag_text_obf_milli(r);
 
-			FZ_CHECK(c, (uint64_t)r->n_built + r->n_bound + r->n_refused + r->n_dynamic <= r->n_eff, "an effect counted in two classes");
-			FZ_CHECK(c, (uint64_t)m <= (uint64_t)(log2(1.0 + (double)r->k_max) * 1000.0 + 1.0), "a record above log2(1 + kmax) a effect");
-			FZ_CHECK(c, (r->layer != 0) == (r->kind == KGENOME_DIAG_TEXT_OBF_LAYER), "a layer that is not a LAYER record, or the reverse");
-			FZ_CHECK(c, !r->layer || r->at <= tn, "a layer's call site past the attacked text");
-			FZ_CHECK(c, r->layer || r->at + r->len <= tn, "a record of the file past the attacked text");
-			FZ_CHECK(c, !seen_layer || r->layer, "a record of the file after a layer's");
+			FZ_CHECK(c, isfinite(r->malewo) && isfinite(r->jsd3) && r->malewo >= 0 && r->jsd3 >= 0, "a score that is NaN, infinite or negative");
+			FZ_CHECK(c, r->state == KGENOME_DIAG_TEXT_OBF_SCORED || (r->malewo == 0 && r->jsd3 == 0), "a number on a record that is not SCORED");
+			FZ_CHECK(c, r->jsd3 <= 4.0, "a conformal score above log10 of any calibration bucket");
 			if (r->kind == KGENOME_DIAG_TEXT_OBF_ISLAND) {
-				FZ_CHECK(c, r->at >= isl_end, "two islands overlap, or out of order");
 				FZ_CHECK(c, n_isl < n_took && r->at == took[n_isl].off && r->len == took[n_isl].len, "an island record that is not the caller's island");
-				isl_end = r->at + r->len;
 				n_isl++;
 			}
-			for (ci = 1; ci < r->n_cap; ci++)
-				FZ_CHECK(c, r->cap[ci - 1u] < r->cap[ci], "a capability list not ascending and distinct");
-			seen_layer |= r->layer != 0;
-			if (m > best)
-				best = m;
-			fz_digest(c, m);
+			fz_digest(c, (uint32_t)(r->malewo * 1000.0) ^ ((uint32_t)(r->jsd3 * 1000.0) << 16) ^ r->state);
 		}
-		FZ_CHECK(c, kgenome_diag_text_obf_value(&os) == best, "the value is not the highest record");
-		FZ_CHECK(c, !measured || os.status == KGENOME_NOMEM || os.status == KGENOME_OVER_BUDGET || n_isl == n_took, "an island of the caller's the set has no record of");
+		FZ_CHECK(c, k < 2u || !os.n || os.v[0].state == KGENOME_DIAG_TEXT_OBF_NO_MODEL || os.v[0].state == KGENOME_DIAG_TEXT_OBF_LIMIT || n_isl == n_took,
+			 "an island of the caller's the set has no record of");
 		fz_step(&c->steps, os.n);
 		kgenome_diag_text_obf_free(&os);
+		kgenome_diag_text_obf_free(&again);
 	}
 	/* the names, by the other door: the same text, the same order */
 	{
@@ -675,6 +668,6 @@ FZ_ADAPTER(scan_text, .name = "kgenome/diag_scan_text",
 	   .covers = "kgenome_diag_scan_text kgenome_diag_text_names kgenome_diag_text_names_new kgenome_diag_text_names_node "
 		     "kgenome_diag_text_names_free kgenome_diag_text_serves kgenome_diag_text_reads_view kgenome_diag_text_target "
 		     "kgenome_diag_text_cap_of_name kgenome_script_funcs_build kgenome_script_funcs kgenome_diag_text_islands kgenome_diag_text_islands_free "
-		     "kgenome_diag_text_obf kgenome_diag_text_obf_free kgenome_diag_text_obf_milli kgenome_diag_text_obf_value",
+		     "kgenome_diag_text_obf kgenome_diag_text_obf_free",
 	   .flags = FZ_MAY_HIT_CAP | FZ_KEEPS_STATE, .backstop_s = 3000, .steps_base = 8000000u, .steps_per_byte = 256,
 	   .shape = FZ_REQ, .seeds = seeds, .dict = dict, .run = run);

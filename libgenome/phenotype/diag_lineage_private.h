@@ -250,6 +250,13 @@ struct kgenome_lineage {
 	struct kgenome_lineage_fnva { uint64_t va; uint32_t fn; } *by_va;   /* the entry address of each function the stage can read, with its index, sorted by address (the first member: kofcmp.h) */
 	uint32_t n_by_va;
 	uint32_t *site_fn;              /* per site: the function that holds it (KGENOME_FUNCS_NONE: none), decided once */
+	uint8_t  *site_dec;             /* per site: 1 when a solve decoded an instruction that starts there (else the input is W_NOSITE) */
+	/* THE STORES THROUGH A PRODUCED POINTER (diag_lineage_solve.c, store_node): the field node of each instruction, sorted by `at` - the scan's
+	 * own (the emulate route's) and the ones this stage made */
+	uint64_t *wr_at;
+	uint32_t *wr_node;
+	uint32_t n_wr, cap_wr;
+	int      wr_refused;            /* the list of the routes' store nodes could not be had: the stage makes no store node (said) */
 	uint32_t *ref_from, *ref_to;    /* per codemap reference: the function that holds the instruction / its target (the second array is the first's tail), decided once */
 	/* the sites: nodes at a call or a jump, sorted by `at` */
 	uint64_t *site_at;
@@ -397,6 +404,8 @@ static inline uint32_t kgenome_lineage_bend(const struct kgenome_lineage_cfg *g,
 }
 /* Does the node's result hand an object on: its row's answer, its capability's when it has no row (diag_lineage_solve.c). */
 int  kgenome_lineage_hands_on(const struct kgenome_diag_hit *h);
+/* The codemap's reference of `in` when a relocation patches it, else NULL (the map not built, or no relocation there). */
+const struct kgenome_codemap_ref *kgenome_lineage_reloc_ref(const struct kgenome_lineage *L, const struct kgenome_cell_insn *in);
 /* The function whose entry is the target of the call or jump `in`, or UINT32_MAX. */
 uint32_t kgenome_lineage_fn_of_insn(const struct kgenome_lineage *L, const struct kgenome_cell_insn *in);
 /* The function `fi` as the stage reads it; 0 when it has no code the stage can read (outside the object, no length, no address). */

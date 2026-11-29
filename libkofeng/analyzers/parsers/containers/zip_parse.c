@@ -239,6 +239,57 @@ static void read_zip64(struct zw *s, uint64_t eocd)
 /* ---- one entry ---------------------------------------------------------------- */
 
 /*
+ * THE ZIP64 EXTRA FIELD OF ONE CENTRAL RECORD (APPNOTE 4.5.3, header id 0x0001).
+ *
+ * A 32 bit slot that reads 0xffffffff says "the value is in the zip64 extra", and the
+ * extra holds an 8 byte value for EACH saturated slot and only for those, in the fixed
+ * order uncompressed size, compressed size, local header offset (then the disk number,
+ * which nothing here reads). Python's zipfile, Info-ZIP and 7-Zip write it so for every
+ * member of a large archive or when asked (force_zip64); reading only the slots put
+ * every such member at 4 GiB, no member was opened and the root read Damaged.
+ *
+ * `x` and `xlen` are the record's extra area; `*local` comes in as the 32 bit slot and
+ * goes out as the value to use. 1: every saturated slot was resolved (or none was
+ * saturated). 0: a slot is saturated and the extra that must hold it is missing, cut, or
+ * shorter than the slots it has to serve. Nothing of a refused extra is kept: the caller
+ * leaves the entry unresolved, and the walk reports it as an entry with no local header
+ * (KOF_ZIP_ENT_NO_LOCAL, KOF_ZIP_ANOM_BAD_LOCAL, a damage bit). A bit of its own would
+ * be a new anomaly, and the count of zip's anomalies is pinned as module ABI
+ * (tests/unit/api_engine_constants.c): the owner's decision, not this change's.
+ * Every read is inside the extra area and the walk moves at least four bytes a step,
+ * so it is bounded by xlen (at most 65535).
+ */
+#define X_ZIP64 0x0001u
+
+static int zip64_entry(kof_buf f, uint64_t x, uint32_t xlen, struct kof_zip_entry *e, uint64_t *local)
+{
+	int su = e->usize == U32_MAX_FIELD, sc = e->csize == U32_MAX_FIELD, so = *local == U32_MAX_FIELD;
+	uint64_t at = x, end = x + xlen;
+
+	if (!su && !sc && !so)
+		return 1;
+	if (!kof_in_range(f, x, xlen))
+		return 0;
+	while (end - at >= 4u) {
+		uint32_t id = kof_rd16_or0(f, at), sz = kof_rd16_or0(f, at + 2u);
+		uint64_t p = at + 4u;
+
+		if (sz > end - p)
+			return 0;               /* a subfield that claims more than the area holds */
+		if (id == X_ZIP64) {
+			if ((uint64_t)sz < 8u * (uint64_t)(su + sc + so))
+				return 0;
+			if (su) { (void)kof_rd_u64(f, p, 0, &e->usize); p += 8u; }
+			if (sc) { (void)kof_rd_u64(f, p, 0, &e->csize); p += 8u; }
+			if (so) (void)kof_rd_u64(f, p, 0, local);
+			return 1;
+		}
+		at = p + sz;
+	}
+	return 0;
+}
+
+/*
  * Place an entry's data by reading its local header.
  *
  * Returns the offset of the first data byte, or 0 when the local header is not
@@ -304,6 +355,9 @@ static uint64_t place_entry(struct zw *s, struct kof_zip_entry *e)
 	/* Sizes written after the data rather than before it. The local header's
 	 * copies are zero then, and the central directory's are the real ones -
 	 * which is why they are never read from here. */
+	/* KNOWN DEFECT ZD-2 (2026-11-22, R) [sev L]: place_entry claims DESC_LEN (12) for every data descriptor; a zip64 member's descriptor holds 8 byte sizes (20).
+	 * Trigger: a zip64 member written with bit 3 (streamed). Effect: 8 bytes of its descriptor fall in the region after it, not in HEADERS; nothing is opened differently.
+	 * Reproducer: read, not run (APPNOTE 4.3.9.2). Fix: 20 when the member's central record had a saturated size (zip64_entry resolved one). */
 	if (e->flags & KOF_ZIP_F_DESCRIPTOR)
 		add(s, data + e->csize, DESC_LEN +
 		    (kof_rd32_or0(f, data + e->csize) == SIG_DESCRIPTOR ? 4u : 0u),
@@ -635,22 +689,25 @@ int kof_zip_parse(kof_buf file, struct kof_zip_info *z, struct kof_obj_ctx *ctx)
 		e->crc32  = kof_rd32_or0(file, at + C_CRC);
 		e->csize  = kof_rd32_or0(file, at + C_CSIZE);
 		e->usize  = kof_rd32_or0(file, at + C_USIZE);
-		/* Shifted by the same amount the directory was: the two are stated
-		 * in the same coordinates, so correcting one and not the other would
-		 * place every entry's data by an offset nothing wrote. */
-		{
-			int64_t lo = (int64_t)kof_rd32_or0(file, at + C_LOCAL_OFF) +
-				     z->base_delta;
-
-			/* KNOWN DEFECT DF-1 (2026-10-30, M) [sev H]: kof_zip_parse: local_off comes from the 32-bit slot only; the per-entry zip64 extra (0x0001) is never read (same sink as HD-1, see HD-1).
-			 * Trigger: an entry whose slots are 0xFFFFFFFF. Effect: local_off lands at 4 GiB + base_delta, no member is opened, the root is reported Damaged.
-			 * Reproducer: /mnt/games/normtest/fix_detacc2_fmt/defects/df_repro.c (prints "DF-1 REPRODUCED").
-			 * Fix: as HD-1, read the 0x0001 extra of the record before this line; the same read gives csize and usize. */
-			e->local_off = lo >= 0 ? (uint64_t)lo : UINT64_MAX;
-		}
 		nlen = kof_rd16_or0(file, at + C_NAME_LEN);
 		xlen = kof_rd16_or0(file, at + C_EXTRA_LEN);
 		clen = kof_rd16_or0(file, at + C_CMT_LEN);
+		/* Shifted by the same amount the directory was: the two are stated
+		 * in the same coordinates, so correcting one and not the other would
+		 * place every entry's data by an offset nothing wrote. A saturated
+		 * slot is read from the record's zip64 extra first (zip64_entry). */
+		{
+			uint64_t raw = kof_rd32_or0(file, at + C_LOCAL_OFF);
+			int64_t lo;
+
+			/* A zip64 offset past INT64_MAX converts negative and stays so
+			 * (|base_delta| is under the file's length): unresolved, like an
+			 * overflow of the sum. */
+			if (!zip64_entry(file, at + CENTRAL_LEN + nlen, xlen, e, &raw) ||
+			    __builtin_add_overflow((int64_t)raw, z->base_delta, &lo))
+				lo = -1;
+			e->local_off = lo >= 0 ? (uint64_t)lo : UINT64_MAX;
+		}
 		e->name_off = at + CENTRAL_LEN;
 		e->name_len = nlen;
 

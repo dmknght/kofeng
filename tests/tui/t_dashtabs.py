@@ -1,6 +1,6 @@
 """The dashboard's tabs: Overview, Segments, Sections, Imports, Exports (Analysis > Dashboard). The strip in the top rule is switched by a click
 and by nothing else; each page shows the rows of the object; the symbol tables keep what the Symbols dialog had; and the dialog's
-menu item is gone. Analysis > Infection is the same dialog with a second book of two tabs: Infected data and Shellcode."""
+menu item is gone. Analysis > Infection is the same dialog with a second book of one tab, Infected data (Shellcode is switched off)."""
 import subprocess
 from tui import *
 
@@ -122,14 +122,17 @@ def overview_renders_the_format_block_for_elf_and_pe():
     with Viewer(SAMPLES['gafgyt']) as v:
         open_dash_tab(v, 'Overview')
         t = '\n'.join(page_lines(v))
-        for needle in ('format', 'arch', 'symbols', 'entry', 'size', 'layout', 'Regions', 'Anomalies'):
+        for needle in ('format', 'arch', 'byte order', 'symbols', 'entry', 'size', 'Regions', 'Anomalies'):
             check(needle in t, 'overview did not render %r' % needle)
+        check('layout      ' not in t, 'the retired ELF row "layout" is back')
     path = pick(SAMPLES['pe'], 1, 30000, 200000)[0]
     with Viewer(path) as v:
         open_dash_tab(v, 'Overview')
         t = '\n'.join(page_lines(v))
-        for needle in ('format', 'arch', 'entry', 'size', 'stub'):
+        for needle in ('format', 'arch', 'entry', 'size'):
             check(needle in t, 'PE overview did not render %r' % needle)
+        for gone in ('stub        ', 'summary     ', 'overlay     '):
+            check(gone not in t, 'the retired PE row %r is back' % gone.strip())
 
 
 @case(A)
@@ -348,29 +351,29 @@ def table_reflows_when_the_dialog_is_resized():
 
 
 @case(A)
-def infection_dialog_tabs_highlight_and_shellcode_list():
-    """Analysis > Infection on infected.elf (mkfixtures.py: the entry bytes tests/sigs/infect_mark_00.c marks, a writable and
-    executable entry segment). Two tabs in the strip, in order, switched by a click: Infected data lists the places an infector
-    uses and draws the rows the engine's ranges touch in red with the state "infected (kind)", plus a row of its own for a range no
-    region holds; Shellcode lists the data that carries execute permission. Both are tables with the count at the bottom-right.
+def infection_dialog_lists_engine_ranges_without_verdict():
+    """Analysis > Infection on infected.elf (mkfixtures.py: the entry bytes tests/sigs/infect_mark_00.c marks as damage, with four
+    header bytes as the body). The module marks ranges and makes no verdict, and no diagnose matches: the item is live and the dialog
+    shows the engine's ranges all the same - they depend on kof_result.infected alone, not on a verdict (owner, 2026-11-19). The
+    book has ONE tab, Infected data: Shellcode stays switched off (bar_enabled BI_INFECTION) and is not offered. The rows the
+    engine's ranges touch are drawn in red with the state "infected (kind)", plus a row of its own for a range no region holds.
     Needs `make test-sigs`."""
-    raise Skip('the Infection item is switched off until its analysis is reworked (bar_enabled BI_INFECTION)')
     with Viewer(FIX('infected.elf'), rows=60, cols=200, db='build/test/databases-sigs', copy=False) as v:
+        check('Infected#' not in v.row(v.rows), 'the fixture has a verdict, so this case proves nothing: %r' % v.row(v.rows))
         check(v.menu_item('Analysis', 'Infection'), 'no Infection item')
         v.pump_quiet()
         strip2 = v.row(2)
-        check('Infected data' in strip2 and 'Shellcode' in strip2 and strip2.index('Infected data') < strip2.index('Shellcode'),
-              'strip: %r' % strip2[:100])
+        check('Infected data' in strip2, 'strip: %r' % strip2[:100])
+        check('Shellcode' not in strip2, 'the switched-off Shellcode tab is offered: %r' % strip2[:100])
         check('Overview' not in strip2 and 'Imports' not in strip2, 'the dashboard strip is showing: %r' % strip2[:100])
         for needle in ('region', 'file offset', 'address', 'size', 'state', 'value', 'entry point', 'last segment'):
             check(v.has(needle), 'Infected data: no %r\n%s' % (needle, v.show(2, 30, 1, 200)))
-        # the highlighted rows: the entry and the section holding it, in the bad colour, and the engine's own range as a row
         x, y = v.find('infected (damage)', rows=(3, v.rows - 2))
         check(v.screen.buffer[y - 1][x - 1].fg == 'red', 'the infected state is not red: %r' % v.screen.buffer[y - 1][x - 1].fg)
         check(any('entry point' in v.row(yy) and 'infected (damage)' in v.row(yy) for yy in range(3, v.rows - 1)), 'entry row not flagged')
-        check(any('reported by the engine' in v.row(yy) and 'infected (body)' in v.row(yy) for yy in range(3, v.rows - 1)),
-              'the range no region holds is missing\n%s' % v.show(2, 30, 1, 200))
-        # the value column: the bytes of the entry area as hex (the marker of the test module), drawn in the row's colour
+        # the body range (4, 4) lies in the ELF header, which no listed region holds: its own row, at its own offset and size
+        check(any('reported by the engine' in v.row(yy) and 'infected (body)' in v.row(yy) and re.search(r'\b0x4\b.*\b4\b', v.row(yy))
+                  for yy in range(3, v.rows - 1)), 'the body range is missing\n%s' % v.show(2, 30, 1, 200))
         ye = [yy for yy in range(3, v.rows - 1) if 'entry point' in v.row(yy)][0]
         xv = v.row(ye).find('49 6e 66 4d 61 72 6b')
         check(xv > 0, 'the entry row has no value: %r' % v.row(ye)[-100:])
@@ -379,25 +382,6 @@ def infection_dialog_tabs_highlight_and_shellcode_list():
         xc = v.row(yc).index('last segment') + 1
         check(v.screen.buffer[yc - 1][xc - 1].fg != 'red', 'a clean row is drawn red')
         check(re.search(r'\d+-\d+ of \d+ items', v.row(v.dialog()[3])), 'no count at the bottom: %r' % v.row(v.dialog()[3])[-60:])
-        # the Shellcode tab, by a click on the strip
-        v.click(*v.find('Shellcode', rows=(1, 4)))
-        v.pump_quiet()
-        for needle in ('name', 'perm', 'type', 'refs', 'entropy', 'value', '(writable and executable)', 'range'):
-            check(v.has(needle), 'Shellcode: no %r\n%s' % (needle, v.show(2, 20, 1, 200)))
-        check(not v.has('region'), 'the first tab is still showing')
-        # the value is the last column: the page's sideways scroll brings it in; the columns before it slide out
-        xh = v.find('value', rows=(3, 3))
-        v.hwheel(60, 6, n=12)
-        v.pump_quiet()
-        xh2 = v.find('value', rows=(3, 3))
-        check(xh2 and (not xh or xh2[0] < xh[0]), 'a sideways scroll did not move the value column: %r -> %r' % (xh, xh2))
-        check(re.search(r'(?:[0-9a-f]{2} ){6}', ''.join(v.row(y) for y in range(4, 8))), 'no hex value on the Shellcode tab\n%s' % v.show(2, 10, 1, 200))
-        v.hwheel(60, 6, left=True, n=40)
-        v.pump_quiet()
-        check(re.search(r'\d+-\d+ of \d+ items', v.row(v.dialog()[3])), 'no count on the second tab')
-        v.click(*v.find('Infected data', rows=(1, 4)))
-        v.pump_quiet()
-        check(v.has('entry point') and v.has('infected (damage)'), 'back on the first tab: the rows are gone')
         v.key('esc')
         check(not v.dialog(), 'Esc did not close the dialog')
 

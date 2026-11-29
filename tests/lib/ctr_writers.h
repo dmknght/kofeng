@@ -120,6 +120,8 @@ struct cw_ent {
 	uint64_t    claim_packed, claim_unpacked;
 	int         share;             /* 1-based: this member's header points at that member's data */
 	unsigned    method;            /* zip: 0 stored, 8 deflate (the data is then a raw deflate stream: cw_deflate_stored); rar: the method byte, 0 = 0x30 stored; lha: the digit of -lh<d>-, 0 = -lh0-; arj: the method byte */
+	uint32_t    crc;               /* zip, method other than 0: the CRC-32 of the unpacked bytes (the writer holds only the packed stream);
+	                                * a stored member's CRC is computed from its data */
 };
 
 /* A raw deflate stream of `n` bytes as stored blocks (the decoder's cheapest path, and no compressor needed). */
@@ -169,6 +171,14 @@ static CW_UNUSED unsigned cw_lie(const struct cw_lies *l, unsigned bit) { return
  * CRYPT -> every member carries the encryption flag. Symlink: Unix attributes S_IFLNK and
  * the target as the data; a directory: a name ending in '/'. A hardlink has no zip form: written as a file.
  */
+/* The CRC-32 a zip record states for a member: of the stored bytes (a symlink's are its target), or the caller's for a packed one. */
+static CW_UNUSED uint32_t cw_zip_crc(const struct cw_ent *e)
+{
+	if (e->method)
+		return e->crc;
+	return e->kind == CW_SYMLINK ? cw_crc32(e->target, strlen(e->target)) : cw_crc32(e->data, e->len);
+}
+
 static CW_UNUSED void cw_zip(struct cw *w, const struct cw_ent *e, unsigned n, const struct cw_lies *l, struct cw_map *m)
 {
 	uint32_t *lho = (uint32_t *)calloc(n ? n : 1u, sizeof *lho);
@@ -184,6 +194,7 @@ static CW_UNUSED void cw_zip(struct cw *w, const struct cw_ent *e, unsigned n, c
 		const void *d = e[i].kind == CW_SYMLINK ? (const void *)e[i].target : e[i].data;
 		uint64_t dl = e[i].kind == CW_SYMLINK ? (uint64_t)strlen(e[i].target) : e[i].len;
 		uint32_t fl = (extra ? 0x800u : 0u) | (crypt ? 1u : 0u) | (extra && i == 1u ? 8u : 0u);   /* utf-8 names, encrypted, data descriptor */
+		uint32_t crc = cw_zip_crc(&e[i]);
 		int desc = (fl & 8u) != 0;
 
 		if (e[i].share) {
@@ -193,7 +204,7 @@ static CW_UNUSED void cw_zip(struct cw *w, const struct cw_ent *e, unsigned n, c
 		nl = cw_nlen(&e[i]);
 		lho[i] = (uint32_t)w->n;
 		cw_u32(w, 0x04034b50u);
-		cw_u16(w, 20); cw_u16(w, fl); cw_u16(w, e[i].method); cw_u16(w, 0); cw_u16(w, 0x21); cw_u32(w, 0);
+		cw_u16(w, 20); cw_u16(w, fl); cw_u16(w, e[i].method); cw_u16(w, 0); cw_u16(w, 0x21); cw_u32(w, desc ? 0u : crc);
 		cw_field(m, (uint32_t)w->n, 4, CW_F_LEN);
 		cw_u32(w, desc ? 0u : (uint32_t)(e[i].claimed ? e[i].claim_packed : dl));
 		cw_field(m, (uint32_t)w->n, 4, CW_F_LEN);
@@ -209,7 +220,7 @@ static CW_UNUSED void cw_zip(struct cw *w, const struct cw_ent *e, unsigned n, c
 		cw_put(w, d, (size_t)dl);
 		if (desc) {                                    /* the data descriptor: signature, crc, sizes */
 			cw_u32(w, 0x08074b50u);
-			cw_u32(w, cw_crc32(d, dl));
+			cw_u32(w, crc);
 			cw_u32(w, (uint32_t)(e[i].claimed ? e[i].claim_packed : dl));
 			cw_u32(w, (uint32_t)(e[i].claimed ? e[i].claim_unpacked : dl));
 		}
@@ -222,7 +233,8 @@ static CW_UNUSED void cw_zip(struct cw *w, const struct cw_ent *e, unsigned n, c
 
 		nl = cw_nlen(&e[i]);
 		cw_u32(w, 0x02014b50u);
-		cw_u16(w, 0x031e); cw_u16(w, 20); cw_u16(w, fl); cw_u16(w, e[i].method); cw_u16(w, 0); cw_u16(w, 0x21); cw_u32(w, 0);
+		cw_u16(w, 0x031e); cw_u16(w, 20); cw_u16(w, fl); cw_u16(w, e[i].method); cw_u16(w, 0); cw_u16(w, 0x21);
+		cw_u32(w, cw_zip_crc(&e[i]));
 		cw_field(m, (uint32_t)w->n, 4, CW_F_LEN);
 		cw_u32(w, (uint32_t)(e[i].claimed ? e[i].claim_packed : dl));
 		cw_field(m, (uint32_t)w->n, 4, CW_F_LEN);

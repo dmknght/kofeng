@@ -31,6 +31,11 @@ static inline uint32_t kgenome_diag_name_limit(const struct kgenome_diag_scan *s
 	return s->bud.max_names ? s->bud.max_names : KGENOME_NAMES_MIN;
 }
 
+/* A SCAN WITH NOTHING RUN IN IT, its budget and ledger made as every scan's (scan_new): for a scanner-free routine that needs a scan only for what it
+ * charges - the obfuscation scores, whose tokens are the TEXT route's (kgenome_dtx_open charges the scan's ledger). NULL when it could not be allocated
+ * (`*refused` says so when not NULL). Freed by kgenome_diag_scan_free. */
+struct kgenome_diag_scan *kgenome_diag_scan_empty(const uint8_t *base, uint64_t size, const struct kgenome_budget *b, enum kgenome_status *refused);
+
 /* Keep a name for `cap`. Returns 1 when it was new. A name refused - too long,
  * the store at its limit, the ledger or memory out - is COUNTED and sets the
  * scan's status, never silently - see kgenome_diag_scan_status. */
@@ -81,6 +86,10 @@ int kgenome_diag_note_in_seen(struct kgenome_diag_scan *s, struct kgenome_diag_h
 /* 1 when the link did not fit (the node holds four) and was dropped. */
 /* Set `flag` (KGENOME_DIAG_IN_*) on input k of `node`, in the order kgenome_diag_in_at reads them; 0 when there is no such input. */
 int kgenome_diag_in_flag(struct kgenome_diag_scan *s, uint32_t node, uint32_t k, uint8_t flag);
+/* The k-th input of `node`, PROVEN, becomes MAY (1: it was PROVEN). The lineage stage's verdict over a route's (diag_lineage.c, links_write). */
+int kgenome_diag_in_may(struct kgenome_diag_scan *s, uint32_t node, uint32_t k);
+/* The constant a store `ci` writes into the field node `fh` (val, KGENOME_DIAG_H_VAL): only an immediate; `mi` the memory operand (0: a store). */
+void kgenome_diag_hit_field_value(struct kgenome_diag_hit *fh, const struct kgenome_cell_insn *ci, unsigned mi);
 int kgenome_diag_note_in_how(struct kgenome_diag_scan *s, struct kgenome_diag_hit *h,
 			  uint16_t from, uint8_t role, uint8_t kind, uint8_t how);
 
@@ -281,8 +290,14 @@ const struct kgenome_elf_relocs *kgenome_diag_relocs(struct kgenome_diag_scan *s
  * THE CALL SITES OF A RELOCATABLE OBJECT, derived ONCE per scan from its CODE
  * relocations (kgenome_elf_relcalls) and read by every route that wants them: the
  * symbol route (a node per call of a named capability) and the emulate route's gap
- * walk (what to step over). `at` is a file offset (kgenome_elf_reloc_call_at),
- * `target` non-zero for a call into code this object defines, `cap` the
+ * walk (what to step over). `at` is the file offset of the FIRST BYTE of the branch
+ * instruction the relocation sits in (the one site convention, kgenome_diag_hit.at),
+ * `len` its length and `op` its KGENOME_CELL_* class (CALL, JMP: a tail call, JCC),
+ * decided here once by decoding the bytes that end where the decoder reads the hole
+ * as pointing (`end`, kgenome_elf_reloc_call_at: the resume address of a call). A
+ * relocation no branch instruction ends at keeps `at` = `end` and `op` 0 (said by
+ * `op`, not guessed). LGC-1 (lgfix1, 2026-11-26): `at` WAS `end`, so every reader of a
+ * site met the next instruction - a tail call's node sat on the next function. `target` non-zero for a call into code this object defines, `cap` the
  * capability the callee's NAME stands for (KGENOME_NUCLEO_NONE for an internal
  * call or an unknown name) and `name` its id (kgenome_nucleo_name_id) when `cap`
  * is known. NULL with *n = 0 when there are none or memory was refused (noted on
@@ -292,6 +307,8 @@ struct kgenome_diag_rcall {
 	uint64_t at, target;
 	uint16_t cap;
 	uint16_t name;
+	uint64_t end;           /* where the decoder reads the unlinked branch as going: the instruction's end on x86 */
+	uint8_t  len, op;       /* the branch instruction: its length, its KGENOME_CELL_* class (0: none found) */
 };
 const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan *s,
 						   const struct kgenome_obj *obj,

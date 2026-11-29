@@ -17,7 +17,8 @@
  *   probe_unpack_00   window, emit (write), child (done), child kind/format/name/
  *                     note/build, the static decoders (decode, peek), the produced
  *                     bytes (read, poke), opened_already, incomplete (broken),
- *                     gather, supersede - one family per scan, picked by a byte of
+ *                     gather, supersede, norm_patch (its refusals and its bound) -
+ *                     one family per scan, picked by a byte of
  *                     the object, so a failure names the slot
  *   probe_crypt_00    capsid_apply, decrypt_peek and decrypt for every cipher of
  *                     kofdecode.h, with the descriptors a module may get wrong: key
@@ -204,6 +205,7 @@ struct seen_obj {
 	uint8_t  head[16];
 	uint32_t broken, entry_kind, entry_of;
 	char     opened_by[64], build[64];
+	int      has_name, has_build;
 };
 
 struct scan_out {
@@ -233,6 +235,8 @@ static int on_obj2(const char *name, const void *b, uint64_t n, const struct kof
 		s->entry_of = r->entry_of;
 		snprintf(s->opened_by, sizeof s->opened_by, "%s", r->opened_by ? r->opened_by : "");
 		snprintf(s->build, sizeof s->build, "%s", r->packer_build ? r->packer_build : "");
+		s->has_name = r->opened_by != NULL;
+		s->has_build = r->packer_build != NULL;
 	}
 	o->n_obj++;
 	return 0;
@@ -284,12 +288,12 @@ static void t_probe_unpack(kof_engine *e)
 	}
 	mode = 1;
 	n = run_mode(sc, 1, &out, o);
-	CK(n == 4, "mode 1: root and three windows (%u objects)", n);
+	/* An UNPACK module's three windows are three productions of ONE layer of this object: one child holding
+	 * all three, each later one behind the first (the same-object rule, owner 2026-11-23; was three children). */
+	CK(n == 2, "mode 1: root and the one child of the three windows (%u objects)", n);
 	NOTE("Probe.window.a", 1); NOTE("Probe.window.b", 1); NOTE("Probe.window.past", 0);
 	NOTE("Probe.window.max", 0); NOTE("Probe.window.empty", 0); NOTE("Probe.window.wrap", 1);
-	CHILD(1, "pu//0", 20, o + 16);
-	CHILD(2, "pu//1", 8, o + 40);
-	CHILD(3, "pu//2", 16, o + 48);
+	CHILD(1, "pu//0", 44, o + 16);
 
 	mode = 2;
 	n = run_mode(sc, 2, &out, o);
@@ -297,14 +301,20 @@ static void t_probe_unpack(kof_engine *e)
 	NOTE("Probe.write.a", 1); NOTE("Probe.write.b", 1); NOTE("Probe.write.zero", 1); NOTE("Probe.done", 1);
 	CHILD(1, "pu//0:lbl-ab", 6, "ABCABC");
 	CK(out.n_obj > 1 && out.obj[1].entry_kind == KOF_ENT_SCRIPT, "the declared kind reaches the child");
-	CK(out.n_obj > 0 && !strcmp(out.obj[0].build, "9.99"), "the module's build string is reported on the object it opened ('%s')", out.obj[0].build);
-	CK(out.n_obj > 0 && !strcmp(out.obj[0].opened_by, "Probe.write"), "and the module is named by its first note's prefix ('%s')", out.obj[0].opened_by);
+	CK(out.n_obj > 0 && !strcmp(out.obj[0].build, "9.99"), "the module's version is reported on the object it opened ('%s')", out.obj[0].build);
+	/* The NAME is the module's declared content, not its first note's prefix ("Probe.write" before
+	 * 2026-11-23: a debug string was a naming source, see tests/unit/packer_name.c). */
+	CK(out.n_obj > 0 && !strcmp(out.obj[0].opened_by, "Probe"), "and the module is named by its declared content ('%s')", out.obj[0].opened_by);
+	CK(out.n_obj > 1 && !out.obj[1].has_name && !out.obj[1].has_build, "the child it produced carries neither: the name is on the object a module opened");
 
 	mode = 3;
 	n = run_mode(sc, 3, &out, o);
 	CK(n == 2, "mode 3: root and one child");
 	NOTE("Probe.write.note", 1); NOTE("Probe.done.note", 1);
 	CHILD(1, "pu//0:noted", 3, "ABC");
+	/* No version said: the same name, and no version (it was "Unpack:Raw?Probe" in both fields). */
+	CK(out.n_obj > 0 && !strcmp(out.obj[0].opened_by, "Probe") && !out.obj[0].has_build,
+	   "mode 3: a module that names no version is named by its content alone ('%s', '%s')", out.obj[0].opened_by, out.obj[0].build);
 
 	mode = 4;
 	n = run_mode(sc, 4, &out, o);
@@ -361,9 +371,91 @@ static void t_probe_unpack(kof_engine *e)
 	NOTE("Probe.lzma2", 5); NOTE("Probe.lzma2.hint0", 5); NOTE("Probe.done.lzma2", 1);
 	CHILD(1, "pu//0", 10, "hellohello");
 
+	/* norm_patch: a range refused for its shape answers 0 and changes nothing else; the two taken are on an object
+	 * no view is made of (not a PE or ELF), so the object says the plaintext it was given reached no view */
+	mode = 13;
+	n = run_mode(sc, 13, &out, o);
+	NOTE("Probe.npatch.a", 1); NOTE("Probe.npatch.overlap", 0); NOTE("Probe.npatch.before", 0);
+	NOTE("Probe.npatch.past", 0); NOTE("Probe.npatch.wrap", 0); NOTE("Probe.npatch.max", 0);
+	NOTE("Probe.npatch.empty", 0); NOTE("Probe.npatch.long", 0); NOTE("Probe.npatch.null", 0);
+	NOTE("Probe.npatch.b", 1);
+	CK(n == 1 && out.obj[0].broken == KOF_BROKEN_LIMIT, "mode 13: nothing produced, and the ranges no view carried are reported (%u objects, broken %u)",
+	   n, out.n_obj ? out.obj[0].broken : 99u);
+
+	/* norm_patch: the object's bound on ranges (65536, KOF_NORM_PATCH_MAX in scan_norm_patch.c) refuses the next one and
+	 * reports it; a bigger object than the others, one byte a range */
+	{
+		static uint8_t big[65536u + 64u];
+		struct kof_scan_option op = he_opt();
+		int rc;
+
+		memset(&out, 0, sizeof out);
+		unpack_object(big, 14);
+		memset(big + 64, 0x51, sizeof big - 64u);
+		kscan_on_debug(sc, on_note2, &out);
+		rc = kscan_bytes(sc, big, sizeof big, "pu", &op, on_obj2, &out);
+		kscan_on_debug(sc, NULL, NULL);
+		mode = 14;
+		NOTE("Probe.npatch.count", 65536u);
+		CK(rc == 1 && out.n_obj == 1 && out.obj[0].broken == KOF_BROKEN_LIMIT, "mode 14: the bound is reported on the object (%d, broken %u)",
+		   rc, out.n_obj ? out.obj[0].broken : 99u);
+	}
+
+	/* kof_rebuild_build is the version alone (oc_rebuild_build): a composed name (':' '?'), a format word or the
+	 * module's own name is refused whole, an empty one is none, a later refusal clears an earlier claim, and a word
+	 * that only CONTAINS a format's or the module's name is a version. The object keeps its name either way. */
+	{
+		static const struct { uint8_t sub; const char *want; } bc[] = {
+			{ 1, NULL }, { 2, NULL }, { 3, NULL }, { 4, NULL }, { 5, NULL }, { 6, NULL },
+			{ 7, "ELF1.0 PEX Probes" }, { 0, NULL },
+		};
+		unsigned k;
+
+		mode = 15;
+		for (k = 0; k < sizeof bc / sizeof bc[0]; k++) {
+			struct kof_scan_option op = he_opt();
+			int rc;
+
+			memset(&out, 0, sizeof out);
+			unpack_object(o, 15);
+			o[9] = bc[k].sub;
+			rc = kscan_bytes(sc, o, 64, "pu", &op, on_obj2, &out);
+			CK(rc == 2 && out.n_obj == 2, "mode 15.%u: root and one child (%d)", bc[k].sub, rc);
+			CK(out.n_obj > 0 && !strcmp(out.obj[0].opened_by, "Probe"), "mode 15.%u: the name stands ('%s')", bc[k].sub, out.obj[0].opened_by);
+			if (bc[k].want)
+				CK(out.n_obj > 0 && out.obj[0].has_build && !strcmp(out.obj[0].build, bc[k].want),
+				   "mode 15.%u: the version is kept as written ('%s')", bc[k].sub, out.obj[0].build);
+			else
+				CK(out.n_obj > 0 && !out.obj[0].has_build, "mode 15.%u: no version on the object ('%s')", bc[k].sub, out.obj[0].build);
+		}
+	}
+	mode = 16;
+	n = run_mode(sc, 16, &out, o);
+	CK(n == 1 && out.n_obj == 1 && !out.obj[0].has_name && !out.obj[0].has_build,
+	   "mode 16: a version from a module that opened nothing is not the object's ('%s', '%s')", out.obj[0].opened_by, out.obj[0].build);
+
+	/* TWO MODULES ON ONE OBJECT (probe_unpack_01 fires in modes 17 and 18). A version is committed only
+	 * with the push of the module that said it, and the object is named by the FIRST module that produced. */
+	mode = 17;
+	n = run_mode(sc, 17, &out, o);
+	CK(n == 2 && out.n_obj == 2 && !strcmp(out.obj[0].opened_by, "Probe-B") && !out.obj[0].has_build,
+	   "mode 17: the other module opened it, and the version this one said is not on it ('%s', '%s')", out.obj[0].opened_by, out.obj[0].build);
+	mode = 18;
+	n = run_mode(sc, 18, &out, o);
+	/* two UNPACK modules on one object: one layer, one child holding both (owner 2026-11-23; was one each) */
+	CK(n == 2 && out.n_obj == 2, "mode 18: root and the one child of the layer (%u)", n);
+	if (out.n_obj == 2) {
+		int abc_first = !strcmp(out.obj[0].opened_by, "Probe");
+
+		CK(!strcmp(out.obj[0].opened_by, abc_first ? "Probe" : "Probe-B"),
+		   "mode 18: the module that produced first names the object ('%s', first child %.3s)", out.obj[0].opened_by, (const char *)out.obj[1].head);
+		CK(abc_first ? (out.obj[0].has_build && !strcmp(out.obj[0].build, "1.8")) : !out.obj[0].has_build,
+		   "mode 18: and the version is that module's ('%s')", out.obj[0].build);
+	}
+
 	/* a scanner that has run every mode answers mode 1 as it did at the start */
 	n = run_mode(sc, 1, &out, o);
-	CK(n == 4, "the scanner is unchanged after all of them");
+	CK(n == 2, "the scanner is unchanged after all of them");
 	kscan_free(sc);
 }
 

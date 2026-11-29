@@ -30,15 +30,15 @@
 static uint32_t upx_method_of(unsigned m)                                  \
 {                                                                          \
 	switch (m) {                                                       \
-	case 2:  return KOF_UNP_NRV2B_32;                                  \
-	case 3:  return KOF_UNP_NRV2B_8;                                   \
-	case 4:  return KOF_UNP_NRV2B_16;                                  \
-	case 5:  return KOF_UNP_NRV2D_32;                                  \
-	case 6:  return KOF_UNP_NRV2D_8;                                   \
-	case 7:  return KOF_UNP_NRV2D_16;                                  \
-	case 8:  return KOF_UNP_NRV2E_32;                                  \
-	case 9:  return KOF_UNP_NRV2E_8;                                   \
-	case 10: return KOF_UNP_NRV2E_16;                                  \
+	case 2:  return KUNCOAT_METHOD_NRV2B_32;                                  \
+	case 3:  return KUNCOAT_METHOD_NRV2B_8;                                   \
+	case 4:  return KUNCOAT_METHOD_NRV2B_16;                                  \
+	case 5:  return KUNCOAT_METHOD_NRV2D_32;                                  \
+	case 6:  return KUNCOAT_METHOD_NRV2D_8;                                   \
+	case 7:  return KUNCOAT_METHOD_NRV2D_16;                                  \
+	case 8:  return KUNCOAT_METHOD_NRV2E_32;                                  \
+	case 9:  return KUNCOAT_METHOD_NRV2E_8;                                   \
+	case 10: return KUNCOAT_METHOD_NRV2E_16;                                  \
 	default: return 0;              /* LZMA, or something newer */     \
 	}                                                                  \
 }
@@ -77,7 +77,7 @@ static uint32_t upx_lzma_method(unsigned first_byte)                       \
                                                                            \
 	if (lc > KOF_LZMA_MAX_LC || pb > KOF_LZMA_MAX_PB)                  \
 		return 0;                                                  \
-	return KOF_UNP_LZMA_PROPS(lc, UPX_LZMA_LP, pb);                    \
+	return KUNCOAT_METHOD_LZMA_PROPS(lc, UPX_LZMA_LP, pb);                    \
 }
 
 #endif /* KOF_UPX_METHOD_H */

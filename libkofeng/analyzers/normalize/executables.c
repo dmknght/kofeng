@@ -192,16 +192,25 @@ int kof_exe_norm_src_of(const struct kof_exe_norm_span *spans, uint32_t n_spans,
 
 int kof_exe_unwide(const uint8_t *in, uint64_t n, uint8_t *out)
 {
+	return kof_exe_unwide_min(in, n, out, KOF_EXE_NORM_WIDE_MIN);
+}
+
+int kof_exe_unwide_min(const uint8_t *in, uint64_t n, uint8_t *out, uint64_t min)
+{
 	uint64_t i = 0;
 	int changed = 0;
 
 	if (!in || !out || !n)
 		return 0;
-	memcpy(out, in, (size_t)n);
+	if (min < 1u)
+		min = 1u;
+	/* In place is exact: character j of a run is read from i + 2j and written to i + j, never ahead of a read. */
+	if (out != in)
+		memcpy(out, in, (size_t)n);
 	while (i + 1u < n) {
 		uint64_t k = wide_run(in, n, i);
 
-		if (k < KOF_EXE_NORM_WIDE_MIN) {
+		if (k < min) {
 			i++;
 			continue;
 		}

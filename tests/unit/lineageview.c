@@ -14,8 +14,8 @@
  *                   four-input view in[]: a system call's NUMBER is only there (cleartext's
  *                   connect -> read at 0xf1 was not drawn). Without lin_in, the view, and the
  *                   head says so.
- *   ONE ROW A LINK  every input of a node inside is one row (gv.note): from, to, role, how,
- *                   kind in the engine's words; a row drawn as an edge names it (note.link,
+ *   ONE ROW A LINK  every input of a node inside is one row (gv.note): From, and To with the
+ *                   consumer's input (2026-11-26: no how, no kind); a row drawn as an edge names it (note.link,
  *                   right after the edges are sorted). A link whose producer is outside the
  *                   extent or the stack has no edge and still a row that says where it came
  *                   from - the cap bounding cost must never delete evidence (CLAUDE.md rule 4);
@@ -35,6 +35,7 @@
 #include "../../libkofeng/analyzers/lineageview.h"
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_vocab.h>
+#include <celllysis/nucleo.h>
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -102,6 +103,145 @@ static int has_edge(const struct kgenome_gv *gv, uint32_t from, uint32_t to)
 		if (gv->edge[i].from == from && gv->edge[i].to == to)
 			return 1;
 	return 0;
+}
+
+/*
+ * LGDRAW (owner 2026-11-26) and LGDRAW2 (owner 2026-11-26: "prepare cred làm gì có parameter là buffer? mới lại proven với produced đâu có ý nghĩa
+ * gì trong bảng?"): the box, the consumer's input of a link, the table of links. Every branch, each present and absent:
+ *   BOX      id on the top border (node.id "L<n>"); row 1 the site and the ORIGINAL call (rec.call) - a node with no call shows the site
+ *            alone, the viewer invents nothing (call NULL and call ""); row 2 the nucleo.
+ *   LABEL    one rule, the edge's and the To cell's the same word: <role>_<i> (param 0..7), <role>_? (PARAM_UNKNOWN), arg_<i> for an input
+ *            whose role the engine did not resolve (role NONE), arg_? for role NONE and no index, role-<n>_<i> for a role past the
+ *            vocabulary; an input that is NO parameter (PARAM_NONE) says what it is: address (a store's or a read's BUFFER / SOURCE), target,
+ *            number, content, arg (role NONE), and the role word for any other (fd).
+ *   TABLE    the notes are a table of two columns (gv.n_note_col, note_col "From" "To", note.cell): From is "L<n> <call>" / "L<n>" / "outside
+ *            0x<at> <call or nucleo>" / "the stack"; To is the consumer and its input: "L<n> <call>(<input>)" for a named call, "L<n> (<input>)"
+ *            otherwise. No note has a text (one carrier); no cell says how sure or what kind (the drawing's and the record's).
+ * Why the old tests missed it: (c) the lgdraw rows were checked word by word against the format the coordinator read, not against what a
+ * reader takes a column to mean (the input under its own column next to From read as From's parameter).
+ */
+static void lgdraw(void)
+{
+	static const char *const call[4] = { "prepare_creds", NULL, "", "commit_creds" };
+	struct kof_diag_lineage_rec lin[5];
+	struct kof_diag_lineage_in all[20];
+	struct kof_lineageview_req rq;
+	struct kgenome_gv gv;
+	uint32_t k, n3;
+	static const struct { uint8_t role, param; const char *word; } lab[] = {
+		{ KGENOME_DIAG_ROLE_BUFFER, 0, "buffer_0" },
+		{ KGENOME_DIAG_ROLE_FD, 1, "fd_1" },
+		{ KGENOME_DIAG_ROLE_SOURCE, 7, "source_7" },
+		{ KGENOME_DIAG_ROLE_TARGET, 0, "target_0" },
+		{ KGENOME_DIAG_ROLE_BUFFER, KOF_LINEAGE_PARAM_UNKNOWN, "buffer_?" },
+		{ KGENOME_DIAG_ROLE_NONE, 2, "arg_2" },
+		{ KGENOME_DIAG_ROLE_NONE, KOF_LINEAGE_PARAM_UNKNOWN, "arg_?" },
+		{ 200, 3, "role-200_3" },
+		{ KGENOME_DIAG_ROLE_NUMBER, KOF_LINEAGE_PARAM_NONE, "number" },
+		{ KGENOME_DIAG_ROLE_CONTENT, KOF_LINEAGE_PARAM_NONE, "content" },
+		{ KGENOME_DIAG_ROLE_TARGET, KOF_LINEAGE_PARAM_NONE, "target" },
+		{ KGENOME_DIAG_ROLE_BUFFER, KOF_LINEAGE_PARAM_NONE, "address" },
+		{ KGENOME_DIAG_ROLE_SOURCE, KOF_LINEAGE_PARAM_NONE, "address" },
+		{ KGENOME_DIAG_ROLE_FD, KOF_LINEAGE_PARAM_NONE, "fd" },
+		{ KGENOME_DIAG_ROLE_NONE, KOF_LINEAGE_PARAM_NONE, "arg" },
+	};
+	const uint32_t nlab = (uint32_t)(sizeof lab / sizeof lab[0]);
+
+	/* four nodes inside (0x100.. with the calls above), one producer outside (0x5000) */
+	for (k = 0; k < 4u; k++) {
+		lin[k] = rec(0x100u + 0x10u * k, (uint16_t)(258u + k));
+		lin[k].call = call[k];
+	}
+	lin[4] = rec(0x5000, 258);
+	lin[4].call = "outside_fn";
+	/* node 1 (no call) takes a store's address from node 0, node 2 (call "") the content of node 1; node 3 (commit_creds) one input from node 0
+	 * per label, and one from the outside producer */
+	all[0] = (struct kof_diag_lineage_in){ .from = 0, .role = KGENOME_DIAG_ROLE_BUFFER, .how = KGENOME_DIAG_LINK_PROVEN, .param = KOF_LINEAGE_PARAM_NONE };
+	all[1] = (struct kof_diag_lineage_in){ .from = 1, .role = KGENOME_DIAG_ROLE_CONTENT, .how = KGENOME_DIAG_LINK_PROVEN, .param = KOF_LINEAGE_PARAM_NONE };
+	for (k = 0; k < nlab; k++)
+		all[2u + k] = (struct kof_diag_lineage_in){ .from = 0, .role = lab[k].role, .how = KGENOME_DIAG_LINK_PROVEN,
+							   .kind = KGENOME_DIAG_KIND_PRODUCED, .param = lab[k].param };
+	all[2u + nlab] = (struct kof_diag_lineage_in){ .from = 4, .role = KGENOME_DIAG_ROLE_FD, .how = KGENOME_DIAG_LINK_MAY, .kind = KGENOME_DIAG_KIND_SHARED,
+						      .param = 0 };
+	n3 = nlab + 1u;
+	lin[1].in_first = 0; lin[1].n_all = 1;
+	lin[2].in_first = 1; lin[2].n_all = 1;
+	lin[3].in_first = 2; lin[3].n_all = n3;
+	memset(&rq, 0, sizeof rq);
+	rq.lin = lin;
+	rq.n_lin = 5;
+	rq.off = 0x100;
+	rq.len = 0x100;
+	rq.lin_in = all;
+	rq.n_lin_in = 2u + n3;
+	CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
+	CK(gv.n_node == 4 && gv.n_note == 2u + n3 && gv.n_edge == 2u + nlab);
+	if (gv.n_node == 4) {
+		/* BOX */
+		CK(!strcmp(gv.node[0].id, "L0") && !strcmp(gv.node[3].id, "L3"));
+		CK(!strcmp(gv.node[0].line[0], "0x100 prepare_creds"));
+		CK(!strcmp(gv.node[1].line[0], "0x110"));               /* call NULL: the site alone */
+		CK(!strcmp(gv.node[2].line[0], "0x120"));               /* call "": the same */
+		CK(!strcmp(gv.node[3].line[0], "0x130 commit_creds"));
+		CK(!strcmp(gv.node[0].line[1], kgenome_nucleo_cap_name(258)));
+		CK(strstr(gv.node[0].line[0], "L0") == NULL && strstr(gv.node[0].line[1], "L0") == NULL);   /* the id is on the border only */
+	}
+	/* TABLE: two columns, their headings; every note is cells, no text */
+	CK(gv.n_note_col == 2u && !strcmp(gv.note_col[0], "From") && !strcmp(gv.note_col[1], "To") && gv.note_title[0] == 0);
+	if (gv.n_note == 2u + n3) {
+		for (k = 0; k < gv.n_note; k++) {
+			CK(gv.note[k].text[0] == 0);
+			CK(!strstr(gv.note[k].cell[0], "proven") && !strstr(gv.note[k].cell[1], "proven") && !strstr(gv.note[k].cell[1], "produced") &&
+			   !strstr(gv.note[k].cell[1], "shared") && !strstr(gv.note[k].cell[1], " may"));
+		}
+		/* the To cell of a node with no call: its id and its input; From: the producer alone, never its "parameter" */
+		CK(!strcmp(gv.note[0].cell[0], "L0 prepare_creds") && !strcmp(gv.note[0].cell[1], "L1 (address)"));
+		CK(!strcmp(gv.note[1].cell[0], "L1") && !strcmp(gv.note[1].cell[1], "L2 (content)"));
+		CK(gv.note[0].link >= 1u && !strcmp(gv.edge[gv.note[0].link - 1u].label, "address"));
+		for (k = 0; k < nlab; k++) {
+			const struct kgenome_gv_note *nt = &gv.note[2u + k];
+			char want[96];
+
+			snprintf(want, sizeof want, "L3 commit_creds(%s)", lab[k].word);
+			CK(!strcmp(nt->cell[0], "L0 prepare_creds"));
+			CK(!strcmp(nt->cell[1], want));
+			if (strcmp(nt->cell[1], want))
+				printf("    label %u: %s, want %s\n", (unsigned)k, nt->cell[1], want);
+			CK(nt->link >= 1u && nt->link <= gv.n_edge && !strcmp(gv.edge[nt->link - 1u].label, lab[k].word));
+		}
+		CK(!strcmp(gv.note[2u + nlab].cell[0], "outside 0x5000 outside_fn") && !strcmp(gv.note[2u + nlab].cell[1], "L3 commit_creds(fd_0)") &&
+		   gv.note[2u + nlab].link == 0u);
+	}
+	kgenome_gv_free(&gv, NULL);
+	/* From of a node inside with no name: its id alone; of a node outside with no name: the nucleo */
+	lin[0].call = NULL;
+	lin[4].call = NULL;
+	CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
+	if (gv.n_note == 2u + n3) {
+		char want[96];
+
+		snprintf(want, sizeof want, "outside 0x5000 %s", kgenome_nucleo_cap_name(258));
+		CK(!strcmp(gv.note[2].cell[0], "L0"));
+		CK(!strcmp(gv.note[2u + nlab].cell[0], want));
+	}
+	kgenome_gv_free(&gv, NULL);
+	/* a name longer than the To cell is cut, never the input: "L3 <name...>~(fd_0)" */
+	lin[3].call = "a_name_of_one_hundred_characters_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
+	if (gv.n_note == 2u + n3) {
+		const char *t = gv.note[2u + nlab].cell[1];
+		const size_t n = strlen(t);
+
+		CK(n == KGENOME_GV_CELL - 1u && !strncmp(t, "L3 a_name_of_one_hundred", 24) && n > 7u && !strcmp(t + n - 7u, "~(fd_0)"));
+		CK(!strcmp(gv.edge[gv.note[2].link - 1u].label, "buffer_0"));
+	}
+	kgenome_gv_free(&gv, NULL);
+	lin[3].call = "commit_creds";
+	lin[4].call = "";                       /* an empty name is no name: the nucleo again */
+	CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
+	CK(gv.n_note == 2u + n3 && !strncmp(gv.note[2u + nlab].cell[0], "outside 0x5000 ", 15) &&
+	   !strcmp(gv.note[2u + nlab].cell[0] + 15, kgenome_nucleo_cap_name(258)));
+	kgenome_gv_free(&gv, NULL);
 }
 
 int main(void)
@@ -197,8 +337,8 @@ int main(void)
 		CK(gv.n_node == 1);                 /* only the consumer is inside the extent */
 		CK(gv.n_edge == 0);                 /* neither input had a kept producer */
 		CK(gv.n_note == 2 && gv.n_aside == 0);
-		CK(gv.n_note == 2 && strstr(gv.note[0].text, "0x5000 (outside)") && gv.note[0].link == 0);
-		CK(gv.n_note == 2 && strstr(gv.note[1].text, "the stack") && gv.note[1].link == 0);
+		CK(gv.n_note == 2 && strstr(gv.note[0].cell[0], "outside 0x5000 ") && gv.note[0].link == 0);   /* lgdraw: no name, so the nucleo */
+		CK(gv.n_note == 2 && strstr(gv.note[1].cell[0], "the stack") && gv.note[1].link == 0);
 		kgenome_gv_free(&gv, NULL);
 	}
 
@@ -219,7 +359,7 @@ int main(void)
 		rq.len = 0x100;
 		CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
 		CK(gv.n_node == 1 && gv.n_edge == 0 && gv.n_aside == 0);   /* out of range: not drawn */
-		CK(gv.n_note == 1 && strstr(gv.note[0].text, "none such") && !gv.note[0].link);    /* and said (base: dropped without a word) */
+		CK(gv.n_note == 1 && strstr(gv.note[0].cell[0], "none such") && !gv.note[0].link);    /* and said (base: dropped without a word) */
 		kgenome_gv_free(&gv, NULL);
 	}
 
@@ -455,9 +595,9 @@ int main(void)
 	}
 
 	/* KIND: SHARED vs PRODUCED on a row with no edge (the stack sentinel, and a producer outside
-	 * the extent) - "a buffer produced once and received twice" is the exact confusion this
-	 * field exists to prevent (CLAUDE.md), so a SHARED input must read differently from a
-	 * PRODUCED one even when both are MUST and neither is drawn. */
+	 * the extent). Until 2026-11-26 the row said which; the owner took the word out of the table
+	 * ("proven với produced đâu có ý nghĩa gì trong bảng?"): the kind stays in the record
+	 * (kof_diag_lineage_in.kind) and the row says neither, whatever the kind - pinned both ways. */
 	{
 		struct kof_diag_lineage_rec lin[1];
 		struct kof_lineageview_req rq;
@@ -472,7 +612,7 @@ int main(void)
 		rq.len = 0x100;
 		CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
 		CK(gv.n_note == 1);
-		CK(gv.n_note == 1 && strstr(gv.note[0].text, "shared") == NULL && strstr(gv.note[0].text, "produced"));
+		CK(gv.n_note == 1 && !strstr(gv.note[0].cell[1], "shared") && !strstr(gv.note[0].cell[1], "produced") && !strcmp(gv.note[0].cell[0], "the stack"));
 		kgenome_gv_free(&gv, NULL);
 	}
 	{
@@ -489,7 +629,7 @@ int main(void)
 		rq.len = 0x100;
 		CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
 		CK(gv.n_note == 1);
-		CK(gv.n_note == 1 && strstr(gv.note[0].text, "shared") != NULL);
+		CK(gv.n_note == 1 && !strstr(gv.note[0].cell[1], "shared") && !strstr(gv.note[0].cell[1], "produced") && !strcmp(gv.note[0].cell[0], "the stack"));
 		kgenome_gv_free(&gv, NULL);
 	}
 	{
@@ -507,8 +647,8 @@ int main(void)
 		rq.len = 0x100;
 		CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
 		CK(gv.n_note == 1);
-		CK(gv.n_note == 1 && strstr(gv.note[0].text, "shared") != NULL);
-		CK(gv.n_note == 1 && strstr(gv.note[0].text, "outside") != NULL);     /* both facts, not one at the cost of the other */
+		CK(gv.n_note == 1 && !strstr(gv.note[0].cell[1], "shared") && !strstr(gv.note[0].cell[0], "shared"));
+		CK(gv.n_note == 1 && strstr(gv.note[0].cell[0], "outside") != NULL);
 		kgenome_gv_free(&gv, NULL);
 	}
 
@@ -521,7 +661,9 @@ int main(void)
 		struct kof_diag_lineage_rec lin[4];
 		struct kof_lineageview_req rq;
 		struct kgenome_gv gv;
-		static const uint32_t want[4][2] = { { 0, 2 }, { 0, 3 }, { 1, 3 }, { 2, 1 } };
+		/* PROGRAM ORDER (LGC-9, lgfix1): record 2 feeds record 1 by a link that is no loop, so it stands first - L0 rec0, L1 rec2, L2 rec1,
+		 * L3 rec3; the links 0->2, 0->3, 1->3, 2->1 of the records are L0->L1, L0->L3, L2->L3, L1->L2 (address order drew 2->1 as a loop) */
+		static const uint32_t want[4][2] = { { 0, 1 }, { 0, 3 }, { 2, 3 }, { 1, 2 } };
 		uint32_t i, k, sorted = 1, found = 0;
 
 		lin[0] = rec(0x100, 51);
@@ -546,6 +688,8 @@ int main(void)
 			for (i = 0; i < gv.n_edge; i++)
 				found += gv.edge[i].from == want[k][0] && gv.edge[i].to == want[k][1];
 		CK(found == 4u);
+		for (i = 0; i < gv.n_edge; i++)
+			CK(gv.edge[i].loop == KGENOME_GV_LOOP_NONE);    /* no link comes round a loop: every one is drawn forward */
 		kgenome_gv_free(&gv, NULL);
 	}
 
@@ -573,7 +717,8 @@ int main(void)
 		all[0] = lin[2].in[0];
 		all[1] = lin[3].in[0];
 		all[2] = lin[3].in[1];
-		all[3] = (struct kof_diag_lineage_in){ .from = 2, .role = KGENOME_DIAG_ROLE_NUMBER, .how = KGENOME_DIAG_LINK_PROVEN, .kind = KGENOME_DIAG_KIND_PRODUCED };
+		all[3] = (struct kof_diag_lineage_in){ .from = 2, .role = KGENOME_DIAG_ROLE_NUMBER, .how = KGENOME_DIAG_LINK_PROVEN, .kind = KGENOME_DIAG_KIND_PRODUCED,
+						      .param = KOF_LINEAGE_PARAM_NONE };   /* the engine: a number is no parameter */
 		lin[2].in_first = 0;
 		lin[2].n_all = 1;
 		lin[3].in_first = 1;
@@ -588,7 +733,8 @@ int main(void)
 		CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
 		CK(gv.n_node == 4 && gv.n_edge == 4 && gv.n_note == 4);
 		CK(has_edge(&gv, 2, 3));                                     /* connect -> read: the NUMBER (base: not drawn) */
-		CK(gv.n_note == 4 && strstr(gv.note[3].text, "L2 net-connect 0xc0") && strstr(gv.note[3].text, "-> L3") && strstr(gv.note[3].text, "number"));
+		/* lgdraw (2026-11-26): the row is columns (From To Parameter Certainty Kind); a node with no name is its id; the number is no parameter */
+		CK(gv.n_note == 4 && !strcmp(gv.note[3].cell[0], "L2") && !strcmp(gv.note[3].cell[1], "L3 (number)"));
 		for (i = 0; i < gv.n_note; i++)
 			ok &= gv.note[i].link >= 1u && gv.note[i].link <= gv.n_edge && gv.edge[gv.note[i].link - 1u].to == gv.note[i].node;
 		CK(ok);
@@ -614,11 +760,12 @@ int main(void)
 		kgenome_gv_free(&gv, NULL);
 	}
 
-	/* THE FOUR KINDS, each its own `sure`, and the row's word; the head counts them. */
+	/* THE FOUR KINDS, each its own `sure` on the edge (the drawing's line style), and the head counts them; the row does not say it (owner
+	 * 2026-11-26: the table had "proven"/"may" in a column of its own). */
 	{
 		static const uint8_t how[4] = { KGENOME_DIAG_LINK_PROVEN, KGENOME_DIAG_LINK_MAY, KGENOME_DIAG_LINK_UNKNOWN, KGENOME_DIAG_LINK_BROKEN };
 		static const uint8_t sure[4] = { KGENOME_GV_SURE, KGENOME_GV_SURE_MAY, KGENOME_GV_SURE_UNKNOWN, KGENOME_GV_SURE_BROKEN };
-		static const char *const word[4] = { " proven ", " may ", " unknown ", " broken " };
+		static const char *const word[4] = { "proven", "may", "unknown", "broken" };
 		struct kof_diag_lineage_rec lin[5];
 		struct kof_lineageview_req rq;
 		struct kgenome_gv gv;
@@ -638,7 +785,7 @@ int main(void)
 		CK(gv.n_edge == 4 && gv.n_note == 4);
 		for (k = 0; k < 4u && gv.n_edge == 4; k++) {
 			CK(gv.edge[k].from == 0 && gv.edge[k].to == 1u + k && gv.edge[k].sure == sure[k]);
-			CK(strstr(gv.note[k].text, word[k]) != NULL);
+			CK(!strstr(gv.note[k].cell[0], word[k]) && !strstr(gv.note[k].cell[1], word[k]) && gv.note[k].text[0] == 0);
 		}
 		for (k = 0; k < gv.n_head; k++)
 			counted |= strstr(gv.head[k], "links=4  proven=1 may=1 unknown=1 broken=1") != NULL;
@@ -664,7 +811,7 @@ int main(void)
 		rq.off = 0x100;
 		rq.len = 0x100;
 		CK(kof_lineageview_build(&rq, &gv) == KGENOME_OK);
-		CK(gv.n_note == 1 && strstr(gv.note[0].text, "the stack") != NULL);
+		CK(gv.n_note == 1 && strstr(gv.note[0].cell[0], "the stack") != NULL);
 		for (k = 0; k < gv.n_head; k++)
 			said |= strstr(gv.head[k], "from-outside=1") != NULL;
 		/* KNOWN DEFECT LV-D2 (2026-11-17, M): this row pins it, green until fixed (flip to from-outside=0 and the stack said apart). */
@@ -672,6 +819,7 @@ int main(void)
 		kgenome_gv_free(&gv, NULL);
 	}
 
+	lgdraw();
 	printf("lineageview: %s\n", fails ? "FAILED" : "ok");
 	return fails != 0;
 }

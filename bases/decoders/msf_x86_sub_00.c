@@ -204,12 +204,12 @@ KOF_DEFINE_UNPACK
 		capsid.k32 = mark;
 		capsid.key = sub;
 		capsid.key_len = dd;
-		n = kunp_decrypt_peek(&capsid, body + dd, CHUNK, buf, CHUNK);
+		n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = body + dd, .len = CHUNK, .buf = buf, .cap = CHUNK });
 		if (n < PLAIN_MIN)
 			return;
 		if (!msf_emit_hdr(ctx, n))
 			return;
-		if (!kunp_decrypt(&capsid, body + dd, CHUNK))
+		if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = body + dd, .len = CHUNK }))
 			return;
 	} else {
 		/* The chain is read from the stub's own first byte, to the end of the
@@ -218,16 +218,16 @@ KOF_DEFINE_UNPACK
 
 		capsid.algo = KOF_CAPSID_X86_SUB_CHAIN;
 		capsid.max_out = sizeof buf;    /* at most 512 dwords, as the module always took */
-		n = kunp_decrypt_peek(&capsid, ep, rest, buf, sizeof buf);
+		n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ep, .len = rest, .buf = buf, .cap = sizeof buf });
 		if (n < PLAIN_MIN)
 			return;
 		if (!msf_emit_hdr(ctx, n))
 			return;
-		if (!kunp_decrypt(&capsid, ep, rest))
+		if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ep, .len = rest }))
 			return;
 	}
 
-	kunp_rcstruct_supersedes();
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	kof_rebuild_supersedes();
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

@@ -335,6 +335,14 @@ static uint32_t box_lines(const struct kv_graph_in *in, uint32_t node, uint32_t 
 	}
 	if (i == KV_GRAPH_BOX_LINES && in->text(in->user, node, i))
 		(*cut)++;
+	if (in->id && (t = in->id(in->user, node)) != NULL) {     /* the id on the top border: one dash after it, the corner after that */
+		size_t n = strlen(t);
+
+		if (n > KV_GRAPH_LINE_MAX - 1u)
+			n = KV_GRAPH_LINE_MAX - 1u;
+		if (n && n + 1u > w)
+			w = (uint32_t)n + 1u;
+	}
 	*wmax = w;
 	return i ? i : 1u;
 }

@@ -9,12 +9,13 @@
  *   dash_header      the format block of the overview, as meaning: format, abi, linking, entry, size, layout, declared counts
  *   dash_regions     the engine's division of the object, the share of each, and the partition check
  *   dash_anomalies   what the parser thought was wrong
- *   dash_islands     a script's islands in place of the two above: its ObfScore, and the table of its records (dash_islands_table, the engine's text route)
+ *   dash_islands     a script's islands in place of the two above: the file's obfuscation scores, and a table of its islands' (dash_islands_table)
  *   dash_layout      the segment and section tables (columns, rows, what was declared)
  *   dash_syms        the import or export rows after the filter, and why there are none when there are none
  *   dash_infect_*    the Infection dialog's first page: where a binary is commonly infected, the engine's ranges flagged
  *   dash_shell_*     its second: the data that carries execute permission, and what the shellcode finder said
- *   dash_tabs        the strip's labels
+ *   dash_nucleo_*    a script's Nucleo tab: the engine's nucleo sites, one row each
+ *   dash_tabs        the strip's labels, and which page each tab is (dash_tab_page, dash_page_tab)
  *
  * A row of the overview carries TONES ("this is a name", "this is a place", "this is worth reading"), not colours:
  * which SGR a tone is belongs to the renderer.
@@ -26,7 +27,8 @@
  * whose neighbours would otherwise share a colour (a type, a flag set, a second kind of address, a name). */
 enum dash_tone { DT_NONE = 0, DT_DIM, DT_ID, DT_LOC, DT_SIZE, DT_WARN, DT_BAD, DT_HEUR,
 		 DT_NAME, DT_TYPE, DT_FLAG, DT_ALT, DT_BIND,
-		 DT_REFS, DT_ENT };
+		 DT_REFS, DT_ENT,
+		 DT_LOW, DT_MID, DT_HIGH };     /* a score's range: green, yellow, red (the interface's cuts, dash_islands) */
 
 #define DASH_SPANS 12u
 #define DASH_ROWS  96u
@@ -46,11 +48,13 @@ struct dash_row {
 };
 
 /* A block of rows under a heading (head[0] == 0: none). `not_shown` counts what the producer had and the bound cut:
- * a cap bounds cost and is said, never silent. */
+ * a cap bounds cost and is said, never silent. `head_alone`: the heading stands with no row, because a table drawn under it holds the rows (the
+ * obfuscation score); otherwise a block with no row shows nothing. */
 struct dash_block {
-	char            head[16];
+	char            head[24];
 	uint32_t        n;
 	uint32_t        not_shown;
+	uint32_t        head_alone;
 	struct dash_row row[DASH_ROWS];
 };
 
@@ -58,11 +62,31 @@ int dash_has_header(const struct object *ob);
 void dash_header(const struct object *ob, struct dash_block *b);
 void dash_regions(const struct view *v, const struct object *ob, struct dash_block *b);
 void dash_anomalies(const struct object *ob, struct dash_block *b);
-/* A SCRIPT's overview (owner 2026-11-14): no regions and no anomalies (none is defined for a script), but its islands - the script's value (the highest
- * record) as a block row (dash_islands, or the sentence why there is none), and under it a table (dash_islands_table, below). Every number is kof_script_obf's,
- * asked once per object and kept on it (`ob` is not const for that reason). dash_is_script says which overview an object gets. */
+/* A SCRIPT's overview (owner 2026-11-14): no regions and no anomalies (none is defined for a script), but its OBFUSCATION SCORE (owner 2026-11-23:
+ * "obfuscation score", not "Islands"; one table, the whole file first and then each island): dash_islands is the block's heading, with a row only for
+ * what is not a score (the engine's status when it cut the set short, no record at all, or a copy the allocator refused), and dash_islands_table,
+ * below, is the table under it. The scores are the ENGINE's, MaLeWo and Jen-Shannon, made by the scan's SCORE stage for every script object of the
+ * tree (kof_result.obf, copied on the object: owner 2026-11-23, "trích xuất island nên là một nhánh trong loop đệ quy"), each coloured by the
+ * interface's own ranges; nothing is scored here. dash_is_script says which overview an object gets; dash_scored is the object whose scores a page
+ * shows - a script's normalised view stands for its parent and shows the parent's, never a scoring of its own. */
+#define DASH_OBF_ALGS 2u
 int dash_is_script(const struct object *ob);
-void dash_islands(struct object *ob, struct dash_block *b);
+struct view;
+struct object *dash_scored(struct view *v, struct object *ob);
+void dash_islands(const struct view *v, const struct object *ob, struct dash_block *b);
+/* A PRESS ON AN ALGORITHM'S NAME (the score table's heads): the algorithm whose name, somewhere in the recorded `line`,
+ * covers byte `at`; -1 for none. Its name, and the rows of its small dialog (kv_obfdlg.c): the full name, "Works well against", "Weak against",
+ * how it works and "Input", the text wrapped to `width` columns (at most DASH_OBF_W). */
+#define DASH_OBF_ROWS 48u
+#define DASH_OBF_W    76u
+struct dash_obf_info {
+	uint32_t       alg, n, width;
+	char           row[DASH_OBF_ROWS][DASH_OBF_W + 1u];
+	enum dash_tone tone[DASH_OBF_ROWS];
+};
+int dash_obf_alg_at(const char *line, size_t at);
+const char *dash_obf_alg_name(uint32_t alg);
+void dash_obf_info(uint32_t alg, uint32_t width, struct dash_obf_info *o);
 
 /* ---- the layout tables ---------------------------------------------------------------------------------- */
 
@@ -93,14 +117,24 @@ void dash_layout_entropy(const struct object *ob, enum dash_lay which, uint32_t 
 /* Natural width of each column (the entropy column by its heading: it is computed only for the rows drawn). */
 void dash_layout_widths(const struct object *ob, enum dash_lay which, uint16_t w[DASH_COLS]);
 
-/* THE ISLANDS TABLE of a script (owner 2026-11-14: offset first, then place, bytes, ObfScore, nucleo; the counts the score is made of are not columns):
- * one row per record of the engine's set, in its order. n_col == 0 when there is no record (dash_islands says why). A cell is the record's file offset,
- * its place (island, text, layer N), its length, its ObfScore (bits per effect, two decimals) and - in `caps`, which may be longer than a cell - the
- * nucleo capabilities of the nodes the route made in it, comma separated ("-" for none, "+N" for what `cap` could not hold). A row past the set gives
- * empty cells. */
-#define DASH_ISL_COLS 5u
-void dash_islands_table(struct object *ob, struct dash_table *t);
-void dash_islands_cell(struct object *ob, uint32_t row, char c[][DASH_CELL], char *caps, size_t cap);
+/* THE OBFUSCATION SCORE TABLE of a script, every row a record the engine made: the object's own, in its order - its unit first (the FILE: offset 0,
+ * its size; or, for an island, the ISLAND at its call site in the parent), then each PLACE of its island table (listed only when there are two or
+ * more) - and then the own unit of each ISLAND CHILD under it in the tree (`v`'s list: an island the evaluator carved, scored in its own pipeline;
+ * offset its call site, bytes its length), in the tree's order, with no click. A row is the record's place as L<line>-C<column> (the engine's count), its length and its two scores (two
+ * decimals, or the record's state: "no code", "limit", "no model"); `tone` gets each cell's colour, the scores' by the interface's ranges. No record
+ * (none reported, or the copy refused): no table, dash_islands says so. A row past the table gives empty cells. */
+#define DASH_ISL_COLS 4u
+void dash_islands_table(const struct view *v, const struct object *ob, struct dash_table *t);
+void dash_islands_cell(const struct view *v, const struct object *ob, uint32_t row, char c[][DASH_CELL], enum dash_tone tone[DASH_ISL_COLS]);
+
+/* THE NUCLEO TAB of a script (owner 2026-11-23): one row per record of the explanation run's value-flow graph (kof_result.lineage, view_explain), the
+ * record's offset and its nucleo as the engine spells it; `r` NULL (no run) or no record: n_col 0 and `none` says which. A normalised view's page
+ * passes its parent's result (dash_scored). dash_nucleo_status is the one line that says what the engine reported cut, in its words (0: none). */
+#define DASH_NUC_COLS 2u
+struct kof_result;
+void dash_nucleo_table(const struct kof_result *r, struct dash_table *t);
+void dash_nucleo_cell(const struct kof_result *r, uint32_t row, char c[][DASH_CELL]);
+int dash_nucleo_status(const struct kof_result *r, char *out, size_t cap);
 
 /* ---- the symbol tables ---------------------------------------------------------------------------------- */
 
@@ -217,7 +251,11 @@ uint32_t dash_shell_value_width(const struct dash_shell *S);
 
 #define DASH_TABS 5u
 /* The strip's labels for the book the dialog shows (view.prop_inf); returns how many. */
+#define DASH_SCRIPT_TABS 2u
 uint32_t dash_tabs(const struct view *v, const struct object *ob, char lab[][32]);
+/* The page a tab of the strip shows (PROP_PG_COUNT: none), and the tab the showing page is (-1: none): one table, both directions. */
+unsigned dash_tab_page(const struct view *v, const struct object *ob, unsigned tab);
+int dash_page_tab(const struct view *v, const struct object *ob);
 /* The dialog's count text: "a-b of N <unit>" ("lines" on the overview, "items" on a table page; NULL: no unit). */
 void dash_count_text(char *out, size_t cap, const char *unit, uint32_t first, uint32_t shown, uint32_t total);
 

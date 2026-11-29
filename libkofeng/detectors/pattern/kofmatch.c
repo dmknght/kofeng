@@ -1248,3 +1248,21 @@ uint64_t kof_match_where(struct kof_match_ctx *m, uint64_t off, uint64_t len,
 		return KGENOME_BROKEN;
 	return at;
 }
+
+int kof_match_starts(struct kof_match_ctx *m, uint64_t start, uint64_t end,
+		     const uint8_t *bytes, uint16_t plen, uint8_t kind, uint8_t flags)
+{
+	uint64_t w, len, at;
+
+	if (end < start || start >= m->data.n)
+		return 0;
+	/* The longest a match can be: the literal's bytes, or the hex program's widest span. */
+	w = kind == KOF_STR_HEX ? (uint64_t)((const struct kof_hex_hdr *)(const void *)bytes)->max_span : (uint64_t)plen;
+	len = end - start;
+	if (len > UINT64_MAX - w - 2u)
+		len = UINT64_MAX - w - 2u;
+	/* One byte past the longest match, so the word rule of a match that ends at the window's end reads the object's
+	 * next byte and not the window's edge. */
+	at = kof_match_where(m, start, len + w + 1u, bytes, plen, kind, flags);
+	return at != KGENOME_BROKEN && at <= end;
+}

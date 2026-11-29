@@ -73,3 +73,4 @@ kgenome_pe_write_imports	pending WP1 (kgenome/pe_rebuild, shape S6)
 kgenome_status_complete	pending WP1 (kgenome/budget+ledger+status, shape S5)
 kgenome_status_is_cut	pending WP1 (kgenome/budget+ledger+status, shape S5)
 kgenome_status_merge	pending WP1 (kgenome/budget+ledger+status, shape S5)
+kgenome_elf_is_static	pending WP1 (kgenome/image section predicates, shape S5): reads only the parsed view (no input bytes), the same shape as kgenome_elf_seg_is_load

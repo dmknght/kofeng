@@ -236,10 +236,10 @@ KOF_DEFINE_UNPACK
 	capsid.key = key;
 	capsid.key_len = keylen;
 	capsid.max_out = 0;
-	if (!kunp_decrypt(&capsid, ct, produced))
+	if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ct, .len = produced }))
 		return;                 /* the host has stopped taking bytes */
 
-	kunp_rcstruct_supersedes();
-	if (!kunp_rcstruct_done())
-		kunp_rcstruct_broken(KOF_UNP_LIMIT);
+	kof_rebuild_supersedes();
+	if (!kof_rebuild_done())
+		kof_rebuild_broken(KOF_BROKEN_LIMIT);
 }

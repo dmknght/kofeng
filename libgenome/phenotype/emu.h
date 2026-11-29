@@ -92,11 +92,10 @@ enum kgenome_emu_stop {
 	 */
 	KGENOME_EMU_STOP_INSN,
 	/*
-	 * NOTHING SETS THIS ONE. The stop that ended a run when the guest had
-	 * decrypted something and then stopped doing so was a parked experiment
-	 * (its threshold was never settled, 3 of 4 samples) and its detector is
-	 * gone; the code stays only because it is the last value of this public
-	 * enum and the lib tests use it as the upper bound / a "no run" mark.
+	 * A LAYERED RUN THAT IS DONE (kgenome_emu_set_events, set only on a run a person forced): a layer was
+	 * entered and then KGENOME_EMU_LAYER_QUIET instructions went by with no new layer and no newly written
+	 * byte away from the stack. Never set on an ordinary run. It stays the last value of this public enum,
+	 * which the lib tests use as the upper bound.
 	 */
 	KGENOME_EMU_STOP_QUIET
 };
@@ -160,8 +159,11 @@ enum kgenome_emu_hit_bit {
 	KGENOME_EMU_HIT_MEM  = 16u,       /* memory was refused: the caller's allowance (cfg.account) or the
 	                                   * allocator itself - a page, a mapping record, a snapshot, a run
 	                                   * buffer, a table of the Windows model was not made */
-	KGENOME_EMU_HIT_LIB  = 32u        /* a LoadLibrary was refused: the table of 16 modelled libraries a
+	KGENOME_EMU_HIT_LIB  = 32u,       /* a LoadLibrary was refused: the table of 16 modelled libraries a
 	                                   * guest may ask for is full (appended) */
+	KGENOME_EMU_HIT_INSN = 64u        /* the image rebuild's import trace ran out of instructions: the host's
+	                                   * allowance (kgenome_emu_limit_insn) or one slot's bound - a redirected
+	                                   * slot was left unnamed (appended) */
 };
 unsigned kgenome_emu_hit(const struct kgenome_emu *e);
 
@@ -215,8 +217,11 @@ struct kgenome_emu_cfg {
 	 * allowance, so that the same object gives the same answer under any
 	 * allowance. The allowance is `account`: a callback that is asked for bytes
 	 * BEFORE the machine takes them - the page table and the instruction cache
-	 * at creation, a private page in chunks of KGENOME_EMU_GRANT_PAGES (a run
-	 * touches ~15 of the 16384 it may own), a snapshot or a run buffer exactly -
+	 * at creation, each doubling of the instruction cache as the code a run
+	 * executes fills it (a refusal there only empties the cache, and sets no
+	 * KGENOME_EMU_HIT_MEM: it is speed, not evidence), a private page in chunks
+	 * of KGENOME_EMU_GRANT_PAGES (a run touches ~15 of the 16384 it may own), a
+	 * snapshot or a run buffer exactly -
 	 * and told what is given back, once, when the machine is freed (a negative
 	 * delta). Answering 0 refuses: the page, snapshot or buffer is not made and
 	 * kgenome_emu_hit() carries KGENOME_EMU_HIT_MEM, which a caller reads as "this
@@ -393,6 +398,11 @@ void        kgenome_emu_win_set_module(struct kgenome_emu *e, unsigned i,
 /* Where the process heap structure is. GetProcessHeap hands this back, and a
  * guest reads its Flags through it - so it is an address and not a token. */
 void        kgenome_emu_win_set_heap(struct kgenome_emu *e, uint64_t heap);
+/* The process heap as a region of its own (64 KB aligned, directly below `below` when there is room, the _HEAP
+ * header in its first page), made the heap GetProcessHeap answers and HeapAlloc carves blocks from. Returns the
+ * heap, 0 when no region could be made. See emu_win.c. */
+#define KGENOME_EMU_WIN_HEAP_SPAN 0x100000ull
+uint64_t    kgenome_emu_win_heap_make(struct kgenome_emu *e, uint64_t below);
 
 /* Count reads that land inside a library image, so "never asked" can be told
  * from "asked and was not answered". Off by default - see mem_rd. */
@@ -476,7 +486,8 @@ void kgenome_emu_win_setup(struct kgenome_emu *e, uint64_t image_base);
  */
 struct kgenome_emu_win_event {
 	uint64_t site;
-	uint32_t api;           /* an index for kgenome_emu_win_api_name */
+	uint32_t api;           /* an index for kgenome_emu_win_api_name; past kgenome_emu_win_api_count() an unmodelled
+	                         * export, named by kgenome_emu_win_export_at(api - count) */
 	uint32_t count;
 	uint64_t arg[4];
 	uint64_t ret;
@@ -503,6 +514,8 @@ int      kgenome_emu_win_event_at(const struct kgenome_emu *e, uint32_t i,
 			      struct kgenome_emu_win_event *out);
 
 uint64_t kgenome_emu_win_addr_of(struct kgenome_emu *e, const char *name);
+/* The library (index) and the name of the export whose stub `va` is, or 0 - see the definition. */
+int      kgenome_emu_win_name_at(const struct kgenome_emu *e, uint64_t va, unsigned *mod, const char **fn);
 /* The same, but a plausible name the table lacks gets a miss thunk instead of
  * 0 - see the definition. For a resolver (GetProcAddress, the IAT fill). */
 uint64_t kgenome_emu_win_resolve(struct kgenome_emu *e, const char *name);
@@ -546,6 +559,9 @@ enum kgenome_emu_stop kgenome_emu_run(struct kgenome_emu *e);
  */
 uint64_t kgenome_emu_last_write(const struct kgenome_emu *e);
 void     kgenome_emu_set_max_insn(struct kgenome_emu *e, uint64_t n);
+/* The ceiling as it stands, and set exactly (lower too): see the definition. */
+uint64_t kgenome_emu_max_insn(const struct kgenome_emu *e);
+void     kgenome_emu_limit_insn(struct kgenome_emu *e, uint64_t n);
 
 /*
  * A MACHINE ONE READER STARTED, CARRIED ON BY THE NEXT (EA8: a PE was run twice from its entry).
@@ -574,6 +590,12 @@ enum kgenome_emu_stop kgenome_emu_last_stop(const struct kgenome_emu *e);
  * only (the cached decodings are dropped).
  */
 void     kgenome_emu_set_icache(struct kgenome_emu *e, int on);
+/*
+ * HOW MANY TIMES THE RUN DECODED AN INSTRUCTION, over every run of the machine: a cache miss is a
+ * decode and a hit is not. Executed instructions over this is the work-once measure of the
+ * instruction cache (a loop is decoded once, not once a lap). 0 for NULL.
+ */
+uint64_t kgenome_emu_decodes(const struct kgenome_emu *e);
 
 /*
  * RUN THE ONE INSTRUCTION THE MACHINE IS STOPPED ON, even when it is watched.
@@ -715,6 +737,10 @@ int kgenome_emu_write(struct kgenome_emu *e, uint64_t va, const void *src, unsig
 #define KGENOME_EMU_EXEC_WATCH 16u
 
 int kgenome_emu_watch_exec(struct kgenome_emu *e, uint64_t lo, uint64_t hi);
+/* The i-th range watched for execution, half open; 0 past the last. What a module declared the program's
+ * ranges to be (kof_rebuild_oep_range), read back by the image rebuild: its import tables are looked for
+ * there (kgenome_emu_unp_pe_image). */
+int kgenome_emu_watch_exec_at(const struct kgenome_emu *e, uint32_t i, uint64_t *lo, uint64_t *hi);
 
 /*
  * ---- STOPPING ON WHAT IS ABOUT TO RUN, RATHER THAN ON WHERE ----------------
@@ -909,6 +935,9 @@ unsigned kgenome_emu_syscall_log(const struct kgenome_emu *e,
  */
 int kgenome_emu_next_snapshot(struct kgenome_emu *e, uint32_t *it, uint64_t *va,
 			  const uint8_t **bytes, uint64_t *len);
+
+/* A forced run's regions and events (routine v2): emu_events.h. */
+#include "emu_events.h"
 
 /*
  * WHAT THE STUB WROTE, WHICH IS THE ENTIRE POINT.

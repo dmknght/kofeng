@@ -137,9 +137,31 @@ static int loader_imports_exec(const uint8_t *file, uint64_t n)
 	return 0;
 }
 
+/*
+ * THE SHAPE SAYS WHETHER A RUN IS WORTH A BUDGET; THE START POINTS SAY WHETHER ONE CAN START (both gates). An object whose
+ * shape fired and that has nothing a loader would start (kgenome_elf_info.starts / kgenome_pe_info.starts empty: a resource
+ * DLL, an IL-only image, a library with no constructor and no entry) is "the route does not apply": NO, and *refused says
+ * KGENOME_EMU_UNP_REFUSED_NO_ENTRY so the caller reports it (rule 4: a status, not a silent no). This replaced the
+ * `e_entry == 0` / `entry_rva == 0` proxy (DMG-1), which took every library for one with nothing to run.
+ */
+static enum kgenome_emu_unp_why startable(enum kgenome_emu_unp_why why, const struct kgenome_starts *st, unsigned *refused)
+{
+	/*
+	 * TODO(owner): a shared object (and a kernel module) is run from the first start of its list - DT_INIT, then the
+	 * init array, then a declared entry (elf_kind.c) - when its shape fires. Default applied 2026-11-23: yes, from the
+	 * constructors; the alternative is to refuse every kind that is not a program here.
+	 */
+	if (why != KGENOME_EMU_UNP_NO && !st->n) {
+		if (refused)
+			*refused = KGENOME_EMU_UNP_REFUSED_NO_ENTRY;
+		return KGENOME_EMU_UNP_NO;
+	}
+	return why;
+}
+
 enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_obj *obj,
 				      const struct kgenome_elf_info *info,
-				      const uint8_t *file, uint64_t n)
+				      const uint8_t *file, uint64_t n, unsigned *refused)
 {
 	static const uint64_t unloadable =
 		KGENOME_ELF_ANOM_NO_LOAD_SEGMENT | KGENOME_ELF_ANOM_PHOFF_PAST_EOF |
@@ -150,6 +172,8 @@ enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_obj *obj,
 	uint64_t total = 0;
 	uint32_t i;
 
+	if (refused)
+		*refused = KGENOME_EMU_UNP_RAN;
 	if (!obj || !info || !info->valid || !file)
 		return KGENOME_EMU_UNP_NO;
 	/*
@@ -176,7 +200,6 @@ enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_obj *obj,
 	 */
 	if (info->anomalies & unloadable)
 		return KGENOME_EMU_UNP_WHY_BROKEN;
-
 	memset(hist, 0, sizeof hist);
 	for (i = 0; i < info->seg_count && i < KGENOME_ELF_MAX_SEGMENTS; i++) {
 		const struct kgenome_elf_seg *s = &info->seg[i];
@@ -192,18 +215,21 @@ enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_obj *obj,
 	}
 	if (total >= DENSE_MIN &&
 	    kentropy_hist(hist, total) >= DENSE_EIGHTHS)
-		return KGENOME_EMU_UNP_WHY_DENSE;
+		return startable(KGENOME_EMU_UNP_WHY_DENSE, &info->starts, refused);
 
 	/*
 	 * The code is ordinary, so nothing above fired - but a ciphertext block
 	 * in a non-code segment beside an import that can execute memory is the
 	 * C-loader carrying an encrypted payload. Last because it is the
 	 * narrowest statement and the most work: two passes over the file that
-	 * the two cheaper tests above did not need.
+	 * the two cheaper tests above did not need. Measured (DMG-1, 2026-11-23):
+	 * libcrypto.so.3 has this shape (148 KiB of constant tables, an mprotect
+	 * import) and its run starts at its DT_INIT now (the starts), not at an
+	 * e_entry of 0.
 	 */
 	if (loader_blob(info, file, n) >= LOADER_BLOB &&
 	    loader_imports_exec(file, n))
-		return KGENOME_EMU_UNP_WHY_LOADER;
+		return startable(KGENOME_EMU_UNP_WHY_LOADER, &info->starts, refused);
 
 	return KGENOME_EMU_UNP_NO;
 }
@@ -243,7 +269,7 @@ static uint64_t blob_anywhere(const uint8_t *file, uint64_t n)
 
 enum kgenome_emu_unp_why kgenome_emu_unp_gate_pe(const struct kgenome_obj *obj,
 					 const struct kgenome_pe_info *info,
-					 const uint8_t *file, uint64_t n)
+					 const uint8_t *file, uint64_t n, unsigned *refused)
 {
 	/*
 	 * THE ANOMALIES THAT MEAN "THIS CANNOT BE LOADED AS WRITTEN" - the PE
@@ -261,6 +287,8 @@ enum kgenome_emu_unp_why kgenome_emu_unp_gate_pe(const struct kgenome_obj *obj,
 	uint64_t total = 0;
 	uint32_t i;
 
+	if (refused)
+		*refused = KGENOME_EMU_UNP_RAN;
 	if (!obj || !info || !info->valid || !file)
 		return KGENOME_EMU_UNP_NO;
 	/*
@@ -315,7 +343,7 @@ enum kgenome_emu_unp_why kgenome_emu_unp_gate_pe(const struct kgenome_obj *obj,
 	 */
 	if (total >= DENSE_MIN &&
 	    kentropy_hist(hist, total) >= DENSE_EIGHTHS)
-		return KGENOME_EMU_UNP_WHY_DENSE;
+		return startable(KGENOME_EMU_UNP_WHY_DENSE, &info->starts, refused);
 
 	/*
 	 * AND THE PACKER THAT LEFT ITS COMPRESSED DATA SOMEWHERE DENSE CANNOT
@@ -323,12 +351,14 @@ enum kgenome_emu_unp_why kgenome_emu_unp_gate_pe(const struct kgenome_obj *obj,
 	 *
 	 * Two sections at least, so "the LAST section" is a statement about an
 	 * arrangement rather than a tautology about a file that has only one.
+	 * Where the DECLARED entry sits is a fact of the shape (entry_sec is
+	 * sec_count when the header declares none, so no extra test is needed);
+	 * whether anything starts is the start points' (startable).
 	 */
 	if (info->sec_count >= 2u &&
-	    info->entry_rva &&
 	    info->entry_sec == info->sec_count - 1u &&
 	    blob_anywhere(file, n) >= LOADER_BLOB)
-		return KGENOME_EMU_UNP_WHY_APPENDED;
+		return startable(KGENOME_EMU_UNP_WHY_APPENDED, &info->starts, refused);
 
 	return KGENOME_EMU_UNP_NO;
 }

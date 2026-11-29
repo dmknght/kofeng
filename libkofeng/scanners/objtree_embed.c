@@ -34,11 +34,11 @@
  * only when the full header validation (kgenome_elf_hdr_valid) passes on them. So a random match of
  * the first bytes is never a child: every kind ends in the same check, and a kind that decodes to
  * nothing the chain accepts costs the decode and no child. A decoded value is a child of its own
- * bytes (oc_emit_all, oc_child, or oc_decrypt for the cipher), with its extent from its header.
+ * bytes (oc_rebuild_write_all, oc_rebuild_done, or oc_decrypt for the cipher), with its extent from its header.
  *
  * WHAT THE MODULE ABI CANNOT EXPRESS, so this stays in the host (nothing under bases/ is added): a
- * module gets the object and a window of it, and decodes a range through kunp_unpack (a KOF_UNP_*
- * method) or kunp_decrypt (a capsid); there is no method for base64 or for `\\xNN` runs (only
+ * module gets the object and a window of it, and decodes a range through kuncoat_decompress (a KUNCOAT_METHOD_*
+ * method) or kuncoat_decrypt (a capsid); there is no method for base64 or for `\\xNN` runs (only
  * HEXTEXT, ASCIIHEX, ASCII85 and RUNLENGTH exist), no way to hand the module a candidate and have it
  * answer "this variable is a <format>", and a module's output is a whole child, never a verdict on
  * a peek. A module for it would need those three, and adding one changes the pack's bytes: an owner
@@ -481,12 +481,12 @@ uint32_t kof_objtree_embedded(const struct kof_obj_ctx *ctx, const struct kof_sc
 		return 0;
 	if (ctx->format != KOF_FMT_ELF && ctx->format != KOF_FMT_PE)
 		return 0;
-	if (!ctx->file_header || !ctx->content || !ctx->content->window)
+	if (!ctx->file_header)
 		return 0;
 	if (ctx->format == KOF_FMT_ELF ? !kof_elf(ctx)->valid : !kof_pe(ctx)->valid)
 		return 0;
 	/* A view is not opened, only matched: what it holds was found in the object it came from. */
-	if (kof_src_kind_of(sc->cur.src) == KOF_ENT_NORMALIZED)
+	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE)
 		return 0;
 	file = kof_src_buf(sc->cur.src);
 
@@ -562,18 +562,21 @@ uint32_t kof_objtree_embedded(const struct kof_obj_ctx *ctx, const struct kof_sc
 		}
 		if (!len)
 			continue;
-		/* unnamed, of kind EMBEDDED: the child's name is what the kind says */
-		if (ctx->content->name_next)
-			ctx->content->name_next(ctx, 0, 0);
-		if (ctx->content->child_kind)
-			ctx->content->child_kind(ctx, KOF_ENT_EMBEDDED);
+		/* unnamed, of kind EMBEDDED: the child's name is what the kind says; its level is EMBEDDED, said
+		 * through the one declaration every producer makes (oc_rebuild_host) */
+		{
+			struct kof_rebuild_id_req id = { sizeof id, KOF_ENT_EMBEDDED, 0, 0, 0, { 0, 0 }, 0, 0, NULL };
+			const struct oc_rebuild_req h = { &id, KOF_LEVEL_EMBEDDED, 0, 0, NULL };
+
+			(void)oc_rebuild_host(ctx, &h);
+		}
 		if (a.kind == EK_PLAIN) {
-			ok = ctx->content->window(ctx, a.off, len) != 0;      /* refused: its producer has said why */
+			ok = oc_rebuild_window(ctx, a.off, len) != 0;      /* refused: its producer has said why */
 		} else if (a.kind == EK_XOR) {
 			struct kof_capsid c;
 
 			capsid_of(&c, a.key);
-			ok = oc_decrypt(ctx, &c, a.off, len) == len && oc_child(ctx);
+			ok = oc_decrypt(ctx, &c, a.off, len) == len && oc_rebuild_done(ctx);
 		} else {
 			struct embed_gate g;
 			uint64_t got;
@@ -582,7 +585,8 @@ uint32_t kof_objtree_embedded(const struct kof_obj_ctx *ctx, const struct kof_sc
 
 			embed_gate(v, &g);
 			got = buf ? decode_text(&g, v, a.src, buf, a.src) : 0;
-			ok = got >= len && oc_emit_exact(ctx, buf, len) && oc_child(ctx);
+			oc_rebuild_mark(sc, KOF_XF_DECODED, 0, &a.off);      /* a text coding the engine undid */
+			ok = got >= len && oc_rebuild_write_exact(ctx, buf, len) && oc_rebuild_done(ctx);
 			if (!ok)
 				oc_scan_limit(sc);
 		}

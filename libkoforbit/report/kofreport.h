@@ -295,8 +295,8 @@ struct kof_fp_verdict {
 				 * anything */
 
 	/*
-	 * AN UNPACKER PRODUCED SOMETHING FROM IT - kof_result.from_packer on a
-	 * child.
+	 * AN UNPACKER PRODUCED SOMETHING FROM IT - a child whose kof_result.level
+	 * is KOF_LEVEL_UNPACK.
 	 *
 	 * Taken from the engine rather than guessed from a name, because the
 	 * engine already had to decide it and a second opinion here would drift

@@ -56,7 +56,7 @@ def blocks_lists_units_with_functions_and_a_block_each():
     for x in u:
         check(len(x['block']) <= 32, 'a block has more than K values')
         check(x['block'] == sorted(set(x['block'])), 'block not ascending and distinct')
-        check(x['id'] == '-' or re.fullmatch(r'[0-9a-f]{8}', x['id']), 'bad block id %r' % x['id'])
+        check(x['id'] == '-' or re.fullmatch(r'M:[0-9a-f]{8}', x['id']), 'bad block id %r' % x['id'])   # M: a window sketch (2026-11-26)
         check(x['side'] in ('USER', 'LIB'), x['side'])
 
 

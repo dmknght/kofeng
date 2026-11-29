@@ -54,7 +54,6 @@
 #define KGENOME_RANGE_RANDOM_MIN    256u
 #define KGENOME_RANGE_TABLE_MIN     4u     /* words: fewer is not a table */
 
-#define PT_OFF_ELF_REL 1u                  /* e_type ET_REL: its words are unrelocated, no pointer count */
 
 /* ---- the reference map -------------------------------------------------------------------------------------- */
 
@@ -73,23 +72,24 @@ static uint64_t rd_word(const uint8_t *p, unsigned wd, int be)
 	return v;
 }
 
-/* Name the addresses startup code has to the map, as the map asks (xref.h): the entry, every executable section that is not
- * .text, and what .init_array and .fini_array hold. */
+/* Name the addresses startup code has to the map, as the map asks (xref.h): the object's start points (the entry, DT_INIT and the
+ * preinit and init arrays: kgenome_elf_info.starts, the one product; the declared bit 0 of an ARM Thumb pointer put back, as the
+ * map was always handed it), every executable section that is not .text, and what .fini_array holds. */
 static void startup_elf(struct kgenome_xref *map, const struct kgenome_elf_info *e, kof_buf f)
 {
 	uint32_t i, wd = e->elf_class == KGENOME_ELFCLASS_64 ? 8u : 4u;
 	int be = e->elf_data == KGENOME_ELFDATA_BE;
 
-	if (e->entry_addr)
-		kgenome_xref_startup(map, e->entry_addr);
+	for (i = 0; i < e->starts.n && i < KGENOME_STARTS_MAX; i++)
+		kgenome_xref_startup(map, e->starts.v[i].at | e->starts.v[i].thumb);
 	for (i = 0; i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
 		const struct kgenome_elf_sec *sec = &e->sec[i];
 		uint64_t k, have;
 
 		if (kgenome_elf_sec_is_code(sec) && strcmp(sec->name, ".text") != 0)
 			kgenome_xref_startup(map, sec->mem_addr);
-		if (sec->type != 14u && sec->type != 15u)
-			continue;           /* INIT_ARRAY, FINI_ARRAY */
+		if (sec->type != 15u)
+			continue;           /* FINI_ARRAY: the init arrays are start points, above */
 		have = kof_clip_len(f.n, sec->file_off, sec->file_size);
 		for (k = 0; k + wd <= have; k += wd)
 			if (!kgenome_xref_startup(map, rd_word(f.p + sec->file_off + k, wd, be)))
@@ -166,7 +166,10 @@ enum kgenome_status kgenome_range_xref_build(const struct kgenome_obj *obj, kof_
 			kgenome_xref_free(map);
 			return KGENOME_BAD_INPUT;
 		}
-		kgenome_xref_startup(map, p->image_base + p->entry_rva);
+		/* the image's start points (kgenome_pe_info.starts: the entry, the TLS callbacks); an image with none names no startup
+		 * address (it named the image base, the headers, for an entry of 0) */
+		for (i = 0; i < p->starts.n && i < KGENOME_STARTS_MAX; i++)
+			kgenome_xref_startup(map, p->image_base + p->starts.v[i].at);
 		for (i = 0; i < p->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++) {
 			const struct kgenome_pe_sec *sec = &p->sec[i];
 			uint64_t at, have;
@@ -352,7 +355,7 @@ static uint32_t count_ptrs(const struct kgenome_obj *obj, kof_buf f, uint64_t of
 	if (obj->format == KGENOME_FMT_ELF) {
 		const struct kgenome_elf_info *e = kgenome_obj_elf(obj);
 
-		if (e->e_type == PT_OFF_ELF_REL)
+		if (kgenome_elf_kind_relocatable(e->kind))
 			return 0;
 		for (i = 0; i < e->seg_count && i < KGENOME_ELF_MAX_SEGMENTS; i++)
 			if (kgenome_elf_seg_is_load(&e->seg[i]) && !(e->seg[i].perm & KGENOME_PERM_X)) {

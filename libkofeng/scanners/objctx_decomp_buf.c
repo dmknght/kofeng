@@ -24,20 +24,20 @@
  * they are two ids rather than two ranges. */
 static unsigned lzmat_cto_bits(uint32_t method)
 {
-	if (method == KOF_UNP_LZMAT_MPRESS64)
+	if (method == KUNCOAT_METHOD_LZMAT_MPRESS64)
 		return 64u;
-	if (method == KOF_UNP_LZMAT_MPRESS32)
+	if (method == KUNCOAT_METHOD_LZMAT_MPRESS32)
 		return 32u;
 	return 0u;
 }
 
 static unsigned lzma_cto_bits(uint32_t method)
 {
-	if (method >= KOF_UNP_LZMA_MPRESS64 &&
-	    method <= KOF_UNP_LZMA_MPRESS64 + 224u)
+	if (method >= KUNCOAT_METHOD_LZMA_MPRESS64 &&
+	    method <= KUNCOAT_METHOD_LZMA_MPRESS64 + 224u)
 		return 64u;
-	if (method >= KOF_UNP_LZMA_MPRESS32 &&
-	    method <= KOF_UNP_LZMA_MPRESS32 + 224u)
+	if (method >= KUNCOAT_METHOD_LZMA_MPRESS32 &&
+	    method <= KUNCOAT_METHOD_LZMA_MPRESS32 + 224u)
 		return 32u;
 	return 0u;
 }
@@ -51,11 +51,11 @@ static unsigned lzma_cto_bits(uint32_t method)
  */
 static int aspack_mark_of(uint32_t method)
 {
-	if (method == KOF_UNP_ASPACK)
+	if (method == KUNCOAT_METHOD_ASPACK)
 		return 0;
-	if (method >= KOF_UNP_ASPACK_E8E9 &&
-	    method <= KOF_UNP_ASPACK_E8E9 + 0xffu)
-		return (int)(method - KOF_UNP_ASPACK_E8E9) + 1;
+	if (method >= KUNCOAT_METHOD_ASPACK_E8E9 &&
+	    method <= KUNCOAT_METHOD_ASPACK_E8E9 + 0xffu)
+		return (int)(method - KUNCOAT_METHOD_ASPACK_E8E9) + 1;
 	return -1;
 }
 
@@ -73,13 +73,13 @@ int oc_buffered_method(uint32_t method)
 	/*
 	 * LZMA IS A RANGE AND NOT A FLOOR, which is what this said.
 	 *
-	 * The id carries lc, lp and pb, so the codings are KOF_UNP_LZMA
-	 * through KOF_UNP_LZMA + 224 - the same bound kof_unp_method_name
+	 * The id carries lc, lp and pb, so the codings are KUNCOAT_METHOD_LZMA
+	 * through KUNCOAT_METHOD_LZMA + 224 - the same bound kuncoat_method_name
 	 * uses, and the same one lzma_props_of enforces one function away.
-	 * Written here as `>= KOF_UNP_LZMA` it swallowed everything above:
+	 * Written here as `>= KUNCOAT_METHOD_LZMA` it swallowed everything above:
 	 * LZX is 320 and LZX_RESET is 352, and both answered yes.
 	 *
-	 * What that cost is the REASON. An LZX id handed to kof_unpack_at
+	 * What that cost is the REASON. An LZX id handed to kuncoat_decompress
 	 * reached oc_unpack_buffered, took the LZMA arm, and was refused by
 	 * lzma_props_of as KOF_BROKEN_DAMAGED - so a perfectly sound archive
 	 * was reported as a damaged one because this build decodes LZX only
@@ -89,13 +89,13 @@ int oc_buffered_method(uint32_t method)
 	 * Bounded, the same id falls out as "a method this engine does not
 	 * have" and nothing is said about the file.
 	 */
-	return method == KOF_UNP_LZMA2 || method == KOF_UNP_LZMA2_BCJ_X86 ||
-	       method == KOF_UNP_APLIB || aspack_mark_of(method) >= 0 ||
-	       method == KOF_UNP_LZMAT || lzmat_cto_bits(method) != 0u ||
-	       method == KOF_UNP_RAR3  || method == KOF_UNP_RAR5 ||
-	       (method >= KOF_UNP_LZMA && method <= KOF_UNP_LZMA + 224u) ||
+	return method == KUNCOAT_METHOD_LZMA2 || method == KUNCOAT_METHOD_LZMA2_BCJ_X86 ||
+	       method == KUNCOAT_METHOD_APLIB || aspack_mark_of(method) >= 0 ||
+	       method == KUNCOAT_METHOD_LZMAT || lzmat_cto_bits(method) != 0u ||
+	       method == KUNCOAT_METHOD_RAR3  || method == KUNCOAT_METHOD_RAR5 ||
+	       (method >= KUNCOAT_METHOD_LZMA && method <= KUNCOAT_METHOD_LZMA + 224u) ||
 	       lzma_cto_bits(method) != 0u ||
-	       (method >= KOF_UNP_NRV2B_8 && method <= KOF_UNP_NRV2E_32);
+	       (method >= KUNCOAT_METHOD_NRV2B_8 && method <= KUNCOAT_METHOD_NRV2E_32);
 }
 
 /* NRV2's three codings and three bit widths, as the module ABI numbers them. */
@@ -107,10 +107,10 @@ int oc_nrv2_of(uint32_t method, int *variant, int *bits)
 		{ KUNCOAT_NRV2E, 8 }, { KUNCOAT_NRV2E, 16 }, { KUNCOAT_NRV2E, 32 }
 	};
 
-	if (method < KOF_UNP_NRV2B_8 || method > KOF_UNP_NRV2E_32)
+	if (method < KUNCOAT_METHOD_NRV2B_8 || method > KUNCOAT_METHOD_NRV2E_32)
 		return 0;
-	*variant = tab[method - KOF_UNP_NRV2B_8].v;
-	*bits    = tab[method - KOF_UNP_NRV2B_8].b;
+	*variant = tab[method - KUNCOAT_METHOD_NRV2B_8].v;
+	*bits    = tab[method - KUNCOAT_METHOD_NRV2B_8].b;
 	return 1;
 }
 
@@ -123,13 +123,13 @@ int oc_nrv2_of(uint32_t method, int *variant, int *bits)
  */
 static int lzma_props_of(uint32_t method, unsigned *lc, unsigned *lp, unsigned *pb)
 {
-	uint32_t v, base = KOF_UNP_LZMA;
+	uint32_t v, base = KUNCOAT_METHOD_LZMA;
 	unsigned bits = lzma_cto_bits(method);
 
 	if (bits == 64u)
-		base = KOF_UNP_LZMA_MPRESS64;
+		base = KUNCOAT_METHOD_LZMA_MPRESS64;
 	else if (bits == 32u)
-		base = KOF_UNP_LZMA_MPRESS32;
+		base = KUNCOAT_METHOD_LZMA_MPRESS32;
 	if (method < base)
 		return 0;
 	v = method - base;
@@ -263,7 +263,7 @@ static void buffered_ratio_clamp(uint32_t method, uint64_t in_len,
 	 * a megabyte each; a few hundred of them and the ceiling is exhausted by
 	 * memory nothing is holding, after which every later object in the run
 	 * produces nothing and is reported as having hit a limit. Precisely the
-	 * "limit that tightens itself over a long scan" oc_emit warns about,
+	 * "limit that tightens itself over a long scan" oc_rebuild_write warns about,
 	 * arrived at from the other end.
 	 *
 	 * Settling it here rather than repairing the release also means the
@@ -274,8 +274,8 @@ static void buffered_ratio_clamp(uint32_t method, uint64_t in_len,
 	 * CONTAINER declared, and LZMA and NRV2 arrive here from formats that
 	 * declare none - see expand_limit.
 	 */
-	if (method == KOF_UNP_RAR3 || method == KOF_UNP_RAR5 ||
-	    method == KOF_UNP_LZMA2 || method == KOF_UNP_LZMA2_BCJ_X86) {
+	if (method == KUNCOAT_METHOD_RAR3 || method == KUNCOAT_METHOD_RAR5 ||
+	    method == KUNCOAT_METHOD_LZMA2 || method == KUNCOAT_METHOD_LZMA2_BCJ_X86) {
 		uint64_t lim = expand_limit(in_len, out_hint);
 
 		if (want > lim) {
@@ -329,7 +329,7 @@ static int buffered_place(struct kof_scanner *sc, const uint8_t *in,
 	 *     into, and a growable one is appended to rather than placed at a
 	 *     cursor.
 	 *   - ROOM AT THE CURSOR for the whole of `want`, checked exactly as
-	 *     oc_emit's fixed arm checks it - against sink_cap, which does not
+	 *     oc_rebuild_write's fixed arm checks it - against sink_cap, which does not
 	 *     move, and never against sink_len, which layout_of_produced
 	 *     lowers.
 	 *   - NO OVERLAP with the input. The input is the parent object's
@@ -367,7 +367,7 @@ static int buffered_place(struct kof_scanner *sc, const uint8_t *in,
 		/* Charged while it is alive, so a module that unpacks inside an
 		 * object that is itself produced cannot exceed the ceiling
 		 * between the two of them. Nothing is charged on the path
-		 * above: that room was charged once, when oc_image took it.
+		 * above: that room was charged once, when oc_rebuild_image took it.
 		 *
 		 * `want` DOES NOT MOVE from here to the release at the bottom -
 		 * the only assignment to it below is the PE rebuild's, which
@@ -400,7 +400,7 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 	int own = r->own;
 	enum kuncoat_status st;
 
-	if (method == KOF_UNP_RAR3 || method == KOF_UNP_RAR5) {
+	if (method == KUNCOAT_METHOD_RAR3 || method == KUNCOAT_METHOD_RAR5) {
 		/*
 		 * Working room for the channel delta filter, which writes a
 		 * permutation of its input and so cannot work in place. Bounded by
@@ -411,7 +411,7 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 		 * The two formats bound it differently, so the smaller decoder does
 		 * not pay for the larger one's room.
 		 */
-		uint64_t sn = method == KOF_UNP_RAR3 ? KUNCOAT_RAR3_SCRATCH
+		uint64_t sn = method == KUNCOAT_METHOD_RAR3 ? KUNCOAT_RAR3_SCRATCH
 						     : KUNCOAT_RAR5_SCRATCH;
 		uint8_t *scratch;
 
@@ -427,7 +427,7 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 		scratch = malloc((size_t)sn);
 		if (scratch)
 			scan_charge(sc, sn);
-		if (method == KOF_UNP_RAR3)
+		if (method == KUNCOAT_METHOD_RAR3)
 			st = kuncoat_rar3_decode(in, in_len, buf, want, scratch,
 					     scratch ? sn : 0u, &produced);
 		else
@@ -437,7 +437,7 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 			oc_scan_release(sc, sn);
 			free(scratch);
 		}
-	} else if (method == KOF_UNP_LZMAT || lzmat_cto_bits(method)) {
+	} else if (method == KUNCOAT_METHOD_LZMAT || lzmat_cto_bits(method)) {
 		unsigned cto = lzmat_cto_bits(method);
 
 		/* Buffered like aPLib and for the same reason: a match
@@ -447,7 +447,7 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 		 * exactly as the LZMA pair below does it. */
 		if (cto && produced)
 			kuncoat_mpress_cto_decode(buf, produced, cto);
-	} else if (method == KOF_UNP_APLIB) {
+	} else if (method == KUNCOAT_METHOD_APLIB) {
 		/*
 		 * Buffered for the reason NRV2 is: an aPLib match distance has
 		 * no ceiling, so the whole output has to stay addressable until
@@ -468,7 +468,7 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 		if (mark > 0 && produced)
 			kuncoat_aspack_e8e9_decode(buf, produced,
 					       (uint8_t)(mark - 1));
-	} else if (method == KOF_UNP_LZMA2 || method == KOF_UNP_LZMA2_BCJ_X86) {
+	} else if (method == KUNCOAT_METHOD_LZMA2 || method == KUNCOAT_METHOD_LZMA2_BCJ_X86) {
 		st = kuncoat_lzma2_decode(in, in_len, buf, want, &produced);
 		/*
 		 * The transform is undone here, over the whole decoded buffer,
@@ -478,9 +478,9 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 		 * without knowing where that chunk sits. A buffered decode has the
 		 * whole thing in hand and a streaming one never would.
 		 */
-		if (method == KOF_UNP_LZMA2_BCJ_X86 && produced)
+		if (method == KUNCOAT_METHOD_LZMA2_BCJ_X86 && produced)
 			kuncoat_bcj_x86_decode(buf, produced, 0);
-	} else if (method >= KOF_UNP_LZMA) {
+	} else if (method >= KUNCOAT_METHOD_LZMA) {
 		unsigned lc, lp, pb, cto = lzma_cto_bits(method);
 
 		if (!lzma_props_of(method, &lc, &lp, &pb)) {
@@ -619,7 +619,7 @@ static uint64_t buffered_deliver(struct kof_scanner *sc,
 	 * was written down in the bytes all along.
 	 *
 	 * A module now asks for the same thing where it can see it happening:
-	 * take an image, decompress into it, and call kunp_rcstruct_layout_of_image
+	 * take an image, decompress into it, and call kof_rebuild_layout_of_image
 	 * - which reads that header and DECLARES the sections. One buffer, and
 	 * the module decides when. See upx_pe.c, and `layout_of_produced` in
 	 * kofsig.h.
@@ -629,14 +629,14 @@ static uint64_t buffered_deliver(struct kof_scanner *sc,
 	/* Whatever was decoded is real output and is worth scanning, whether or not
 	 * the stream ended cleanly - the same rule the gzip path follows. */
 	if (own) {
-		at = oc_emit_all(ctx, buf, produced);
+		at = oc_rebuild_write_all(ctx, buf, produced);
 		oc_scan_release(sc, want);
 		free(buf);
 	} else {
 		/*
 		 * ALREADY WHERE IT BELONGS. What is left is the bookkeeping
-		 * oc_emit's fixed arm does after its memcpy, and it is spelled
-		 * out here rather than borrowed, because oc_emit_all would copy
+		 * oc_rebuild_write's fixed arm does after its memcpy, and it is spelled
+		 * out here rather than borrowed, because oc_rebuild_write_all would copy
 		 * the buffer onto itself.
 		 *
 		 * The sink is re-read rather than trusted: if anything had

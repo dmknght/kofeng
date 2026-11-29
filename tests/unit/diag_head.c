@@ -36,6 +36,7 @@
 
 static int failures;
 static struct kof_editor E;
+#include "draft_cat.h"   /* the tree's Pathogens catalog lent to the editor (dc_load): a unit's type is its variant's */
 static char root[300];
 static const char *builder = "build/release/bin/ksigbuilder";
 static const char *dbdir = "build/test/databases-sigs";
@@ -236,8 +237,7 @@ static void the_draft(void)
 	struct cond *c;
 
 	memset(&E.dr, 0, sizeof E.dr);
-	snprintf(E.dr.family, sizeof E.dr.family, "Mirai");
-	snprintf(E.dr.variant, sizeof E.dr.variant, "Mirai_A");
+	(void)dc_load(&E, "bases/pathogens");
 	E.dr.fmt_mask = 1u << KOF_FMT_ELF;
 	d = decl_push(&E);
 	memset(d, 0, sizeof *d);
@@ -252,8 +252,9 @@ static void the_draft(void)
 	g->mask = KOF_SCAN_ALL;
 	c = &E.dr.cnd[E.dr.n_cnd++];
 	memset(c, 0, sizeof *c);
-	snprintf(c->expr, sizeof c->expr, "1");
-	c->utype = (uint8_t)(KOF_MALTYPE_BOTNET + 1u);
+	snprintf(c->expr, sizeof c->expr, "M1");
+	snprintf(c->family, sizeof c->family, "%s", "Mirai");
+	snprintf(c->variant, sizeof c->variant, "%s", "Mirai_A");      /* Botnet in the tree's catalog */
 	snprintf(c->tag, sizeof c->tag, "flood");
 }
 

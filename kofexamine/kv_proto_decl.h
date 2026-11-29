@@ -21,6 +21,11 @@ void ch_popup(const struct chooser *c, struct kv_popup *p);
 void draw_chooser(struct out *o, struct view *v);
 int blk_row_shown(const struct view *v, uint32_t i);
 int blk_section_shown(struct view *v);
+int blk_tick(struct view *v, uint32_t i);
+/* kv_decl_conds.c: one leaf of a condition as a person reads it (the lists of a condition's [+ Add], the Switch list). */
+void leaf_text(const struct view *v, uint32_t slot, char *out, size_t cap);
+/* kv_decl_meta.c: the Metadata table's rows (prow_build counts them) and whether the clause being built is drawn. */
+uint32_t decl_meta_rows(const struct view *v);
 int mtn_digit(int c);
 int at_digit(int c);
 void mtn_sync(struct view *v);
@@ -31,15 +36,19 @@ void decl_add_text(struct view *v, const char *text, size_t n,
 			  int from_evt);
 void decl_add(struct view *v, int hex);
 
-/* kv_decl.c: the header's family and variant, and the types a unit may take from the variant (see decl_var_types). */
-uint32_t decl_var_types(const struct view *v);
-void decl_types_sync(struct view *v);
-void decl_pick_family(struct view *v, uint32_t fam);
-void decl_pick_variant(struct view *v, uint32_t var);
+/* kv_decl_head.c: a unit's verdict - its family and variant from the Pathogens catalog, its tag (unit_fields); the type is the variant's
+ * (kof_famcat_variant_type, asked by the draft's units). `unit` is a condition's index or a block matcher's with CH_UNIT_GRP. */
+int unit_fields(struct view *v, uint32_t unit, char **fam, char **var, char **tag, char **note);
+void unit_pick_family(struct view *v, uint32_t unit, uint32_t fam);
+void unit_pick_variant(struct view *v, uint32_t unit, uint32_t var);
+void unit_variant_text(const struct view *v, const char *variant, char *out, size_t cap);
+int unit_variant_gone(const struct view *v, const char *variant);
 
 /* kv_keys.c: the one text-field editor. */
 int  field_key(struct view *v, char *buf, size_t cap, int k,
 	       int (*accept)(int));
+/* A field opened by a press on a value: the caret in it with its text selected, so the first key replaces it (kv_keys.c). */
+void field_open_selected(struct view *v, int edit, const char *buf);
 
 /* The title-bar cells of the diagnose panel:
  * one widget. ` Name ` cells with " | " between, the open one reversed; the

@@ -504,6 +504,41 @@ static void revision(void)
 #undef STILL
 }
 
+/*
+ * THE TYPE OF A UNIT IS ITS VARIANT'S (owner, 2026-11-27: a condition chooses a family and a variant, no type): kof_famcat_variant_type
+ * answers the variant's one type, the lowest of several (TODO(owner) at the declaration), none for an index the catalog does not have,
+ * and kof_famcat_variant_index finds a variant by its catalog name. RED on the old tree: neither function existed (the type was a cell
+ * of its own). Every case present and absent: one type, several, a variant past the table, a NULL catalog, a name the catalog lacks.
+ */
+static void unit_type(void)
+{
+	uint32_t f = 0, var = 0, t = 99;
+
+	fresh(4, 8);
+	CK(kof_famcat_add_family(&C, "Mirai", NULL, 1u << KOF_MALTYPE_ROOTKIT, &f) == KOF_FAMCAT_OK);
+	CK(kof_famcat_add_variant(&C, f, NULL, (1u << KOF_MALTYPE_TROJAN) | (1u << KOF_MALTYPE_BOTNET) | (1u << KOF_MALTYPE_EXPLOIT), 0,
+				  &var) == KOF_FAMCAT_OK);
+	CK(kof_famcat_variant_index(&C, "Mirai_A") == 0 && kof_famcat_variant_index(&C, "Mirai_B") == (int32_t)var);
+	CK(kof_famcat_variant_index(&C, "Mirai_C") == -1 && kof_famcat_variant_index(&C, "") == -1);
+	CK(kof_famcat_variant_index(NULL, "Mirai_A") == -1 && kof_famcat_variant_index(&C, NULL) == -1);
+	CK(kof_famcat_variant_type(&C, 0, &t) == 1 && t == (uint32_t)KOF_MALTYPE_ROOTKIT);          /* one type */
+	{
+		uint32_t lo = KOF_MALTYPE_TROJAN;
+
+		if ((uint32_t)KOF_MALTYPE_BOTNET < lo)
+			lo = KOF_MALTYPE_BOTNET;
+		if ((uint32_t)KOF_MALTYPE_EXPLOIT < lo)
+			lo = KOF_MALTYPE_EXPLOIT;
+		CK(kof_famcat_variant_type(&C, var, &t) == 1 && t == lo);                         /* several: the lowest */
+	}
+	t = 99;
+	CK(kof_famcat_variant_type(&C, 7, &t) == 0 && t == 99);                                    /* no such variant */
+	CK(kof_famcat_variant_type(NULL, 0, &t) == 0 && kof_famcat_variant_type(&C, 0, NULL) == 0);
+	/* a variant whose types were emptied in memory (the catalog refuses it on add; a hand-edited table) gives none */
+	C.var[0].types = 0;
+	CK(kof_famcat_variant_type(&C, 0, &t) == 0);
+}
+
 int main(void)
 {
 	names();
@@ -517,6 +552,7 @@ int main(void)
 	edit();
 	order();
 	revision();
+	unit_type();
 	printf("famcat: %d failure(s)\n", fails);
 	return fails != 0;
 }

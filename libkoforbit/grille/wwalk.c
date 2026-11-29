@@ -180,6 +180,8 @@ struct wwalk {
 	struct kofw_thread thr[KOFW_MAX_THREADS];
 	uint32_t           n_thr;
 	int                have_rg;    /* w->rg holds a run not yet folded in */
+	/* KOF_WALK_REGION: the region in hand was announced and is still to be classified. */
+	int                rg_told;
 	int                stage;
 
 	/* The span being accumulated out of consecutive runs. */
@@ -317,6 +319,7 @@ static void to_build(const struct kofw_proc *p, struct kof_proc_build *b)
 	 */
 	if (!(p->flags & (KOFW_PF_NO_PATH | KOFW_PF_REFUSED)))
 		b->flags |= KOF_PROC_F_EXE_ON_DISK;
+	b->plat = p;
 }
 
 static int grow(struct wwalk *w, size_t n)
@@ -349,6 +352,7 @@ static void close_mem(struct wwalk *w)
 	}
 	drop_back(w);
 	w->have_rg = 0;
+	w->rg_told = 0;
 	w->have_span = 0;
 	w->stage = W_STAGE_DONE;
 
@@ -437,6 +441,7 @@ static int open_mem_for(struct wwalk *w, const struct kofw_proc *p)
 	w->n_thr = kofw_pmem_threads(w->mem, w->thr, KOFW_MAX_THREADS);
 	w->stage = W_STAGE_SPANS;
 	w->have_rg = 0;
+	w->rg_told = 0;
 	w->have_span = 0;
 	return 1;
 }
@@ -479,10 +484,6 @@ static int w_next_proc(void *self, struct kof_proc_build *out)
 			 * republishes them for the rest of this process's
 			 * walk.
 			 */
-			if (w->proc.flags & KOFW_PF_SELF) {
-				kofw_plist_close(one);
-				continue;
-			}
 			if (!open_mem_for(w, &w->proc)) {
 				kofw_plist_close(one);
 				continue;
@@ -508,12 +509,9 @@ static int w_next_proc(void *self, struct kof_proc_build *out)
 
 	while (kofw_plist_next(w->list, &w->proc)) {
 		/*
-		 * NEVER ITSELF. The database is in this address space, and a
-		 * scanner that scans its own pattern tables reports every
-		 * family it knows.
+		 * ITSELF IS NOT DECIDED HERE ANY MORE: the scanner's own process is skipped, and said, by
+		 * kof_procscan_run (kof_procscan_req.self, by pid AND start time). KOFW_PF_SELF stays a fact of the row.
 		 */
-		if (w->proc.flags & KOFW_PF_SELF)
-			continue;
 		if (!wanted(w, w->proc.pid))
 			continue;
 
@@ -1025,9 +1023,19 @@ static int w_next_item(void *self, struct kof_walk_item *out)
 	while (w->stage == W_STAGE_SPANS) {
 		int want_it;
 
+		if (w->rg_told) {
+			w->rg_told = 0;
+			goto told;
+		}
+		/*
+		 * A REGION THE SPAN SPLIT PUT BACK was counted, marked and announced when it was first taken: it goes
+		 * straight to its classification. (It passed the count and the thread mark twice before - CA-W1.)
+		 */
 		if (w->have_rg) {
 			w->have_rg = 0;
-		} else if (!kofw_pmem_next_region(w->mem, &w->rg)) {
+			goto told;
+		}
+		if (!kofw_pmem_next_region(w->mem, &w->rg)) {
 			w->stage = W_STAGE_MODULES;
 			if (w->have_span && take_span(w, out))
 				return 1;
@@ -1036,6 +1044,16 @@ static int w_next_item(void *self, struct kof_walk_item *out)
 		}
 		w->regions++;
 		mark_thread_start(w, &w->rg);
+		/* Announced once per region, before it is classified - see KOF_WALK_REGION. */
+		if (w->o.want_regions) {
+			w->rg_told = 1;
+			out->kind = KOF_WALK_REGION;
+			out->addr = w->rg.base;
+			out->len = w->rg.size;
+			out->plat = &w->rg;
+			return 1;
+		}
+told:
 
 		/*
 		 * WHICH MODULES HAVE BEEN WRITTEN TO, NOTED NOW BECAUSE THE

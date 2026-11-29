@@ -7,7 +7,7 @@
  * by the build rather than believed.
  *
  * Every other unpacker here names a coding the engine already has and asks the host
- * to run it: kof_unpack_at(KOF_UNP_LZMA2, ...) and the decoder is C compiled into
+ * to run it: kuncoat_decompress(KUNCOAT_METHOD_LZMA2, ...) and the decoder is C compiled into
  * libkofeng. That works because inflate, LZMA, LZMA2 and NRV2 are formats - few,
  * stable, and worth having once.
  *
@@ -17,7 +17,7 @@
  * read it is the wrong shape of answer.
  *
  * So this one carries its own decoder. The bytes are read with kof_u8, decoded by
- * arithmetic in this file, and handed over with kunp_rcstruct_write - no host support of any
+ * arithmetic in this file, and handed over with kof_rebuild_write - no host support of any
  * kind, and nothing about it that a later build has to grow. It exists to establish
  * that the module ABI is enough to do that, because "signatures can only match
  * strings" would be a real limit and it is not this one.
@@ -104,7 +104,7 @@ KOF_DEFINE_UNPACK
 			for (k = 0; k < run; k++) {
 				out[n++] = val;
 				if (n == CHUNK) {
-					if (!kunp_rcstruct_write(out, n))
+					if (!kof_rebuild_write(out, n))
 						return;
 					produced += n;
 					n = 0;
@@ -116,7 +116,7 @@ KOF_DEFINE_UNPACK
 		out[n++] = (uint8_t)(c ^ key);
 		key = (uint8_t)(key + KEY_STEP);
 		if (n == CHUNK) {
-			if (!kunp_rcstruct_write(out, n))
+			if (!kof_rebuild_write(out, n))
 				return;
 			produced += n;
 			n = 0;
@@ -124,12 +124,12 @@ KOF_DEFINE_UNPACK
 	}
 
 	if (n) {
-		if (!kunp_rcstruct_write(out, n))
+		if (!kof_rebuild_write(out, n))
 			return;
 		produced += n;
 	}
 
 	kof_debug("CustomStub.bytes", produced);
 	if (produced)
-		kunp_rcstruct_done();
+		kof_rebuild_done();
 }

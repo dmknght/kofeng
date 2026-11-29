@@ -129,7 +129,6 @@ int kex_unpack_pass(kof_engine *eng, const char *path, const char *dump_dir,
 		       int verbose);
 
 /* state one unit owns and another reads */
-extern uint8_t kex_g_parent_format;
 extern const char *kex_C_OFF;
 extern const char *kex_C_NAME;
 extern const char *kex_C_BAD;
@@ -152,8 +151,7 @@ extern uint32_t kex_g_decl_rgn_n;
 extern int kex_g_blocks;
 extern int kex_g_hashes;
 extern int kex_g_scfind;
-extern int kex_g_decl_view;
-extern int kex_g_decl_evidence; /* the object on hand is evidence, not a scan target of its own */
+extern int kex_g_decl_level;
 extern const char *kex_g_root_path;
 
 #endif /* KOF_KOFEXAMINER_PRIVATE_H */

@@ -53,8 +53,9 @@ void kgenome_pe_probe(kof_buf file, const void *info, struct kgenome_fntab_meta 
 		return;
 	m->pe_x86 = p->machine == 0x14cu || p->machine == 0x8664u;
 	m->pe_arm = p->machine == 0xaa64u || p->machine == 0x1c2u || p->machine == 0x1c4u;
-	/* PMA-5 (audit, round 3): MANAGED only when COMIMAGE_FLAGS_ILONLY (0x1) is set; a mixed-mode image (C++/CLI) holds native code and runs the native rows */
-	m->pe_clr = p->clr_len != 0 && (p->clr_flags & 1u);
+	/* PMA-5 (audit, round 3): MANAGED only when COMIMAGE_FLAGS_ILONLY (0x1) is set; a mixed-mode image (C++/CLI) holds native code and runs the native rows.
+	 * The image's kind says it (pe_kind.c, the one decision). */
+	m->pe_clr = (uint8_t)kgenome_pe_kind_managed(p->kind);
 	/* no executable section holds a byte of the file: the sections' own extent (the one the walk reads), summed */
 	{
 		uint32_t i;

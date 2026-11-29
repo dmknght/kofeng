@@ -61,25 +61,21 @@ int g_evt_rows;
  * is a token to decode, and "size_min" does not say whether it is a minimum
  * this module requires or a minimum it refuses.
  *
- * The two size rows are spelled as the COMPARISON they are. "Smallest file
- * size" reads as a description of the file rather than as a condition on it,
- * and the reader then has to work out which way it points; ">=" says it and
- * needs no working out. Whoever is writing a signature is writing C, so the
- * operator is the familiar spelling rather than a jargon one.
- *
- * The two are not equally cheap and the panel does not pretend otherwise: the
- * minimum becomes a declared precondition the host evaluates without calling
- * the module, the maximum becomes a test in the body, and the generated source
- * shows which is which. See KOF_TARGET_SIZE_MIN in kofsig.h for why there is
- * no declared maximum.
+ * The size is ONE row (owner, 2026-11-25) and its comparison is a control of
+ * its own on that row, as the counts' are (kof_draft.opt_op): the engine
+ * evaluates the operator (kof_diag_fact_cmp), so ">=" and "<=" are one
+ * condition with two values of one field rather than two rows.
  */
 const char *const opt_word[OPT_COUNT] = {
-	"File size >=", "File size <=",
-	"Architecture", "File subtype"
+	"File size",
+	"Architecture", "File subtype",
+	"Section count", "Segment count",
+	"Import count", "Export count",
+	"Entry point", "Entry point attribute"
 };
 
-/* THE GATE'S TWO WORDS (owner, 2026-11-17: "anomalies", "nucleo"), one spelling for the [+ Options] rows that open their lists
- * and for the rows that show what the draft states (kof_draft.gate): KOF_FACT_ANOMALY, and KOF_FACT_NUCLEO for the other. */
+/* THE GATE'S TWO WORDS (owner, 2026-11-17: "anomalies", "nucleo"), one spelling for the rows that show what the draft states
+ * (kof_draft.gate): KOF_FACT_ANOMALY, and KOF_FACT_NUCLEO for the other (a loaded condition; the panel adds none for now). */
 const char *gate_word(uint16_t fact)
 {
 	return fact == KOF_FACT_ANOMALY ? "Anomaly" : "Nucleo";

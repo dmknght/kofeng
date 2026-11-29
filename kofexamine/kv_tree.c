@@ -147,6 +147,24 @@ static int child_of_entry(const struct view *v, uint32_t parent, uint32_t index)
 	return 0;
 }
 
+/*
+ * DOES A CHILD OF THIS OBJECT STAND FOR IT - the engine's word, kof_result.stands_for_parent (owner,
+ * 2026-11-18: a payload the script route carved because it is executed is shown by its normalised view
+ * only). The children of object i are the objects after it that are deeper, up to the first that is not
+ * (walk order, see child_of_entry); the one that says so is one level down. Nothing is decided here: the
+ * row of an object is dropped exactly when the engine published that its child stands for it.
+ */
+static int obj_stood_for(const struct view *v, uint32_t i)
+{
+	const struct object *o = &v->obj[i];
+	uint32_t k;
+
+	for (k = i + 1u; k < v->n_obj && v->obj[k].depth > o->depth; k++)
+		if (v->obj[k].depth == o->depth + 1u && v->obj[k].heur.stands_for_parent)
+			return 1;
+	return 0;
+}
+
 void tree_build(struct view *v)
 {
 	uint32_t i, k;
@@ -159,6 +177,9 @@ void tree_build(struct view *v)
 		struct object *o = &v->obj[i];
 		char label[64];
 
+		/* Its view's row is drawn in its place (obj_row_depth); its other children keep theirs. */
+		if (obj_stood_for(v, i))
+			continue;
 		obj_label(o, label, sizeof label);
 		/*
 		 * WHERE THE ROW SITS: BESIDE ITS PARENT'S REGIONS WHEN IT HAS
@@ -213,7 +234,7 @@ void tree_build(struct view *v)
 			 * column per level that is where a child already is.
 			 * The special case was compensating for the doubling.
 			 */
-			tree_add(v, o->depth, i, 0,
+			tree_add(v, obj_row_depth(o), i, 0,
 				 o->buf.n ? o->buf.n : o->ctx.obj_size, label);
 		}
 		/*
@@ -275,7 +296,7 @@ void tree_build(struct view *v)
 					      v->ext2, KOF_SCAN_MAX_EXTENTS,
 					      &bytes))
 					continue;
-				tree_add_sym(v, o->depth + 1u, i, bytes,
+				tree_add_sym(v, obj_row_depth(o) + 1u, i, bytes,
 					     which[h], lab[h]);
 			}
 		}
@@ -351,10 +372,10 @@ void tree_build(struct view *v)
 				 * there; what it does not do is claim bytes.
 				 */
 				if (tab[e].flags & KOF_ENT_F_SCATTERED)
-					tree_add_ent(v, o->depth + 1u, i, 0, 0,
+					tree_add_ent(v, obj_row_depth(o) + 1u, i, 0, 0,
 						     ent_label(o, &tab[e], elab, sizeof elab));
 				else
-					tree_add_ent(v, o->depth + 1u, i,
+					tree_add_ent(v, obj_row_depth(o) + 1u, i,
 						     tab[e].off, tab[e].len,
 						     ent_label(o, &tab[e], elab, sizeof elab));
 			}

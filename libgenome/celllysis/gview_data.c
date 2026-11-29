@@ -12,7 +12,7 @@ enum kgenome_status kgenome_gv_alloc(struct kgenome_gv *gv, const struct kgenome
 				     const struct kgenome_cfg_mem *mem)
 {
 	const uint32_t n_node = sz->n_node, n_edge = sz->n_edge, n_xline = sz->n_xline, n_note = sz->n_note, n_aside = sz->n_aside;
-	/* each array starts on 8 bytes: an element of the aside holds a uint64 and the arrays before it are not a multiple of 8 (12-byte edges, 100-byte notes) */
+	/* each array starts on 8 bytes: an element of the aside holds a uint64 and the arrays before it are not a multiple of 8 (12-byte edges, notes of 356 bytes) */
 	const size_t o_edge = ((size_t)n_node * sizeof *gv->node + 7u) & ~(size_t)7u, o_xline = (o_edge + (size_t)n_edge * sizeof *gv->edge + 7u) & ~(size_t)7u,
 		     o_note = (o_xline + (size_t)n_xline * sizeof *gv->xline + 7u) & ~(size_t)7u,
 		     o_aside = (o_note + (size_t)n_note * sizeof *gv->note + 7u) & ~(size_t)7u, tot = o_aside + (size_t)n_aside * sizeof *gv->aside;

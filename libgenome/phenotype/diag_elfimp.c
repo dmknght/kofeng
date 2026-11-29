@@ -149,8 +149,9 @@ static const struct ei_stub *ei_find_stub(const struct ei_ctx *c, uint64_t va)
 	return bsearch(&key, c->stub, c->n_stub, sizeof *c->stub, kof_cmp_u64);
 }
 
-static void ei_add_node(struct ei_ctx *c, uint64_t at, const struct ei_imp *im)
+static void ei_add_node(struct ei_ctx *c, const struct kgenome_cell_insn *in, const struct ei_imp *im)
 {
+	const uint64_t at = in->at;
 	struct kgenome_diag_hit *h;
 
 	if (im->noret) {
@@ -158,6 +159,7 @@ static void ei_add_node(struct ei_ctx *c, uint64_t at, const struct ei_imp *im)
 		return;
 	}
 	h = kgenome_diag_hit_add(c->s, at, im->cap, 0);
+	kgenome_diag_hit_insn(h, in);
 	if (h)
 		h->row = im->row;
 	if (h && im->nameoff) {
@@ -191,7 +193,7 @@ static void ei_pass_sites(void *user, const struct kgenome_cell_insn *in)
 			im = &c->imp[st->imp];
 	}
 	if (im)
-		ei_add_node(c, in->at, im);
+		ei_add_node(c, in, im);
 }
 
 static int ei_cmp_stub(const void *a, const void *b)
@@ -232,7 +234,7 @@ void kgenome_diag_run_elf_symbol(struct kgenome_diag_scan *s, const struct kgeno
 	enum kgenome_status st = KGENOME_OK;
 	struct ei_ctx c;
 
-	if (!ei || !ei->valid || ei->e_type == KGENOME_ELF_REL ||
+	if (!ei || !ei->valid || kgenome_elf_kind_relocatable(ei->kind) ||
 	    (obj->arch != KGENOME_ARCH_X86 && obj->arch != KGENOME_ARCH_X86_64))
 		return;
 	memset(&c, 0, sizeof c);

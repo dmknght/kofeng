@@ -125,6 +125,8 @@ void kof_mod_unpack_mode(struct kof_obj_ctx *, int on);
 uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force);
 /* The machine and its regions let go - called when the receiver returns. */
 void     kof_scan_emu_release(struct kof_scanner *sc);
+/* Routine v2: a forced run's in-memory executable, the host's EMBEDDED child (objctx_emu_rebuild.c) */
+void     kof_scan_emu_files_out(const struct kof_obj_ctx *ctx, struct kof_scanner *sc);
 
 /*
  * The script in the form a signature should be written on, handed over as ONE
@@ -193,8 +195,11 @@ struct kof_scan_cut {
 void kof_scan_mutation_units(const struct kof_obj_ctx *ctx, kof_buf b, uint32_t present,
 			   const struct kof_scan_cut *cut, struct kof_ext_buf *eb,
 			   kof_scan_unit_fn fn, void *user);
+/* `level` is the object's own (enum kof_child_level, kof_result.level): an object a packer produced
+ * (KOF_LEVEL_UNPACK) is scored without the region anchor. A host that rescores an object passes the level the
+ * engine reported for it, so its number is the scanner's. */
 void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ctx *ctx,
-			  kof_buf b, uint32_t present, int from_packer,
+			  kof_buf b, uint32_t present, uint32_t level,
 			  const struct kof_scan_cut *cut, struct kof_ext_buf *eb);
 
 /*

@@ -196,6 +196,15 @@ struct kofa_proc {
 	uint32_t n_socket;
 	uint32_t n_like_stdin;
 
+	/*
+	 * THE SOCKET INODES THE DESCRIPTOR WALK READ, in descriptor order: the same list the `net` join above
+	 * uses, handed out so a caller that joins sockets to their owner (CA) does not walk /proc/<pid>/fd a
+	 * second time. Borrowed, valid until the next call. At most 256 (A_NET_MAX_SOCK in aproc.c): when
+	 * n_sock_ino < n_socket the list is SHORT, and a join that needs every owner has to say so.
+	 */
+	const uint64_t *sock_ino;
+	uint32_t        n_sock_ino;
+
 	/* The descriptor walk ran and its answers are meaningful. */
 	uint8_t fds_read;
 

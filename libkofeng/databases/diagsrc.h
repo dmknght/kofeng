@@ -76,9 +76,16 @@ enum kof_dsrc_kind {
 			 * marker's bytes (a literal) or its text (hex, regex), the C escapes undone */
 	KDS_BLOCK,      /* KOF_MUTATION_BLOCK[_LIB]: s1 = name, b = side, v = mask, t1 = mask words, t2 = hashes */
 	KDS_FIND,       /* KOF_DIAG_FIND(name, rule, range, markers...): s1 = name, s2 = range, a = kof_form_rule, b =
-			 * the threshold (MULTI) or the anchor (AT), v = the step (AT), t1 = the marker names, comma joined */
+			 * the threshold (MULTI) or the anchor (AT; RANGE_*: the anchor, the threshold << 8), v = the step (AT,
+			 * a RANGE_*'s start), v2 = a RANGE_*'s end, t1 = the marker names, comma joined */
 	KDS_SIMILAR,    /* KOF_DIAG_SIMILAR(name, pct, blocks...): s1 = name, a = pct, t1 = the block names, comma joined */
-	KDS_EXPR        /* KOF_DIAG_EXPR(expression over matcher names): t1 = the expression as written */
+	KDS_EXPR,       /* KOF_DIAG_EXPR(expression over matcher names): t1 = the expression as written */
+	/* THE LEAVES THAT ARE NOT SEARCHES (pack/diagform.h, KOF_FORM_M_FACT / _ANOMALY): a gate condition as a named leaf of
+	 * the expression, its arguments spelled as KOF_DIAG_HAS_ATTRB's and KOF_DIAG_HAS_ANOMALY's and read by the same code. */
+	KDS_FACT_LEAF,  /* KOF_DIAG_FACT(name, fact [| op], value): s1 = name, a = the fact (kof_diag_fact_canon), v = the value */
+	KDS_ANOMALY_LEAF, /* KOF_DIAG_ANOMALY(name, format, anomaly): s1 = name, a = the KOF_FMT_* value, b = the bit */
+	/* A METADATA BLOCK (pack/diagform.h, KOF_FORM_M_META): the Metadata table's row as a named leaf. */
+	KDS_META_LEAF    /* KOF_META(name, group, attribute, operator, values...): s1 = name, a = the group, t2 = the query's bytes (kof_form_query_write) */
 };
 
 /* KDS_STR's a: which declaration it was. */
@@ -106,6 +113,7 @@ struct kof_dsrc_item {
 	uint8_t  kind;
 	uint16_t a, b;
 	uint64_t v;
+	uint64_t v2;    /* KDS_FIND of a RANGE_* rule: the end of the range (see KDS_FIND) */
 	uint32_t line;
 	char     s1[KOF_DSRC_WORDS_LEN];
 	char     s2[KOF_DSRC_NAME_LEN];
@@ -236,6 +244,15 @@ long kof_dsrc_widen(const uint8_t *in, size_t n, uint8_t *out, size_t cap, const
 /* A literal's bytes as the C text ksigbuilder reads (the escapes it accepts), without the quotes: the number of bytes
  * written, or 0 when a byte has no spelling (use a hex pattern) or it does not fit. */
 size_t kof_dsrc_lit_escape(const uint8_t *p, size_t n, char *out, size_t cap);
+
+/*
+ * A METADATA QUERY FROM ITS WORDS (diagsrc_form_meta.c): p[0..na) (n[i] bytes each) are the group, the attribute, the operator and the
+ * values, as KOF_META spells them after the leaf's name (`quoted`: a name is in quotes with a literal's escapes) or as a module hands
+ * them to kof_meta() (names as they are). The one reader of a leaf: a new query (the caller frees it: kof_form_query_free), or NULL with
+ * the reason in *why.
+ */
+struct kof_form_query;
+struct kof_form_query *kof_dsrc_query_of(const char *const *p, const size_t *n, int na, int quoted, const char **why);
 
 /* One declaration as a line of source, without the newline. Returns its
  * length, or 0 when the item is not one that can be written. */

@@ -1196,6 +1196,37 @@ static void t_mutation_by_function(void)
 
 /* ---- the budget header: what its inline helpers promise ----------------------------------------------------------------- */
 
+/*
+ * THE KIND OF A BLOCK'S HASH, the one spelling every reader shows (owner, 2026-11-26: "hash nào thuộc dạng minhash thì để là M:<hash> còn
+ * CFG thì là C:<hash>"): both kinds, a unit with no signature, a value past the list, and the bounds of the buffer. RED on the old tree: the
+ * functions did not exist (the table printed the bare hash); what the old tests missed: (a).
+ */
+static void t_mutation_sig_word(void)
+{
+	char t[16];
+
+	CK(kgenome_mutation_sig_word(KGENOME_MUTATION_SIG_WINDOWS) && !strcmp(kgenome_mutation_sig_word(KGENOME_MUTATION_SIG_WINDOWS), "M"));
+	CK(kgenome_mutation_sig_word(KGENOME_MUTATION_SIG_CFG) && !strcmp(kgenome_mutation_sig_word(KGENOME_MUTATION_SIG_CFG), "C"));
+	CK(kgenome_mutation_sig_word(KGENOME_MUTATION_SIG_NONE) == NULL);
+	CK(kgenome_mutation_sig_word(3u) == NULL && kgenome_mutation_sig_word(0xffffffffu) == NULL);
+	CK(kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_WINDOWS, 0x308e6e3du, t, sizeof t) == 10u && !strcmp(t, "M:308e6e3d"));
+	CK(kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_CFG, 0xabcu, t, sizeof t) == 10u && !strcmp(t, "C:00000abc"));
+	CK(kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_NONE, 0x1234u, t, sizeof t) == 1u && !strcmp(t, "-"));
+	CK(kgenome_mutation_sig_text(7u, 0x1234u, t, sizeof t) == 1u && !strcmp(t, "-"));
+	CK(kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_WINDOWS, 0xffffffffu, t, 4) == 10u && !strcmp(t, "M:f"));   /* cut, the length it wanted */
+	CK(kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_WINDOWS, 1u, NULL, 8) == 0 && kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_WINDOWS, 1u, t, 0) == 0);
+	/* the kind a unit has is the engine's: a function unit none, a script function and a piece of bytes a window sketch */
+	{
+		struct kgenome_func fn;
+
+		memset(&fn, 0, sizeof fn);
+		CK(kgenome_mutation_signature(NULL) == KGENOME_MUTATION_SIG_WINDOWS);
+		CK(kgenome_mutation_signature(&fn) == KGENOME_MUTATION_SIG_NONE);
+		fn.kind = KGENOME_FN_SCRIPT;
+		CK(kgenome_mutation_signature(&fn) == KGENOME_MUTATION_SIG_WINDOWS);
+	}
+}
+
 static void t_budget(void)
 {
 	struct kgenome_budget b;
@@ -1280,6 +1311,7 @@ int main(int argc, char **argv)
 	CK(r == HK_OK);   /* regression: kgenome_true_touches misses a span when the range's end wraps the address space */
 	t_mutation_window();
 	t_mutation_by_function();
+	t_mutation_sig_word();
 	t_budget();
 	printf("api_celllysis: %d failure(s), %u known\n", hk_fails, km_known());
 	return hk_fails != 0 || km_failed();

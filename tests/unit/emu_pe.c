@@ -212,7 +212,7 @@ static void decodes(void)
 			.rep = &rep,
 		});
 	if (!e) {
-		ck(0, rep.refused ? rep.refused : "no image could be built");
+		ck(0, rep.refused ? kgenome_emu_unp_refused_name(rep.refused) : "no image could be built");
 		goto out;
 	}
 
@@ -280,7 +280,7 @@ static void refuses_arm64(void)
 		goto out;
 	}
 	kof_genome_obj(ctx, &gobj);
-	ck(kgenome_emu_unp_gate_pe(&gobj, info, f, len) == KGENOME_EMU_UNP_NO,
+	ck(kgenome_emu_unp_gate_pe(&gobj, info, f, len, NULL) == KGENOME_EMU_UNP_NO,
 	   "the gate refuses a machine the decoder cannot read");
 out:
 	free(info);
@@ -393,7 +393,7 @@ static void selects_appended(void)
 	ck(info->entry_sec == info->sec_count - 1u,
 	   "the entry is in the last section");
 	kof_genome_obj(ctx, &gobj);
-	ck(kgenome_emu_unp_gate_pe(&gobj, info, f, len) == KGENOME_EMU_UNP_WHY_APPENDED,
+	ck(kgenome_emu_unp_gate_pe(&gobj, info, f, len, NULL) == KGENOME_EMU_UNP_WHY_APPENDED,
 	   "the gate selects it, and for the appended-stub reason");
 out:
 	free(info);

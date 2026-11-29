@@ -13,7 +13,7 @@
  *   SEARCH      KOF_FS_ONE / PICK / FOLD and KOF_DFS_FOLD / kof_diag_str_all, against a find_str that records:
  *               one call per string, `&&` stops at the first miss and `||` at the first hit, the ids are the
  *               module's own names pasted
- *   CODING      KOF_UNP_ASPACK_MARK, KOF_UNP_LZMA_MPRESS_PROPS give a
+ *   CODING      KUNCOAT_METHOD_ASPACK_MARK, KUNCOAT_METHOD_LZMA_MPRESS_PROPS give a
  *               distinct method for every lc/lp/pb the LZMA header can carry
  *   WRITE       KOF_WRITE_CHUNK is a size one write(2) takes and the chunks of a write add up (a write that
  *               crosses a chunk would need 256 MB of buffer: the value is checked, the loop is not run)
@@ -369,23 +369,23 @@ static void codings(void)
 	unsigned lc, lp, pb, n = 0, dup = 0;
 	static uint8_t seen[1024];
 
-	CK(KOF_UNP_ASPACK_MARK(0) == (uint32_t)KOF_UNP_ASPACK_E8E9 && KOF_UNP_ASPACK_MARK(0x1e8) == (uint32_t)KOF_UNP_ASPACK_E8E9 + 0xe8u &&
-	   KOF_UNP_ASPACK_MARK(0xff) == (uint32_t)KOF_UNP_ASPACK_E8E9 + 0xffu, "the ASPack mark is the base plus the mark byte, and only the byte");
+	CK(KUNCOAT_METHOD_ASPACK_MARK(0) == (uint32_t)KUNCOAT_METHOD_ASPACK_E8E9 && KUNCOAT_METHOD_ASPACK_MARK(0x1e8) == (uint32_t)KUNCOAT_METHOD_ASPACK_E8E9 + 0xe8u &&
+	   KUNCOAT_METHOD_ASPACK_MARK(0xff) == (uint32_t)KUNCOAT_METHOD_ASPACK_E8E9 + 0xffu, "the ASPack mark is the base plus the mark byte, and only the byte");
 
 	for (lc = 0; lc <= 8u; lc++)
 		for (lp = 0; lp <= 4u; lp++)
 			for (pb = 0; pb <= 4u; pb++) {
-				uint32_t m32 = KOF_UNP_LZMA_MPRESS_PROPS(lc, lp, pb, 32);
-				uint32_t m64 = KOF_UNP_LZMA_MPRESS_PROPS(lc, lp, pb, 64);
-				uint32_t k32 = m32 - (uint32_t)KOF_UNP_LZMA_MPRESS32, k64 = m64 - (uint32_t)KOF_UNP_LZMA_MPRESS64;
+				uint32_t m32 = KUNCOAT_METHOD_LZMA_MPRESS_PROPS(lc, lp, pb, 32);
+				uint32_t m64 = KUNCOAT_METHOD_LZMA_MPRESS_PROPS(lc, lp, pb, 64);
+				uint32_t k32 = m32 - (uint32_t)KUNCOAT_METHOD_LZMA_MPRESS32, k64 = m64 - (uint32_t)KUNCOAT_METHOD_LZMA_MPRESS64;
 
 				n++;
 				if (k32 >= 1024u || k64 >= 1024u || k32 != k64 || seen[k32]++)
 					dup++;
 			}
 	CK(n == 225u && dup == 0, "every lc/lp/pb of an LZMA header is a method of its own, and the same offset for 32 and 64 bits (%u collisions)", dup);
-	CK(KOF_UNP_LZMA_MPRESS_PROPS(0, 0, 0, 64) == (uint32_t)KOF_UNP_LZMA_MPRESS64 && KOF_UNP_LZMA_MPRESS_PROPS(0, 0, 0, 32) == (uint32_t)KOF_UNP_LZMA_MPRESS32 &&
-	   KOF_UNP_LZMA_MPRESS_PROPS(0, 0, 0, 31) == (uint32_t)KOF_UNP_LZMA_MPRESS32, "the width picks the base: 64 is the 64 bit one, anything else the 32 bit one");
+	CK(KUNCOAT_METHOD_LZMA_MPRESS_PROPS(0, 0, 0, 64) == (uint32_t)KUNCOAT_METHOD_LZMA_MPRESS64 && KUNCOAT_METHOD_LZMA_MPRESS_PROPS(0, 0, 0, 32) == (uint32_t)KUNCOAT_METHOD_LZMA_MPRESS32 &&
+	   KUNCOAT_METHOD_LZMA_MPRESS_PROPS(0, 0, 0, 31) == (uint32_t)KUNCOAT_METHOD_LZMA_MPRESS32, "the width picks the base: 64 is the 64 bit one, anything else the 32 bit one");
 }
 
 int main(int argc, char **argv)

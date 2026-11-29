@@ -204,6 +204,21 @@ enum kof_format {
 	KOF_FMT_REG     = 28,
 
 	/*
+	 * IDENTIFIED, NOT YET PARSED (owner, 2026-11-23: "tạo luôn sniff cho các dạng
+	 * file py bytecode, dex ... chỉ tạo dummy ... gọi báo unsupported"). A
+	 * compiled Python module (.pyc: version magic, "\r\n", flags, then a code
+	 * object) and an Android Dalvik executable (classes.dex). Each has a row in
+	 * the parser table whose parse takes the object and reads nothing
+	 * (`unsupported` in struct kof_parser), so the object is no longer
+	 * "nothing claimed it" - which is what offered every one of them to the
+	 * interpreter's receiver, a module that targets KOF_FMT_UNKNOWN - and the
+	 * result says the build cannot read it (KOF_BROKEN_UNSUPPORTED). The parser
+	 * that reads one replaces the row's parse and clears the mark.
+	 */
+	KOF_FMT_PYC     = 29,
+	KOF_FMT_DEX     = 30,
+
+	/*
 	 * ONE COLLECTED EVENT, not a file.
 	 *
 	 * The object is one collected event - what a collector saw happen, with
@@ -280,7 +295,7 @@ enum kof_format {
 	 * the width of the target axis - KOF_TARGET_COUNT is. A table indexed
 	 * by target value wants that one.
 	 */
-	KOF_FMT_COUNT   = 29
+	KOF_FMT_COUNT   = 31
 };
 
 /*
@@ -337,7 +352,7 @@ enum kof_format {
  * The note above says a new format "takes the next free value, which is
  * KOF_TARGET_COUNT, and raises it". Both halves are the instruction.
  */
-#define KOF_TARGET_COUNT 29u
+#define KOF_TARGET_COUNT 31u
 
 /*
  * How many targets one module may name.
@@ -374,6 +389,15 @@ _Static_assert(KOF_TARGET_COUNT >= KOF_FMT_COUNT,
 	       "the axis must cover every file format");
 _Static_assert(KOF_TARGET_LIST_MAX >= 8u,
 	       "the editor can name eight formats in one rule");
+/*
+ * THE CEILING THE TOOLS PUT ON THE COUNT, written where the count is raised. kofeditor and
+ * kofviewer keep a rule's formats as a uint32_t mask (fmt_mask, `1u << f` for f below
+ * KOF_FMT_COUNT, and `(1u << KOF_FMT_COUNT) - 1u` for "all", kv_chooser_items.c), so a count of
+ * 32 is a shift by the width of the type. Measured on 2026-11-23 when Pyc and DEX took 29 and 30:
+ * AXML, resources.arsc, Java serialised objects and Java class wait for that mask to widen.
+ */
+_Static_assert(KOF_FMT_COUNT < 32u,
+	       "kofexamine keeps formats in a 32-bit mask: widen fmt_mask before raising the count to 32");
 
 
 /* strcmp, spelled out: this header is included by rule sources that get no
@@ -492,7 +516,9 @@ enum kof_format_group {
 	 * nothing runs - so SCRIPT would overstate it. What it is, is a
 	 * readable file that claims nothing more, which is what TEXT says.
 	 */                                                            \
-	X(KOF_FMT_REG,     28, "REG",     KOF_FGRP_TEXT)
+	X(KOF_FMT_REG,     28, "REG",     KOF_FGRP_TEXT)          \
+	X(KOF_FMT_PYC,     29, "Pyc",     KOF_FGRP_EXEC)          \
+	X(KOF_FMT_DEX,     30, "DEX",     KOF_FGRP_EXEC)
 
 #define KOF_TARGET_X_ASSERT(name, val, word, grp)                           \
 	_Static_assert((name) == (val),                                     \

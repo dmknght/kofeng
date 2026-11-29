@@ -93,12 +93,6 @@ uint32_t draft_hash(struct kof_editor *e)
 	#define MIX(b) (h = kof_hash_step(h, (uint8_t)(b)))
 	/* MIX takes ONE byte: a value wider than that is folded byte by byte, or its upper bytes are not part of the hash. */
 	#define MIX32(w) do { uint32_t w_ = (uint32_t)(w); MIX(w_); MIX(w_ >> 8); MIX(w_ >> 16); MIX(w_ >> 24); } while (0)
-	for (i = 0; e->dr.family[i]; i++)
-		MIX((uint8_t)e->dr.family[i]);
-	for (i = 0; e->dr.note[i]; i++)
-		MIX((uint8_t)e->dr.note[i]);
-	for (i = 0; e->dr.variant[i]; i++)
-		MIX((uint8_t)e->dr.variant[i]);
 	for (i = 0; i < e->dr.n_rng_add; i++)
 		MIX32(e->dr.rng_add[i]);
 	for (i = 0; i < (uint32_t)OPT_COUNT; i++) {
@@ -121,12 +115,43 @@ uint32_t draft_hash(struct kof_editor *e)
 		MIX(on);
 		MIX32(val);
 		MIX32(val >> 32);
+		MIX(on ? e->dr.opt_op[i] : 0u);   /* the comparison of a numeric option: a changed operator is an edit */
 	}
 	/* The gate of the signature: a condition added is an edit. No step for an empty gate, so a draft without one hashes as it did. */
 	for (i = 0; i < e->dr.n_gate && i < KOF_DIAG_MAX_WHEN; i++) {
 		MIX32(e->dr.gate[i].fact);
 		MIX32(e->dr.gate[i].val);
 		MIX32(e->dr.gate[i].val >> 32);
+	}
+	/* The fact and anomaly leaves: one added, removed or changed is an edit. No step for none, so a draft without one hashes
+	 * as it did. */
+	for (i = 0; i < e->dr.n_mb && i < MAX_GROUP; i++) {
+		const struct mblock *b = &e->dr.mb[i];
+
+		MIX(b->group);
+		MIX32(b->cl.attr);
+		MIX(b->cl.op);
+		MIX32(b->cl.num);
+		MIX32(b->cl.num >> 32);
+		MIX(b->cl.n_val);
+		for (j = 0; j < b->cl.n_val && j < MB_VAL_MAX; j++) {
+			uint32_t t;
+
+			MIX(b->cl.val[j].tag);
+			MIX32(b->cl.val[j].num);
+			MIX32(b->cl.val[j].num >> 32);
+			for (t = 0; b->cl.val[j].text[t]; t++)
+				MIX((uint8_t)b->cl.val[j].text[t]);
+		}
+		/* its object ID as the number written, and its comment: no step for none, so a leaf without either hashes as it did */
+		if (b->idt)
+			MIX32(0x1d000000u | draft_mblock_id_num(e, i));
+		for (j = 0; b->note[j] && j < sizeof b->note; j++)
+			MIX((uint8_t)b->note[j]);
+	}
+	for (i = 0; i < e->dr.n_aleaf && i < MAX_GROUP; i++) {
+		MIX32(~e->dr.aleaf[i].val);
+		MIX32(e->dr.aleaf[i].val >> 32);
 	}
 	for (i = 0; i < e->dr.n_decl; i++) {
 		const struct decl *d = &e->dr.decl[i];
@@ -144,9 +169,13 @@ uint32_t draft_hash(struct kof_editor *e)
 	}
 	for (i = 0; i < e->dr.n_grp; i++) {
 		MIX(e->dr.grp[i].rule); MIX(e->dr.grp[i].thresh); MIX32(e->dr.grp[i].mask);
-		MIX(e->dr.grp[i].at_anchor); MIX(e->dr.grp[i].at_auto);
+		MIX(e->dr.grp[i].at_anchor); MIX(e->dr.grp[i].at_auto); MIX(e->dr.grp[i].at_on); MIX(e->dr.grp[i].at_range);
+		MIX32(e->dr.grp[i].at_end); MIX32((uint64_t)e->dr.grp[i].at_end >> 32);
 		MIX32(e->dr.grp[i].at_off); MIX32((uint64_t)e->dr.grp[i].at_off >> 32);
-		MIX(e->dr.grp[i].utype);
+		for (j = 0; e->dr.grp[i].family[j]; j++)
+			MIX((uint8_t)e->dr.grp[i].family[j]);
+		for (j = 0; e->dr.grp[i].variant[j]; j++)
+			MIX((uint8_t)e->dr.grp[i].variant[j]);
 		for (j = 0; e->dr.grp[i].tag[j]; j++)
 			MIX((uint8_t)e->dr.grp[i].tag[j]);
 		for (j = 0; e->dr.grp[i].note[j]; j++)
@@ -155,9 +184,18 @@ uint32_t draft_hash(struct kof_editor *e)
 	for (i = 0; i < e->dr.n_cnd; i++) {
 		const struct cond *c = &e->dr.cnd[i];
 
-		MIX(c->utype);
+		/* The verdict, the comment, the structure and where it sits (a sub condition, its join, the insertion point). */
+		for (j = 0; c->family[j]; j++)
+			MIX((uint8_t)c->family[j]);
+		for (j = 0; c->variant[j]; j++)
+			MIX((uint8_t)c->variant[j]);
 		for (j = 0; c->tag[j]; j++)
 			MIX((uint8_t)c->tag[j]);
+		for (j = 0; c->note[j]; j++)
+			MIX((uint8_t)c->note[j]);
+		MIX(c->parent);
+		MIX(c->sjoin);
+		MIX(c->depth);
 		MIX(c->op);
 		for (j = 0; c->expr[j]; j++)
 			MIX((uint8_t)c->expr[j]);
@@ -413,9 +451,13 @@ void draft_clear(struct kof_editor *e)
 	e->dr.n_loaded = 0;
 	memset(e->dr.opt_on, 0, sizeof e->dr.opt_on);
 	memset(e->dr.opt_val, 0, sizeof e->dr.opt_val);
+	memset(e->dr.opt_op, 0, sizeof e->dr.opt_op);
 	memset(e->dr.opt_auto, 0, sizeof e->dr.opt_auto);
 	memset(e->dr.gate, 0, sizeof e->dr.gate);
 	e->dr.n_gate = 0;
+	memset(e->dr.mb, 0, sizeof e->dr.mb);
+	memset(e->dr.aleaf, 0, sizeof e->dr.aleaf);
+	e->dr.n_mb = e->dr.n_aleaf = 0;
 	e->dr.n_decl = e->dr.n_grp = e->dr.n_cnd = 0;
 	/*
 	 * THE TICKS GO WITH THE MATCHERS THAT USED THEM.
@@ -429,10 +471,4 @@ void draft_clear(struct kof_editor *e)
 		e->dr.blk[i].picked = 0;
 	e->dr.n_rng_add = 0;
 	e->dr.cur_grp = e->dr.cur_cnd = e->dr.sel_decl = 0;
-	e->dr.family[0] = 0;
-	e->dr.variant[0] = 0;
-	/* The note belongs to the signature, not to the session. Left behind,
-	 * it followed the researcher from one rule into the next and got
-	 * written into that one's file on the next save. */
-	e->dr.note[0] = 0;
 }

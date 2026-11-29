@@ -107,14 +107,12 @@ int main(void)
 	struct kof_dsrc_view v;
 
 	kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"abcd", 4u);
-	m = &f->match[f->n_match++];
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 	m->kind = KOF_FORM_M_FIND;
 	m->rule = KOF_FORM_R_ANY;
 	m->n = 1;
 	m->mask = KOF_SCAN_ALL;
-	f->node[0].op = KOF_FORM_OP_LEAF;
-	f->n_node = 1;
+	(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, 0, 0);
 	wn = kof_form_wire_write(f, wire);
 	sn = kof_form_section_write(wire, wn, sec);
 

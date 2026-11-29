@@ -5,3 +5,15 @@ kgenome_elf_shape	pure function of the parsed view (segment and section types), 
 kgenome_elf_entry_sec	pure function of the parsed view, unsigned range test; hand-built cases incl. UINT64_MAX in tests/lib/genome/elf_semantics.c
 kgenome_arch_title	pure lookup of one 8-bit value, no input bytes; every value asserted in tests/lib/genome/arch_title.c
 kgenome_grow_cap	pure arithmetic on two uint32, no bytes read; every boundary around 2^31 asserted in tests/lib/genome/grow_cap.c
+kgenome_emu_unp_refused_name	not byte-drivable: names one of three enum values, no bytes; every value in tests/unit/emu_so_noentry.c through the engine and in emu_pe.c / emu_oep.c
+kgenome_elf_kind_select	pure table over a five-field probe, no bytes; every row (8 e_type values x 16) and a mutant per row in tests/lib/genome/kind_starts.c
+kgenome_pe_kind_select	pure table over a four-field probe, no bytes; every row and a mutant per row in tests/lib/genome/kind_starts.c
+kgenome_pe_kind_axis	pure lookup of one kind value, no bytes; every value in tests/lib/genome/kind_starts.c
+kgenome_elf_kind_name	not byte-drivable: names one enum value; every value and out of range in tests/lib/genome/kind_starts.c
+kgenome_pe_kind_name	not byte-drivable: names one enum value; every value and out of range in tests/lib/genome/kind_starts.c
+kgenome_start_src_name	not byte-drivable: names one enum value; every value and out of range in tests/lib/genome/kind_starts.c
+kgenome_elf_kind_relocatable	pure predicate over one kind value; every value in tests/lib/genome/kind_starts.c
+kgenome_elf_kind_interp	pure predicate over one kind value; every value in tests/lib/genome/kind_starts.c
+kgenome_elf_kind_pic	pure predicate over one kind value; every value in tests/lib/genome/kind_starts.c
+kgenome_elf_kind_program	pure predicate over one kind value; every value in tests/lib/genome/kind_starts.c
+kgenome_pe_kind_managed	pure predicate over one kind value; every value through the PE matrix in tests/lib/genome/kind_starts.c

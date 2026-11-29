@@ -56,8 +56,8 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * and the trailer. The decoder stops at its own end-of-stream marker,
 	 * which is what makes the guess safe to pass in.
 	 */
-	if (!kof_unpack_deflate(gz->data_off, gz->data_len))
+	if (!kuncoat_decompress(&(struct kuncoat_decompress_req){ .method = KUNCOAT_METHOD_DEFLATE, .off = gz->data_off, .len = gz->data_len }))
 		return;
 
-	kunp_rcstruct_done();
+	kof_rebuild_done();
 }

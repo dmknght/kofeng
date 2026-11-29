@@ -24,7 +24,14 @@ int kgenome_emu_acct(struct kgenome_emu *e, uint64_t bytes)
 {
 	if (!e->account)
 		return 1;
-	if (!e->account(e->account_user, (int64_t)bytes)) {
+	/*
+	 * A CACHE GIVES WAY TO EVIDENCE. What the instruction cache grew into is speed; what is asked
+	 * for here is a page, a snapshot or a list the answer is made of. Refused, the cache goes back
+	 * to its first size and stops growing (kgenome_emu_icache_shrink), and the ask is made once
+	 * more: the run is slower, never poorer.
+	 */
+	if (!e->account(e->account_user, (int64_t)bytes) &&
+	    !(kgenome_emu_icache_shrink(e) && e->account(e->account_user, (int64_t)bytes))) {
 		e->hit |= KGENOME_EMU_HIT_MEM;
 		return 0;
 	}
@@ -237,7 +244,9 @@ int kgenome_emu_vma_add(struct kgenome_emu *e, uint64_t base, uint64_t len,
 	}
 	v = &e->vma[e->n_vma++];
 	v->base = base; v->len = len; v->off = off;
-	v->prot = prot; v->backed = backed;
+	v->prot = prot; v->backed = backed; v->dead = 0;
+	if (e->lay)
+		kgenome_emu_lay_vma(e);         /* a forced run's labels are decided again (emu_layer.c) */
 	return 1;
 }
 
@@ -293,10 +302,55 @@ static struct kgenome_emu_page *vma_commit(struct kgenome_emu *e, uint64_t base)
  * per-byte page resolution goes through page_lookup so that a within-page run
  * costs one hash rather than one per byte.
  */
+/* A data access the protector's code made into the program's code (struct kgenome_emu_guard). */
+static void guard_site(struct kgenome_emu *e, uint64_t va)
+{
+	struct kgenome_emu_guard *g = &e->gd;
+
+	if (!kgenome_emu_libcmp_guarded(e))
+		return;                 /* the i386 dumper's guard is not installed yet */
+	if (g->n_site && va >= g->site[g->n_site - 1u] && va - g->site[g->n_site - 1u] < 6u)
+		return;                 /* the same call site, written a byte or a word at a time */
+	if (g->n_site == g->cap_site) {
+		const uint32_t m = g->cap_site ? g->cap_site * 2u : 64u;
+		uint64_t *n;
+
+		if (m < g->cap_site || !kgenome_emu_acct(e, (uint64_t)(m - g->cap_site) * sizeof *g->site)) {
+			g->list = 0;    /* refused and said (KGENOME_EMU_HIT_MEM): nothing more is kept */
+			return;
+		}
+		n = realloc(g->site, (size_t)m * sizeof *n);
+		if (!n) {
+			e->hit |= KGENOME_EMU_HIT_MEM;
+			g->list = 0;
+			return;
+		}
+		g->site = n;
+		g->cap_site = m;
+	}
+	g->site[g->n_site++] = va;
+}
+
+static void guard_note(struct kgenome_emu *e, uint64_t va)
+{
+	if (e->running && va >= e->gd.lo && va < e->gd.hi && e->rip >= e->gd.hi && e->rip < e->gd.img_hi) {
+		e->gd.prev = e->gd.last;
+		e->gd.last = va;
+		e->gd.n++;
+		if (e->gd.list)
+			guard_site(e, va);
+	}
+}
+
 int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n)
 {
 	uint8_t *d = dst;
 	unsigned i;
+
+	if (e->gd.on)
+		guard_note(e, va);
+	if (e->lc.tb)
+		kgenome_emu_libcmp_mem(e, va, n, 0);   /* the compressed variant's text-base watch: emu_libcmp.c */
 
 	/*
 	 * A READ THROUGH A NULL POINTER IS ZERO, NOT THE END OF THE RUN.
@@ -368,6 +422,11 @@ int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsi
 {
 	const uint8_t *s = src;
 	unsigned i;
+
+	if (e->gd.on)
+		guard_note(e, va);
+	if (e->lc.tb)
+		kgenome_emu_libcmp_mem(e, va, n, 1);
 
 	for (i = 0; i < n; i++) {
 		struct kgenome_emu_page *p = kgenome_emu_page_lookup(e, va + i);
@@ -443,8 +502,11 @@ int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsi
 		}
 		p->written = 1;
 		/* Only while the guest is the one running - see `gwritten`. */
-		if (e->running)
+		if (e->running) {
 			p->gwritten = 1;
+			if (e->lay)
+				kgenome_emu_lay_wr(e, va + i);   /* a forced run's byte marks (emu_layer.c) */
+		}
 		/*
 		 * A WRITE INTO CIPHERTEXT IS THE MOMENT THE PROGRAM APPEARS.
 		 *

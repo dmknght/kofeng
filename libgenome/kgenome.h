@@ -97,6 +97,7 @@
 
 /* phenotype: the emulator and what it produces */
 #include "phenotype/emu.h"
+#include "phenotype/emu_events.h"   /* a forced run's regions and events (emu.h includes it too) */
 #include "phenotype/emu_unpack.h"
 #include "phenotype/diag_vocab.h"
 #include "phenotype/diag_scan.h"

@@ -51,8 +51,8 @@ struct kgenome_emu_run_step {
 	uint64_t va;                      /* where it is                                    */
 	unsigned len;                     /* how long it is                                 */
 	const uint8_t *b;                 /* its `len` bytes: the cache slot's or the fetch */
-	struct kgenome_emu_insn *ix;      /* decoded: the cache slot itself, or the scratch */
-	struct icache_ent *ent;           /* the cache slot, NULL when the cache is off      */
+	struct kgenome_emu_insn *ix;      /* decoded: the run's scratch (struct kgenome_emu_icache.x) */
+	int inert;                        /* a cache hit the decode found inert (nop_insn)  */
 };
 
 /* The first instruction executed in a region nothing has run in yet. Returns
@@ -100,6 +100,9 @@ static inline void kgenome_emu_fail(struct kgenome_emu *e, const struct kgenome_
 				    enum kgenome_emu_stop s, const struct kgenome_emu_insn *ix)
 {
 	e->stop = s;
+	/* KNOWN DEFECT UNP-6 (2026-11-29, Inference) [sev L]: a uclibc static ELF faults before any layer, cause not traced.
+	 * Trigger: 0afd9f... forced run: "read at 0x8000020eaaa8 from rip 0x41df5b" after 130129 insns. Effect: case NONE, no emulator
+	 * child. Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (unp DB s1 o only, DEBUG trace [emu] why). Fix: trace the value that built the address (emulator coverage). */
 	if (s == KGENOME_EMU_STOP_FAULT) {
 		snprintf(e->detail, sizeof e->detail, "%s at %#llx from rip %#llx",
 			 e->fault_kind[0] ? e->fault_kind : "access",
@@ -177,6 +180,13 @@ enum { KGENOME_EMU_GATE_GO, KGENOME_EMU_GATE_SKIP, KGENOME_EMU_GATE_STOP };
 
 static inline int kgenome_emu_run_gate(struct kgenome_emu *e, const struct kgenome_emu_arch *A)
 {
+	/* THE ONE ADDRESS the library-base compare waits for, before the fetch so that a byte it patches there is
+	 * what is decoded - see emu_libcmp.c. 0 when nothing waits (rip is never 0 at a fetch that succeeds). */
+	if (e->lc.bp == e->rip)
+		kgenome_emu_libcmp_bp(e);
+	/* A FORCED RUN'S LAYERS (emu_layer.c): entering bytes the run wrote, and the quiet stop. Off on every other run. */
+	if (e->lay && kgenome_emu_lay_fetch(e))
+		return KGENOME_EMU_GATE_STOP;
 	/*
 	 * AN EXCEPTION HANDLER RETURNING, recognised by the address it
 	 * returns to. Checked before the fetch because the address is
@@ -355,26 +365,10 @@ static inline int kgenome_emu_run_gate(struct kgenome_emu *e, const struct kgeno
 		if (fp && fp->written && !fp->snapped &&
 		    (fp->prot & KGENOME_EMU_X) &&
 		    !(e->rip >= e->stack_lo && e->rip < e->stack_hi)) {
-			uint64_t base = e->rip &
-					~(uint64_t)(KGENOME_EMU_PAGE - 1u);
-			uint64_t lo = base, hi = base + KGENOME_EMU_PAGE;
-			unsigned k;
+			uint64_t base, lo, hi;
 			struct kgenome_emu_page *q;
 
-			for (k = 0; k < KGENOME_EMU_WEX_SPAN_PAGES; k++) {
-				if (lo < KGENOME_EMU_PAGE)
-					break;
-				q = kgenome_emu_page_lookup(e, lo - KGENOME_EMU_PAGE);
-				if (!q || !q->written || q->snapped)
-					break;
-				lo -= KGENOME_EMU_PAGE;
-			}
-			for (k = 0; k < KGENOME_EMU_WEX_SPAN_PAGES; k++) {
-				q = kgenome_emu_page_lookup(e, hi);
-				if (!q || !q->written || q->snapped)
-					break;
-				hi += KGENOME_EMU_PAGE;
-			}
+			kgenome_emu_written_span(e, e->rip, 1, &lo, &hi);
 			for (base = lo; base < hi;
 			     base += KGENOME_EMU_PAGE) {
 				q = kgenome_emu_page_lookup(e, base);
@@ -400,28 +394,66 @@ static inline int kgenome_emu_run_gate(struct kgenome_emu *e, const struct kgeno
 
 
 static inline void kgenome_emu_step_fill(struct kgenome_emu_run_step *st, uint64_t va, unsigned len,
-					 struct kgenome_emu_insn *ix, struct icache_ent *ent, const uint8_t *bytes)
+					 struct kgenome_emu_insn *ix, int inert, const uint8_t *bytes)
 {
 	st->va = va;
 	st->len = len;
 	st->b = bytes;
 	st->ix = ix;
-	st->ent = ent;
+	st->inert = inert;
 }
 
 
 /*
+ * THE RECORD OF `va` (struct kgenome_emu_icache), or NULL: the one after the last used first - a
+ * straight run of code is a straight run of records - then the index.
+ */
+static inline struct kgenome_emu_icache_rec *kgenome_emu_ic_find(struct kgenome_emu_icache *c, uint64_t va)
+{
+	uint32_t h;
+
+	if (c->pred < c->used && c->rec[c->pred].va == va)
+		return &c->rec[c->pred];
+	h = (uint32_t)((va * 0x9e3779b97f4a7c15ull) >> 32) & c->idx_mask;
+	while (c->idx[h]) {
+		struct kgenome_emu_icache_rec *r = &c->rec[c->idx[h] - 1u];
+
+		if (r->va == va)
+			return r;
+		h = (h + 1u) & c->idx_mask;
+	}
+	return NULL;
+}
+
+/*
+ * THE SCRATCH INSTRUCTION SET FROM A RECORD, exactly as a decode leaves it: h, n, the n operands,
+ * and zero in every operand the previous instruction had past them (the rest are zero already -
+ * see struct kgenome_emu_icache.x).
+ */
+static inline void kgenome_emu_ic_load(struct kgenome_emu_insn *x, const struct kgenome_emu_icache_rec *r)
+{
+	const unsigned was = x->n;
+
+	x->h = r->h;
+	x->n = r->n;
+	memcpy(x->op, r->op, (size_t)r->n * sizeof x->op[0]);
+	if (was > r->n)
+		memset(&x->op[r->n], 0, (size_t)(was - r->n) * sizeof x->op[0]);
+}
+
+/*
  * THE FETCH AND THE DECODE, through the instruction cache. Leaves the instruction in *st (see
- * struct kgenome_emu_run_step; decoded in the cache slot itself on a cache-able fetch, else in *ixbuf). Returns 1
- * when the run is to end here, 0 to execute.
+ * struct kgenome_emu_run_step; always in the run's scratch, e->ic.x). Returns 1 when the run is to
+ * end here, 0 to execute.
  */
 static inline int kgenome_emu_run_fetch(struct kgenome_emu *e, const struct kgenome_emu_arch *A, uint8_t (*cp)[16],
-					struct kgenome_emu_insn *ixbuf, struct kgenome_emu_run_step *st)
+					struct kgenome_emu_run_step *st)
 {
 	uint8_t *code = *cp;
-	struct kgenome_emu_insn *ixp;
-	struct icache_ent *ent;
+	struct kgenome_emu_insn *ixp = &e->ic.x;
+	struct kgenome_emu_icache_rec *rec = NULL;
 	struct kgenome_emu_page *fpg;
+	uint32_t gen = 0;
 	unsigned len;
 
 	/*
@@ -429,33 +461,18 @@ static inline int kgenome_emu_run_fetch(struct kgenome_emu *e, const struct kgen
 	 * the decode, which together are most of what an interpreted
 	 * instruction costs.
 	 */
-	ent = NULL;
-	fpg = e->ic ? kgenome_emu_page_lookup(e, e->rip) : NULL;
+	fpg = e->ic.rec ? kgenome_emu_page_lookup(e, e->rip) : NULL;
 	if (fpg) {
 		unsigned poff = (unsigned)(e->rip & (KGENOME_EMU_PAGE - 1u));
 
-		{
-			ent = &e->ic[((e->rip * 0x9e3779b97f4a7c15ull) >> 40) &
-				     (KGENOME_EMU_ICACHE - 1u)];
-			if (ent->valid && ent->va == e->rip &&
-			    ent->pg == fpg &&
-			    poff + ent->len <= KGENOME_EMU_PAGE &&
-			    kgenome_emu_bytes_eq(fpg->data + poff, ent->bytes,
-				     ent->len)) {
-				/*
-				 * POINTED AT, NOT COPIED. An struct kgenome_emu_insn is
-				 * 480 bytes and this path runs tens of
-				 * millions of times - measured on one
-				 * Sality slice, 17.2 million hits, which
-				 * is 8.3 GB of memcpy for bytes that are
-				 * already in the right place.
-				 */
-				kgenome_emu_step_fill(st, e->rip, ent->len, &ent->ix, ent, ent->bytes);
-				return 0;
-			}
-			ent->valid = 0;
-			ent->pg = fpg;
-			ent->va = e->rip;
+		rec = kgenome_emu_ic_find(&e->ic, e->rip);
+		gen = e->ic.gen;
+		if (rec && rec->pg == fpg && poff + rec->len <= KGENOME_EMU_PAGE &&
+		    kgenome_emu_bytes_eq(fpg->data + poff, rec->h.code, rec->len)) {
+			e->ic.pred = (uint32_t)(rec - e->ic.rec) + 1u;
+			kgenome_emu_ic_load(ixp, rec);
+			kgenome_emu_step_fill(st, e->rip, rec->len, ixp, rec->inert, ixp->h.code);
+			return 0;
 		}
 		/*
 		 * AND THE FETCH STRAIGHT OUT OF THE PAGE when the whole
@@ -468,6 +485,11 @@ static inline int kgenome_emu_run_fetch(struct kgenome_emu *e, const struct kgen
 			goto fetched;
 		}
 	}
+	/* KNOWN DEFECT VMACC-D1 (2026-11-24, R) [sev L]: a fetch near a page end, or with the cache off, is read through the DATA path.
+	 * Trigger: an instruction in the last 15 bytes of a page, or any fetch with the cache off. Effect: kgenome_emu_mem_rd's watches
+	 * (guard_note, kgenome_emu_libcmp_mem's text-base access count, count_mod_reads) see a fetch as a data read, and only on a MISS, so
+	 * whether they fire depends on the cache's hit rate. Reproducer: none observed (R: the code before a text base is the PE header).
+	 * Fix: fetch through a page_lookup loop with no watch, as the in-page path above does. */
 	if (!kgenome_emu_mem_rd(e, e->rip, code, sizeof *cp)) {
 		/* The tail of a mapping is a legitimate place to be: try
 		 * the shortest fetch that can still hold an instruction
@@ -486,36 +508,46 @@ static inline int kgenome_emu_run_fetch(struct kgenome_emu *e, const struct kgen
 		memset(code + got, 0, sizeof *cp - got);
 	}
 fetched:
-	/*
-	 * DECODED INTO THE CACHE SLOT ITSELF, so that filling it costs
-	 * nothing beyond the decode. The length is not known until
-	 * afterwards, so whether it may be KEPT is decided then - an
-	 * instruction straddling a page boundary depends on two pages
-	 * and this checks one.
-	 */
-	ixp = ent ? &ent->ix : ixbuf;
+	e->ic.decodes++;
 	if (!A->decode(e, code, sizeof *cp, ixp)) {
 		kgenome_emu_fail(e, A, KGENOME_EMU_STOP_DECODE, NULL);
 		return 1;
 	}
 	len = A->len(ixp);
-	/* The slot now holds THIS instruction whether or not it is kept
-	 * below, so what it said about the previous occupant is void. An
-	 * instruction straddling a page is decoded here and not kept; its
-	 * slot's inert flag would otherwise be read as its own, and a real
-	 * instruction stepped over. */
-	if (ent)
-		ent->inert = 0;
-	/* Kept only when it lies inside one page - see `ic`. */
-	if (ent && ((e->rip + len - 1u) &
-		    ~(uint64_t)(KGENOME_EMU_PAGE - 1u))
-		   == (e->rip & ~(uint64_t)(KGENOME_EMU_PAGE - 1u))) {
-		memcpy(ent->bytes, code, len);
-		ent->len = (uint8_t)len;
-		ent->inert = (uint8_t)A->inert(ixp);
-		ent->valid = 1;
+	/* The fetch below a page's end reads the next page, and making that page may have taken the
+	 * cache's memory back for the answer (kgenome_emu_icache_shrink): a record found before is gone. */
+	if (rec && gen != e->ic.gen)
+		rec = NULL;
+	/*
+	 * KEPT only when it lies inside one page - an instruction straddling a page boundary depends
+	 * on two pages and the hit test reads one - and its operands fit a record. A record whose
+	 * bytes changed under it is decoded again into the same record; a new one is appended, the
+	 * cache made larger or emptied first when it is full (kgenome_emu_icache_full).
+	 */
+	if (fpg && e->ic.rec && ixp->n <= KGENOME_EMU_ICACHE_OPS &&
+	    ((e->rip + len - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u)) ==
+	    (e->rip & ~(uint64_t)(KGENOME_EMU_PAGE - 1u))) {
+		struct kgenome_emu_icache *c = &e->ic;
+
+		if (!rec) {
+			if (c->used == c->cap)
+				kgenome_emu_icache_full(e);
+			rec = &c->rec[c->used];
+			kgenome_emu_icache_index(c, e->rip, c->used);
+			c->used++;
+		}
+		rec->va = e->rip;
+		rec->pg = fpg;
+		rec->len = (uint8_t)len;
+		rec->inert = (uint8_t)A->inert(ixp);
+		rec->n = (uint8_t)ixp->n;
+		rec->h = ixp->h;
+		memcpy(rec->op, ixp->op, (size_t)ixp->n * sizeof rec->op[0]);
+		c->pred = (uint32_t)(rec - c->rec) + 1u;
+	} else if (rec) {
+		rec->va = 0;    /* its address now holds an instruction no record may: the record is void */
 	}
-	kgenome_emu_step_fill(st, e->rip, len, ixp, ent, code);
+	kgenome_emu_step_fill(st, e->rip, len, ixp, 0, code);
 	return 0;
 }
 
@@ -720,7 +752,6 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 
 	while (e->insn < e->max_insn) {
 		uint8_t code[16];
-		struct kgenome_emu_insn ixbuf;
 		struct kgenome_emu_run_step st;
 		struct kgenome_emu_insn *ixp;
 		uint64_t next;
@@ -738,7 +769,7 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 
 
 
-		if (kgenome_emu_run_fetch(e, A, &code, &ixbuf, &st))
+		if (kgenome_emu_run_fetch(e, A, &code, &st))
 			break;
 		/* From here on the instruction is `st`; by the handover test e->rip is the TARGET. */
 		ixp = st.ix;
@@ -854,7 +885,7 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 		 * on every first sight of an instruction to save the execution
 		 * of a handful, and the miss path is already the expensive one.
 		 */
-		if (st.ent && st.ent->inert) {
+		if (st.inert) {
 			e->rip = next;
 			continue;
 		}

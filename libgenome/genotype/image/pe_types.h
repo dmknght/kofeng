@@ -43,6 +43,8 @@
 #include <celllysis/arch.h>
 /* For struct kgenome_clr_meta, appended to the view below. */
 #include <genotype/image/clr_types.h>
+/* struct kgenome_starts, carried by the view below. */
+#include <genotype/image/image_starts.h>
 
 #define KGENOME_PE_INFO_VERSION 1
 
@@ -607,6 +609,16 @@ struct kgenome_pe_info {
 	 * fires on every machine with Office on it.
 	 */
 	uint32_t mem_origin;
+
+	/*
+	 * WHAT THIS IMAGE IS (enum kgenome_pe_kind) AND WHERE THE LOADER STARTS IT. APPENDED (2026-11-23), decided ONCE by the
+	 * parse (kgenome_pe_kind_decide, pe_kind.c) after the sections and the CLI header are read. The one carrier of "what kind of
+	 * image": the prefilter's subtype (EXE/DLL/SYS) is computed FROM it; a consumer that asks "is there anything to run, and
+	 * where" reads `starts` (AddressOfEntryPoint and the TLS callbacks), never entry_rva, which stays as the header said it.
+	 */
+	uint8_t  kind;
+	uint8_t  _kind_pad[7];
+	struct kgenome_starts starts;
 };
 
 /*
@@ -633,6 +645,28 @@ enum kgenome_pe_origin {
 	 */
 	KGENOME_PE_ORIGIN_REPLACED
 };
+
+/*
+ * THE KIND OF A PE IMAGE, one decision (kgenome_pe_kind_select, the table at the head of pe_kind.c). Composed from header
+ * fields the loader acts on: the subsystem (NATIVE is a kernel driver, which is also flagged a DLL, so it is tested first),
+ * IMAGE_FILE_DLL, and a CLI header that says COMIMAGE_FLAGS_ILONLY (managed code: the loader hands it to the runtime and does
+ * not run AddressOfEntryPoint; a mixed-mode image holds native code and is the native kind).
+ */
+enum kgenome_pe_kind {
+	KGENOME_PE_K_NONE        = 0,   /* not parsed */
+	KGENOME_PE_K_EXE         = 1,
+	KGENOME_PE_K_DLL         = 2,
+	KGENOME_PE_K_SYS         = 3,   /* subsystem NATIVE: a kernel mode driver */
+	KGENOME_PE_K_MANAGED_EXE = 4,   /* ILONLY CLI header, not a DLL */
+	KGENOME_PE_K_MANAGED_DLL = 5,   /* ILONLY CLI header and IMAGE_FILE_DLL */
+	KGENOME_PE_K_COUNT       = 6
+};
+
+/* Managed code (IL only): no native code to decode or run. */
+static inline int kgenome_pe_kind_managed(unsigned k)
+{
+	return k == KGENOME_PE_K_MANAGED_EXE || k == KGENOME_PE_K_MANAGED_DLL;
+}
 
 /* Non-zero when this view describes an image the loader has already mapped. */
 static inline int kgenome_pe_is_mapped(const struct kgenome_pe_info *p)

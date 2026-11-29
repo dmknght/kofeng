@@ -144,7 +144,7 @@ int main(void)
 			    "a stored entry names no coding");
 
 			e = &l->entry[1];
-			ok_(e->coding[0] == KOF_UNP_LZHUF_LH5 &&
+			ok_(e->coding[0] == KUNCOAT_METHOD_LZHUF_LH5 &&
 			    e->out_hint == 8u,
 			    "the coded one names its coding and the size that "
 			    "ends its stream");

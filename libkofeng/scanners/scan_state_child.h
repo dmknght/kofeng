@@ -10,6 +10,22 @@
 #include "scan_types.h"
 
 /*
+ * WHERE A PRODUCER SAID A CHILD'S PROGRAM WILL BE, and the facts of the file it said it on.
+ *
+ * One record from the declaration to the run: sc->pend.xw (oc_rebuild_oep_range, while the protected file is the
+ * object in hand), sc->child.xw[] at the push, the walk's stack entry, sc->cur.xw, and the request of
+ * kgenome_emu_unp_run_pe (`oep`, `n_oep`, `oep_file`). The file's facts ride with the ranges because the object
+ * run is a rebuild of that file whose header no longer says them (THM6-D1: section 0 read "not compressed" on
+ * every //0 child). `file_set` is 0 when the declaring object was not a PE.
+ */
+struct kof_scan_xw {
+	uint32_t                    n;
+	struct kgenome_emu_oep      r[KGENOME_EMU_EXEC_WATCH];
+	uint32_t                    file_set;
+	struct kgenome_emu_oep_file file;
+};
+
+/*
  * sc->cur: struct kof_scan_cur
  *
  * THE OBJECT IN HAND: facts the walk and the FACTS stage set when an object
@@ -75,17 +91,14 @@ struct kof_scan_cur {
 	 * because the deferred passes above need it at a point where only the
 	 * scanner is still in scope. */
 	uint32_t present;
-	/* And whether this object came out of a packer, which the feed reads
-	 * for the same reason and cannot recover on its own. */
-	uint8_t from_packer;
-	/* And what its producer declared it needs, travelling with it the same
-	 * way cur_from_packer does - the module that said it is long gone by
-	 * the time the object is scanned. */
+	/* (Whether this object came out of a packer is its level, read off `src`:
+	 * kof_src_level_of(src) == KOF_LEVEL_UNPACK. No copy here.) */
+	/* And what its producer declared it needs, travelling with it - the
+	 * module that said it is long gone by the time the object is scanned. */
 	uint32_t             want, want_level;
 	/* Where the module that recognised this object says its program will
 	 * be. Per OBJECT, not per child - see emu_watch in kofsig.h. */
-	struct { uint64_t rva, len; } xw[KGENOME_EMU_EXEC_WATCH];
-	uint32_t n_xw;
+	struct kof_scan_xw xw;
 	/*
 	 * THE HEURISTIC LEVEL THIS SCAN ASKED FOR, as kof_scan_option spells
 	 * it: 0 when heuristics are off, otherwise 1 and up.
@@ -169,7 +182,7 @@ struct kof_scan_cur {
  * their counts reset.
  *
  * Owner: objctx_child.c (the declaring slots and the push), scan_norm.c (the
- * normaliser declares through the same slots), objctx_emu.c (decl, n_xw/xw),
+ * normaliser declares through the same slots), objctx_emu.c (decl, xw),
  * scan_unpack.c. Files that touch it: objctx_child.c, scan_norm.c,
  * objctx_emu.c, scan.c, objctx_script.c.
  */
@@ -226,6 +239,14 @@ struct kof_scan_pend {
 	uint64_t imp_at;
 	int imp_set;
 	int superseded;   /* said, not yet spent */
+	/*
+	 * THE CRC-32 THE CONTAINER STATES FOR THE NEXT CHILD'S BYTES, and the size it states
+	 * them to be - see oc_pend_crc. Compared by kid_spend_claims against the bytes the
+	 * child holds, and spent there; cleared with the rest of the pending set.
+	 */
+	uint64_t crc_len;
+	uint32_t crc;
+	uint8_t crc_set;
 	/*
 	 * WHAT THE DECLARED IMAGE IS TO BE WRITTEN AS - see `as_format` in
 	 * kofsig.h. Pending like every other declaration: set before the child
@@ -345,10 +366,37 @@ struct kof_scan_pend {
 	uint8_t desc_set;
 	/* And what it is for, which is also its name when nothing named it. */
 	uint32_t kind;
-	/* And whether it is evidence rather than a scan target of its own - see
-	 * kof_src_declare_evidence_only in objsrc.h. Spent by kid_push beside
+	/*
+	 * AND HOW IT COMES FROM THIS OBJECT - enum kof_child_level - when a producer of the HOST
+	 * makes it (the view, the embedded objects, the declared entries, an island): said through
+	 * oc_child_declare, spent by oc_kid_push. Zero while a module runs: a module's level is its
+	 * step, read at the push, and a host level said during a module's turn is refused there.
+	 */
+	uint8_t level;
+	/* And whether it holds all of what it is of (enum kof_child_state) and, when it does not,
+	 * why (enum kof_broken): the child's own object carries it, see oc_kid_push. */
+	uint8_t state, reason;
+	/* And whether its bytes are a patch of the layer's existing child, at `patch_at` (kof_rebuild_state). */
+	uint8_t patch;
+	uint64_t patch_at;
+	/* And what the step did to its bytes and where in this object they were read from: the sink's
+	 * record (sink.xf, sink.from), handed here when the sink is closed (zero and the window's
+	 * offset for a window), read by oc_kid_push. */
+	uint32_t xf, xf_method;
+	uint64_t from;
+	uint8_t  from_set;
+	/* And whether its bytes are the image the object's emulated run assembled (oc_rebuild_take of a
+	 * KOF_EMU_RGN_IMAGE region): then the ciphertext the run left (sc->emu.cipher) is the child's, and
+	 * what it decrypted is this object's (sc->obj.emu.cipher_decrypted) - oc_kid_push spends both. */
+	uint8_t  cipher_emu;
+	/* And whether it stands for the object that produces it - see
+	 * kof_src_declare_stands_for_parent in objsrc.h. Spent by kid_push beside
 	 * `kind` and cleared there whatever happens to the child. */
-	uint8_t evidence_only;
+	uint8_t stands_for_parent;
+	/* And where in this object (a text) it was taken from, when the producer said - see kof_src_declare_place in objsrc.h.
+	 * Spent and cleared beside `stands_for_parent`. */
+	uint8_t place_set;
+	uint64_t place_at, place_line, place_col;
 	/* And which entry it is the content of, or KOF_ENTRY_NONE. */
 	uint32_t entry;
 	/* And what the producing module says has to be DONE to it, in the same
@@ -365,8 +413,7 @@ struct kof_scan_pend {
 	 * sc->xw, which is cleared per object - so a module declared them, the
 	 * child was pushed, the clear ran, and every run saw none.
 	 */
-	uint32_t n_xw;
-	struct { uint64_t rva, len; } xw[KGENOME_EMU_EXEC_WATCH];
+	struct kof_scan_xw xw;
 };
 
 /*
@@ -386,20 +433,27 @@ struct kof_scan_pend {
 struct kof_scan_child {
 	struct kof_objsrc **list;
 	/*
-	 * Per child: was it produced by an EXECUTABLE PACKER rather than by a
-	 * container. Parallel to `kids` because it is a property of the child's
-	 * provenance and has to travel with it onto the work list, where the
-	 * module that made it is long out of scope.
+	 * Per child: WHICH MEMBER OR PLACE OF THIS OBJECT IT IS, as the same-object rule reads it
+	 * (oc_kid_push): 0 for a child that has no identity and is always new, otherwise a kind in
+	 * the top two bits (OC_KEY_ENTRY, OC_KEY_FROM, OC_KEY_ONE) over the value. Whether a packer
+	 * produced it is not here: it is the child's level (kof_src_level_of), the one carrier.
 	 */
-	uint8_t *packer;
+	uint64_t *key;
+	/*
+	 * AND THE INDEX THAT FINDS ONE BY ITS KEY: open addressing over `hcap` slots (a power of two, at
+	 * least twice `cap`), each the child's index plus one, 0 empty. The same-object rule asks it once a
+	 * push, so a container of 65535 members costs 65535 probes, not 65535 squared over two compares
+	 * (measured: a linear search took view_tables' zip of 65535 entries from under 2 s to 9.9 s at -O0).
+	 */
+	uint32_t *hix;
+	uint32_t hcap;
 	/* What each child's producer declared it needs. Parallel to `kids` for
 	 * the reason kid_packer is: the claim is the child's and the module
 	 * that made it is out of scope by the time the child is reached. */
 	uint32_t *want;
 	uint32_t *want_level;
-	/* One count and KGENOME_EMU_EXEC_WATCH (rva,len) pairs per child, flat. */
-	uint32_t *n_xw;
-	uint64_t *xw;
+	/* What the producer declared about each child's program (struct kof_scan_xw), one per child. */
+	struct kof_scan_xw *xw;
 	/*
 	 * The family the producing unpacker DECODES, per child, or NULL.
 	 *
@@ -414,39 +468,20 @@ struct kof_scan_child {
 	const struct kof_module **derived_by;
 	uint32_t            n, cap;
 	/*
-	 * HOW MANY OF n_kids ARE VIEWS RATHER THAN PAYLOADS.
+	 * HOW MANY OF THEM ARE OF EACH LEVEL (enum kof_child_level), counted where the level is stamped
+	 * (oc_kid_push, a new child; a production that replaced an earlier one is not counted twice) - the
+	 * one carrier, read by every question of the kind "did this object OPEN into something" (sx_opened).
 	 *
-	 * "This object produced children" is read as "something came out of it,
-	 * so a rule that guessed at what it was has been answered by the thing
-	 * itself" - and on that reading every rule heuristic on the object is
-	 * withdrawn. See where out->v is filtered in scan.c.
-	 *
-	 * A normalised view breaks that reading. Nothing came out of the
-	 * object; the same object was written down again more plainly. Counting
-	 * it withdrew findings that were correct, and it did so on almost every
-	 * binary, because a view is made for any executable of 4 KB or more
-	 * with a long zero run in it. Measured as a silent detection loss: an
-	 * ELF of the exact shape Heur:Shellcode exists for reported it at 176
-	 * bytes and said nothing at 4216, with no difference between the two
-	 * but the view.
-	 *
-	 * Counted rather than flagged because a view is still a child in every
-	 * other respect - it is scanned, it is budgeted, it is freed - and only
-	 * this one question needs to tell them apart.
+	 * WHY IT IS ASKED. "This object produced children" is read as "something came out of it, so a rule
+	 * that guessed at what it was has been answered by the thing itself" - and a NORMALIZE child breaks
+	 * that reading: nothing came out, the same object was written down again more plainly (measured: an
+	 * ELF of the exact shape Heur:Shellcode exists for reported it at 176 bytes and said nothing at 4216,
+	 * with no difference but the view). An EMBEDDED child does not either: nothing declared that the host
+	 * carries a file, the host is a whole program with something glued to it and still worth every later
+	 * step (see KOF_ANALYZE_CARVE). It was two counters, one of views and one of carves, kept apart from the child's
+	 * own record; the script's form view and its islands were counted by neither (the defect recorded as CH-2).
 	 */
-	uint32_t n_views;
-	/*
-	 * And how many are CARVED - a payload found by searching, not a
-	 * rendering and not an unpacking.
-	 *
-	 * The analysis steps stop at the first one that produces a child,
-	 * because a child usually replaces its parent as the subject. A carve
-	 * does not: nothing declared that an ELF is carrying a file, so the
-	 * host is a whole program that happens to have something glued to it
-	 * and is still worth every later step. Counted out for the same reason
-	 * n_views is - see KOF_ANALYZE_CARVE.
-	 */
-	uint32_t n_carved;
+	uint32_t n_lvl[KOF_LEVEL_COUNT];
 };
 
 /*
@@ -511,6 +546,22 @@ struct kof_scan_emu {
 	}                         rgn[KOF_EMU_RGN_MAX];
 	uint32_t n_rgn;
 	/*
+	 * A FORCED RUN'S CASE (routine v2, objctx_emu_dispatch.c): what the events decided (enum oc_emu_case) and the
+	 * event that decided it, the handover the unpacker case is captured at, the parent's layout the regions were
+	 * labelled against, and the buffers an EXPORT_CALL captured (once each, exact). Owned here; freed with the run
+	 * (kof_scan_emu_release) and charged to the ledger (`v2_held`).
+	 */
+	struct {
+		uint32_t state, decided_by;
+		uint64_t decided_insn, handoff_at;
+		uint32_t handoff_from, handoff_to;
+		struct kgenome_emu_rng *layout;
+		uint32_t n_layout;
+		struct oc_emu_export { uint64_t va, n; uint8_t *p; } *exp;
+		uint32_t n_exp, cap_exp;
+		uint64_t v2_held;
+	} v2;
+	/*
 	 * WHAT THIS RUN HOLDS THAT THE LEDGER KNOWS ABOUT: `held` is the assembled image
 	 * and the copies of the written regions (the gather made them, the engine owns
 	 * them until the module returns), charged when gathered and given back when
@@ -521,6 +572,16 @@ struct kof_scan_emu {
 	uint64_t held;
 	/* What the machine has been granted by emu_account and not yet returned. */
 	uint64_t charged;
+	/*
+	 * WHAT THE RUN DID TO THE OBJECT'S CIPHERTEXT (THM-10): compared page by page by the harvest
+	 * (emu_gather_pe_image) over the ranges the object carries (kof_src_cipher_of), against the image
+	 * the run assembled. `cipher` is what is still the same bytes, in the IMAGE's offsets (its RVAs),
+	 * coalesced, owned and freed with the run (kof_scan_emu_release); `cipher_done` is how many bytes
+	 * of it the run changed. Spent by the push of that image (pend.cipher_emu).
+	 */
+	struct kof_range *cipher;
+	uint32_t n_cipher;
+	uint64_t cipher_done;
 };
 
 /*
@@ -561,10 +622,22 @@ struct kof_scan_sink {
 	 * cut and the parent's entry loop is not told to stop. `refuse` is set when the
 	 * sink was closed BY the cut (OC_REFUSE_*): the rest of that entry is refused,
 	 * and a module's own close of it answers "made". Both end where the next entry
-	 * begins (oc_entry_begin, oc_child) and at every discard.
+	 * begins (oc_entry_begin, oc_rebuild_done) and at every discard.
 	 */
 	uint32_t cut;
 	uint8_t  refuse;
+	/*
+	 * WHAT WAS DONE TO THE BYTES OF THE CHILD BEING BUILT - KOF_XF_* bits, and the method of the
+	 * last decoder that ran (enum kuncoat_method) - set by the primitive that made them (emit,
+	 * unpack, decrypt, emu_take, image, derive, gather), handed to the child when it is closed
+	 * and cleared with the sink. A window carries none: it is the parent's bytes.
+	 */
+	uint32_t xf, xf_method;
+	/* And where in the parent the first byte of it was read from (the window's or the coded
+	 * range's offset), when a primitive read the parent: what tells a second production of the
+	 * same member or place from a new one (oc_kid_push, the same-object rule). */
+	uint64_t from;
+	uint8_t  from_set;
 };
 
 /*

@@ -4,7 +4,9 @@
  * permission and offset spellings) are the stubs of kx_dash_stubs.h.
  *
  *   HEADER     the overview's format block of hk.h's objects in all four class x order shapes and as ET_REL, and of a PE, against the
- *              bytes (an independent reader): format, arch, symbols, entry (address, section, file offset, permission), layout and the declared counts, in that order (one fact per row)
+ *              bytes (an independent reader): format and type, arch and byte order, symbols, entry (address, section, file offset, permission)
+ *              and the declared counts, in that order, ONE FACT PER LINE (a continuation line under its label, no joined facts); the PE's
+ *              CLI header and certificate table the same way; the retired rows (ELF layout; PE stub, summary, overlay) absent
  *   REGIONS    the share of each region, the partition check and its MISMATCH row, the object no parser divides
  *   ANOMALIES  the parser's bits by name, the reconstructed payload, no parser, and none
  *   LAYOUT     both tables: columns, kept rows, declared and not-shown counts, every cell against the bytes; hostile counts, an escape in
@@ -33,6 +35,7 @@
 #include "kx_dash_stubs.h"
 
 #include <math.h>
+#include <genotype/image/offmap.h>
 
 #include "../../kofexamine/kv_dashdata.c"
 
@@ -123,6 +126,21 @@ static int row_index(const struct dash_block *b, const char *label)
 
 /* ================================================================================ HEADER */
 
+/* ONE FACT PER LINE: no row of the format block joins two facts with the separator (U+00B7) the old rows used, and every
+ * continuation row (blank label) follows a labelled row. */
+static void no_joined_facts(const struct dash_block *b)
+{
+	uint32_t i;
+	char t[200];
+
+	for (i = 0; i < b->n; i++) {
+		row_text(&b->row[i], t, sizeof t);
+		CK(strstr(t, "\xc2\xb7") == NULL);
+		if (strcmp(b->row[i].label, " ") == 0)
+			CK(i > 0);
+	}
+}
+
 static void header_elf_shapes(void)
 {
 	int is64, be, rel;
@@ -137,39 +155,42 @@ static void header_elf_shapes(void)
 				obj_elf(&E);
 				dash_header(&OB, &BK);
 				CK(strcmp(BK.head, "ELF") == 0 && BK.not_shown == 0);
-				/* one fact per row: format, arch, symbols, entry (not for a relocatable), layout; the size is the Object block's */
-				CK(row_index(&BK, "format") == 0 && row_index(&BK, "arch") == 1 && row_index(&BK, "symbols") == 2);
-				CK(row_index(&BK, "entry") == (rel ? -1 : 3) && row_index(&BK, "layout") == (rel ? 3 : 7) && find_row(&BK, "size") == NULL);
+				/* one fact per line (owner, 2026-11-19): format / type, arch / byte order, symbols, entry and its three numbers
+				 * (not for a relocatable); the "layout" row is retired (the Segments and Sections tabs count them) and the size
+				 * is the Object block's */
+				CK(row_index(&BK, "format") == 0 && strcmp(BK.row[1].label, " ") == 0 && row_index(&BK, "arch") == 2 &&
+				   strcmp(BK.row[3].label, " ") == 0 && row_index(&BK, "symbols") == 4);
+				CK(row_index(&BK, "entry") == (rel ? -1 : 5) && find_row(&BK, "layout") == NULL && find_row(&BK, "size") == NULL);
 				CK(find_row(&BK, "permission") == NULL && find_row(&BK, "section") == NULL);
-				CK(BK.n == (rel ? 4u : 8u) && find_row(&BK, "segments") == NULL && find_row(&BK, "sections") == NULL);   /* matching counts add no row */
+				CK(BK.n == (rel ? 5u : 9u) && find_row(&BK, "segments") == NULL && find_row(&BK, "sections") == NULL);   /* matching counts add no row */
+				no_joined_facts(&BK);
 				row_text(find_row(&BK, "format"), t, sizeof t);
-				snprintf(want, sizeof want, "ELF \xc2\xb7 %s", rel ? "ET_REL" : "ET_EXEC");
+				CK(strcmp(t, "ELF") == 0);
+				row_text(&BK.row[1], t, sizeof t);
+				snprintf(want, sizeof want, "%-15s %s", "type", rel ? "ET_REL" : "ET_EXEC");
 				CK(strcmp(t, want) == 0);
 				CK((uint64_t)(rel ? 1 : 2) == rd(E.b + 16, 2, be));
 				row_text(find_row(&BK, "arch"), t, sizeof t);
-				snprintf(want, sizeof want, "%s \xc2\xb7 %s", rd(E.b + 18, 2, be) == 62 ? "x86-64 64-bit" : "x86 32-bit",
-					 be ? "big-endian" : "little-endian");
+				CK(strcmp(t, rd(E.b + 18, 2, be) == 62 ? "x86-64 64-bit" : "x86 32-bit") == 0);
+				row_text(&BK.row[3], t, sizeof t);
+				snprintf(want, sizeof want, "%-15s %s", "byte order", be ? "big-endian" : "little-endian");
 				CK(strcmp(t, want) == 0);
 				row_text(find_row(&BK, "symbols"), t, sizeof t);
 				CK(strstr(t, "stripped") != NULL && strstr(t, "static") == NULL && strstr(t, "dynamic") == NULL);
 				if (!rel) {
 					row_text(find_row(&BK, "entry"), t, sizeof t);
 					CK(strcmp(t, "R-X at .text") == 0 || strncmp(t, "R-X at ", 7) == 0);   /* the segment's permission, then the section */
-					row_text(&BK.row[4], t, sizeof t);
+					row_text(&BK.row[6], t, sizeof t);
 					snprintf(want, sizeof want, "%-15s 0x", "virtual address");
 					CK(strncmp(t, want, strlen(want)) == 0 &&
 					   strtoull(t + strlen(want) - 2, NULL, 16) == rd(E.b + 24, is64 ? 8 : 4, be));
-					row_text(&BK.row[5], t, sizeof t);
+					row_text(&BK.row[7], t, sizeof t);
 					snprintf(want, sizeof want, "%-15s 0x", "file offset");
 					CK(strncmp(t, want, strlen(want)) == 0);
-					row_text(&BK.row[6], t, sizeof t);
+					row_text(&BK.row[8], t, sizeof t);
 					snprintf(want, sizeof want, "%-15s 0x", "section offset");
 					CK(strncmp(t, want, strlen(want)) == 0);
 				}
-				row_text(find_row(&BK, "layout"), t, sizeof t);
-				snprintf(want, sizeof want, "%s%llu sections", rel ? "" : "1 loadable segment \xc2\xb7 ",
-					 (unsigned long long)rd(E.b + (is64 ? 60u : 48u), 2, be));
-				CK(strcmp(t, want) == 0);
 			}
 }
 
@@ -190,10 +211,10 @@ static void header_hostile(void)
 	hk_w(E.b + 16, 0x102, 2, 0);
 	obj_elf(&E);
 	dash_header(&OB, &BK);
-	row_text(find_row(&BK, "format"), t, sizeof t);
+	row_text(&BK.row[row_index(&BK, "format") + 1], t, sizeof t);       /* the type, under the format */
 	CK(strstr(t, "type 258") != NULL && strstr(t, "ET_") == NULL);
 	/* a normalised view has no format block (its header is its parent's) */
-	OB.entry_kind = KOF_ENT_NORMALIZED;
+	OB.level = KOF_LEVEL_NORMALIZE;
 	dash_header(&OB, &BK);
 	CK(BK.n == 0 && BK.head[0] == 0 && !dash_has_header(&OB));
 	/* nor does an object nothing parsed */
@@ -206,33 +227,80 @@ static void header_pe_rows(void)
 {
 	int plus;
 
-	char rva_pfx[32], fo_pfx[32];
+	char rva_pfx[32], fo_pfx[32], so_pfx[32];
 
 	snprintf(rva_pfx, sizeof rva_pfx, "%-15s 0x", "RVA");
 	snprintf(fo_pfx, sizeof fo_pfx, "%-15s 0x", "file offset");
+	snprintf(so_pfx, sizeof so_pfx, "%-15s 0x", "section offset");
 	for (plus = 0; plus < 2; plus++) {
-		char t[200];
+		char t[200], want[80];
+		const char *tn;
+		int k;
 
 		obj_pe(plus);
+		tn = kof_inspect_subtype_name(KOF_FMT_PE, OB.ctx.subtype);
+		k = tn ? 1 : 0;         /* the type, under the format, when the engine names one */
+		/* the facts the owner retired stay out however the header reads (owner, 2026-11-19): stub, summary, overlay */
+		PI.overlay_off = 0x1000;
+		PI.overlay_len = 0x200;
+		PI.clr_len = 0;         /* the managed and signed cases come below */
+		PI.cert_len = 0;
 		dash_header(&OB, &BK);
 		CK(strcmp(BK.head, "PE") == 0);
-		CK(row_index(&BK, "format") == 0 && row_index(&BK, "arch") == 1 && row_index(&BK, "entry") == 2 && find_row(&BK, "size") == NULL);
-		CK(find_row(&BK, "stub") && find_row(&BK, "summary") && !find_row(&BK, "sections") && !find_row(&BK, "headers"));
+		CK(row_index(&BK, "format") == 0 && row_index(&BK, "arch") == 1 + k && row_index(&BK, "entry") == 2 + k && find_row(&BK, "size") == NULL);
+		CK(!find_row(&BK, "stub") && !find_row(&BK, "summary") && !find_row(&BK, "overlay") && !find_row(&BK, "sections") && !find_row(&BK, "headers"));
+		CK(!find_row(&BK, "CLI header") && !find_row(&BK, "signature"));
+		CK(BK.n == (uint32_t)(6 + k));
+		no_joined_facts(&BK);
 		row_text(find_row(&BK, "format"), t, sizeof t);
-		CK(strncmp(t, plus ? "PE32+" : "PE32", plus ? 5u : 4u) == 0);
+		CK(strcmp(t, plus ? "PE32+" : "PE32") == 0);
+		if (tn) {
+			row_text(&BK.row[1], t, sizeof t);
+			snprintf(want, sizeof want, "%-15s %s", "type", tn);
+			CK(strcmp(t, want) == 0);
+		}
 		CK(rd(P.b + PI.lfanew + 4, 2, 0) == PI.machine);
 		row_text(find_row(&BK, "arch"), t, sizeof t);
-		CK(strstr(t, OB.ctx.arch == KGENOME_ARCH_X86_64 ? "x86-64 64-bit" : "x86 32-bit") != NULL);
+		CK(strcmp(t, OB.ctx.arch == KGENOME_ARCH_X86_64 ? "x86-64 64-bit" : "x86 32-bit") == 0);
 		row_text(find_row(&BK, "entry"), t, sizeof t);
 		CK(strstr(t, " at ") != NULL);
-		row_text(&BK.row[3], t, sizeof t);
+		row_text(&BK.row[3 + k], t, sizeof t);
 		CK(strncmp(t, rva_pfx, strlen(rva_pfx)) == 0);
-		row_text(&BK.row[4], t, sizeof t);
+		row_text(&BK.row[4 + k], t, sizeof t);
 		CK(strncmp(t, fo_pfx, strlen(fo_pfx)) == 0);
-		row_text(&BK.row[5], t, sizeof t);
-		CK(strncmp(t, "section offset ", 15) == 0);
-		row_text(find_row(&BK, "stub"), t, sizeof t);
-		CK(strstr(t, "NT headers at file offset 0x") != NULL && strstr(t, "headers end at 0x") != NULL && strstr(t, "lfanew") == NULL);
+		row_text(&BK.row[5 + k], t, sizeof t);
+		CK(strncmp(t, so_pfx, strlen(so_pfx)) == 0);
+
+		/* a managed image and a signed one: each fact of the CLI header and of the certificate table on its own line */
+		PI.clr_off = 0x208;
+		PI.clr_len = 72;
+		PI.clr_entry_token = 0x06000072u;
+		PI.cert_off = 0x8800;
+		PI.cert_len = 0x1a40;
+		dash_header(&OB, &BK);
+		no_joined_facts(&BK);
+		{
+			int c = row_index(&BK, "CLI header"), g = row_index(&BK, "signature");
+			static const char *const cli[3][2] = { { "file offset", "0x208" }, { "size", "72 bytes" }, { "entry token", "0x06000072" } };
+			static const char *const sig[2][2] = { { "file offset", "0x8800" }, { "size", "6720 bytes (6.5 KiB)" } };
+			int j;
+
+			CK(c == 6 + k && g == c + 4 && BK.n == (uint32_t)(g + 3));
+			row_text(&BK.row[c], t, sizeof t);
+			CK(strcmp(t, "managed (.NET)") == 0);
+			for (j = 0; c >= 0 && j < 3; j++) {
+				row_text(&BK.row[c + 1 + j], t, sizeof t);
+				snprintf(want, sizeof want, "%-15s %s", cli[j][0], cli[j][1]);
+				CK(strcmp(BK.row[c + 1 + j].label, " ") == 0 && strcmp(t, want) == 0);
+			}
+			row_text(&BK.row[g >= 0 ? g : 0], t, sizeof t);
+			CK(strcmp(t, "certificate table") == 0);
+			for (j = 0; g >= 0 && j < 2; j++) {
+				row_text(&BK.row[g + 1 + j], t, sizeof t);
+				snprintf(want, sizeof want, "%-15s %s", sig[j][0], sig[j][1]);
+				CK(strcmp(BK.row[g + 1 + j].label, " ") == 0 && strcmp(t, want) == 0);
+			}
+		}
 	}
 }
 
@@ -456,10 +524,10 @@ static void layout_hostile(void)
 	obj_elf(&E);
 	dash_layout(&OB, DASH_LAY_SEC, &t);
 	CK(t.n_col == 0 && strcmp(t.none, "no section headers") == 0);
-	/* a normalised view and an object nothing parsed: both tables say why, in one sentence */
-	OB.entry_kind = KOF_ENT_NORMALIZED;
+	/* a normalised view the engine carried no description for, and an object nothing parsed: both tables say why, in one sentence */
+	OB.level = KOF_LEVEL_NORMALIZE;
 	dash_layout(&OB, DASH_LAY_SEG, &t);
-	CK(t.n_col == 0 && strstr(t.none, "normalised view") != NULL);
+	CK(t.n_col == 0 && strstr(t.none, "normalised view") != NULL && strstr(t.none, "engine carried no image description") != NULL);
 	memset(&OB, 0, sizeof OB);
 	dash_layout(&OB, DASH_LAY_SEC, &t);
 	CK(t.n_col == 0 && strstr(t.none, "not a parsed ELF or PE") != NULL);
@@ -493,6 +561,74 @@ static void layout_pe(void)
 			CK(strtoull(c[7], NULL, 16) == rd(h + 36, 4, 0));
 		}
 	}
+}
+
+/* A NORMALISED VIEW OF A PE AND OF AN ELF (PESEC-D1, the defect NV-1B recorded at is_pe): the tables read the ENGINE's description of the
+ * view (kof_result.image, copied by kv_collect.c into ob->info, img_declared set), the parent's moved through the view's offmap.
+ * Red on the old viewer: is_pe / is_elf refused every view, so both tables said "not a parsed ELF or PE". The description here is
+ * moved by kgenome_*_info_remap through a table that takes 0x80 bytes out before the second section, so a cell that showed the
+ * parse of the view's bytes (the parent's offsets) would differ from the one asserted. */
+static void layout_view(void)
+{
+	static const uint64_t from[2] = { 0, 0x400 }, to[2] = { 0, 0x380 };
+	struct kgenome_offmap m;
+	struct dash_table t, sg;
+	static struct dash_infect LI;
+	char c[DASH_COLS][DASH_CELL], want[32];
+	uint32_t i;
+
+	/* PE: the view's sections at their moved offsets; no segments, as for any PE */
+	obj_pe(0);
+	m.from = from; m.to = to; m.n = 2; m.from_end = P.n; m.to_end = P.n - 0x80u;
+	kgenome_pe_info_remap(&PI, &m);
+	OB.level = KOF_LEVEL_NORMALIZE;
+	OB.img_declared = 1;
+	dash_layout(&OB, DASH_LAY_SEC, &t);
+	dash_layout(&OB, DASH_LAY_SEG, &sg);
+	CK(t.n_col == 9u && t.n_row == 3u && t.none == NULL);
+	CK(sg.n_col == 0 && strstr(sg.none, "mapped by its sections") != NULL);
+	for (i = 0; i < t.n_row; i++) {
+		uint64_t off = rd(P.b + P.sec + i * 40u + 20u, 4, 0);
+
+		dash_layout_cell(&OB, DASH_LAY_SEC, i, c);
+		snprintf(want, sizeof want, "0x%llx", (unsigned long long)(off < 0x400u ? off : off - 0x80u));
+		CK(strcmp(c[1], PI.sec[i].name) == 0 && strcmp(c[4], want) == 0);
+	}
+	/* the Infection table lists the view's regions, not "not a parsed ELF or PE" */
+	dash_infect_load(&OB, &LI);
+	CK(LI.why != DASH_NA);
+	/* the same view without the engine's description: no table, and the sentence says the engine carried none */
+	OB.img_declared = 0;
+	dash_layout(&OB, DASH_LAY_SEC, &t);
+	CK(t.n_row == 0 && t.n_col == 0 && strstr(t.none, "engine carried no image description") != NULL);
+	dash_infect_load(&OB, &LI);
+	CK(LI.why == DASH_NA);
+
+	/* ELF: both tables, the sections at their moved offsets */
+	hk_elf(&E, 1, 0, 0);
+	obj_elf(&E);
+	{
+		static const uint64_t ef[2] = { 0, 0x80 }, et[2] = { 0, 0x70 };
+
+		m.from = ef; m.to = et; m.n = 2; m.from_end = E.n; m.to_end = E.n - 0x10u;
+	}
+	kgenome_elf_info_remap(&EI, &m);
+	OB.level = KOF_LEVEL_NORMALIZE;
+	OB.img_declared = 1;
+	dash_layout(&OB, DASH_LAY_SEC, &t);
+	dash_layout(&OB, DASH_LAY_SEG, &sg);
+	CK(t.n_col == 12u && t.n_row == EI.sec_count && t.n_row == 6u && sg.n_col == 9u && sg.n_row == EI.seg_count);
+	for (i = 1; i < t.n_row; i++) {
+		dash_layout_cell(&OB, DASH_LAY_SEC, i, c);
+		snprintf(want, sizeof want, "0x%llx", (unsigned long long)EI.sec[i].file_off);
+		CK(strcmp(c[5], want) == 0 && EI.sec[i].file_off < rd(E.b + E.sh + i * E.sh_ent + 24u, 8, 0));
+	}
+	OB.img_declared = 0;
+	dash_layout(&OB, DASH_LAY_SEG, &sg);
+	CK(sg.n_col == 0 && strstr(sg.none, "engine carried no image description") != NULL);
+	free(LI.row);
+	memset(&LI, 0, sizeof LI);
+	memset(&OB, 0, sizeof OB);
 }
 
 /* ================================================================================ SYMBOLS */
@@ -1141,7 +1277,8 @@ static void shell_rows(void)
 	CK(SHL.why == DASH_NA && SHL.n == 0 && t.n_col == 0 && strstr(t.none, "not an executable image") != NULL);
 }
 
-/* The strip of the Infection book: two labels, in the owner's order; the dashboard's stays five. */
+/* The strip of the Infection book: Infected data alone, Shellcode is switched off (owner, 2026-11-19; bar_enabled BI_INFECTION);
+ * the dashboard's stays five. */
 static void infect_tabs(void)
 {
 	struct view *v = calloc(1, sizeof *v);
@@ -1149,12 +1286,13 @@ static void infect_tabs(void)
 
 	CK(dash_tabs(v, &OB, lab) == 5u && strcmp(lab[0], "Overview") == 0);
 	v->prop_inf = 1;
-	CK(dash_tabs(v, &OB, lab) == 2u && strcmp(lab[0], "Infected data") == 0 && strcmp(lab[1], "Shellcode") == 0);
+	memset(lab, 0, sizeof lab);
+	CK(dash_tabs(v, &OB, lab) == 1u && strcmp(lab[0], "Infected data") == 0 && lab[1][0] == 0);
 	free(v);
 }
 
 /* A script or a text (KV_CAP_TEXT) has no segment, section, import or export table: its strip is the Overview alone (owner,
- * 2026-11-14), and a click reaches no other page because the strip draws no other label. Every format value is walked, so a
+ * 2026-11-14), and a click reaches no other page because the strip draws no other label; a script's strip is Overview and Nucleo (owner 2026-11-23). Every format value is walked, so a
  * format read as text that kept the binary tabs, or an executable that lost them, fails here. */
 static void text_tabs(void)
 {
@@ -1169,13 +1307,15 @@ static void text_tabs(void)
 		OB.ctx.format = (uint8_t)f;
 		memset(lab, 0, sizeof lab);
 		n = dash_tabs(v, &OB, lab);
-		if (kv_cap((uint8_t)f, KV_CAP_TEXT))
+		if (f == KOF_FMT_SCRIPT)
+			CK(n == 2u && strcmp(lab[0], "Overview") == 0 && strcmp(lab[1], "Nucleo") == 0 && lab[2][0] == 0);
+		else if (kv_cap((uint8_t)f, KV_CAP_TEXT))
 			CK(n == 1u && strcmp(lab[0], "Overview") == 0 && lab[1][0] == 0);
 		else
 			CK(n == 5u && strcmp(lab[1], "Segments") == 0 && strcmp(lab[4], "Exports") == 0);
 	}
 	OB.ctx.format = KOF_FMT_SCRIPT;
-	CK(dash_tabs(v, &OB, lab) == 1u);
+	CK(dash_tabs(v, &OB, lab) == 2u);       /* owner 2026-11-23: a script's strip is Overview and Nucleo */
 	OB.ctx.format = KOF_FMT_TEXT;
 	CK(dash_tabs(v, &OB, lab) == 1u);
 	OB.ctx.format = KOF_FMT_ELF;
@@ -1183,7 +1323,7 @@ static void text_tabs(void)
 	/* the Infection book is not the dashboard's strip and does not change */
 	v->prop_inf = 1;
 	OB.ctx.format = KOF_FMT_SCRIPT;
-	CK(dash_tabs(v, &OB, lab) == 2u && strcmp(lab[0], "Infected data") == 0);
+	CK(dash_tabs(v, &OB, lab) == 1u && strcmp(lab[0], "Infected data") == 0);
 	free(v);
 }
 
@@ -1228,8 +1368,11 @@ static void centi_core(void)
 	for (i = 0; i < 256; i++)
 		h[i] = 3;
 	CK(kentropy_hist_centi(h, 768) == 800);
+	CK(kentropy_hist_real(h, 768) == 8.0);                    /* exactly: every byte value equally often */
+	CK(kentropy_hist_real(NULL, 5) == 0.0);
 	h[0] = 1000000;                               /* a bucket above the total: clamped, still within 0..800 */
 	CK(kentropy_hist_centi(h, 768) <= 800u);
+	CK(kentropy_hist_real(h, 768) <= 8.0);
 	/* every histogram over three symbols with counts 0..14: within the rounding of the double oracle */
 	for (a = 0; a < 15; a++)
 		for (b = 0; b < 15; b++)
@@ -1247,6 +1390,9 @@ static void centi_core(void)
 				h[0] = a; h[1] = b; h[2] = c;
 				got = kentropy_hist_centi(h, n);
 				CK(fabs((double)got / 100.0 - e) <= 0.0055);                   /* rounding to a hundredth (0.005) plus the 12-bit log (0.00025) */
+				/* the real value (metafloat 2026-11-29, owner: "cái dấu . thì convert sang float"): the same 12-bit log, no rounding.
+				 * RED on metafix: there was no such number, the hundredths were all there was */
+				CK(fabs(kentropy_hist_real(h, n) - e) <= 1.0 / 4096.0);
 			}
 }
 
@@ -1367,21 +1513,132 @@ static void count_text(void)
 }
 
 /*
- * A SCRIPT's overview is its islands (owner 2026-11-14): the value row in the block, then a table (offset, place, bytes, ObfScore, nucleo; the counts are no
- * columns) with one row per record of the engine's set, in its order - every cell the one kof_script_obf gave, read here from that same set (the oracle), so
- * the data computes nothing of its own. The islands are the ENGINE's (its island table, level 0 of the server layer, any kind: a php
- * tag, a server <script> body), not a list the measure finds. Asked once: a second build reads the kept set. A script with no code says so; a binary is no script.
+ * A SCRIPT's overview is its obfuscation scores (owner 2026-11-22, 2026-11-23): ONE table, every row a record the ENGINE made - the object's own
+ * (kof_result.obf: its unit, then each place of its island table when there are two or more) and then the own unit of each island child under it in
+ * the tree, with no click (owner 2026-11-23: island extraction is a branch of the recursive loop, the score a stage of every script object's
+ * pipeline). The heads are MaLeWo and Jen-Shannon by those names exactly; each score is the engine's number with two decimals, coloured by the
+ * interface's ranges; nothing is scored here. The objects come from a real scan (the engine is the oracle: its records are compared cell by cell),
+ * laid out as the viewer's collector lays them (walk order, depth from the name, heur the result, the records copied). No code, no model, a limit,
+ * a refused copy and a cut 3-gram read are said, not shown as numbers.
  */
+static void score_text(const struct kof_obf_score *r, int alg, char *out, size_t cap)
+{
+	snprintf(out, cap, "%.2f%s", alg ? r->jsd3 : r->malewo, alg && (r->flags & KOF_OBF_F_JSD_CUT) ? "+" : "");
+}
+
+static kof_engine  *KE;
+static kof_scanner *KS;
+
+/* The viewer's collector, as far as these pages read it: one object per result, in walk order, its depth the name's "//" count, `heur` the result
+ * with its borrowed pointers cleared, and the engine's obfuscation records copied (kv_collect.c, obf_keep). */
+static int collect(const char *name, const void *bytes, uint64_t len, const struct kof_result *res, void *user)
+{
+	struct view *v = user;
+	struct object *o;
+	uint32_t k, d = 0;
+
+	(void)bytes;
+	if (v->n_obj >= MAX_OBJ)
+		return 0;
+	for (k = 0; name[k]; k++)
+		d += name[k] == '/' && name[k + 1] == '/';
+	o = &v->obj[v->n_obj++];
+	memset(o, 0, sizeof *o);
+	o->depth = d;
+	o->ctx.format = KOF_FMT_SCRIPT;
+	o->entry_kind = res->entry_kind;
+	o->level = res->level;
+	o->buf = kof_buf_make(NULL, len);
+	o->heur = *res;
+	o->heur.diag = NULL;
+	o->heur.lineage = NULL;
+	o->heur.lineage_in = NULL;
+	o->heur.opened_by = NULL;
+	o->heur.packer_build = NULL;
+	o->heur.image = NULL;
+	o->heur.obf.v = NULL;
+	if (res->obf.v && res->obf.n && (o->obf = malloc(res->obf.n * sizeof *o->obf)) != NULL)
+		memcpy(o->obf, res->obf.v, res->obf.n * sizeof *o->obf);
+	o->heur.obf.v = o->obf;
+	return 0;
+}
+
+static struct view *tree_of(const char *src, size_t n, const char *name)
+{
+	struct view *v = calloc(1, sizeof *v);
+	struct kof_scan_option opt;
+
+	if (!v)
+		return NULL;
+	memset(&opt, 0, sizeof opt);
+	opt.heur_level = KOF_HEUR_LEVEL_MAX;    /* as kv_collect.c scans */
+	if (!KE && (KE = keng_open("build/test/databases-sigs")) != NULL)
+		KS = kscan_new(KE);
+	CK(KE && KS);
+	if (KS)
+		CK(kscan_bytes(KS, src, n, name, &opt, collect, v) > 0);
+	return v;
+}
+
+static void tree_free(struct view *v)
+{
+	uint32_t i;
+
+	if (!v)
+		return;
+	for (i = 0; i < v->n_obj; i++)
+		free(v->obj[i].obf);
+	free(v);
+}
+
+/* Every row of the table against the record it should show, in order: `rec[i]` is row i. */
+static void rows_are(const struct view *v, const struct object *ob, const struct kof_obf_score *const *rec, uint32_t n)
+{
+	struct dash_table d;
+	char want[64], cell[DASH_ISL_COLS][DASH_CELL];
+	enum dash_tone tone[DASH_ISL_COLS];
+	uint32_t i;
+
+	dash_islands_table(v, ob, &d);
+	CK(d.n_col == DASH_ISL_COLS && d.n_row == n && d.declared == n && d.lead == 1u && strcmp(d.head[0], "offset") == 0 &&
+	   strcmp(d.head[1], "bytes") == 0 && strcmp(d.head[2], "MaLeWo") == 0 && strcmp(d.head[3], "Jen-Shannon") == 0);
+	for (i = 0; i < n && i < d.n_row; i++) {
+		dash_islands_cell(v, ob, i, cell, tone);
+		/* the place as the engine counted it, L<line>-C<column> (owner 2026-11-23): the viewer only spells the record's two numbers.
+		 * The whole file's row has no place (owner 2026-11-23: L1-C1 there reads as an island): the cell is empty. */
+		if (rec[i]->kind == KOF_OBF_FILE) {
+			CK(cell[0][0] == 0 && tone[0] == DT_NONE);
+		} else {
+			snprintf(want, sizeof want, "L%llu-C%llu", (unsigned long long)rec[i]->line, (unsigned long long)rec[i]->col);
+			CK(strcmp(cell[0], want) == 0 && tone[0] == DT_LOC && rec[i]->line >= 1u && rec[i]->col >= 1u);
+		}
+		snprintf(want, sizeof want, "%llu", (unsigned long long)rec[i]->len);
+		CK(strcmp(cell[1], want) == 0 && tone[1] == DT_SIZE);
+		if (rec[i]->state == KOF_OBF_SCORED) {
+			score_text(rec[i], 0, want, sizeof want);
+			CK(strcmp(cell[2], want) == 0 && tone[2] == obf_tone(0, rec[i]->malewo));
+			score_text(rec[i], 1, want, sizeof want);
+			CK(strcmp(cell[3], want) == 0 && tone[3] == obf_tone(1, rec[i]->jsd3));
+		}
+	}
+	dash_islands_cell(v, ob, d.n_row, cell, tone);            /* past the table: empty cells */
+	CK(!cell[0][0] && !cell[1][0] && !cell[2][0] && !cell[3][0]);
+}
+
 static void islands_block(void)
 {
 	static const char page[] = "<?php $f = 'sys' . 'tem'; ?>\n<p>x</p>\n<?php $f($_GET['c']); ?>\n";
+	/* an island the evaluator resolves: create_function's body joined from two literals (was OBF-ISL-1) */
+	static const char cf_page[] = "<?php\n$a='ec';$b='ho 1;';\n$u=$a.$b;\n$K=create_function('',$u);$K();\n?>\n";
 	static const char aspx[] = "<%@ Page Language=\"C#\" %>\n<html><body>\n<script runat=\"server\">\nvoid Page_Load() { Response.Write(\"x\"); }\n</script>\n</body></html>\n";
 	static struct dash_block b;
-	struct kof_script_info si;
+	const struct kof_obf_score *rec[8];
 	struct dash_table d;
-	const struct kgenome_diag_text_obf_set *s;
-	char t[1024], want[64], cell[DASH_ISL_COLS - 1u][DASH_CELL], caps[400];
-	uint32_t i;
+	struct view *v;
+	struct object *p;
+	char t[1024], cell[DASH_ISL_COLS][DASH_CELL];
+	enum dash_tone tone[DASH_ISL_COLS];
+	uint32_t i, n;
 	unsigned f;
 
 	memset(&OB, 0, sizeof OB);
@@ -1389,101 +1646,272 @@ static void islands_block(void)
 		OB.ctx.format = (uint8_t)f;
 		CK(dash_is_script(&OB) == (f == KOF_FMT_SCRIPT));
 	}
-	OB.buf = kof_buf_make((const uint8_t *)page, sizeof page - 1u);
-	CK(kof_script_parse(OB.buf, &si, &OB.ctx) && OB.ctx.format == KOF_FMT_SCRIPT && OB.ctx.subtype == KOF_SCRIPT_PHP && si.n_island == 2u);
-	CK(dash_is_script(&OB));
-	dash_islands(&OB, &b);
-	s = OB.obf_data;
-	CK(OB.obf_done && s && s->n == 2u && strcmp(b.head, "Islands") == 0 && b.n == 1u);
-	/* the islands are the ENGINE's table (level 0 of the server layer, kof_script_parts_build: the island package, 2026-11-14 - it was the
-	 * module ABI's first 256 of the parse's), each one a record, nothing found of the measure's own */
-	{
-		struct kgenome_script_parts pt;
-		const struct kgenome_script_isl_list *L;
+	/* the interface's ranges, at their edges */
+	CK(obf_tone(0, 8.99) == DT_LOW && obf_tone(0, 9.0) == DT_MID && obf_tone(0, 15.99) == DT_MID && obf_tone(0, 16.0) == DT_HIGH);
+	CK(obf_tone(1, 1.29) == DT_LOW && obf_tone(1, 1.3) == DT_MID && obf_tone(1, 2.19) == DT_MID && obf_tone(1, 2.2) == DT_HIGH);
 
-		kof_script_parts_build(&OB.ctx, OB.buf.p, OB.buf.n, KGENOME_SCRIPT_PART_ISLANDS, &pt);
-		L = &pt.isl.lv[KGENOME_SCRIPT_ISL_SERVER][0];
-		CK(L->n == 2u);
-		for (i = 0; s && i < s->n && i < L->n; i++)
-			CK(s->v[i].kind == KGENOME_DIAG_TEXT_OBF_ISLAND && s->v[i].at == L->v[i].off && s->v[i].len == L->v[i].len);
-		kgenome_script_parts_free(&pt);
+	/* a page with two places: the file's record and one per place, the engine's, in its order; the heading stands alone (owner 2026-11-23) */
+	v = tree_of(page, sizeof page - 1u, "page.php");
+	if (v && v->n_obj) {
+		p = &v->obj[0];
+		dash_islands(v, p, &b);
+		CK(strcmp(b.head, "Obfuscation score") == 0 && b.head_alone && b.n == 0u);
+		CK(p->heur.obf.n == 3u && p->obf[0].kind == KOF_OBF_FILE && p->obf[1].kind == KOF_OBF_PLACE && p->obf[2].kind == KOF_OBF_PLACE);
+		for (i = 0; i < p->heur.obf.n && i < 8u; i++)
+			rec[i] = &p->obf[i];
+		rows_are(v, p, rec, p->heur.obf.n);
 	}
-	if (s && s->n == 2u && b.n == 1u) {
-		row_text(&b.row[0], t, sizeof t);
-		snprintf(want, sizeof want, "%u.%02u", kgenome_diag_text_obf_value(s) / 1000u, (kgenome_diag_text_obf_value(s) % 1000u) / 10u);
-		CK(strcmp(b.row[0].label, "ObfScore") == 0 && strstr(t, want) != NULL && strstr(t, "the highest of 2") != NULL);
-	}
-	/* the table: offset first, place, bytes, ObfScore, nucleo - and none of the counts the score is made of */
-	dash_islands_table(&OB, &d);
-	CK(s && d.n_col == DASH_ISL_COLS && d.n_row == s->n && d.lead == 1u && strcmp(d.head[0], "offset") == 0 && strcmp(d.head[1], "place") == 0 &&
-	   strcmp(d.head[2], "bytes") == 0 && strcmp(d.head[3], "ObfScore") == 0 && strcmp(d.head[4], "nucleo") == 0);
-	for (i = 0; s && i < d.n_row; i++) {
-		const struct kgenome_diag_text_obf_rec *r = &s->v[i];
+	tree_free(v);
 
-		dash_islands_cell(&OB, i, cell, caps, sizeof caps);
-		snprintf(want, sizeof want, "0x%llx", (unsigned long long)r->at);
-		CK(strcmp(cell[0], want) == 0 && strcmp(cell[1], "island") == 0);
-		snprintf(want, sizeof want, "%llu", (unsigned long long)r->len);
-		CK(strcmp(cell[2], want) == 0);
-		snprintf(want, sizeof want, "%u.%02u", kgenome_diag_text_obf_milli(r) / 1000u, (kgenome_diag_text_obf_milli(r) % 1000u) / 10u);
-		CK(strcmp(cell[3], want) == 0);
-		/* every capability of the record, by its name, in its order; "-" for none */
-		{
-			const char *at = caps;
-			uint32_t k;
+	/* THE ISLAND CHILD (the red row of 2026-11-23, was OBF-ISL-1): the file's table lists its evaluator island with no click - the child's own
+	 * record, scored in the child's pipeline: offset the call site, bytes the island's length */
+	v = tree_of(cf_page, sizeof cf_page - 1u, "cf.php");
+	if (v && v->n_obj) {
+		struct object *isl = NULL;
 
-			for (k = 0; k < r->n_cap; k++) {
-				at = strstr(at, kgenome_nucleo_cap_name(r->cap[k]));
-				CK(at != NULL);
-				if (!at)
-					break;
-			}
-			CK(r->n_cap || strcmp(caps, "-") == 0);
+		p = &v->obj[0];
+		for (i = 1; i < v->n_obj; i++)
+			if (v->obj[i].depth == 1u && v->obj[i].heur.obf.n && v->obj[i].obf && v->obj[i].obf[0].kind == KOF_OBF_ISLAND)
+				isl = &v->obj[i];
+		CK(isl != NULL && isl->entry_kind == KOF_ENT_SCRIPT && isl->level == KOF_LEVEL_EMBEDDED);
+		n = 0;
+		rec[n++] = p->heur.obf.n ? &p->obf[0] : NULL;
+		if (isl)
+			rec[n++] = &isl->obf[0];
+		CK(p->heur.obf.n == 1u && rec[0] && isl && isl->obf[0].len == strlen("echo 1;") && isl->obf[0].at > 0u && isl->obf[0].at < sizeof cf_page &&
+		   isl->obf[0].line == 4u);
+		if (rec[0] && isl)
+			rows_are(v, p, rec, n);
+		/* the island's own page: its own row, no child of its own */
+		if (isl) {
+			rec[0] = &isl->obf[0];
+			rows_are(v, isl, rec, 1u);
+		}
+		/* only a DIRECT child is a row: the same island one level further down (an island of an island) belongs to its own parent's table */
+		if (isl) {
+			isl->depth = 2;
+			dash_islands_table(v, p, &d);
+			CK(d.n_row == 1u);
+			isl->depth = 1;
+		}
+		/* a copy the allocator refused (heur.obf.n with no records) is said on the page that would list it */
+		if (isl) {
+			struct object *m = isl;
+			struct kof_obf_score *keep = m->obf;
+
+			m->obf = NULL;
+			m->heur.obf.v = NULL;
+			dash_islands(v, p, &b);
+			row_text(&b.row[0], t, sizeof t);
+			CK(b.n == 1u && strcmp(t, "not enough memory") == 0);
+			dash_islands_table(v, p, &d);
+			CK(d.n_row == 1u);
+			m->obf = keep;
+			m->heur.obf.v = keep;
 		}
 	}
-	CK(s && s->v[1].n_cap > 0u && s->v[0].n_cap == 0u);    /* the second island calls system with the request, the first calls nothing */
-	dash_islands_cell(&OB, d.n_row, cell, caps, sizeof caps);       /* past the set: empty cells */
-	CK(!cell[0][0] && !cell[1][0] && !cell[2][0] && !cell[3][0] && !caps[0]);
-	/* a list longer than the room says what it could not hold */
-	if (s && s->v[1].n_cap > 1u) {
-		char small[24];
+	tree_free(v);
 
-		dash_islands_cell(&OB, 1u, cell, small, sizeof small);
-		CK(strchr(small, '+') != NULL);
+	/* ONE island (a php program): the table has the file's row only */
+	v = tree_of("<?php echo strlen('x');\n", 24u, "one.php");
+	if (v && v->n_obj) {
+		p = &v->obj[0];
+		dash_islands_table(v, p, &d);
+		dash_islands_cell(v, p, 0, cell, tone);
+		CK(d.n_row == 1u && cell[0][0] == 0 && tone[0] == DT_NONE && strcmp(cell[1], "24") == 0);
 	}
-	dash_islands(&OB, &b);
-	CK(OB.obf_data == s);                                   /* kept: asked once */
-	dash_drop(&OB);
-	CK(!OB.obf_data && !OB.obf_done);
-	/* an island of another kind (a server <script> element's body, asp.net): the parse's island, whatever opens it */
-	memset(&OB, 0, sizeof OB);
-	OB.buf = kof_buf_make((const uint8_t *)aspx, sizeof aspx - 1u);
-	CK(kof_script_parse(OB.buf, &si, &OB.ctx) && OB.ctx.format == KOF_FMT_SCRIPT && si.n_island >= 1u);
-	dash_islands(&OB, &b);
-	s = OB.obf_data;
+	tree_free(v);
+
+	/* asp.net: no model, said in both score cells */
+	v = tree_of(aspx, sizeof aspx - 1u, "a.aspx");
+	if (v && v->n_obj) {
+		p = &v->obj[0];
+		dash_islands(v, p, &b);
+		dash_islands_cell(v, p, 0, cell, tone);
+		CK(b.n == 0u && strcmp(cell[2], "no model") == 0 && strcmp(cell[3], "no model") == 0);
+	}
+	tree_free(v);
+
+	/* what the engine reported in words, never a number: no code, a limit with the set's status as the block's one row, the 3-gram cut ("+" on
+	 * that algorithm only), no record at all, and a copy that was refused */
 	{
-		struct kgenome_script_parts pt;
-		const struct kgenome_script_isl_list *L;
+		static struct kof_obf_score r[2];
 
-		kof_script_parts_build(&OB.ctx, OB.buf.p, OB.buf.n, KGENOME_SCRIPT_PART_ISLANDS, &pt);
-		L = &pt.isl.lv[KGENOME_SCRIPT_ISL_SERVER][0];
-		CK(s && L->n >= 1u && s->n >= L->n && s->v[0].kind == KGENOME_DIAG_TEXT_OBF_ISLAND && s->v[0].at == L->v[0].off &&
-		   s->v[0].len == L->v[0].len);
-		kgenome_script_parts_free(&pt);
+		memset(&OB, 0, sizeof OB);
+		OB.ctx.format = KOF_FMT_SCRIPT;
+		r[0].kind = KOF_OBF_FILE;
+		r[0].state = KOF_OBF_NO_CODE;
+		OB.obf = r;
+		OB.heur.obf.v = r;
+		OB.heur.obf.n = 1;
+		dash_islands(NULL, &OB, &b);
+		dash_islands_cell(NULL, &OB, 0, cell, tone);
+		CK(b.n == 0u && strcmp(cell[2], "no code") == 0 && strcmp(cell[3], "no code") == 0 && tone[2] == DT_DIM);
+		r[0].state = KOF_OBF_LIMIT;
+		OB.heur.obf.status = (uint8_t)KGENOME_OVER_BUDGET;
+		dash_islands(NULL, &OB, &b);
+		row_text(&b.row[0], t, sizeof t);
+		CK(b.n == 1u && strcmp(t, kgenome_status_name(KGENOME_OVER_BUDGET)) == 0 && b.row[0].s[0].tone == DT_WARN);
+		dash_islands_cell(NULL, &OB, 0, cell, tone);
+		CK(strcmp(cell[2], "limit") == 0 && tone[2] == DT_WARN);
+		r[0].state = KOF_OBF_SCORED;
+		r[0].malewo = 3.25;
+		r[0].jsd3 = 2.5;
+		r[0].flags = KOF_OBF_F_JSD_CUT;
+		OB.heur.obf.status = 0;
+		dash_islands_cell(NULL, &OB, 0, cell, tone);
+		CK(strcmp(cell[2], "3.25") == 0 && strcmp(cell[3], "2.50+") == 0 && tone[2] == DT_LOW && tone[3] == DT_HIGH);
+		OB.heur.obf.v = NULL;           /* the copy was refused */
+		OB.obf = NULL;
+		dash_islands(NULL, &OB, &b);
+		row_text(&b.row[0], t, sizeof t);
+		CK(b.n == 1u && strcmp(t, "not enough memory") == 0);
+		dash_islands_table(NULL, &OB, &d);
+		CK(d.n_col == 0u && d.n_row == 0u);
+		OB.heur.obf.n = 0;              /* nothing reported */
+		dash_islands(NULL, &OB, &b);
+		row_text(&b.row[0], t, sizeof t);
+		CK(b.n == 1u && strcmp(t, "the engine reported no score for this object") == 0);
+		memset(&OB, 0, sizeof OB);
 	}
-	dash_drop(&OB);
-	/* a script with no code: said, not an empty table */
+}
+
+/* A script's normalised view shows its PARENT's scores (owner 2026-11-22): the parent's records, and the view's own bytes are never scored. */
+static void islands_norm_view(void)
+{
+	static const char page[] = "<?php $f = 'sys' . 'tem'; ?>\n<p>x</p>\n<?php $f($_GET['c']); ?>\n";
+	struct view *v = tree_of(page, sizeof page - 1u, "page.php");
+	struct object *p, *c = NULL, *got;
+	uint32_t i;
+
+	if (!v || v->n_obj < 2u) {
+		CK(0);
+		tree_free(v);
+		return;
+	}
+	p = &v->obj[0];
+	for (i = 1; i < v->n_obj; i++)
+		if (v->obj[i].level == KOF_LEVEL_NORMALIZE)
+			c = &v->obj[i];
+	CK(c != NULL);
+	if (!c) {
+		tree_free(v);
+		return;
+	}
+	CK(c->heur.obf.n == 0u && p->heur.obf.n == 3u);         /* the engine scores the file and not its view */
+	got = dash_scored(v, c);
+	CK(got == p);
+	/* the parent itself, a view that is not a normalised one, a view of a non-script parent, and an object outside the list: their own */
+	CK(dash_scored(v, p) == p);
+	c->level = KOF_LEVEL_CONTAINER;
+	CK(dash_scored(v, c) == c);
+	c->level = KOF_LEVEL_NORMALIZE;
+	p->ctx.format = KOF_FMT_ELF;
+	CK(dash_scored(v, c) == c);
+	CK(dash_scored(v, &OB) == &OB && dash_scored(NULL, c) == c);
+	p->ctx.format = KOF_FMT_SCRIPT;
+	/* a view with no shallower object above it (a list that starts with it): its own */
+	p->depth = 1;
+	CK(dash_scored(v, c) == c);
+	p->depth = 0;
+	tree_free(v);
+}
+
+/*
+ * THE NUCLEO TAB'S DATA (owner 2026-11-23): one row per record of the engine's result, offset and the engine's spelling of the nucleo, nothing filtered
+ * or added; no run and no record each say which; the status line is the engine's words and only when it said something was cut. The strip's page
+ * table maps a script's two tabs both ways, and every other book's tabs as before.
+ */
+static void nucleo_tab(void)
+{
+	static struct kof_diag_lineage_rec rec[4];
+	struct kof_result r;
+	struct dash_table t;
+	char c[DASH_NUC_COLS][DASH_CELL], st[200];
+	struct view *v = calloc(1, sizeof *v);
+	unsigned k, pg;
+
+	if (!v)
+		return;
+	memset(rec, 0, sizeof rec);
+	rec[0].at = 0x2d; rec[0].cap = KGENOME_NUCLEO_EXEC_IMAGE;
+	rec[1].at = 0x30; rec[1].cap = KGENOME_NUCLEO_REQUEST;
+	rec[2].at = 0x30; rec[2].cap = KGENOME_NUCLEO_EVAL;          /* two sites at one offset (a computed layer): two rows */
+	rec[3].at = 0x51; rec[3].cap = KGENOME_NUCLEO_NONE;          /* a record without a nucleo is shown as the engine spells it, not dropped */
+	memset(&r, 0, sizeof r);
+	r.lineage = rec;
+	r.n_lineage = 4;
+	dash_nucleo_table(&r, &t);
+	CK(t.n_col == DASH_NUC_COLS && t.n_row == 4u && t.declared == 4u && t.lead == 1u && !t.none);
+	CK(!strcmp(t.head[0], "offset") && !strcmp(t.head[1], "nucleo"));
+	for (k = 0; k < 4u; k++) {
+		char want[DASH_CELL];
+
+		dash_nucleo_cell(&r, k, c);
+		snprintf(want, sizeof want, "0x%llx", (unsigned long long)rec[k].at);
+		CK(!strcmp(c[0], want) && !strcmp(c[1], kgenome_nucleo_cap_name(rec[k].cap)));
+	}
+	dash_nucleo_cell(&r, 0, c);
+	CK(!strcmp(c[0], "0x2d") && !strcmp(c[1], "proc-start"));
+	dash_nucleo_cell(&r, 4, c);                                  /* past the rows: empty cells */
+	CK(!c[0][0] && !c[1][0]);
+	dash_nucleo_cell(NULL, 0, c);
+	CK(!c[0][0] && !c[1][0]);
+	/* no run, no record */
+	dash_nucleo_table(NULL, &t);
+	CK(t.n_col == 0 && t.none && strstr(t.none, "did not explain"));
+	r.n_lineage = 0;
+	dash_nucleo_table(&r, &t);
+	CK(t.n_col == 0 && t.none && strstr(t.none, "no nucleo"));
+	r.n_lineage = 4;
+	r.lineage = NULL;
+	dash_nucleo_table(&r, &t);
+	CK(t.n_col == 0 && t.none && strstr(t.none, "no nucleo"));
+	r.lineage = rec;
+	/* the status line: nothing cut, nothing said; each thing the engine says is said in its words */
+	CK(dash_nucleo_status(&r, st, sizeof st) == 0 && st[0] == 0);
+	CK(dash_nucleo_status(NULL, st, sizeof st) == 0 && st[0] == 0);
+	r.broken = KOF_BROKEN_LIMIT;
+	CK(dash_nucleo_status(&r, st, sizeof st) == 1 && !strcmp(st, kverdict_broken_name(KOF_BROKEN_LIMIT)));
+	r.nodes_refused = 2;
+	r.nodes_dropped_nocap = 5;
+	CK(dash_nucleo_status(&r, st, sizeof st) == 1 && strstr(st, kverdict_broken_name(KOF_BROKEN_LIMIT)) == st &&
+	   strstr(st, "nodes_refused 2, nodes_dropped_unlinked 0, nodes_dropped_nocap 5"));
+	r.broken = 0;
+	r.nodes_refused = 0;
+	r.nodes_dropped_nocap = 0;
+	r.nodes_dropped_unlinked = 1;
+	CK(dash_nucleo_status(&r, st, sizeof st) == 1 && !strcmp(st, "nodes_refused 0, nodes_dropped_unlinked 1, nodes_dropped_nocap 0"));
+	r.nodes_dropped_unlinked = 0;
+	r.analysis_moot = 1;
+	CK(dash_nucleo_status(&r, st, sizeof st) == 1 && !strcmp(st, "analysis_moot"));
+	CK(dash_nucleo_status(&r, st, 4) == 1 && strlen(st) == 3u);  /* a short buffer is cut, never overrun */
+	r.analysis_moot = 0;
+	CK(dash_nucleo_status(&r, st, 0) == 0);
+	/* the page table, both ways */
 	memset(&OB, 0, sizeof OB);
 	OB.ctx.format = KOF_FMT_SCRIPT;
-	OB.ctx.subtype = KOF_SCRIPT_PHP;
-	OB.buf = kof_buf_make((const uint8_t *)"<p>no code</p>\n", 15u);
-	dash_islands(&OB, &b);
-	row_text(&b.row[0], t, sizeof t);
-	CK(b.n == 1u && strstr(t, "read no code") != NULL);
-	dash_islands_table(&OB, &d);
-	CK(d.n_col == 0u && d.n_row == 0u);                    /* no table under the sentence */
-	dash_drop(&OB);
-	memset(&OB, 0, sizeof OB);
+	CK(dash_tab_page(v, &OB, 0) == PROP_PG_OVERVIEW && dash_tab_page(v, &OB, 1) == PROP_PG_NUCLEO && dash_tab_page(v, &OB, 2) == PROP_PG_COUNT);
+	v->prop_pg = PROP_PG_NUCLEO;
+	CK(dash_page_tab(v, &OB) == 1);
+	v->prop_pg = PROP_PG_OVERVIEW;
+	CK(dash_page_tab(v, &OB) == 0);
+	v->prop_pg = PROP_PG_SEGMENTS;
+	CK(dash_page_tab(v, &OB) == -1);
+	OB.ctx.format = KOF_FMT_ELF;
+	for (k = 0; k < DASH_TABS; k++) {
+		pg = dash_tab_page(v, &OB, k);
+		CK(pg == k);
+		v->prop_pg = (uint8_t)pg;
+		CK(dash_page_tab(v, &OB) == (int)k);
+	}
+	CK(dash_tab_page(v, NULL, 3) == 3u);
+	v->prop_inf = 1;
+	OB.ctx.format = KOF_FMT_SCRIPT;                             /* the Infection book is its own, whatever the object */
+	CK(dash_tab_page(v, &OB, 0) == PROP_PG_INF_DATA && dash_tab_page(v, &OB, 1) == PROP_PG_INF_SHELL);
+	v->prop_pg = PROP_PG_INF_DATA;
+	CK(dash_page_tab(v, &OB) == 0);
+	free(v);
 }
 
 int main(int argc, char **argv)
@@ -1497,6 +1925,7 @@ int main(int argc, char **argv)
 	layout_elf_shapes();
 	layout_hostile();
 	layout_pe();
+	layout_view();
 	filter_suite();
 	symbols_data();
 	symbols_widths_and_found();
@@ -1511,6 +1940,12 @@ int main(int argc, char **argv)
 	infect_tabs();
 	text_tabs();
 	islands_block();
+	islands_norm_view();
+	nucleo_tab();
+	if (KS)
+		kscan_free(KS);
+	if (KE)
+		keng_close(KE);
 	printf("kx_dashdata: %d failure(s)\n", hk_fails);
 	return hk_fails != 0;
 }

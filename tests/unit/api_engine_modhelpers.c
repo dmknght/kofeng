@@ -235,20 +235,20 @@ static void t_entry_names(void)
 	for (k = 0; k < KOF_ENT_KIND_COUNT; k++)
 		CK(strcmp(kof_entry_kind_name(k), "?") != 0, "entry kind %u has a name", k);
 	CK(strcmp(kof_entry_kind_name(KOF_ENT_KIND_COUNT), "?") == 0 && strcmp(kof_entry_kind_name(0xffffffffu), "?") == 0, "past the kinds: ?");
-	CK(strcmp(kof_entry_kind_name(KOF_ENT_NORMALIZED), "NORMALIZED") == 0, "the normalised view");
+	CK(KOF_ENT_KIND_COUNT == KOF_ENT_STRUCTURE + 1u, "the normalised view is no kind: its level says it (kof_result.level)");
 
-	CK(strcmp(kof_unp_method_name(0), "") == 0, "no method is the empty word");
-	CK(strcmp(kof_unp_method_name(KOF_UNP_DEFLATE), "deflate") == 0 && strcmp(kof_unp_method_name(KOF_UNP_ZLIB), "zlib") == 0 &&
-	   strcmp(kof_unp_method_name(KOF_UNP_LZW), "lzw") == 0 && strcmp(kof_unp_method_name(KOF_UNP_RAR5), "rar5") == 0 &&
-	   strcmp(kof_unp_method_name(KOF_UNP_LZHUF_LH5), "lh5") == 0 && strcmp(kof_unp_method_name(KOF_UNP_APLIB), "aplib") == 0, "plain methods");
-	CK(strcmp(kof_unp_method_name(KOF_UNP_LZX(15)), "lzx") == 0 && strcmp(kof_unp_method_name(KOF_UNP_LZX_RESET(21)), "lzx") == 0, "lzx with its window bits");
-	CK(strcmp(kof_unp_method_name(KOF_UNP_LZMA), "lzma") == 0 && strcmp(kof_unp_method_name(KOF_UNP_LZMA_PROPS(3, 0, 2)), "lzma") == 0, "lzma with its properties");
-	CK(strcmp(kof_unp_method_name(KOF_UNP_LZMA_MPRESS32), "lzma+mpress") == 0 && strcmp(kof_unp_method_name(KOF_UNP_LZMA_MPRESS64 + 5), "lzma+mpress") == 0, "mpress");
-	CK(strcmp(kof_unp_method_name(KOF_UNP_ASPACK_E8E9 + 0x42u), "aspack+e8e9") == 0, "aspack with its marker");
-	CK(strcmp(kof_unp_method_name(KOF_UNP_NRV2B_16), "nrv2b") == 0 && strcmp(kof_unp_method_name(KOF_UNP_NRV2D_32), "nrv2d") == 0 &&
-	   strcmp(kof_unp_method_name(KOF_UNP_NRV2E_8), "nrv2e") == 0, "ucl families");
-	CK(strcmp(kof_unp_method_name(0xffffffffu), "?") == 0 && strcmp(kof_unp_method_name(100000), "?") == 0 &&
-	   strcmp(kof_unp_method_name(KOF_UNP_LZMA + 225u), "?") == 0, "past the ranges: ?");
+	CK(strcmp(kuncoat_method_name(0), "") == 0, "no method is the empty word");
+	CK(strcmp(kuncoat_method_name(KUNCOAT_METHOD_DEFLATE), "deflate") == 0 && strcmp(kuncoat_method_name(KUNCOAT_METHOD_ZLIB), "zlib") == 0 &&
+	   strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZW), "lzw") == 0 && strcmp(kuncoat_method_name(KUNCOAT_METHOD_RAR5), "rar5") == 0 &&
+	   strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZHUF_LH5), "lh5") == 0 && strcmp(kuncoat_method_name(KUNCOAT_METHOD_APLIB), "aplib") == 0, "plain methods");
+	CK(strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZX(15)), "lzx") == 0 && strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZX_RESET(21)), "lzx") == 0, "lzx with its window bits");
+	CK(strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZMA), "lzma") == 0 && strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZMA_PROPS(3, 0, 2)), "lzma") == 0, "lzma with its properties");
+	CK(strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZMA_MPRESS32), "lzma+mpress") == 0 && strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZMA_MPRESS64 + 5), "lzma+mpress") == 0, "mpress");
+	CK(strcmp(kuncoat_method_name(KUNCOAT_METHOD_ASPACK_E8E9 + 0x42u), "aspack+e8e9") == 0, "aspack with its marker");
+	CK(strcmp(kuncoat_method_name(KUNCOAT_METHOD_NRV2B_16), "nrv2b") == 0 && strcmp(kuncoat_method_name(KUNCOAT_METHOD_NRV2D_32), "nrv2d") == 0 &&
+	   strcmp(kuncoat_method_name(KUNCOAT_METHOD_NRV2E_8), "nrv2e") == 0, "ucl families");
+	CK(strcmp(kuncoat_method_name(0xffffffffu), "?") == 0 && strcmp(kuncoat_method_name(100000), "?") == 0 &&
+	   strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZMA + 225u), "?") == 0, "past the ranges: ?");
 
 	CK(strcmp(kof_analyze_word(KOF_ANALYZE_UNWRAP), "Unwrap") == 0 && strcmp(kof_analyze_word(KOF_ANALYZE_RECOVER), "Recover") == 0 &&
 	   strcmp(kof_analyze_word(KOF_ANALYZE_NORMZ), "Normalize") == 0, "analysis step words");
@@ -297,13 +297,13 @@ static void t_misc(void)
 	   "range_in_obj does not wrap");
 	CK(strcmp(kof_anchor_expr(KOF_ANCHOR_ENTRY), "ctx->entry_off") == 0 && strcmp(kof_anchor_expr(KOF_ANCHOR_EOF), "ctx->obj_size") == 0 &&
 	   kof_anchor_expr(KOF_ANCHOR_BOF)[0] == 0 && kof_anchor_expr(99)[0] == 0, "anchor expressions");
-	CK(strcmp(kof_anchor_word(KOF_ANCHOR_ENTRY), "entry") == 0 && strcmp(kof_anchor_word(KOF_ANCHOR_EOF), "eof") == 0 &&
-	   strcmp(kof_anchor_word(KOF_ANCHOR_BOF), "bof") == 0 && strcmp(kof_anchor_word(99), "bof") == 0, "anchor words");
+	CK(strcmp(kof_anchor_word(KOF_ANCHOR_ENTRY), "Entry-Point") == 0 && strcmp(kof_anchor_word(KOF_ANCHOR_EOF), "File-End") == 0 &&
+	   strcmp(kof_anchor_word(KOF_ANCHOR_BOF), "File-Start") == 0 && strcmp(kof_anchor_word(99), "File-Start") == 0, "anchor words");
 
 	CK(kof_xz_check_len(0) == 0 && kof_xz_check_len(1) == 4 && kof_xz_check_len(4) == 8 && kof_xz_check_len(10) == 32 &&
 	   kof_xz_check_len(15) == 64 && kof_xz_check_len(16) == 0 && kof_xz_check_len(0xffffffffu) == 0, "xz check sizes: CRC32 4, CRC64 8, SHA-256 32");
-	CK(kof_pe_perm_decl(0) == 0 && (kof_pe_perm_decl(KOF_PE_PERM_X) & KUNP_PERM_X) && !(kof_pe_perm_decl(KOF_PE_PERM_X) & KUNP_PERM_W) &&
-	   kof_pe_perm_decl(KOF_PE_PERM_R | KOF_PE_PERM_W | KOF_PE_PERM_X) == (KUNP_PERM_R | KUNP_PERM_W | KUNP_PERM_X), "pe permissions to the unpacker's");
+	CK(kof_pe_perm_decl(0) == 0 && (kof_pe_perm_decl(KOF_PE_PERM_X) & KOF_REBUILD_PERM_X) && !(kof_pe_perm_decl(KOF_PE_PERM_X) & KOF_REBUILD_PERM_W) &&
+	   kof_pe_perm_decl(KOF_PE_PERM_R | KOF_PE_PERM_W | KOF_PE_PERM_X) == (KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X), "pe permissions to the unpacker's");
 
 	/* diagnose ids */
 	CK(kof_diag_id32_("") == 2166136261u, "the id of nothing is the FNV basis");
@@ -815,7 +815,7 @@ static void t_msf(void)
 	CK(msf_decl_elf64(&ctx, 100) == 1, "elf64: declared");
 	CK(fh.n_calls == 5 && !strcmp(fh.calls[0], "section") && !strcmp(fh.calls[1], "as") && !strcmp(fh.calls[2], "image") &&
 	   !strcmp(fh.calls[3], "entry") && !strcmp(fh.calls[4], "at"), "elf64: section, as, image, entry, at - in that order");
-	CK(!strcmp(fh.name, ".text") && fh.rva == MSF_ELF64_HDR && fh.vsize == 100 && fh.perm == (KUNP_PERM_R | KUNP_PERM_W | KUNP_PERM_X) &&
+	CK(!strcmp(fh.name, ".text") && fh.rva == MSF_ELF64_HDR && fh.vsize == 100 && fh.perm == (KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X) &&
 	   fh.flags == (KGENOME_SECF_CODE | KGENOME_SECF_REBUILT), "elf64: one RWX code section after the header");
 	CK(fh.fmt == KOF_FMT_ELF && fh.arch == KGENOME_ARCH_X86_64 && fh.base == MSF_ELF64_BASE && fh.entry == MSF_ELF64_HDR && fh.at == MSF_ELF64_HDR,
 	   "elf64: declared as an x86-64 ELF at its base, entered and positioned at the code");
@@ -843,7 +843,7 @@ static void t_msf(void)
 	CK(msf_decl_elf32(&ctx, 0) == 0 && fh.n_calls == 0, "elf32: no payload, no calls");
 	CK(msf_decl_elf32(&ctx, 100) == 1 && fh.n_calls == 5 && !strcmp(fh.calls[0], "section") && !strcmp(fh.calls[1], "as") &&
 	   !strcmp(fh.calls[2], "image") && !strcmp(fh.calls[3], "entry") && !strcmp(fh.calls[4], "at"), "elf32: section, as, image, entry, at");
-	CK(!strcmp(fh.name, ".text") && fh.rva == MSF_ELF32_HDR && fh.vsize == 100 && fh.perm == (KUNP_PERM_R | KUNP_PERM_W | KUNP_PERM_X) &&
+	CK(!strcmp(fh.name, ".text") && fh.rva == MSF_ELF32_HDR && fh.vsize == 100 && fh.perm == (KOF_REBUILD_PERM_R | KOF_REBUILD_PERM_W | KOF_REBUILD_PERM_X) &&
 	   fh.flags == (KGENOME_SECF_CODE | KGENOME_SECF_REBUILT), "elf32: one RWX code section after the 0x54 byte header");
 	CK(fh.fmt == KOF_FMT_ELF && fh.arch == KGENOME_ARCH_X86 && fh.base == MSF_ELF32_BASE && fh.entry == MSF_ELF32_HDR && fh.at == MSF_ELF32_HDR,
 	   "elf32: an x86 ELF at 0x08048000, entered and positioned at the code");
@@ -914,10 +914,10 @@ static void t_ep_shape(void)
 	CK(stub_is(&ctx, 0, 0) == 0, "different bytes");
 	CK(stub_is(&ctx, sizeof code - 1u, 0) == 0, "a pattern that does not fit in the object is false");
 
-	CK(upx_method_of(2) == KOF_UNP_NRV2B_32 && upx_method_of(3) == KOF_UNP_NRV2B_8 && upx_method_of(4) == KOF_UNP_NRV2B_16 &&
-	   upx_method_of(5) == KOF_UNP_NRV2D_32 && upx_method_of(8) == KOF_UNP_NRV2E_32 && upx_method_of(10) == KOF_UNP_NRV2E_16, "UPX methods");
+	CK(upx_method_of(2) == KUNCOAT_METHOD_NRV2B_32 && upx_method_of(3) == KUNCOAT_METHOD_NRV2B_8 && upx_method_of(4) == KUNCOAT_METHOD_NRV2B_16 &&
+	   upx_method_of(5) == KUNCOAT_METHOD_NRV2D_32 && upx_method_of(8) == KUNCOAT_METHOD_NRV2E_32 && upx_method_of(10) == KUNCOAT_METHOD_NRV2E_16, "UPX methods");
 	CK(upx_method_of(0) == 0 && upx_method_of(1) == 0 && upx_method_of(11) == 0 && upx_method_of(0xffffffffu) == 0, "and no others");
-	CK(upx_lzma_method(0x5d) == KOF_UNP_LZMA_PROPS(0x5d >> 3, UPX_LZMA_LP, 0x5d & 7) || upx_lzma_method(0x5d) == 0, "LZMA properties byte");
+	CK(upx_lzma_method(0x5d) == KUNCOAT_METHOD_LZMA_PROPS(0x5d >> 3, UPX_LZMA_LP, 0x5d & 7) || upx_lzma_method(0x5d) == 0, "LZMA properties byte");
 	CK(upx_lzma_method(0xff) == 0 && upx_lzma_method(0x07) == 0 && upx_lzma_method(0) != 0, "out of range lc/pb are 0; lc 0 pb 0 is a method");
 }
 
@@ -952,7 +952,7 @@ static void t_harvest(void)
 	kof_st_le64(elf + 0x20, 0xffffffffffffff00ull);
 	CK(eh_elf_base(&ctx) == 0, "a program header offset far outside the object reads as 0 (the reader answers 0 out of range)");
 
-	/* eh_fold: what a run left becomes objects. Without an image region, each region is an ELF of its own. */
+	/* eh_fold: what a run left becomes ONE object. Without an image region, the regions are an ELF with one section each. */
 	memset(elf, 0, sizeof elf);
 	memcpy(elf, "\x7f" "ELF", 4);
 	elf[4] = 2;
@@ -968,22 +968,22 @@ static void t_harvest(void)
 	fh.rgn[1].va = 0x500000; fh.rgn[1].len = 0;      fh.rgn[1].kind = KOF_EMU_RGN_EXEC;
 	CK(eh_fold(&ctx, 2) == 1, "one region with bytes, one empty: one object");
 	CK(fh.n_done == 1 && fh.n_taken == 1 && fh.taken[0] == 0, "taken and finished");
-	CK(fh.n_sec == 1 && !strcmp(fh.secnames[0], ".text") && fh.secrva[0] == KUNP_HDR_ELF64 && fh.secsize[0] == 0x1000 - KUNP_HDR_ELF64,
+	CK(fh.n_sec == 1 && !strcmp(fh.secnames[0], ".text") && fh.secrva[0] == KOF_REBUILD_HDR_ELF64 && fh.secsize[0] == 0x1000 - KOF_REBUILD_HDR_ELF64,
 	   "the region at the object's load address is the image: a .text after the header, shorter by the header");
-	CK(fh.ats[0] == 0 && fh.base == 0x400000 && fh.entry == KUNP_HDR_ELF64 && fh.fmt == KOF_FMT_ELF && fh.arch == KGENOME_ARCH_X86_64,
+	CK(fh.ats[0] == 0 && fh.base == 0x400000 && fh.entry == KOF_REBUILD_HDR_ELF64 && fh.fmt == KOF_FMT_ELF && fh.arch == KGENOME_ARCH_X86_64,
 	   "positioned at 0, declared as an x86-64 ELF at its own address, entered after the header");
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_ELF;
 	ctx.arch = KGENOME_ARCH_X86_64;
 	fh.n_rgn = 1;
 	fh.rgn[0].va = 0x700000; fh.rgn[0].len = 0x2000; fh.rgn[0].kind = KOF_EMU_RGN_WRITTEN;
-	CK(eh_fold(&ctx, 1) == 1 && fh.secsize[0] == 0x2000 && fh.ats[0] == KUNP_HDR_ELF64 && fh.base == 0x700000 - KUNP_HDR_ELF64,
+	CK(eh_fold(&ctx, 1) == 1 && fh.secsize[0] == 0x2000 && fh.ats[0] == KOF_REBUILD_HDR_ELF64 && fh.base == 0x700000 - KOF_REBUILD_HDR_ELF64,
 	   "any other region keeps its length and is placed after the header, its base moved down by it");
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_ELF;
 	ctx.arch = KGENOME_ARCH_X86_64;
 	fh.n_rgn = 1;
-	fh.rgn[0].va = 0x400000; fh.rgn[0].len = KUNP_HDR_ELF64; fh.rgn[0].kind = KOF_EMU_RGN_EXEC;
+	fh.rgn[0].va = 0x400000; fh.rgn[0].len = KOF_REBUILD_HDR_ELF64; fh.rgn[0].kind = KOF_EMU_RGN_EXEC;
 	CK(eh_fold(&ctx, 1) == 0 && fh.n_sec == 0, "an image that is only a header holds no code and makes nothing");
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_ELF;
@@ -999,6 +999,33 @@ static void t_harvest(void)
 		}
 	}
 	CK(eh_fold(&ctx, 1000) <= 8, "a count past EH_MAX is clipped, and a count past the regions the host has stops at them");
+
+	/*
+	 * ONE RUN, ONE CHILD, EVERY REGION IN IT (owner, 2026-11-23: one layer a parent, nothing recovered is deleted). It was one
+	 * child per region without an image, and the same-object rule then kept only the last of them (measured on a PE sample:
+	 * 283360 bytes recovered, 4666 kept). An ELF: the first region the program, the others sections behind it.
+	 */
+	fake_reset(elf, sizeof elf, &ctx);
+	ctx.format = KOF_FMT_ELF;
+	ctx.arch = KGENOME_ARCH_X86_64;
+	fh.n_rgn = 3;
+	fh.rgn[0].va = 0x500000; fh.rgn[0].len = 0x1000; fh.rgn[0].kind = KOF_EMU_RGN_EXEC;
+	fh.rgn[1].va = 0x600000; fh.rgn[1].len = 0x20;   fh.rgn[1].kind = KOF_EMU_RGN_WRITTEN;
+	fh.rgn[2].va = 0x700000; fh.rgn[2].len = 0x1800; fh.rgn[2].kind = KOF_EMU_RGN_EXEC;
+	CK(eh_fold(&ctx, 3) == 1 && fh.n_done == 1, "three regions and no image: ONE object, finished once (%u)", fh.n_done);
+	CK(fh.n_taken == 3 && fh.taken[0] == 0 && fh.taken[1] == 1 && fh.taken[2] == 2, "every region taken, in run order");
+	CK(fh.n_sec == 3 && !strcmp(fh.secnames[0], ".text") && fh.secrva[0] == KOF_REBUILD_HDR_ELF64 && fh.secrva[1] == 0x2000 &&
+	   fh.secrva[2] == 0x3000 && fh.secsize[2] == 0x2000, "the program after the header, each other region a section a page apart");
+	CK(fh.ats[0] == KOF_REBUILD_HDR_ELF64 && fh.ats[1] == 0x2000 && fh.ats[2] == 0x3000, "each region written where its section is");
+	/* not an ELF: the regions as one raw object */
+	fake_reset(elf, sizeof elf, &ctx);
+	ctx.format = KOF_FMT_PE;
+	fh.n_rgn = 3;
+	fh.rgn[0].va = 0x500000; fh.rgn[0].len = 0x1000; fh.rgn[0].kind = KOF_EMU_RGN_EXEC;
+	fh.rgn[1].va = 0x600000; fh.rgn[1].len = 0x20;   fh.rgn[1].kind = KOF_EMU_RGN_WRITTEN;
+	fh.rgn[2].va = 0x700000; fh.rgn[2].len = 0x1800; fh.rgn[2].kind = KOF_EMU_RGN_EXEC;
+	CK(eh_fold(&ctx, 3) == 1 && fh.n_done == 1 && fh.n_taken == 3 && fh.n_sec == 0,
+	   "no image and no header to lend: the three regions as one raw object (%u done, %u taken)", fh.n_done, fh.n_taken);
 
 	/* With an image region the rest are laid out beside it, one section each. */
 	fake_reset(elf, sizeof elf, &ctx);

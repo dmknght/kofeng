@@ -1,7 +1,7 @@
 /*
  * objctx_script_parts.c - a script's ONE product of its text: the function table and the islands from one lex (celllysis/script_islands.h),
  * made on the first ask of the function table (objctx_diag.c's funcs_of) and read by every consumer of the object: the similarity cut
- * (scan_feed.c), the obfuscation measure (objctx_textscan.c). The islands are charged to the object's ledger and given back with it.
+ * (scan_feed.c), the obfuscation scores (scan_forms.c, sx_script_score). The islands are charged to the object's ledger and given back with it.
  */
 
 #include "../kofcore/kofdebug.h"

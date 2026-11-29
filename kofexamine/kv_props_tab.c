@@ -7,6 +7,7 @@
  *   Sections  the section headers of an ELF, the sections of a PE
  *   Imports   the object's imported symbols
  *   Exports   its exported symbols, both with the filter the Symbols dialog had (retired)
+ *   Nucleo    a script's nucleo sites as the engine reports them (the second tab of a script's book)
  *
  * Each is ONE table drawn by the table renderer (kv_table.c) through prop_table_page: its heading stays and its rows
  * are the page's own scrolling lines, so the page's offsets - vertical (view.prop_off) and sideways (view.prop_hoff)
@@ -368,6 +369,54 @@ static void shell_page(struct view *v, struct object *ob)
 	wide_page(v, &d, &P, right, dash_shell_value_width(S));
 }
 
+/* What the Nucleo table's cell callback walks: the engine's result and the row. */
+struct prop_nuctab {
+	const struct kof_result *r;
+	char row[DASH_NUC_COLS][DASH_CELL];
+};
+
+static void nuc_cell(void *user, uint32_t row, const char **out)
+{
+	struct prop_nuctab *T = user;
+	uint32_t k;
+
+	dash_nucleo_cell(T->r, row, T->row);
+	for (k = 0; k < KV_TAB_COLS; k++)
+		out[k] = k < DASH_NUC_COLS ? T->row[k] : "";
+}
+
+/* A script's Nucleo page: the explanation run of the object whose rows a page shows (a normalised view stands for its parent: dash_scored), asked when
+ * the page is drawn (view_explain keeps the run), its one status line when the engine said something was cut, and the table. */
+static void nucleo_page(struct view *v, struct object *ob)
+{
+	static struct prop_nuctab T;
+	struct prop_col col[KV_TAB_COLS];
+	struct kv_tab_spec t;
+	struct dash_table d;
+	const struct kdet_object *k = view_explain(v, dash_scored(v, ob));
+	char st[160];
+	uint32_t c;
+
+	memset(&T, 0, sizeof T);
+	T.r = k ? &k->res : NULL;
+	if (dash_nucleo_status(T.r, st, sizeof st))
+		prop_say(A_WARN, "%s", st);
+	dash_nucleo_table(T.r, &d);
+	if (!d.n_col) {
+		prop_say(A_DIM, "%s", d.none);
+		return;
+	}
+	for (c = 0; c < d.n_col; c++) {
+		col[c].name = d.head[c];
+		col[c].width = 0;
+		col[c].right = 0;
+		col[c].attr = prop_tone_sgr(d.tone[c]);
+	}
+	prop_spec(&t, col, d.n_col, d.n_row, d.lead, 1, nuc_cell, &T);
+	kv_tab_measure(&t);
+	prop_table_page(v, &t, g_n_prop);
+}
+
 /* The table pages, one builder: which page is showing says which table. */
 void prop_page_table_build(struct view *v, struct object *ob)
 {
@@ -376,6 +425,7 @@ void prop_page_table_build(struct view *v, struct object *ob)
 	case PROP_PG_SECTIONS: layout_page(v, ob, DASH_LAY_SEC); break;
 	case PROP_PG_INF_DATA:  infect_page(v, ob); break;
 	case PROP_PG_INF_SHELL: shell_page(v, ob); break;
+	case PROP_PG_NUCLEO:    nucleo_page(v, ob); break;
 	default:               prop_symbols(v, ob, v->prop_pg == PROP_PG_IMPORTS ? SYMN_IMP : SYMN_EXP); break;
 	}
 }
@@ -420,7 +470,7 @@ int prop_click(struct view *v)
 		return 1;
 	}
 	if (tab >= 0) {
-		prop_page_set(v, (unsigned)tab + (v->prop_inf ? (unsigned)PROP_PG_INF_DATA : 0u));
+		prop_page_set(v, dash_tab_page(v, cur_obj(v), (unsigned)tab));
 		return 1;
 	}
 	/* The dialog's scrollbar, in its right wall: a press moves the page to that place and a drag follows (on_drag). */

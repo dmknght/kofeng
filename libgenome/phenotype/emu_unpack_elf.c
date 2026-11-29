@@ -150,9 +150,9 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	if (!e)
 		return NULL;
 
-	/* ET_DYN is linked at zero and a loader picks the base; ET_EXEC carries
+	/* A position-independent kind (ET_DYN) is linked at zero and a loader picks the base; ET_EXEC carries
 	 * its own addresses and must be left where it says it is. */
-	bias = (info->e_type == KGENOME_ELF_DYN && info->min_vaddr == 0) ? DYN_BIAS : 0;
+	bias = (kgenome_elf_kind_pic(info->kind) && info->min_vaddr == 0) ? DYN_BIAS : 0;
 
 	kgenome_emu_unp_map_init(&m, ~0ull);
 	m.borrow = 1;           /* `file` is the object, kept for the machine's life */
@@ -207,19 +207,21 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	}
 
 	/*
-	 * Where to start. The declared entry is used whenever it lands on
-	 * something mapped - including when the collector called it unmapped,
-	 * because "unmapped" was decided against the header's own segment table
-	 * and the flat fallback above has since mapped everything. Only when
-	 * there is nothing at that address does this fall back to the first
-	 * executable mapping, and that is a guess and is reported as one. See
+	 * Where to start: the object's first start point (info->starts, elf_kind.c: a program's entry, a library's
+	 * DT_INIT or first constructor, a module's init_module). It is used whenever it lands on something mapped -
+	 * including when the collector called the entry unmapped, because "unmapped" was decided against the header's own
+	 * segment table and the flat fallback above has since mapped everything. Only when there is nothing at that
+	 * address does this fall back to the first executable mapping, and that is a guess and is reported as one. See
 	 * kgenome_emu_unp_map_entry for the rules.
 	 */
-	entry = info->entry_addr ? info->entry_addr + (m.mapped ? bias : 0) : 0;
-	if (!m.mapped && info->entry_addr && info->entry_addr < n)
-		entry = bias + info->entry_addr;   /* flat: treat it as an offset */
-	if (!kgenome_emu_unp_map_entry(&m, entry, 1, "the object declares no entry "
-				       "point", rep, &entry)) {
+	{
+		const uint64_t at = info->starts.n ? info->starts.v[0].at : 0;
+
+		entry = at ? at + (m.mapped ? bias : 0) : 0;
+		if (!m.mapped && at && at < n)
+			entry = bias + at;   /* flat: treat it as an offset (a relocatable object's start IS one) */
+	}
+	if (!kgenome_emu_unp_map_entry(&m, entry, 1, rep, &entry)) {
 		kgenome_emu_free(e);
 		return NULL;
 	}
@@ -269,6 +271,7 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	if (rep) {
 		rep->entry = entry;
 		rep->improvised = m.improvised;
+		rep->base = bias;       /* the bias of the segments, or the flat base: a forced run's region base */
 	}
 	return e;
 }
@@ -278,14 +281,23 @@ struct kgenome_emu *kgenome_emu_unp_run(const uint8_t *file, uint64_t n,
 				const struct kgenome_budget *bud,
 				struct kgenome_emu_unp_report *rep)
 {
-	struct kgenome_emu *e = kgenome_emu_unp_build(file, n, info, bud, rep);
+	return kgenome_emu_unp_go(kgenome_emu_unp_build(file, n, info, bud, rep), rep);
+}
 
+/*
+ * THE RUN HALF of kgenome_emu_unp_run, for a caller that sets the machine up between the build and the run (the
+ * engine turns a forced run's events on there: kgenome_emu_set_events). The machine comes back, NULL with NULL.
+ */
+struct kgenome_emu *kgenome_emu_unp_go(struct kgenome_emu *e, struct kgenome_emu_unp_report *rep)
+{
 	if (!e)
 		return NULL;
 
 	{
 		enum kgenome_emu_stop st = kgenome_emu_run(e);
 		uint64_t xl = 0, xb = kgenome_emu_exc_scratch(e, &xl);
+
+		kgenome_emu_lay_run_end(e, st);         /* a forced run's RUN_END (no-op otherwise) */
 		uint32_t it = 0, k = 0;
 		uint64_t va, len;
 		const uint8_t *bytes;

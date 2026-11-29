@@ -967,6 +967,14 @@ static const char *lg_box_text(void *user, uint32_t node, uint32_t i)
 	return kgenome_gv_box_line((const struct kgenome_gv *)user, node, i, buf, sizeof buf);
 }
 
+/* the engine's id of a node, on its box's top border (kgenome_gv_node.id), as the tab hands it to the layout */
+static const char *lg_box_id(void *user, uint32_t node)
+{
+	const struct kgenome_gv *gv = user;
+
+	return node < gv->n_node && gv->node[node].id[0] ? gv->node[node].id : NULL;
+}
+
 static void lg_free(struct lg_oracle *lb)
 {
 	kv_graph_free(&lb->g);
@@ -1000,20 +1008,28 @@ static int lineage_of(const uint8_t *b, uint64_t n, uint64_t off, uint64_t len, 
 		struct kv_graph_in in;
 		uint32_t i;
 
+		/* every property of an edge the tab hands the layout (since the drawing of 2026-11-17: what it carries, its label, in program order) */
 		for (i = 0; ed && i < lb->gv.n_edge; i++) {
 			ed[i].from = lb->gv.edge[i].from;
 			ed[i].to = lb->gv.edge[i].to;
+			ed[i].cond = lb->gv.edge[i].cond;
+			ed[i].loop = lb->gv.edge[i].loop;
 			ed[i].sure = lb->gv.edge[i].sure;
+			ed[i].carry = lb->gv.edge[i].carry;
+			ed[i].label = lb->gv.edge[i].label;
 		}
 		memset(&in, 0, sizeof in);
 		in.n_node = lb->gv.n_node;
 		in.n_edge = lb->gv.n_edge;
 		in.edge = ed;
 		in.text = lg_box_text;
+		in.id = lg_box_id;
 		in.user = &lb->gv;
 		in.max_cols = 1600;
 		in.max_rows = 2400;
 		in.sources_first = 1;
+		in.entry = lb->gv.entry;
+		in.ordered = lb->gv.ordered;
 		if (ed)
 			(void)kv_graph_layout(&in, &lb->g);
 		free(ed);
@@ -1076,7 +1092,7 @@ static int dump(const char *path, const char *hex, int mode)
 	f = func_by_off(&o, off);
 	request(&rq, &o, off, f ? f->len : 0);
 	if (mode == 5) {
-		/* the Lineage tab's two panes, whole (kv_lineagebody.c): `G <rows>`, the drawing and what it left out, `L <rows>`, the links with their boxes */
+		/* the Lineage tab's two panes, whole (kv_lineagebody.c): `G <rows>`, the drawing and what it left out, then the table (below) */
 		struct lg_oracle lb;
 		struct kv_graph_style st = kv_graph_style_default();
 		static char row[16384];
@@ -1090,9 +1106,25 @@ static int dump(const char *path, const char *hex, int mode)
 			kv_graph_window(&lb.g, r, 0, lb.g.width, &st, row + 1, sizeof row - 1u);
 			put_plain(row);
 		}
+		/* the table as the ENGINE's cells (lgdraw2: the tab renders them with the one table renderer, so this oracle states the cells, not the
+		 * lines): `H` and the headings tab-separated after the tick column's empty heading, `L <rows>`, a row's tick box and its cells */
+		printf("H\n");
+		{
+			size_t at = 0;
+			uint32_t c;
+
+			row[0] = 0;
+			for (c = 0; c < lb.gv.n_note_col && c < KGENOME_GV_COLS; c++)
+				at += (size_t)snprintf(row + at, sizeof row - at, "\t%s", lb.gv.note_col[c]);
+			put_plain(row);
+		}
 		printf("L %u\n", (unsigned)lb.gv.n_note);
 		for (r = 0; r < lb.gv.n_note; r++) {
-			snprintf(row, sizeof row, " %s%s", lb.gv.note[r].link ? "[ ] " : " -  ", lb.gv.note[r].text);
+			size_t at = (size_t)snprintf(row, sizeof row, "%s", lb.gv.note[r].link ? "[ ]" : " - ");
+			uint32_t c;
+
+			for (c = 0; c < lb.gv.n_note_col && c < KGENOME_GV_COLS; c++)
+				at += (size_t)snprintf(row + at, sizeof row - at, "\t%s", lb.gv.note[r].cell[c]);
 			put_plain(row);
 		}
 		lg_free(&lb);

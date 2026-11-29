@@ -9,7 +9,7 @@ static int draw_decl_tabs(struct out *o, struct view *v, int r);
 
 
 /*
- * THE TITLE BAR OF THE DIAGNOSE PANEL: `Patterns | Blocks | Graphs`.
+ * THE TITLE BAR OF THE DIAGNOSE PANEL: `Metadata | Patterns | Blocks | Graphs`.
  *
  * Everything above it - the type, the family, the format, the regions and the
  * options - is declared once and shared by every diagnose the draft generates;
@@ -17,8 +17,10 @@ static int draw_decl_tabs(struct out *o, struct view *v, int r);
  * is drawn reversed, the way the cursor is everywhere else in this panel.
  */
 static const char *const tab_word[DT_COUNT] = {
-	"Patterns", "Blocks", "Graphs"
+	[DT_PATTERNS] = "Patterns", [DT_BLOCKS] = "Blocks", [DT_GRAPHS] = "Graphs", [DT_METADATA] = "Metadata"
 };
+/* The order the bar draws them in: Metadata before Patterns (owner, 2026-11-29: "tạo 1 bảng Metadata trước Patterns"). */
+static const uint8_t tab_order[DT_COUNT] = { DT_METADATA, DT_PATTERNS, DT_BLOCKS, DT_GRAPHS };
 
 /* A tab, by the mouse. A box open on a row of the tab being left is open on a
  * row that is no longer drawn, so it is closed with it. */
@@ -38,13 +40,20 @@ static int draw_decl_tabs(struct out *o, struct view *v, int r)
 		int c0[DT_COUNT], c1[DT_COUNT];
 		uint32_t t;
 
+		const char *words[DT_COUNT];
+		uint32_t sel = 0;
+
 		row_start(o, PR(r), 1);
-		/* The cells are the Syndrome table's widget too. */
-		tabbar_text(bar, sizeof bar, tab_word, DT_COUNT, v->ed.dr.tab,
-			    c0, c1);
+		/* The cells are the Syndrome table's widget too, given in the bar's order. */
+		for (t = 0; t < DT_COUNT; t++) {
+			words[t] = tab_word[tab_order[t]];
+			if (tab_order[t] == v->ed.dr.tab)
+				sel = t;
+		}
+		tabbar_text(bar, sizeof bar, words, DT_COUNT, sel, c0, c1);
 		out_str(o, bar);
 		for (t = 0; t < DT_COUNT; t++)
-			hit_add(v, PR(r), c0[t], c1[t], hit_tab, t);
+			hit_add(v, PR(r), c0[t], c1[t], hit_tab, tab_order[t]);
 	}
 	return r + 1;
 }
@@ -90,19 +99,23 @@ void draw_decl(struct out *o, struct view *v)
 	 * else to be called.
 	 */
 	draw_decl_head(o, v);
-	decl_types_sync(v);
+	r = draw_decl_gatebar(o, v, r);
 	r = draw_decl_fmts(o, v, r);
 	r = draw_decl_optbtn(o, v, r);
 	r = draw_decl_opts(o, v, r);
+	r = draw_decl_anoms(o, v, r);
 	r = draw_decl_tabs(o, v, r);
 	/*
 	 * THE OPEN TAB'S OWN TABLES - see prow_build, which lists the same rows
 	 * in the same order.
 	 */
 	switch (v->ed.dr.tab) {
+	case DT_METADATA:
+		r = draw_decl_meta(o, v, r);
+		break;
 	case DT_BLOCKS:
 		r = draw_decl_blocks(o, v, r);
-		r = draw_decl_matchers(o, v, r);       /* no conditions: each matcher is a unit */
+		r = draw_decl_matchers(o, v, r);
 		break;
 	case DT_GRAPHS:
 		break;
@@ -110,9 +123,11 @@ void draw_decl(struct out *o, struct view *v)
 		r = draw_decl_strings(o, v, r);
 		r = draw_decl_ranges(o, v, r);
 		r = draw_decl_matchers(o, v, r);
-		r = draw_decl_conds(o, v, r);
 		break;
 	}
+	/* THE CONDITIONS ARE EVERY TAB'S (owner, 2026-11-26: "Condition giờ phải là global panel chứ không chỉ gắn liền với lại
+	 * string"): every leaf kind is joined there, whichever tab made it. */
+	r = draw_decl_conds(o, v, r);
 
 	/*
 	 * THE ROW MODEL AND THE DRAWING MUST AGREE, and they say so here.

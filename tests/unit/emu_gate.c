@@ -90,7 +90,7 @@ static enum kgenome_emu_unp_why gate_of(const uint8_t *f)
 	if (!kof_elf_parse(kof_buf_make(f, FSIZE), &info, &ctx))
 		return KGENOME_EMU_UNP_NO;
 	kof_genome_obj(&ctx, &gobj);
-	return kgenome_emu_unp_gate(&gobj, &info, f, FSIZE);
+	return kgenome_emu_unp_gate(&gobj, &info, f, FSIZE, NULL);
 }
 
 int main(void)
@@ -264,7 +264,7 @@ int main(void)
 		memset(&lc, 0, sizeof lc);
 		kof_elf_parse(kof_buf_make(g, sizeof g), &li, &lc);
 		kof_genome_obj(&lc, &gobj);
-		lw = kgenome_emu_unp_gate(&gobj, &li, g, sizeof g);
+		lw = kgenome_emu_unp_gate(&gobj, &li, g, sizeof g, NULL);
 		printf("  loader (ciphertext + import)   -> %d\n", (int)lw);
 		if (lw != KGENOME_EMU_UNP_WHY_LOADER)
 			fail("an encrypted payload beside an exec import was not selected");
@@ -275,7 +275,7 @@ int main(void)
 		memset(&lc, 0, sizeof lc);
 		kof_elf_parse(kof_buf_make(g, sizeof g), &li, &lc);
 		kof_genome_obj(&lc, &gobj);
-		lw = kgenome_emu_unp_gate(&gobj, &li, g, sizeof g);
+		lw = kgenome_emu_unp_gate(&gobj, &li, g, sizeof g, NULL);
 		printf("  import without ciphertext      -> %d\n", (int)lw);
 		if (lw != KGENOME_EMU_UNP_NO)
 			fail("the exec import alone was enough to select an object");

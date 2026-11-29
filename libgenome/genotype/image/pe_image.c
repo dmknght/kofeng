@@ -811,20 +811,6 @@ int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 	kof_rd_u16(file, opt + 70, 0, &info->dll_characteristics);
 
 	/*
-	 * What kind of image this is, for the prefilter.
-	 *
-	 * Here rather than beside obj->format above, because the subsystem is read
-	 * from the optional header and that has only just happened - setting it
-	 * earlier would file every driver as whatever a zeroed field says.
-	 *
-	 * Subsystem before the DLL characteristic: a driver carries both, so testing
-	 * the flag first would make every driver read as a library.
-	 */
-	obj->subtype = info->subsystem == KGENOME_PE_SUBSYS_NATIVE ? KGENOME_PE_SYS :
-		       (info->characteristics & KGENOME_PE_CHAR_DLL) ? KGENOME_PE_DLL :
-		       KGENOME_PE_EXE;
-
-	/*
 	 * The claim is read where it is, and what the header holds is decided by the one helper the
 	 * unmapper uses too (image_defect2 E1): a count past SizeOfOptionalHeader made the loop below read
 	 * the section table as directories. A claim the header cannot hold is as odd as a count that is
@@ -963,6 +949,14 @@ int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 		    info->size_of_code > code_raw)
 			info->anomalies |= KGENOME_PE_ANOM_SUMMARY_MISMATCH;
 	}
+
+	/*
+	 * WHAT KIND OF IMAGE THIS IS AND WHERE THE LOADER STARTS IT, decided once (pe_kind.c), last because it reads the
+	 * subsystem, the characteristics, the CLI header and the TLS directory through the sections. The prefilter's subtype
+	 * is computed from the kind (a driver carries the DLL flag too: the kind tests the subsystem first).
+	 */
+	kgenome_pe_kind_decide(file, info);
+	obj->subtype = (uint8_t)kgenome_pe_kind_axis(info->kind);
 
 	/* The region resolver is NOT set here: the region partition is the engine's,
 	 * attached by the adapter kof_pe_parse in pe_parse.c. */

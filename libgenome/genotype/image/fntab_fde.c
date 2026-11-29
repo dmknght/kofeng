@@ -380,7 +380,7 @@ void kgenome_fntab_fde(kof_buf file, const struct kgenome_elf_info *e, struct kg
 	uint32_t n_cie = 0, cap_cie = 0, first = out->n, i, k;
 	uint64_t pos = 0, eva = 0;
 
-	if (!file.p || !e || !e->valid || e->e_type == KGENOME_ELF_REL)
+	if (!file.p || !e || !e->valid || kgenome_elf_kind_relocatable(e->kind))
 		return;
 	if (!eh_locate(file, e, &r, &eva))
 		return;

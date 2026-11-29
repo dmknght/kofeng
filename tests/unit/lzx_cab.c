@@ -161,9 +161,9 @@ static void examine(const char *path, struct kof_cab_info *c,
 		struct out o;
 		enum kuncoat_status st;
 
-		if (!KOF_UNP_IS_LZX(e->coding[0]))
+		if (!KUNCOAT_METHOD_IS_LZX(e->coding[0]))
 			continue;
-		bits = (uint32_t)e->coding[0] - (uint32_t)KOF_UNP_LZX_BASE;
+		bits = (uint32_t)e->coding[0] - (uint32_t)KUNCOAT_METHOD_LZX_BASE;
 		skip = e->out_hint >> 32;
 		take = e->out_hint & 0xffffffffu;
 		if (!take || take > (64u << 20))

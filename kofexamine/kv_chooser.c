@@ -2,6 +2,7 @@
 #include "kv.h"
 #include "kv_tags.h"
 #include "kv_chooser_private.h"
+#include "../libkofeng/detectors/linkage/kofmeta.h"
 
 /* The chooser popup: following the cursor and drawing. Rows are kv_chooser_items.c; what a kind opens and takes is kv_chooser_open.inc and kv_chooser_take.inc, joined below in ONE table. */
 
@@ -40,6 +41,7 @@ void draw_chooser(struct out *o, struct view *v)
 
 #include "kv_chooser_open.inc"
 #include "kv_chooser_take.inc"
+#include "kv_chooser_meta.inc"
 
 typedef int (*ch_open_fn)(struct view *v, struct chooser *c, uint32_t arg);
 
@@ -57,18 +59,16 @@ struct ch_kind {
 
 static const struct ch_kind ch_kinds[] = {
 	[CH_ATOFF] = { ch_open_atoff, ch_take_atoff },
-	[CH_RULE] = { ch_open_rule, ch_take_rule },
+	[CH_GRP_MODE] = { ch_open_grp_mode, ch_take_grp_mode },
 	[CH_RANGE] = { ch_open_range, ch_take_range },
 	[CH_RANGE2] = { ch_open_range2, ch_take_range2 },
 	[CH_RANGE_ADD] = { ch_open_range_add, ch_take_range_add },
 	[CH_RANGE_EXT] = { ch_open_range_pick, ch_take_range_pick },
 	[CH_RANGE_DROP] = { ch_open_range_pick, ch_take_range_pick },
-	[CH_HFAM] = { ch_open_hfam, ch_take_hfam },
-	[CH_HVAR] = { ch_open_hvar, ch_take_hvar },
-	[CH_UTYPE] = { ch_open_utype, ch_take_utype_utag },
-	[CH_UTAG] = { ch_open_utag, ch_take_utype_utag },
+	[CH_UFAM] = { ch_open_ufam, ch_take_ufam },
+	[CH_UVAR] = { ch_open_uvar, ch_take_uvar },
+	[CH_UTAG] = { ch_open_utag, ch_take_utag },
 	[CH_MARKER] = { ch_open_marker, ch_take_marker },
-	[CH_CMATCH] = { ch_open_cmatch, ch_take_cmatch },
 	[CH_CMATCH2] = { ch_open_cmatch2, ch_take_cmatch2 },
 	[CH_CSWAP] = { ch_open_cswap, ch_take_cswap },
 	[CH_FMT] = { ch_open_fmt, ch_take_fmt },
@@ -85,7 +85,14 @@ static const struct ch_kind ch_kinds[] = {
 	[CH_ATTR] = { ch_open_attr, ch_take_attr },
 	[CH_THRESH] = { ch_open_thresh, ch_take_thresh },
 	[CH_GATE_ANOM] = { ch_open_gate, ch_take_gate },
-	[CH_GATE_NUC] = { ch_open_gate, ch_take_gate },
+	[CH_OP] = { ch_open_op, ch_take_op },
+	[CH_FIND_AT] = { ch_open_find_at, ch_take_find_at },
+	[CH_CADD] = { ch_open_cadd, ch_take_cadd },
+	[CH_CADD_LEAF] = { ch_open_cadd_leaf, ch_take_cadd_leaf },
+	[CH_MGROUP] = { ch_open_mgroup, ch_take_mgroup },
+	[CH_MATTR] = { ch_open_mattr, ch_take_mattr },
+	[CH_MVAL] = { ch_open_mval, ch_take_mval },
+	[CH_MID] = { ch_open_mid, ch_take_mid },
 };
 
 /* The rows of a chooser as a pop-up: an item is a row of its own (the id is its index), a separator a rule, a row that opens a list carries the ">". */
@@ -199,9 +206,16 @@ void ch_open(struct view *v, int what, uint32_t arg, int row, int col)
 }
 
 /* A list opened by a row of `up` (a copy of the parent taken before the new list replaces it): beside that row. */
+/* A list opened by a row of `up` (a copy of the parent taken before the new list replaces it): beside that row. THE PARENT STAYS
+ * DRAWN ONLY WHEN THE CHILD OPENED (KV-MENU-1, 2026-11-29): an empty child opens nothing, and a parent left open then was drawn and dead
+ * (a press is routed to it only while v->ch is open). Set here, for every caller. */
 void ch_open_beside(struct view *v, int what, uint32_t arg, const struct chooser *up)
 {
+	struct chooser parent = *up;
+
 	ch_open_in(v, what, arg, up->box.y, up->box.x, up);
+	parent.open = v->ch.open ? 1 : 0;
+	v->ch_up = parent;
 }
 
 void ch_take(struct view *v)

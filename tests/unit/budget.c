@@ -123,18 +123,21 @@ static const char evil_name[EVIL_LEN] =
 static void mod_evilname(const struct kof_obj_ctx *ctx)
 {
 	(void)ctx;
-	kunp_rcstruct_name(EVIL_OFF, EVIL_LEN);
-	kunp_rcstruct_window(0, 64);
+	kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .name_off = EVIL_OFF, .name_len = EVIL_LEN });
+	kof_rebuild_window(0, 64);
 }
 
 static void mod_gather(const struct kof_obj_ctx *ctx)
 {
-	if (kunp_static_gather(KOF_SCAN_ALL, GATHER_CAP) != GATHER_CAP)
+	/* two children read from the same place: named apart, or the same-object rule makes them one (oc_kid_push) */
+	kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .label = "cap" });
+	if (kof_rebuild_gather(KOF_SCAN_ALL, GATHER_CAP) != GATHER_CAP)
 		return;
-	kunp_rcstruct_done();
-	if (kunp_static_gather_all(KOF_SCAN_ALL) != ctx->obj_size)
+	kof_rebuild_done();
+	kof_rebuild_id(&(struct kof_rebuild_id_req){ .size = sizeof (struct kof_rebuild_id_req), .label = "all" });
+	if (kof_rebuild_gather_all(KOF_SCAN_ALL) != ctx->obj_size)
 		return;
-	kunp_rcstruct_done();
+	kof_rebuild_done();
 }
 
 
@@ -153,9 +156,9 @@ static void mod_bomb(const struct kof_obj_ctx *ctx)
 
 	for (round = 0; round < 8; round++) {
 		for (i = 0; i < 4u * 1024u * 1024u; i++)
-			if (!kunp_rcstruct_write(filler, sizeof filler))
+			if (!kof_rebuild_write(filler, sizeof filler))
 				return;
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			return;
 	}
 }
@@ -169,7 +172,7 @@ static void mod_bomb(const struct kof_obj_ctx *ctx)
  */
 static void mod_selfwindow(const struct kof_obj_ctx *ctx)
 {
-	kunp_rcstruct_window(0, ctx->obj_size);
+	kof_rebuild_window(0, ctx->obj_size);
 }
 
 /*
@@ -189,9 +192,9 @@ static void mod_stream(const struct kof_obj_ctx *ctx)
 	(void)ctx;
 	memset(run, 'S', sizeof run);
 	for (i = 0; i < 4096u; i++)          /* 256MB if it were allowed */
-		if (!kunp_rcstruct_write(run, sizeof run))
+		if (!kof_rebuild_write(run, sizeof run))
 			return;
-	kunp_rcstruct_done();
+	kof_rebuild_done();
 }
 
 /*
@@ -214,9 +217,9 @@ static void mod_siblings(const struct kof_obj_ctx *ctx)
 	memset(entry, 'E', sizeof entry);
 	for (i = 0; i < 64u; i++) {          /* 64 entries of 1MB */
 		for (k = 0; k < 16u; k++)
-			if (!kunp_rcstruct_write(entry, sizeof entry))
+			if (!kof_rebuild_write(entry, sizeof entry))
 				return;
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			return;
 	}
 }
@@ -228,9 +231,9 @@ static void mod_wide(const struct kof_obj_ctx *ctx)
 	uint32_t i;
 
 	for (i = 0; i < 100000u; i++) {
-		if (!kunp_rcstruct_write("x", 1))
+		if (!kof_rebuild_write("x", 1))
 			return;
-		if (!kunp_rcstruct_done())
+		if (!kof_rebuild_done())
 			return;
 	}
 }
@@ -247,8 +250,8 @@ static void mod_bigemit(const struct kof_obj_ctx *ctx)
 {
 	static uint8_t huge[2u << 20];
 
-	if (kunp_rcstruct_write(huge, sizeof huge))
-		kunp_rcstruct_done();
+	if (kof_rebuild_write(huge, sizeof huge))
+		kof_rebuild_done();
 }
 
 /* Emits and never closes the child. Nothing should be produced, and nothing
@@ -258,7 +261,7 @@ static void mod_dangling(const struct kof_obj_ctx *ctx)
 	uint32_t i;
 
 	for (i = 0; i < 1000u; i++)
-		if (!kunp_rcstruct_write("y", 1))
+		if (!kof_rebuild_write("y", 1))
 			return;
 }
 

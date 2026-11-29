@@ -34,7 +34,7 @@
 
 enum ch_what {
 	CH_NONE = 0,
-	CH_RULE,        /* find_str or find_at, for a string matcher */
+	CH_GRP_MODE,    /* a string matcher's mode: Find any, Find all, Find at least (grp_mode_word) */
 	/*
 	 * WHICH OCCURRENCE an AT matcher compares at.
 	 *
@@ -64,12 +64,11 @@ enum ch_what {
 	CH_FMT_LANG,    /* which scripting language - format and subtype at once */
 	CH_RANGE_EXT,   /* which region to extend the subject range with */
 	CH_RANGE_DROP,  /* which region to drop off the subject range */
-	CH_HFAM,        /* the header's family: the Pathogens catalog's families */
-	CH_HVAR,        /* the header's variant: the chosen family's variants and their types */
-	CH_UTYPE,       /* a diagnose unit's type: the types of the header's variant */
+	CH_UFAM,        /* a diagnose unit's family: the Pathogens catalog's families (arg: the unit, CH_UNIT_GRP) */
+	CH_UVAR,        /* a diagnose unit's variant: its family's variants */
 	CH_UTAG,        /* a diagnose unit's tag: the Syndromes catalog's tags */
 	CH_MARKER,      /* which unused marker to put in a matcher */
-	CH_THRESH,      /* how many of the matcher's markers must be present */
+	CH_THRESH,      /* Find at least: how many of the matcher's strings, 1 to their count */
 	CH_OPT,         /* which optional declaration to add */
 	CH_ARCH,        /* enum kgenome_arch, all of it */
 	CH_SUBTYPE,     /* the format's subtypes, all of them */
@@ -94,18 +93,36 @@ enum ch_what {
 	 * did. See ch_attr_build.
 	 */
 	CH_ATTR,
-	CH_CMATCH,      /* which matcher to put into a condition */
-	CH_CMATCH2,     /* what to do to one matcher a condition already names */
+	CH_CMATCH2,     /* the one leaf menu: Not, Switch, Remove of a leaf a condition names */
 	CH_CSWAP,       /* which other matcher to put in its place */
 	CH_DECLKIND,    /* string, hex or regex - what [+ String] adds */
 	/*
-	 * THE GATE OF THE SIGNATURE (owner, 2026-11-17): the two lists the [+ Options] rows "Anomaly" and "Nucleo" open, each
-	 * the ENGINE's - the anomalies the object's parse raised, the nucleo its analysis saw (draft_gate_offer) - less what the
-	 * draft already states. A row taken is a condition on the draft (draft_gate_add).
+	 * THE GATE OF THE SIGNATURE (owner, 2026-11-17): the list the [+ Anomalies] button opens, the ENGINE's - the anomalies the
+	 * object's parse raised (draft_gate_offer) - less what the draft already states. A row taken is a condition on the draft
+	 * (draft_gate_add). The nucleo list went with its row (owner, 2026-11-25: "Tạm thời không cho thêm nucleo").
 	 */
 	CH_GATE_ANOM,
-	CH_GATE_NUC
+	/* THE ONE OPERATOR LIST (owner, 2026-11-29: "dùng chung API tạo toán tử"): the engine's operators of a data type (kof_meta_ops,
+	 * kof_meta_op_name), for a Gate option row (arg: CH_PAIR(CH_OP_OPTION, the option)) or a Metadata leaf (CH_PAIR(CH_OP_LEAF, the leaf)). */
+	CH_OP,
+	CH_FIND_AT,     /* a string matcher's "Find at" / "Find in range": the two, and Remove offset (arg: the matcher) */
+	/*
+	 * [+ Add] OF ONE CONDITION (owner, 2026-11-27; arg: the condition): Pattern matchers, Mutation blocks, (Lineage, not shown),
+	 * File metadata, Anomalies, each opening CH_CADD_LEAF (arg: CH_PAIR(condition, kind)), then Sub group, Close group (inside one)
+	 * and Sub condition. See ch_open_cadd.
+	 */
+	CH_CADD,
+	CH_CADD_LEAF,
+	/* THE METADATA TABLE (kv_chooser_meta.inc): its add menu - the group, then its attributes - and a leaf's list of values (arg: the
+	 * leaf), ticked in and out. */
+	CH_MGROUP, CH_MATTR, CH_MVAL,
+	/* A LEAF'S OBJECT ID (arg: the leaf; kv_chooser_meta.inc): any, the IDs its group has (the leaf's own ticked), New ID while the
+	 * group has fewer IDs than the open file has objects of it, and Delete ID n for each. */
+	CH_MID
 };
+#define CH_OP_OPTION 0u
+#define CH_OP_LEAF   1u
+
 
 /*
  * A MENU ABOUT A PAIR, and ch_open takes one argument.
@@ -118,7 +135,7 @@ enum ch_what {
  * arg2 came through as zero and the menu never opened. Both indices are bounded
  * by MAX_GROUP, which is 8.
  */
-/* The unit a CH_UTYPE or CH_UTAG list is about: a condition's index, or a block matcher's with this bit. */
+/* The unit a CH_UFAM, CH_UVAR or CH_UTAG list is about: a condition's index, or a block matcher's with this bit. */
 #define CH_UNIT_GRP 0x10000u
 
 #define CH_PAIR(ci, m)  ((uint32_t)(ci) | ((uint32_t)(m) << 16))

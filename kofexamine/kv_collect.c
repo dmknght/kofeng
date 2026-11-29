@@ -171,6 +171,9 @@ struct object *cur_obj(struct view *v)
  * `heur` is a shallow copy of the whole result, so its pointer is cleared - a
  * borrowed pointer left in a record that is kept is a use after the callback.
  */
+/* KNOWN DEFECT KXN-1 (2026-11-23, R) [sev L]: diag_keep drops the lineage copy silently when malloc refuses it (o->lineage NULL, n_lineage 0).
+ * Trigger: memory refused while an explained object's records are copied. Effect: a reader of o->lineage (the CFG dialog, kv_cfgdlg.c) shows no node
+ * where the engine reported some, "none" instead of "not enough memory". Reproducer: none (read). Fix: a flag on the object set on refusal, said by the reader. */
 static void diag_keep(struct object *o, const struct kof_result *res)
 {
 	free(o->diag);
@@ -209,6 +212,23 @@ static void diag_keep(struct object *o, const struct kof_result *res)
 			o->n_lineage_in = res->n_lineage_in;
 		}
 	}
+}
+
+/*
+ * THE ENGINE'S OBFUSCATION SCORES OF THIS OBJECT (kof_result.obf), copied: lent for the callback, drawn long after. heur.obf (the shallow copy) is
+ * pointed at the copy; a copy the allocator refused leaves it NULL with heur.obf.n kept, which the Overview says (dash_islands).
+ */
+static void obf_keep(struct object *o, const struct kof_result *res)
+{
+	free(o->obf);
+	o->obf = NULL;
+	o->heur.obf.v = NULL;
+	if (res->obf.v && res->obf.n) {
+		o->obf = malloc(res->obf.n * sizeof *o->obf);
+		if (o->obf)
+			memcpy(o->obf, res->obf.v, res->obf.n * sizeof *o->obf);
+	}
+	o->heur.obf.v = o->obf;
 }
 
 int on_object(const char *name, const void *bytes, uint64_t len,
@@ -278,6 +298,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 		v->into_obj = -1;
 		o->heur = *res;
 		diag_keep(o, res);
+		obf_keep(o, res);
 		o->broken = res->broken;
 		o->emu_done |= res->emu_unpacked;
 		return 0;
@@ -290,6 +311,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	free(o->diag);
 	free(o->lineage);
 	free(o->lineage_in);
+	free(o->obf);
 	free(o->pretty_p);
 	kgenome_funcs_free(&o->funcs);
 	kof_codenotes_free(&o->notes);
@@ -313,34 +335,21 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	 */
 	o->heur = *res;
 	diag_keep(o, res);
+	obf_keep(o, res);
 	/*
-	 * WHICH MODULE MADE THIS, FROM THE ENGINE - see kof_result.produced_by.
+	 * THE PACKER, AS THE ENGINE'S TWO VALUES AND NOTHING WORKED OUT HERE: the
+	 * name (kof_result.opened_by) and the version (kof_result.packer_build), kept
+	 * as they came. The guess this once replaced remembered the last debug note
+	 * anybody emitted and pinned it on whichever object arrived next.
 	 *
-	 * `v->pending` is this panel's own inference from the prefix of the
-	 * last debug note anybody emitted, and it is wrong whenever the
-	 * producer says nothing or another module speaks after it. On 111.exe,
-	 * which is VMProtect under MPRESS, it labelled BOTH children
-	 * VMProtect - the MPRESS image and the decrypted one - so the two rows
-	 * read identically for objects whose bytes differ by 1.6 MB. The
-	 * engine records the producer where the child is pushed; that is used
-	 * when it has one, and the guess only when it does not.
+	 * `heur` is a copy of the result and its two pointers are borrowed for the
+	 * callback only, so they are cleared there: the copies here are the one
+	 * carrier this object keeps.
 	 */
-	/*
-	 * ONE FIELD, FROM THE ENGINE, AND NOTHING WORKED OUT HERE.
-	 *
-	 * kof_result.packer_build is the whole answer - format, name and build
-	 * where the module could tell one: "PE:MPRESS 2.12-2.19 LZMA". It was
-	 * shown beside opened_by, which is the same fact in fewer words, and
-	 * the row read "MPRESS.PE PE:MPRESS 2.12-2.19 LZMA".
-	 *
-	 * The guess this replaces was worse than redundant. It remembered the
-	 * last debug note anybody emitted and pinned it on whichever object
-	 * arrived next, so a version reported by one module was shown against
-	 * another module's object - and the engine has known which module
-	 * opened what since opened_by existed.
-	 */
-	if (res->packer_build && res->packer_build[0])
-		snprintf(o->packer, sizeof o->packer, "%s", res->packer_build);
+	snprintf(o->packer, sizeof o->packer, "%s", res->opened_by ? res->opened_by : "");
+	snprintf(o->packer_ver, sizeof o->packer_ver, "%s", res->packer_build ? res->packer_build : "");
+	o->heur.opened_by = NULL;
+	o->heur.packer_build = NULL;
 	/*
 	 * AND WHERE THE INFECTION IS, straight off the result - see
 	 * struct kof_infected. It has a channel of its own, so nothing has to
@@ -358,6 +367,20 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	o->depth = kobj_depth(name);
 	o->entry_of = res ? res->entry_of : KOF_ENTRY_NONE;
 	o->entry_kind = res ? res->entry_kind : 0u;
+	o->level = res ? res->level : (uint8_t)KOF_LEVEL_NONE;
+	/* A view's image description, from the engine and copied - see struct object.img. */
+	free(o->img);
+	o->img = NULL;
+	o->img_len = 0;
+	if (res && res->image && res->image_len && o->level == KOF_LEVEL_NORMALIZE) {
+		o->img = malloc(res->image_len);
+		if (o->img) {
+			memcpy(o->img, res->image, res->image_len);
+			o->img_len = res->image_len;
+			o->img_fmt = res->image_fmt;
+			o->img_entry = res->image_entry_off;
+		}
+	}
 	/*
 	 * And the regions, when the engine declared them - see struct object.
 	 * Copied here rather than pointed at: `res` is the engine's own record
@@ -414,8 +437,6 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 		o->subtype = res->subtype;
 		o->subfamily = res->subfamily;
 	}
-	/* See struct object.evidence_only. */
-	o->evidence_only = res ? res->evidence_only : 0;
 
 	/*
 	 * The top level is already mapped; anything else exists only inside
@@ -510,6 +531,9 @@ void proc_collect(struct view *v, kof_engine *eng, uint32_t pid)
 	wo.n_pids = 1;
 	/* A reader, not a scan - see enum kof_walk_intent. */
 	wo.intent = KOF_WALK_MAP;
+	/* KNOWN DEFECT CA-WALK-1 (2026-11-23, R) [sev L]: proc_collect keeps its own walk-and-scan loop beside kof_procscan_run (kofprocscan.h), the routine --scan-procs and --ca share.
+	 * Trigger: any change to how a process, its files or its bytes are scanned. Effect: two loops to keep in step (rule 10); object names differ (v->path vs "pid:N/comm").
+	 * Reproducer: read proc_collect and kof_procscan_run. Fix: call kof_procscan_run with on_item (time budget, path dedupe, MAX_OBJ) and on_object; golden screens to re-check. */
 	w = kof_walk_open(&wo, &err);
 	if (!w) {
 		kscan_free(sc);
@@ -818,7 +842,15 @@ const struct kdet_object *view_explain(struct view *v, const struct object *ob)
 		v->det_root = (uint32_t)(root - v->obj);
 		kscan_free(sc);
 	}
+	/* KNOWN DEFECT UNP-5 (2026-11-29, M) [sev M]: (also LGE-2) the root's run is searched by NAME, and names collide.
+	 * Trigger: Unpack on a UPX ELF: the static child and the emulator child are both root//0. Effect: the emulator child is shown
+	 * the static child's explain result (diagnoses, lineage). Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (auto and only both name root//0).
+	 * Fix: a distinct name for an emulator-made child, or look the object up by identity, not by name. */
 	k = kdet_run_find(v->det, ob->name);
+	/* KNOWN DEFECT LGE-1 (2026-11-29, M) [sev H]: an emulator child without a verdict never gets its lineage.
+	 * Trigger: shikata_ga_nai, Unpack (DECRYPT, 439 B). Effect: the root's run holds no root//0 and the fallback needs has_verdict, so
+	 * o->lineage stays empty although the engine makes 6 records with 7 inputs for it. Reproducer: /mnt/games/normtest/fix_unpbug/w/expl.c (expl DB shdec.bin auto).
+	 * Fix: explain an emulator-made child's own bytes whenever a panel asks, whatever its verdict. */
 	if (!k && ob->heur.has_verdict && ob->buf.p && ob->buf.n && !ob->too_big) {
 		/* The root's run does not hold this object: a child the emulator made on request. Its own bytes are scanned as a root,
 		 * once, when somebody looks at it and it has a verdict. */
@@ -1253,6 +1285,22 @@ static int examine_one(struct view *v, uint32_t i)
 		}
 		if (!o->fmt)
 			o->ctx.obj_size = o->buf.n;
+		/*
+		 * A VIEW OF AN ELF OR A PE IS READ WITH THE ENGINE'S DESCRIPTION, not
+		 * with the parse just made: the view keeps its parent's header byte for
+		 * byte, so that parse places every section where the PARENT had it. The
+		 * engine moved the parent's description through the view's offmap; it
+		 * replaces the parse whole, and nothing is remapped here.
+		 */
+		if (o->img && o->fmt && o->info && o->level == KOF_LEVEL_NORMALIZE &&
+		    o->img_fmt == o->ctx.format && o->img_len == o->fmt->view_size) {
+			kof_inspect_free(o->fmt, o->info);
+			o->info = o->img;
+			o->img = NULL;
+			o->ctx.file_header = o->info;
+			o->ctx.entry_off = o->img_entry;
+			o->img_declared = 1;
+		}
 		/*
 		 * A DECLARED REGION TABLE BEATS THE PARSED ONE, and only the
 		 * table - the rest of the parse stands.

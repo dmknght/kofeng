@@ -42,6 +42,8 @@ struct awalk {
 	struct kofa_pmem  *mem;
 	struct kofa_region rg;
 	int                have_rg;
+	/* The region in hand was announced (KOF_WALK_REGION) and is still to be classified. */
+	int                rg_told;
 
 	struct kofa_sweep  sweep;
 	uint64_t procs, refused, regions, bytes;
@@ -71,6 +73,7 @@ static void to_build(const struct kofa_proc *p, struct kof_proc_build *b)
 	b->fd0 = p->fd_stdin;
 	b->fd1 = p->fd_stdout;
 	b->fd2 = p->fd_stderr;
+	b->plat = p;
 
 	if (p->flags & KOFA_PF_EXE_GONE)
 		b->flags |= KOF_PROC_F_EXE_GONE;
@@ -109,6 +112,7 @@ static void close_mem(struct awalk *w)
 		w->mem = NULL;
 	}
 	w->have_rg = 0;
+	w->rg_told = 0;
 }
 
 static int open_mem_for(struct awalk *w, const struct kofa_proc *p)
@@ -356,8 +360,22 @@ static int a_next_item(void *self, struct kof_walk_item *out)
 		}
 		w->have_rg = 0;
 
-		if (!kofa_pmem_next_region(w->mem, &w->rg))
-			return 0;
+		if (w->rg_told) {
+			w->rg_told = 0;
+		} else {
+			if (!kofa_pmem_next_region(w->mem, &w->rg))
+				return 0;
+			/* Announced first, classified on the next call - see KOF_WALK_REGION. */
+			if (w->o.want_regions) {
+				w->rg_told = 1;
+				out->kind = KOF_WALK_REGION;
+				out->addr = w->rg.base;
+				out->len = w->rg.size;
+				out->label = a_label(&w->rg);
+				out->plat = &w->rg;
+				return 1;
+			}
+		}
 
 		/*
 		 * MAPPING THE ADDRESS SPACE: every region with bytes in it is

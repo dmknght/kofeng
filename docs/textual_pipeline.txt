@@ -42,7 +42,7 @@ The order (objctx_script.c, kof_scan_script_forms; the decode and the fold are t
   3. form                   oc_script_form (objctx_script_dec.c) = kgenome_textual_form over the text of step 2, with the decode hook (layers of decoded
                             text are formed in turn, depth 32) and the apply hook
   4. byte decode            kof_exe_decode_ex over the formed view (percent, base64 and hex spans a script spells its strings in), then the squeeze of what it vacated
-  5. one child              declared KOF_ENT_NORMALIZED with the object's language; nothing is emitted when the result differs from the object by less than 16 bytes
+  5. one child              declared at the level KOF_LEVEL_NORMALIZE with the object's language; nothing is emitted when the result differs from the object by less than 16 bytes
                             and decoded nothing
 
   A bound that fires is said, never silent: the evaluator's nesting bound (EV_NEST) reaches the engine as kgenome_diag_scan_eval_cut -> oc_scan_limit; the

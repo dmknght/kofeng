@@ -68,7 +68,7 @@ static void t_crafted(void)
 	/* an ELF: relocatable, no segment of type PT_INTERP, no symbol table, 32-bit x86 */
 	memset(&e, 0, sizeof e);
 	e.valid = 1;
-	e.e_type = KGENOME_ELF_REL;
+	e.e_type = KGENOME_ELF_REL; e.kind = KGENOME_ELF_K_REL;
 	o.format = KGENOME_FMT_ELF;
 	o.arch = KGENOME_ARCH_X86;
 	o.file_header = &e;
@@ -77,13 +77,15 @@ static void t_crafted(void)
 	CK(kgenome_diag_class_of(&o) == 0u);                     /* an invalid parse says nothing */
 	e.valid = 1;
 	/* a PT_INTERP among the segments, found wherever it is in the table */
-	e.e_type = KGENOME_ELF_EXEC;
+	e.e_type = KGENOME_ELF_EXEC; e.kind = KGENOME_ELF_K_EXEC;
 	e.seg_count = 3;
 	e.seg[2].type = 3;
+	e.kind = KGENOME_ELF_K_EXEC_DYN;                         /* the one carrier (elf_kind.c): what the parse decides from that header */
 	o.arch = KGENOME_ARCH_X86_64;
 	CK(kgenome_diag_class_of(&o) == (KGENOME_CLASS_ELF | KGENOME_CLASS_DYNAMIC | KGENOME_CLASS_X86 | KGENOME_CLASS_WIDE | KGENOME_CLASS_NOSECT));
 	/* a segment past the count the object has is not looked at */
 	e.seg_count = 2;
+	e.kind = KGENOME_ELF_K_EXEC;
 	CK(kgenome_diag_class_of(&o) == (KGENOME_CLASS_ELF | KGENOME_CLASS_X86 | KGENOME_CLASS_WIDE | KGENOME_CLASS_NOSECT));
 	/* a symbol table: SHT_SYMTAB, and not SHT_DYNSYM */
 	CK(kgenome_diag_class_of(&o) & KGENOME_CLASS_NOSECT);
@@ -101,7 +103,10 @@ static void t_crafted(void)
 	o.file_header = &p;
 	CK(kgenome_diag_class_of(&o) == (KGENOME_CLASS_PE | KGENOME_CLASS_X86));
 	p.clr_off = 0x200;
+	p.kind = KGENOME_PE_K_MANAGED_EXE;                       /* IL only: the kind says managed (pe_kind.c), not the CLI header alone */
 	CK(kgenome_diag_class_of(&o) & KGENOME_CLASS_MANAGED);
+	p.kind = KGENOME_PE_K_EXE;                               /* a mixed-mode image keeps its header and is native */
+	CK(!(kgenome_diag_class_of(&o) & KGENOME_CLASS_MANAGED));
 	p.clr_off = 0;
 	p.dir[KGENOME_PE_DIR_DEBUG].rva = 0x3000;
 	CK(!(kgenome_diag_class_of(&o) & KGENOME_CLASS_SYMBOLS));        /* an address with no size is nothing */
@@ -118,7 +123,9 @@ static void t_plan(void)
 
 	CK(kgenome_diag_lineage_plan(0) == 0u);                  /* an unknown object */
 	CK(kgenome_diag_lineage_plan(KGENOME_CLASS_ELF | KGENOME_CLASS_DYNAMIC) == 0u);     /* not x86 */
-	CK(kgenome_diag_lineage_plan(KGENOME_CLASS_ELF | KGENOME_CLASS_X86 | KGENOME_CLASS_REL) == 0u);
+	/* a relocatable object: FLOW LOCS SUMM, measured against the ground truth (diag_class.c, lgfix1); it was no stage */
+	CK(kgenome_diag_lineage_plan(KGENOME_CLASS_ELF | KGENOME_CLASS_X86 | KGENOME_CLASS_REL) ==
+	   (KGENOME_LINEAGE_S_FLOW | KGENOME_LINEAGE_S_LOCS | KGENOME_LINEAGE_S_SUMM));
 	CK(kgenome_diag_lineage_plan(KGENOME_CLASS_PE | KGENOME_CLASS_X86 | KGENOME_CLASS_MANAGED) == 0u);
 	/* every class of object the stages read has a plan that names stages and only stages */
 	for (c = 0; c < 512u; c++) {
@@ -245,7 +252,7 @@ static void t_noret_rule(void)
 	memset(code, 0xcc, sizeof code);
 	memset(&ei, 0, sizeof ei);
 	ei.elf_data = 1;
-	ei.e_type = KGENOME_ELF_REL;                         /* no address map: a function's address is its offset */
+	ei.e_type = KGENOME_ELF_REL; ei.kind = KGENOME_ELF_K_REL;                         /* no address map: a function's address is its offset */
 	memset(&obj, 0, sizeof obj);
 	obj.format = KGENOME_FMT_ELF;
 	obj.arch = KGENOME_ARCH_X86_64;

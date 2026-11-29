@@ -12,4 +12,7 @@
 
 #include "../fridge/fidset.h"
 
+/* The identity of an OPEN file handle (a HANDLE): the running image of kof_self_running. Non-zero on success. */
+int kof_fid_of_handle(void *handle, struct kof_fid *out);
+
 #endif /* KOFGRILLE_WFID_H */

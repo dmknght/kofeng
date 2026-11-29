@@ -337,7 +337,34 @@ static const struct rule_case rule_cases[] = {
 	{ "a_entry_blob", "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 0), alpha);\n", 0 },
 	{ "a_entry_blob1", "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 1), alpha);\n", 0 },
 	{ "a_huge",      "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_EOF, 9223372036854775807), delta);\n", 0 },
-	{ "a_neg_huge",  "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_EOF, -9223372036854775807), delta);\n", 0 }
+	{ "a_neg_huge",  "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_EOF, -9223372036854775807), delta);\n", 0 },
+	/* FIND IN RANGE (2026-11-25): a marker counts when its match STARTS in [start, end], both ends included. beta is at 6. */
+#define RNG(mode, anchor, a, b, names) "KOF_DIAG_FIND(m0, KOF_FIND_IN_RANGE(" mode ", " anchor ", " a ", " b "), " names ");\n"
+	{ "n_any_start",   RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "6", "9", "beta"), 1 },          /* a match at start */
+	{ "n_any_end",     RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "2", "6", "beta"), 1 },          /* at end */
+	{ "n_any_before",  RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "7", "9", "beta"), 0 },          /* at start - 1 */
+	{ "n_any_after",   RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "2", "5", "beta"), 0 },          /* at end + 1 */
+	{ "n_one_place",   RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "6", "6", "beta"), 1 },          /* start == end */
+	{ "n_one_miss",    RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "5", "5", "beta"), 0 },
+	{ "n_any_zeta",    RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "0", "21", "zeta, beta"), 1 },
+	{ "n_any_none",    RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "0", "21", "zeta"), 0 },
+	{ "n_all_hit",     RNG("KOF_FIND_ALL", "KOF_ANCHOR_BOF", "0", "6", "alpha, beta"), 1 },
+	{ "n_all_miss",    RNG("KOF_FIND_ALL", "KOF_ANCHOR_BOF", "0", "5", "alpha, beta"), 0 },
+	{ "n_m2_hit",      RNG("KOF_FIND_MULTI(2)", "KOF_ANCHOR_BOF", "0", "11", "alpha, zeta, gamma"), 1 },
+	{ "n_m2_miss",     RNG("KOF_FIND_MULTI(2)", "KOF_ANCHOR_BOF", "0", "10", "alpha, zeta, gamma"), 0 },
+	/* at least N at an offset is the range of one place: 1 of (zeta, beta) at 6 yes, 2 of (beta, gamma) at 6 no */
+	{ "n_at_m1",       RNG("KOF_FIND_MULTI(1)", "KOF_ANCHOR_BOF", "6", "6", "zeta, beta"), 1 },
+	{ "n_at_m2",       RNG("KOF_FIND_MULTI(2)", "KOF_ANCHOR_BOF", "6", "6", "beta, gamma"), 0 },
+	{ "n_at_all",      RNG("KOF_FIND_ALL", "KOF_ANCHOR_BOF", "6", "6", "beta"), 1 },
+	/* File-End: delta at EOF - 5 */
+	{ "n_eof_hit",     RNG("KOF_FIND_ANY", "KOF_ANCHOR_EOF", "-6", "-5", "delta"), 1 },
+	{ "n_eof_miss",    RNG("KOF_FIND_ANY", "KOF_ANCHOR_EOF", "-4", "-1", "delta"), 0 },
+	/* a range that starts before the object is cut at its first byte; one wholly before it is no */
+	{ "n_before_cut",  RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "-5", "0", "alpha"), 1 },
+	{ "n_before_all",  RNG("KOF_FIND_ANY", "KOF_ANCHOR_BOF", "-9", "-1", "alpha"), 0 },
+	/* Entry-Point: a blob has none (FORM-1), so a range from it is no */
+	{ "n_entry_blob",  RNG("KOF_FIND_ANY", "KOF_ANCHOR_ENTRY", "-4", "4", "alpha"), 0 }
+#undef RNG
 };
 
 /* Options: the sample is "Alpha beta xgamma delta_x [beta]" with a UTF-16 run appended by the test. */
@@ -518,6 +545,10 @@ static void regions_and_shape(void)
 		{ "g_at_entry_na1", "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 257), alpha);\n", 0 },
 		{ "g_at_entry_na2", "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_ENTRY, 258), alpha);\n", 0 },
 		{ "g_at_bof_data", "KOF_DIAG_FIND(m0, KOF_FIND_AT(KOF_ANCHOR_BOF, 576), beta);\n", 1 },
+		/* FIND IN RANGE from the Entry-Point (0x100, where alpha is): the entry inside the range, at its end, and one past */
+		{ "g_rng_entry",     "KOF_DIAG_FIND(m0, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_ENTRY, -2, 3), alpha);\n", 1 },
+		{ "g_rng_entry_end", "KOF_DIAG_FIND(m0, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_ENTRY, -8, 0), alpha);\n", 1 },
+		{ "g_rng_entry_out", "KOF_DIAG_FIND(m0, KOF_FIND_IN_RANGE(KOF_FIND_ANY, KOF_ANCHOR_ENTRY, 1, 8), alpha);\n", 0 },
 		/* the shape */
 		{ "s_elf",          "KOF_TARGET_FORMAT(KOF_FMT_ELF);\n" FIND("m0", "KOF_FIND_ANY", "whole", "alpha"), 1 },
 		{ "s_pe",           "KOF_TARGET_FORMAT(KOF_FMT_PE);\n" FIND("m0", "KOF_FIND_ANY", "whole", "alpha"), 0 },
@@ -1096,14 +1127,12 @@ static struct kof_form *simple_form(void)
 	struct kof_form_match *m;
 
 	kof_form_add_str(f, KOF_STR_LITERAL, 0, (const uint8_t *)"alpha", 5u);
-	m = &f->match[f->n_match++];
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 	m->kind = KOF_FORM_M_FIND;
 	m->rule = KOF_FORM_R_ANY;
 	m->n = 1;
 	m->mask = KOF_SCAN_ALL;
-	f->node[0].op = KOF_FORM_OP_LEAF;
-	f->n_node = 1;
+	(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, 0, 0);
 	return f;
 }
 
@@ -1299,8 +1328,7 @@ static void loader_fuzz(void)
 	kof_form_add_str(f, KOF_STR_LITERAL, KOF_STR_ICASE, (const uint8_t *)"abcd", 4u);
 	kof_form_add_str(f, KOF_STR_HEX, 0, prog, (uint32_t)pn);
 	kof_form_add_str(f, KOF_STR_LITERAL, KOF_STR_WIDE, (const uint8_t *)"a\0b\0", 4u);
-	m = &f->match[f->n_match++];
-	memset(m, 0, sizeof *m);
+	m = kof_form_add_match(f, KOF_FORM_MAX_ARG);
 	m->kind = KOF_FORM_M_FIND;
 	m->rule = KOF_FORM_R_MULTI;
 	m->thresh = 2;
@@ -1308,8 +1336,7 @@ static void loader_fuzz(void)
 	m->arg[1] = 1;
 	m->arg[2] = 2;
 	m->mask = KOF_SCAN_ALL;
-	f->node[0].op = KOF_FORM_OP_LEAF;
-	f->n_node = 1;
+	(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, 0, 0);
 	wn = kof_form_wire_write(f, wire);
 	sn = kof_form_section_write(wire, wn, sections);
 	rn = record(rec0, 0, "fuzz_form", sections, sn);
@@ -1673,6 +1700,369 @@ static void gate(void)
 	free(g);
 }
 
+
+/* ---- the leaves that are not searches: a fact and an anomaly, named in the expression (owner, 2026-11-26) -------------
+ *
+ * From the source to the answer: ksigbuilder reads KOF_DIAG_FACT / KOF_DIAG_ANOMALY, writes them as FIND items of 16 bytes,
+ * the loader decodes and checks them (kof_diag_form_leaves_valid), the engine answers a fact with oc_diag_fact_holds and an
+ * anomaly with oc_diag_gate_shape. RED on the old tree: the builder warns "unknown declaration" and the expression naming F1
+ * is refused, so no case builds. What the old tests missed: (a) the leaves did not exist.
+ *
+ *   FACTS       every comparison of a count at the value and one beside it, both ways; the size, the entry point, the
+ *               entry's permissions, the format (the owner's "file format"), the architecture, the object's kind
+ *   ANOMALY     a bit the ELF's parse raised, one it did not, one of a format whose parse did not run (false, not UNKNOWN:
+ *               true / false only, the owner's rule - while the same condition as a GATE does not block), and its negation
+ *   SEVERAL     several facts and anomalies joined by &&, || and ! with parentheses, and with a string matcher
+ *   MIXED       a string, a block, a fact and an anomaly in one expression, on an object the block scores in
+ *   REPORT      a leaf's report row is KDET_M_FACT / KDET_M_ANOMALY with its answer, and its text says so
+ */
+struct lrep {
+	const char *want;
+	int         found;
+	uint8_t     n, kind[KOF_DIAG_REPORT_MATCH], result[KOF_DIAG_REPORT_MATCH];
+};
+
+static int on_lrep(const char *name, const void *bytes, uint64_t len, const struct kof_result *res, void *user)
+{
+	struct lrep *L = user;
+	uint32_t i, k;
+
+	(void)name; (void)bytes; (void)len;
+	for (i = 0; res && i < res->n_diag; i++)
+		if (!strcmp(res->diag[i].name, L->want) && res->diag[i].form && !L->found) {
+			L->found = 1;
+			L->n = res->diag[i].n_match_total;
+			for (k = 0; k < L->n && k < KOF_DIAG_REPORT_MATCH; k++) {
+				L->kind[k] = res->diag[i].match[k].kind;
+				L->result[k] = res->diag[i].match[k].result;
+			}
+		}
+	return 0;
+}
+
+static void leaves(void)
+{
+	const struct kof_parser *ep = kof_parser_of(KOF_FMT_ELF), *pp = kof_parser_of(KOF_FMT_PE);
+	static uint8_t elf[0x300];
+	struct scene sc;
+	kof_engine *eng;
+	kof_scanner *scn;
+	char cases_text[64][600], x64[24], x86[24], yes_w[96], no_w[96], pe_w[96];
+	struct rule_case cases[64];
+	size_t n = 0, i;
+	uint64_t word = 0;
+	int yes_bit = -1, no_bit = -1;
+	unsigned b;
+
+	if (!ep || !pp) {
+		OKF(0, "the leaf test cannot start");
+		return;
+	}
+	make_elf(elf, "alpha", "beta");
+	/* THE ORACLE OF THE ANOMALY CASES: the ELF parser run on the bytes outside a scan */
+	{
+		struct kof_obj_ctx ctx;
+		void *view = calloc(1, ep->view_size);
+
+		memset(&ctx, 0, sizeof ctx);
+		if (view && ep->parse(kof_buf_make(elf, sizeof elf), view, &ctx))
+			word = ep->anomalies(view);
+		free(view);
+	}
+	for (b = 0; b < 64u; b++) {
+		const char *an = ep->anomaly_name(b);
+
+		if (!an || kof_parser_anomaly_bit(ep, an) != (int)b)
+			continue;
+		if (((word >> b) & 1u) && yes_bit < 0)
+			yes_bit = (int)b;
+		if (!((word >> b) & 1u) && no_bit < 0)
+			no_bit = (int)b;
+	}
+	OKF(yes_bit >= 0 && no_bit >= 0, "the ELF raises an anomaly (%d) and leaves one (%d)", yes_bit, no_bit);
+	if (yes_bit < 0 || no_bit < 0)
+		return;
+	snprintf(yes_w, sizeof yes_w, "KOF_FMT_ELF, %s", ep->anomaly_name((unsigned)yes_bit));
+	snprintf(no_w, sizeof no_w, "KOF_FMT_ELF, %s", ep->anomaly_name((unsigned)no_bit));
+	snprintf(pe_w, sizeof pe_w, "KOF_FMT_PE, %s", pp->anomaly_name(0));
+	snprintf(x64, sizeof x64, "%llu", (unsigned long long)1 << KOF_ARCH_X86_64);
+	snprintf(x86, sizeof x86, "%llu", (unsigned long long)1 << KOF_ARCH_X86);
+#define LC(nm, w, ...) do { snprintf(cases_text[n], sizeof cases_text[n], __VA_ARGS__); cases[n].name = nm; \
+			    cases[n].body = cases_text[n]; cases[n].want = w; n++; } while (0)
+	/* every comparison of a count: the ELF has two program headers (make_elf) */
+	LC("f_seg_eq_hit",  1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_EQ, 2);\n");
+	LC("f_seg_eq_miss", 0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_EQ, 3);\n");
+	LC("f_seg_gt_hit",  1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_GT, 1);\n");
+	LC("f_seg_gt_miss", 0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_GT, 2);\n");
+	LC("f_seg_lt_hit",  1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_LT, 3);\n");
+	LC("f_seg_lt_miss", 0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_LT, 2);\n");
+	LC("f_seg_ge_hit",  1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_GE, 2);\n");
+	LC("f_seg_ge_miss", 0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_GE, 3);\n");
+	LC("f_seg_le_hit",  1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_LE, 2);\n");
+	LC("f_seg_le_miss", 0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS | KOF_FACT_OP_LE, 1);\n");
+	LC("f_seg_own",     1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 2);\n");
+	LC("f_sec_zero",    1, "KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS, 0);\n");
+	LC("f_sec_gt",      0, "KOF_DIAG_FACT(F1, KOF_FACT_SECTIONS | KOF_FACT_OP_GT, 0);\n");
+	/* the size: 768 bytes, its own comparison >= */
+	LC("f_size_hit",    1, "KOF_DIAG_FACT(F1, KOF_FACT_SIZE_MIN, 768);\n");
+	LC("f_size_miss",   0, "KOF_DIAG_FACT(F1, KOF_FACT_SIZE_MIN, 769);\n");
+	LC("f_size_lt",     0, "KOF_DIAG_FACT(F1, KOF_FACT_SIZE_MIN | KOF_FACT_OP_LT, 768);\n");
+	LC("f_size_le",     1, "KOF_DIAG_FACT(F1, KOF_FACT_SIZE_MIN | KOF_FACT_OP_LE, 768);\n");
+	/* the entry point (the header's word) and its permissions (R + X) */
+	LC("f_entry_hit",   1, "KOF_DIAG_FACT(F1, KOF_FACT_ENTRY_POINT, 0x400100);\n");
+	LC("f_entry_miss",  0, "KOF_DIAG_FACT(F1, KOF_FACT_ENTRY_POINT, 0x400101);\n");
+	LC("f_eperm_hit",   1, "KOF_DIAG_FACT(F1, KOF_FACT_ENTRY_PERM, KOF_PERM_R | KOF_PERM_X);\n");
+	LC("f_eperm_miss",  0, "KOF_DIAG_FACT(F1, KOF_FACT_ENTRY_PERM, KOF_PERM_W);\n");
+	/* the file format (owner: "lấy luôn cả file format") */
+	LC("f_fmt_elf",     1, "KOF_DIAG_FACT(F1, KOF_FACT_FORMAT, KOF_FMT_ELF);\n");
+	LC("f_fmt_pe",      0, "KOF_DIAG_FACT(F1, KOF_FACT_FORMAT, KOF_FMT_PE);\n");
+	LC("f_fmtset_hit",  1, "KOF_DIAG_FACT(F1, KOF_FACT_FORMAT_SET, KOF_FMT_PE | KOF_FMT_ELF);\n");
+	LC("f_arch_x64",    1, "KOF_DIAG_FACT(F1, KOF_FACT_ARCH_SET, %s);\n", x64);
+	LC("f_arch_x86",    0, "KOF_DIAG_FACT(F1, KOF_FACT_ARCH_SET, %s);\n", x86);
+	LC("f_kind_exec",   1, "KOF_DIAG_FACT(F1, KOF_FACT_OBJ_KIND, KOF_ELF_EXEC);\n");
+	LC("f_kind_rel",    0, "KOF_DIAG_FACT(F1, KOF_FACT_OBJ_KIND, KOF_ELF_REL);\n");
+	/* anomalies: raised, not raised, of a format whose parse did not run (false), and the negation of that */
+	LC("a_yes",         1, "KOF_DIAG_ANOMALY(A1, %s);\n", yes_w);
+	LC("a_no",          0, "KOF_DIAG_ANOMALY(A1, %s);\n", no_w);
+	LC("a_pe",          0, "KOF_DIAG_ANOMALY(A1, %s);\n", pe_w);
+	LC("a_not_pe",      1, "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_EXPR(!A1);\n", pe_w);
+	LC("a_not_yes",     0, "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_EXPR(!A1);\n", yes_w);
+	/* the same PE condition as a GATE does not block (UNKNOWN passes): the leaf and the gate differ exactly there */
+	LC("g_gate_pe",     1, "KOF_DIAG_HAS_ANOMALY(%s);\nKOF_DIAG_FACT(F1, KOF_FACT_FORMAT, KOF_FMT_ELF);\n", pe_w);
+	/* several facts and anomalies, every operator, parentheses */
+	LC("s_all_hit",     1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 2);\nKOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_ELF);\n"
+			       "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_EXPR(F1 && F2 && A1);\n", yes_w);
+	LC("s_all_miss",    0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 2);\nKOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_ELF);\n"
+			       "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_EXPR(F1 && F2 && A1);\n", no_w);
+	LC("s_or_hit",      1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 3);\nKOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_ELF);\n"
+			       "KOF_DIAG_EXPR(F1 || F2);\n");
+	LC("s_or_miss",     0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 3);\nKOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_PE);\n"
+			       "KOF_DIAG_EXPR(F1 || F2);\n");
+	LC("s_paren_hit",   1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 3);\nKOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_ELF);\n"
+			       "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_ANOMALY(A2, %s);\nKOF_DIAG_EXPR((F1 || A1) && !(F2 && A2));\n", yes_w, no_w);
+	LC("s_paren_miss",  0, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 3);\nKOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_ELF);\n"
+			       "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_ANOMALY(A2, %s);\nKOF_DIAG_EXPR((F1 || A2) && !(F2 && A1));\n", yes_w, no_w);
+	LC("s_prec",        1, "KOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 3);\nKOF_DIAG_FACT(F2, KOF_FACT_FORMAT, KOF_FMT_PE);\n"
+			       "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_EXPR(F1 && F2 || A1);\n", yes_w);
+	/* with a string matcher */
+	LC("s_str_hit",     1, "KOF_TARGET_RANGE(whole, KOF_SCAN_ALL);\nKOF_DEFINE_STR(s1, \"alpha\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+			       "KOF_DIAG_FIND(M1, KOF_FIND_ANY, whole, s1);\nKOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 2);\nKOF_DIAG_EXPR(M1 && F1);\n");
+	LC("s_str_miss",    0, "KOF_TARGET_RANGE(whole, KOF_SCAN_ALL);\nKOF_DEFINE_STR(s1, \"alpha\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+			       "KOF_DIAG_FIND(M1, KOF_FIND_ANY, whole, s1);\nKOF_DIAG_FACT(F1, KOF_FACT_SEGMENTS, 2);\nKOF_DIAG_EXPR(M1 && !F1);\n");
+#undef LC
+	scene_new(&sc, "leaves");
+	/* LARGE COUNTS (owner, 2026-11-26: a condition's elements are not a fixed table): 200 strings in one matcher (was 16), 100 fact leaves
+	 * ORed and 128 ANDed (255 nodes: was 128), built, loaded and answered like any other */
+	{
+		static char big[60000];
+		size_t at;
+		unsigned k;
+
+		at = (size_t)snprintf(big, sizeof big, "KOF_DIAG_NAME(big_any);\nKOF_TARGET_RANGE(whole, KOF_SCAN_ALL);\n");
+		for (k = 0; k < 200u; k++) {
+			char lit[16];
+
+			snprintf(lit, sizeof lit, k == 199u ? "alpha" : "zq%03u", k);     /* only the last of the 200 is in the ELF */
+			at += (size_t)snprintf(big + at, sizeof big - at, "KOF_DEFINE_STR(s%u, \"%s\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n", k, lit);
+		}
+		at += (size_t)snprintf(big + at, sizeof big - at, "KOF_DIAG_FIND(M1, KOF_FIND_ANY, whole");
+		for (k = 0; k < 200u; k++)
+			at += (size_t)snprintf(big + at, sizeof big - at, ", s%u", k);
+		snprintf(big + at, sizeof big - at, ");\n");
+		scene_src(&sc, "big_any", big);
+		/* the same 200 with Find all: the 199 that are absent end it */
+		{
+			char *p = strstr(big, "KOF_FIND_ANY");
+
+			memcpy(p, "KOF_FIND_ALL", 12u);
+			memcpy(strstr(big, "big_any"), "big_all", 7u);
+			scene_src(&sc, "big_all", big);
+		}
+		at = (size_t)snprintf(big, sizeof big, "KOF_DIAG_NAME(big_or);\n");
+		for (k = 0; k < 100u; k++)
+			at += (size_t)snprintf(big + at, sizeof big - at, "KOF_DIAG_FACT(F%u, KOF_FACT_SEGMENTS, %u);\n", k + 1u, k == 99u ? 2u : 3u);
+		at += (size_t)snprintf(big + at, sizeof big - at, "KOF_DIAG_EXPR(F1");
+		for (k = 1; k < 100u; k++)
+			at += (size_t)snprintf(big + at, sizeof big - at, " || F%u", k + 1u);
+		snprintf(big + at, sizeof big - at, ");\n");
+		scene_src(&sc, "big_or", big);
+		at = (size_t)snprintf(big, sizeof big, "KOF_DIAG_NAME(big_and);\n");
+		for (k = 0; k < 128u; k++)
+			at += (size_t)snprintf(big + at, sizeof big - at, "KOF_DIAG_FACT(F%u, KOF_FACT_SIZE_MIN, %u);\n", k + 1u, k);
+		at += (size_t)snprintf(big + at, sizeof big - at, "KOF_DIAG_EXPR(F1");
+		for (k = 1; k < 128u; k++)
+			at += (size_t)snprintf(big + at, sizeof big - at, " && F%u", k + 1u);
+		snprintf(big + at, sizeof big - at, ");\n");
+		scene_src(&sc, "big_and", big);
+		cases[n].name = "big_any"; cases[n].body = NULL; cases[n++].want = 1;
+		cases[n].name = "big_all"; cases[n].body = NULL; cases[n++].want = 0;
+		cases[n].name = "big_or"; cases[n].body = NULL; cases[n++].want = 1;
+		cases[n].name = "big_and"; cases[n].body = NULL; cases[n++].want = 1;
+	}
+	for (i = 0; i < n; i++) {
+		if (!cases[i].body)
+			continue;
+		char text[1200];
+
+		snprintf(text, sizeof text, "KOF_DIAG_NAME(%s);\n%s", cases[i].name, cases[i].body);
+		scene_src(&sc, cases[i].name, text);
+	}
+	OKF(scene_build(&sc) == 0, "the leaf sources build (%s)", said(&sc, "error") ? "see the log" : "no error line");
+	eng = keng_open(sc.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (!scn) {
+		OKF(0, "the leaf database does not open");
+		keng_close(eng);
+		return;
+	}
+	OKF(kdb_diag_refused(eng) == 0, "no leaf record was refused at the load (%u)", (unsigned)kdb_diag_refused(eng));
+	check_cases(scn, eng, cases, n, elf, sizeof elf, "an ELF and its facts");
+	{
+		/* the same diagnoses on a blob: it has no format view and no program headers, so every ELF fact is false */
+		static const char blob[] = "alpha beta gamma delta";
+		struct seen sb;
+
+		scan(scn, eng, blob, sizeof blob - 1u, 1, &sb);
+		OKF(!has(&sb, "f_seg_own") && !has(&sb, "f_fmt_elf") && !has(&sb, "a_yes") && !has(&sb, "f_entry_hit") &&
+		    has(&sb, "a_not_pe"), "on a blob every ELF fact and anomaly is false, and !(PE anomaly) is true");
+	}
+	{
+		/* THE REPORT: a leaf's row says what it is and what it came to */
+		struct kof_scan_option opt;
+		struct lrep L;
+		char t[120];
+		struct kof_diag_match m;
+
+		memset(&opt, 0, sizeof opt);
+		memset(&L, 0, sizeof L);
+		L.want = "s_paren_hit";
+		(void)kof_scan_set_explain(scn, 1);
+		kscan_bytes(scn, elf, sizeof elf, "sample", &opt, on_lrep, &L);
+		OKF(L.found && L.n == 4u && L.kind[0] == KDET_M_FACT && L.kind[2] == KDET_M_ANOMALY && L.kind[3] == KDET_M_ANOMALY &&
+		    L.result[0] == KDET_M_NO && L.result[2] == KDET_M_YES && L.result[1] == KDET_M_YES && L.result[3] == KDET_M_NO,
+		    "the report lists each leaf's kind and answer (found %d, n %u)", L.found, (unsigned)L.n);
+		memset(&m, 0, sizeof m);
+		m.kind = KDET_M_FACT;
+		m.result = KDET_M_YES;
+		OKF(kdet_matcher_text(&m, t, sizeof t) == KDET_M_YES && !strcmp(t, "file metadata condition held"), "%s", t);
+		m.result = KDET_M_NO;
+		OKF(kdet_matcher_text(&m, t, sizeof t) == KDET_M_NO && !strcmp(t, "file metadata condition not held"), "%s", t);
+		m.kind = KDET_M_ANOMALY;
+		OKF(kdet_matcher_text(&m, t, sizeof t) == KDET_M_NO && !strcmp(t, "anomaly not raised"), "%s", t);
+		m.result = KDET_M_YES;
+		OKF(kdet_matcher_text(&m, t, sizeof t) == KDET_M_YES && !strcmp(t, "anomaly raised"), "%s", t);
+	}
+	{
+		/* THE WHOLE EXPRESSION of a large form: kdet_diag.expr holds its start, expr_len says how long it is, and the function gives all */
+		struct kdet_diag kd;
+		static char full[2000];
+		size_t L;
+
+		OKF(kdet_diag_of(eng, kof_diag_id32_("big_or"), &kd) && kd.has_form && kd.expr_len > sizeof kd.expr - 1u &&
+		    strlen(kd.expr) == sizeof kd.expr - 1u, "a long expression is cut in expr and its length is said (%zu)", kd.expr_len);
+		L = kdb_diagnose_form_expr(eng, kof_diag_id32_("big_or"), full, sizeof full);
+		OKF(L == kd.expr_len && strlen(full) == L && !strncmp(full, kd.expr, sizeof kd.expr - 1u) && strstr(full, "| 99"),
+		    "and kdb_diagnose_form_expr gives all of it (%zu)", L);
+		OKF(kdet_diag_of(eng, kof_diag_id32_("f_seg_own"), &kd) && kd.expr_len == strlen(kd.expr) && kd.expr_len == 1u,
+		    "a short one is whole (%zu)", kd.expr_len);
+	}
+	kscan_free(scn);
+	keng_close(eng);
+
+	/* THE LOADER: a record whose leaf names what the engine does not publish is refused whole and counted (kof_diag_form_leaves_valid),
+	 * the sound leaves beside it load. The builder refuses such a source first (diagsrc_form.c), so the record is spelled here. */
+	{
+		struct scene sl;
+		uint8_t rec[6][2048], wire[256], sect[300];
+		size_t rl[6], wn, sn, q;
+		static const struct { uint16_t fact; uint64_t val; uint8_t kind; const char *name; int good; } lv[] = {
+			{ KOF_FACT_SECTIONS, 0, KOF_FORM_M_FACT, "lv_fact_ok", 1 },
+			{ KOF_FACT_ANOMALY, 1, KOF_FORM_M_FACT, "lv_fact_gate", 0 },
+			{ KOF_FACT_NUCLEO, 1, KOF_FORM_M_FACT, "lv_fact_nucleo", 0 },
+			{ (uint16_t)(KOF_FACT_ENTRY_POINT | KOF_FACT_OP_WORD(KOF_FACT_OP_GT)), 1, KOF_FORM_M_FACT, "lv_fact_op", 0 },
+			{ 0, ((uint64_t)KOF_FMT_ELF << 32) | 64u, KOF_FORM_M_ANOMALY, "lv_anom_bad", 0 },
+			{ 0, 0, KOF_FORM_M_ANOMALY, "lv_anom_ok", 1 },
+		};
+		kof_engine *el;
+		unsigned bad_want = 0;
+
+		scene_new(&sl, "leaf_loader");
+		for (q = 0; q < sizeof lv / sizeof lv[0]; q++) {
+			struct kof_form *f = kof_form_new();
+
+			struct kof_form_match *lm = kof_form_add_match(f, 0);
+
+			lm->kind = lv[q].kind;
+			lm->fact = lv[q].fact;
+			lm->val = lv[q].kind == KOF_FORM_M_ANOMALY && lv[q].good ? (((uint64_t)KOF_FMT_ELF << 32) | (unsigned)yes_bit)
+				: lv[q].val;
+			(void)kof_form_add_node(f, KOF_FORM_OP_LEAF, 0, 0);
+			wn = kof_form_wire_write(f, wire);
+			sn = kof_form_section_write(wire, wn, sect);
+			rl[q] = record(rec[q], 0, lv[q].name, sect, sn);
+			bad_want += !lv[q].good;
+			kof_form_free(f);
+		}
+		write_kdig(sl.db, rec, rl, sizeof lv / sizeof lv[0]);
+		el = keng_open(sl.db);
+		OKF(el && kdb_diag_refused(el) == bad_want, "every record whose leaf the engine does not publish is refused (%u, want %u)",
+		    el ? (unsigned)kdb_diag_refused(el) : 0u, bad_want);
+		for (q = 0; el && q < sizeof lv / sizeof lv[0]; q++)
+			OKF((kdb_diagnose_name(el, kof_diag_id32_(lv[q].name)) != NULL) == lv[q].good, "%s loaded %d", lv[q].name,
+			    kdb_diagnose_name(el, kof_diag_id32_(lv[q].name)) != NULL);
+		keng_close(el);
+	}
+
+	/* MIXED: a string, a block, a fact and an anomaly in one expression, on A's bytes with "alpha" after them */
+	{
+		static uint8_t obj[BLK + 16u];
+		char text[8000], bt[6000];
+		struct seen sm;
+		struct scene sx;
+		size_t at;
+		static const struct { const char *name, *expr; int want; } mx[] = {
+			{ "x_all",      "(F1 && !A1) && (M1 || H1)", 1 },
+			{ "x_neither",  "F1 && (M2 || H2)", 0 },
+			{ "x_block",    "(M2 || H1) && F1", 1 },
+			{ "x_string",   "(M1 || H2) && !F2", 1 },
+			{ "x_fact_ends", "M1 && H1 && F2", 0 },
+			{ "x_not_both", "!(M1 && H1) || F2", 0 }
+		};
+
+		make_bytes(obj, 0xA11CE5u);
+		memcpy(obj + BLK, "alpha beta gamma", 16u);
+		scene_new(&sx, "leaves_mixed");
+		block_text(bt, sizeof bt, "b1", 0xA11CE5u);
+		at = strlen(bt);
+		block_text(bt + at, sizeof bt - at, "b2", 0xB0B0B0u);
+		for (i = 0; i < sizeof mx / sizeof mx[0]; i++) {
+			snprintf(text, sizeof text, "KOF_DIAG_NAME(%s);\nKOF_TARGET_RANGE(whole, KOF_SCAN_ALL);\n"
+				 "KOF_DEFINE_STR(s1, \"alpha\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+				 "KOF_DEFINE_STR(s2, \"zeta\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n%s"
+				 "KOF_DIAG_FIND(M1, KOF_FIND_ANY, whole, s1);\nKOF_DIAG_FIND(M2, KOF_FIND_ANY, whole, s2);\n"
+				 "KOF_DIAG_SIMILAR(H1, 60, b1);\nKOF_DIAG_SIMILAR(H2, 60, b2);\n"
+				 "KOF_DIAG_FACT(F1, KOF_FACT_SIZE_MIN, %u);\nKOF_DIAG_FACT(F2, KOF_FACT_SIZE_MIN | KOF_FACT_OP_LT, 100);\n"
+				 "KOF_DIAG_ANOMALY(A1, %s);\nKOF_DIAG_EXPR(%s);\n", mx[i].name, bt, (unsigned)BLK, yes_w, mx[i].expr);
+			scene_src(&sx, mx[i].name, text);
+		}
+		OKF(scene_build(&sx) == 0, "the mixed sources build (%s)", said(&sx, "error") ? "see the log" : "no error line");
+		eng = keng_open(sx.db);
+		scn = eng ? kscan_new(eng) : NULL;
+		if (!scn) {
+			OKF(0, "the mixed database does not open");
+			keng_close(eng);
+			return;
+		}
+		OKF(kdb_diag_refused(eng) == 0, "no mixed record was refused");
+		scan(scn, eng, obj, BLK + 16u, 1, &sm);
+		for (i = 0; i < sizeof mx / sizeof mx[0]; i++)
+			OKF(has(&sm, mx[i].name) == mx[i].want, "mixed %s (%s) answered %d, wanted %d", mx[i].name, mx[i].expr,
+			    has(&sm, mx[i].name), mx[i].want);
+		kscan_free(scn);
+		keng_close(eng);
+	}
+}
+
 int main(void)
 {
 	char d[300];
@@ -1699,6 +2089,7 @@ int main(void)
 	loader_fuzz();
 	loader_gate();
 	gate();
+	leaves();
 	if (!failures)
 		rm_all(root);       /* a failing run leaves its scratch tree for whoever reads the failure */
 	if (failures) {

@@ -15,6 +15,7 @@
 #include "scan_int.h"
 #include "objctx_int.h"
 #include "objtree.h"
+#include "../analyzers/parsers/kofformat.h"   /* kof_parser_of - st_publish */
 #include <phenotype/diag_scan.h>   /* kgenome_diag_scan_count/_at - st_report_lineage */
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +61,6 @@ static void st_facts(struct kof_pipeline *p)
 	const struct kof_scan_option *opt = p->opt;
 	struct kof_result *out = p->out;
 
-	out->from_packer = (uint8_t)(p->from_packer != 0);
 	memset(&p->ctx, 0, sizeof p->ctx);
 	/* No entry point until a parser finds one (kofctx.h: KOF_NA); a zero here read as "the first byte" (FORM-1). */
 	p->ctx.entry_off = KOF_NA;
@@ -173,8 +173,8 @@ static void st_facts(struct kof_pipeline *p)
 		p->present = sx_regions_present(&p->ctx, resolve);
 		p->present |= sx_sym_halves_present(&p->ctx, resolve);
 	}
-	KOF_TRACE("[facts] object %llu byte(s), format %u, arch %u, from_packer %d: regions wanted %x (kof_engine.scan_mask), present %x\n",
-		  (unsigned long long)p->buf.n, (unsigned)p->ctx.format, (unsigned)p->ctx.arch, p->from_packer,
+	KOF_TRACE("[facts] object %llu byte(s), format %u, arch %u, level %u: regions wanted %x (kof_engine.scan_mask), present %x\n",
+		  (unsigned long long)p->buf.n, (unsigned)p->ctx.format, (unsigned)p->ctx.arch, (unsigned)kof_src_level_of(sc->cur.src),
 		  (unsigned)sc->eng->scan_mask, (unsigned)p->present);
 	sc->st.objects++;
 	sc->st.object_bytes += p->buf.n;
@@ -185,7 +185,6 @@ static void st_facts(struct kof_pipeline *p)
 	 * See kof_scanner.multi_ready for why, and sx_need_multi for how.
 	 */
 	sc->cur.present  = p->present;
-	sc->cur.from_packer = (uint8_t)(p->from_packer != 0);
 
 	/*
 	 * And the same for similarity: every block any loaded rule declared is
@@ -299,12 +298,6 @@ static void st_detect(struct kof_pipeline *p)
 {
 	struct kof_scanner *sc = p->sc;
 
-	/* EVIDENCE, NOT A SCAN TARGET OF ITS OWN (owner, 2026-11-10) - see
-	 * kof_src_declare_evidence_only in objsrc.h. FACTS and SCRIPT still ran
-	 * (it is tokenized and normalised for display like any other object);
-	 * no module searches it and it composes no verdict of its own. */
-	if (kof_src_evidence_only_of(sc->cur.src))
-		return;
 	run_modules(p, 0);
 	/* The diagnoses whose form is made of string matchers (KDIG_SEC_FORM): answered with the same matcher and the same
 	 * object the modules just searched, before the counters below are read. */
@@ -340,9 +333,6 @@ static void st_detect(struct kof_pipeline *p)
  */
 static void st_similar(struct kof_pipeline *p)
 {
-	/* See st_detect's own guard, above: evidence is not scored as its own unit either. */
-	if (kof_src_evidence_only_of(p->sc->cur.src))
-		return;
 	run_modules(p, 1);
 	/* And the diagnoses whose form is made of blocks, scored by the set the modules' blocks are in. */
 	oc_diag_forms(p->sc, &p->ctx, 1, p->out);
@@ -457,7 +447,7 @@ static void st_analyse(struct kof_pipeline *p)
 	 * The latch inside makes it once per object however many times it is
 	 * reached, and an object nobody asked about still does no work.
 	 */
-	if (sc->obj.diag.ask && !kof_src_evidence_only_of(sc->cur.src)) {
+	if (sc->obj.diag.ask) {
 		kof_scan_diag_force(&p->ctx);
 		oc_diag_trace_scan(sc);
 		/* The forms whose nucleo gate waited for this analysis (objctx_diag_gate.c), before the verdict reads them. */
@@ -474,7 +464,7 @@ static void st_analyse(struct kof_pipeline *p)
  * is its parent's, and not for an object with declared regions: neither has an open stage of its
  * own to report.
  *
- * A VIEW IS KNOWN BY ITS KIND (KOF_ENT_NORMALIZED, the one carrier), not by
+ * A VIEW IS KNOWN BY ITS LEVEL (KOF_LEVEL_NORMALIZE, the one carrier), not by
  * having declared regions: a script view used to be told apart by the one BODY
  * region it declared, which made a region the carrier of a different fact.
  */
@@ -486,10 +476,39 @@ static void st_publish(struct kof_pipeline *p)
 	/* What the parse said was wrong with the object, every object a view included: the word a signature's anomaly condition
 	 * is answered from (oc_obj_anomalies, objctx_diag_gate.c). */
 	out->anomalies = oc_obj_anomalies(&p->ctx, &out->anomaly_fmt);
-	if (!sc->cur.n_rgn && kof_src_kind_of(sc->cur.src) != KOF_ENT_NORMALIZED) {
+	/* The image description the scan read the object with, a view's included: the one carrier (kof_result.image). */
+	out->image_fmt = (uint8_t)KOF_FMT_UNKNOWN;
+	if (p->ctx.file_header && (p->ctx.format == KOF_FMT_ELF || p->ctx.format == KOF_FMT_PE)) {
+		out->image = p->ctx.file_header;
+		out->image_len = kof_parser_of(p->ctx.format)->view_size;
+		out->image_fmt = p->ctx.format;
+		out->image_entry_off = p->ctx.entry_off;
+	}
+	if (!sc->cur.n_rgn && kof_src_level_of(sc->cur.src) != KOF_LEVEL_NORMALIZE) {
+		/* KNOWN DEFECT PN-1 (2026-11-23, Inference) [sev L]: "was the opener a packer" has two carriers: st_publish reads packed_here (ANY module of hiding step that produced here)
+		 * while kof_result.opened_by is the FIRST module that produced (kid_note_opened_by). Trigger: an object a non-packer module opens first and a packer
+		 * opens too (a RECOVER or UNWRAP child before an UNPACK one). Effect: the name shown is the first module's and is coloured as a packer's.
+		 * Reproducer: none yet (read). Fix: publish kof_step_hides_program(sc->obj.open.opened_by->step); packed_here stays for the emulator gate. */
 		out->opened_by_packer = sc->obj.open.packed_here ? 1u : 0u;
 		out->emu_unpacked     = sc->obj.emu.produced;
 	}
+}
+
+/*
+ * WHETHER THIS OBJECT STILL HOLDS CIPHERTEXT NOBODY DECRYPTED - the one place it is decided (THM-10).
+ *
+ * The object carries the ranges its producer said are ciphertext (kof_src_cipher_of). It is Encrypted
+ * when it carries some and none of their bytes went into a child decrypted (sc->obj.emu.cipher_decrypted,
+ * counted when an emulated run's image that changed them was pushed). An object whose content was
+ * decrypted into a child is not: what is still ciphertext after the run was handed to that child with
+ * its own ranges, and the child says it. Read at the end of the object's pipeline, after every producer.
+ */
+static int obj_encrypted(const struct kof_scanner *sc)
+{
+	uint32_t n = 0;
+
+	(void)kof_src_cipher_of(sc->cur.src, &n);
+	return n && !sc->obj.emu.cipher_decrypted;
 }
 
 /*
@@ -501,12 +520,9 @@ static void st_publish(struct kof_pipeline *p)
  */
 static void st_verdict(struct kof_pipeline *p)
 {
-	/* EVIDENCE COMPOSES NO VERDICT OF ITS OWN - see st_detect's own guard,
-	 * above, and kof_src_declare_evidence_only in objsrc.h. The limit/damage
-	 * flags below are a property of this object's own open stage and still
-	 * apply whichever kind of object it is. */
-	if (!kof_src_evidence_only_of(p->sc->cur.src))
-		sx_verdict_make(p->sc, &p->ctx, p->out);
+	sx_verdict_make(p->sc, &p->ctx, p->out);
+	/* Decrypted ranges a module declared and no view carried are evidence lost: said before the limit is read. */
+	sx_norm_patch_end(p->sc);
 	/* A bound cut this object's evidence (oc_scan_limit): the result says so, over
 	 * no earlier reason - and a clean answer is not given for it. */
 	/* what the diagnose scan's node table refused or dropped, by class (kgenome_diag_nodes_keep): on the result, never silent */
@@ -518,10 +534,29 @@ static void st_verdict(struct kof_pipeline *p)
 		p->out->nodes_dropped_unlinked = dr.unlinked;
 		p->out->nodes_dropped_nocap = dr.nocap;
 	}
+	/* KNOWN DEFECT METAID-D1 (2026-11-29, M) [sev L]: a bound that fires in the REPORT stage (st_report asks the diagnoses no verdict reads, after this stage) sets the cut after this line reads it.
+	 * Trigger: a form diagnose no rule reads, asked only for kscan_explain, whose object IDs spend the tree's allowance (or st_report_lineage's OC_LIMIT). Effect: limit_hits moves, the result is not KOF_BROKEN_LIMIT.
+	 * Reproducer: tests/unit/diag_metaid.c, the id_work row pinned with METAID-D1.
+	 * Fix: read the cut again after st_report (or ask the report's diagnoses before this stage). */
 	if (p->sc->obj.open.cut && !p->out->broken)
 		p->out->broken = KOF_BROKEN_LIMIT;
+	/* KNOWN DEFECT ZD-1 (2026-11-22, M) [sev L]: the parse's damage is set here, before scan_walk reads the object's own cut (kof_src_cut), so a prefix cut by its own bound reads DAMAGED for what the cut removed.
+	 * Trigger: a zip member that is itself a zip over max_object_bytes (its prefix has no end record, KOF_ZIP_ANOM_NO_EOCD since DF-5). Effect: the member says Damaged, not Limit; never clean.
+	 * Reproducer: kofscanner --scan-files on a chmod a-w copy of /home/dmknght/Desktop/MalwareLab/new_Mirai/main.zip.4 (member 1: Limit before DF-5, Damaged after).
+	 * Fix: let the object's own cut win over the parse's damage (read kof_src_cut of the object before this line). */
 	if (p->sc->obj.open.damaged && !p->out->broken)
 		p->out->broken = KOF_BROKEN_DAMAGED;
+	/* A format this build recognises and has no parser for (struct kof_parser.unsupported, the one
+	 * carrier): the object was not read, and the reason is the one a later build closes. */
+	{
+		const struct kof_parser *fp = p->ctx.file_header ? kof_parser_of(p->ctx.format) : NULL;
+
+		if (fp && fp->unsupported && !p->out->broken)
+			p->out->broken = KOF_BROKEN_UNSUPPORTED;
+	}
+	/* Ciphertext this object holds and did not hand on decrypted (THM-10): said here, once, last. */
+	if (!p->out->broken && obj_encrypted(p->sc))
+		p->out->broken = KOF_BROKEN_ENCRYPTED;
 }
 
 /*
@@ -543,6 +578,9 @@ static void st_verdict(struct kof_pipeline *p)
  * kept until the object ends because a later ask in the same callback reads the same
  * records.
  */
+_Static_assert(KOF_LINEAGE_PARAM_NONE == KGENOME_DIAG_PARAM_NONE && KOF_LINEAGE_PARAM_UNKNOWN == KGENOME_DIAG_PARAM_UNKNOWN,
+	       "kof_diag_lineage_in.param carries the lib's answer as it is");
+
 static void st_report_lineage(struct kof_pipeline *p)
 {
 	struct kof_scanner *sc = p->sc;
@@ -605,7 +643,9 @@ static void st_report_lineage(struct kof_pipeline *p)
 			r->in[k].how  = h->in[k].how;
 			r->in[k].kind = h->in[k].kind;
 			r->in[k].flags = h->in[k].flags;
+			r->in[k].param = (uint8_t)kgenome_diag_hit_param(h, h->in[k].role);
 		}
+		r->call = kgenome_diag_hit_call(h);
 		r->in_first = at;
 		r->n_all = nall;
 		for (q = 0; q < nall; q++, at++) {
@@ -616,6 +656,7 @@ static void st_report_lineage(struct kof_pipeline *p)
 			sc->diag.lineage_in[at].how = x->how;
 			sc->diag.lineage_in[at].kind = x->kind;
 			sc->diag.lineage_in[at].flags = x->flags;
+			sc->diag.lineage_in[at].param = (uint8_t)kgenome_diag_hit_param(h, x->role);
 		}
 	}
 	p->out->lineage = sc->diag.lineage;
@@ -644,6 +685,16 @@ static void st_report(struct kof_pipeline *p)
 	st_report_lineage(p);
 }
 
+/*
+ * SCORE: a script's obfuscation scores, after its parse and before anything reads or rewrites it (scan_forms.c, sx_script_score). Every script
+ * object of the tree, an island the evaluator carved included: an island reaches this row as a child, which is what makes its extraction a
+ * branch of the recursive loop and its score a product of its own pipeline.
+ */
+static void st_score(struct kof_pipeline *p)
+{
+	sx_script_score(p->sc, &p->ctx, p->buf, p->out);
+}
+
 static void st_recover(struct kof_pipeline *p)
 {
 	sx_recover(p->sc, &p->ctx, p->opt, p->out);
@@ -661,7 +712,7 @@ static void st_open(struct kof_pipeline *p)
  * KOF_ANALYZE_CARVE. The one place this is asked. */
 static int group_yielded(const struct kof_pipeline *p)
 {
-	return p->sc->child.n - p->kids0 != p->sc->child.n_carved - p->carved0;
+	return p->sc->child.n - p->kids0 != p->sc->child.n_lvl[KOF_LEVEL_EMBEDDED] - p->carved0;
 }
 
 static void open_finish(struct kof_pipeline *p)
@@ -675,7 +726,7 @@ static void open_finish(struct kof_pipeline *p)
  * is a carve: the host is still the subject (see KOF_ANALYZE_CARVE). */
 static void st_embed(struct kof_pipeline *p)
 {
-	p->sc->child.n_carved += kof_objtree_embedded(&p->ctx, p->opt);
+	(void)kof_objtree_embedded(&p->ctx, p->opt);   /* counted where each is pushed, by its level */
 }
 
 static void st_normz(struct kof_pipeline *p)
@@ -697,6 +748,14 @@ static void st_normz(struct kof_pipeline *p)
 #define ROW_CHAIN      1u
 #define ROW_GROUP_END  2u
 
+/*
+ * DESIGN (owner 2026-11-29), not built: two phases for a binary. PHASE 1, cheap (structure): parse metadata and regions,
+ * cut the DATA regions into blocks by bytes; every match that needs no decode runs here - metadata (F), anomalies (A),
+ * patterns (M), data mutation blocks (window MinHash). PHASE 2, deep (code): disassembly, function partition, CFG blocks,
+ * lineage, emulation - run when a loaded rule or a viewer request needs code facts. Ordering, not cutting: a match in
+ * phase 1 does not end the scan ("Nothing a module says stops the scan", kofeng/CLAUDE.md). Blocks are used by their
+ * KIND at their phase (the kind is carried in the pack: note above struct kof_mutation_block, kofmod/kofmutation.h).
+ */
 static const struct stage_row {
 	enum kof_stage    stage;
 	enum kof_analyze  step;         /* meaningful for the opening rows */
@@ -704,6 +763,7 @@ static const struct stage_row {
 	void            (*run)(struct kof_pipeline *);
 } pipeline[] = {
 	{ KOF_STAGE_FACTS,     KOF_ANALYZE_UNWRAP,  0,                              st_facts },
+	{ KOF_STAGE_SCORE,     KOF_ANALYZE_UNWRAP,  0,                              st_score },
 	{ KOF_STAGE_RECOVER,   KOF_ANALYZE_RECOVER, 0,                              st_recover },
 	{ KOF_STAGE_DETECT,    KOF_ANALYZE_UNWRAP,  0,                              st_detect },
 	{ KOF_STAGE_EXAMINE,   KOF_ANALYZE_UNWRAP,  0,                              st_examine },
@@ -746,7 +806,7 @@ static int stage_slot(enum kof_stage s)
 static const char *__attribute__((unused)) stage_word(enum kof_stage s)
 {
 	static const char *const w[KOF_STAGE_COUNT] = {
-		"FACTS", "RECOVER", "DETECT", "EXAMINE", "UNWRAP", "UNPACK", "DECRYPT", "CARVE", "EMBED", "NORMZ", "SIMILAR", "SCRIPT",
+		"FACTS", "SCORE", "RECOVER", "DETECT", "EXAMINE", "UNWRAP", "UNPACK", "DECRYPT", "CARVE", "EMBED", "NORMZ", "SIMILAR", "SCRIPT",
 		"SERVE", "ANALYSE", "PUBLISH", "VERDICT", "REPORT"
 	};
 
@@ -790,7 +850,7 @@ static void sx_pipeline_run(struct kof_pipeline *p)
 			/* What the current GROUP of rows has produced is measured
 			 * from where it began. */
 			p->kids0 = sc->child.n;
-			p->carved0 = sc->child.n_carved;
+			p->carved0 = sc->child.n_lvl[KOF_LEVEL_EMBEDDED];
 			chain_begun = 1;
 		}
 		/* The OPEN stage ends where the host's own step begins. */
@@ -849,7 +909,7 @@ static void sx_pipeline_run(struct kof_pipeline *p)
 				continue;
 			}
 			p->kids0 = sc->child.n;
-			p->carved0 = sc->child.n_carved;
+			p->carved0 = sc->child.n_lvl[KOF_LEVEL_EMBEDDED];
 		}
 		/*
 		 * And between steps, because a step is the unit of work that
@@ -869,7 +929,7 @@ static void sx_pipeline_run(struct kof_pipeline *p)
 
 void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 		    const struct kof_scan_option *opt, struct kof_result *out,
-		    uint32_t pdepth, int from_packer,
+		    uint32_t pdepth,
 		    const char *inherit_predict, uint8_t as_fmt)
 {
 	struct kof_pipeline p;
@@ -880,7 +940,6 @@ void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 	p.out = out;
 	p.buf = buf;
 	p.pdepth = pdepth;
-	p.from_packer = from_packer;
 	p.inherit_predict = inherit_predict;
 	p.as_fmt = as_fmt;
 	sx_pipeline_run(&p);

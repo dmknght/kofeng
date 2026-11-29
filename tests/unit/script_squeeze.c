@@ -40,8 +40,8 @@ static int collect(const char *name, const void *bytes, uint64_t len, const stru
 
 	(void)name;
 	notes_here(&got);
-	if (v->n_obj++ == 1u && res->entry_kind == KOF_ENT_NORMALIZED && len < (8u << 20)) {
-		v->kind1 = res->entry_kind;
+	if (v->n_obj++ == 1u && res->level == KOF_LEVEL_NORMALIZE && len < (8u << 20)) {
+		v->kind1 = res->level;
 		v->bytes = malloc((size_t)len);
 		if (v->bytes) {
 			memcpy(v->bytes, bytes, (size_t)len);
@@ -71,7 +71,7 @@ static void run(const char *label, const uint8_t *text, size_t n, const uint8_t 
 	opt.max_object_bytes = 64u << 20;
 	opt.heur_level = 1;
 	(void)kscan_bytes(e2e_sc, text, n, "squeeze", &opt, collect, &v);
-	NCKF(v.kind1 == KOF_ENT_NORMALIZED && v.named, "%s: no decoded view (%u objects)", label, v.n_obj);
+	NCKF(v.kind1 == KOF_LEVEL_NORMALIZE && v.named, "%s: no decoded view (%u objects)", label, v.n_obj);
 	NCKF(find(&v, keep, keep_n), "%s: the script's own NUL did not survive the view", label);
 	free(v.bytes);
 }

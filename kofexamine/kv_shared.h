@@ -174,6 +174,25 @@ int bar_enabled(struct view *v, int i);
 int bar_col(int m);
 void draw_bar(struct out *o, struct view *v);
 int bar_item_at(struct view *v, int row, int col);
+/*
+ * THE OVERLAYS ABOVE THE PANES, BOTTOM TO TOP: the ONE z-order. redraw_pass (kv_screen.c, kv_layer_draw) paints them in this order and click()
+ * (kv_click.c, layer_click) asks them in the reverse order, so what is drawn on top is what takes a press. It was two orders: the menu bar and
+ * its drop-down were painted under every dialog but asked before them, so a dialog drawn over an open drop-down hid items that a press there
+ * still ran (owner, 2026-11-23). The bar is last: a drop-down is opened last (a press anywhere else closes it), and no dialog paints its row.
+ */
+enum kv_layer {
+	KV_LAYER_PROP = 0,      /* the dashboard (Overview and its pages), modal */
+	KV_LAYER_FAM,           /* Pathogens */
+	KV_LAYER_TAGS,          /* Syndromes */
+	KV_LAYER_CFGD,          /* a function's CFG */
+	KV_LAYER_OBFD,          /* an obfuscation algorithm's dialog */
+	KV_LAYER_HELP,          /* the help boxes */
+	KV_LAYER_CHOOSER,       /* a pick-list */
+	KV_LAYER_BAR,           /* the menu bar and its open drop-down */
+	KV_LAYER_COUNT
+};
+/* Paint one overlay when it is up. -1: it says nothing about the panes under it; 0/1: whether a box of it moved off panes that must be repainted. */
+int kv_layer_draw(struct out *o, struct view *v, enum kv_layer l);
 int vis_cols(const char *s);
 void draw_help(struct out *o, struct view *v);
 void prop_off(char *out, size_t cap, uint64_t v);
@@ -295,6 +314,15 @@ void draw_cfgd(struct out *o, struct view *v);
 int cfgd_uncovered(struct view *v);
 int cfgd_click(struct view *v, int rclick);
 int handle_cfgd_key(struct view *v, int k);
+/* kv_obfdlg.c: the small dialog of an obfuscation algorithm (MaLeWo, Jen-Shannon: kv_dashdata.c's rows), opened by a press on its name. */
+void obfd_open(struct view *v, uint32_t alg);
+int obfd_press(struct view *v, int y, int x, int rw, int c);
+void obfd_free(struct view *v);
+int obfd_up(const struct view *v);
+void draw_obfd(struct out *o, struct view *v);
+int obfd_uncovered(struct view *v);
+int obfd_click(struct view *v, int rclick);
+int handle_obfd_key(struct view *v, int k);
 int find_click(struct view *v);
 int click_menu(struct view *v);
 void hit_reset(struct view *v);

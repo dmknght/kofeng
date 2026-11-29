@@ -526,6 +526,13 @@ int handle(struct view *v, int k)
 		if (r >= 0)
 			return r;
 	}
+	/* And the small dialog of an obfuscation algorithm. */
+	{
+		int r = handle_obfd_key(v, k);
+
+		if (r >= 0)
+			return r;
+	}
 	{
 		int r = handle_copy_key(v, k);
 

@@ -325,3 +325,32 @@ int kof_func_name(const struct kgenome_func *f, const uint8_t *blk, uint32_t n,
 	kof_fcn_name(f ? f->off : 0u, out, cap);
 	return 0;
 }
+
+/* KNOWN DEFECT MTN-NAME-2 (2026-11-26, M) [sev M]: a hashed piece outside every function gets no name.
+ * Trigger: CODE bytes before .text or between bodies (s00ae: 426 of 722 hashed units, e.g. off 0x270). Effect: the Blocks row
+ * and kofexaminer --blocks show no func=. Reproducer: kofexaminer --blocks --db build/release/databases on the s00ae copy in
+ * /mnt/games/normtest/perf_viewer. Fix: the existing rule (owner): no original name -> named by offset (kof_fcn_name, fcn_<off>),
+ * applied to the piece's own offset when no function holds it. */
+int kof_unit_name(const struct kof_unit_name_req *rq, char *out, size_t cap)
+{
+	struct kgenome_func blk;
+	uint32_t i;
+
+	if (!cap)
+		return 0;
+	out[0] = 0;
+	if (!rq)
+		return 0;
+	if (rq->first)
+		return kof_func_name(rq->first, rq->sym, rq->sym_n, rq->data, rq->data_n, out, cap);
+	if (rq->format == KOF_FMT_SCRIPT) {
+		memset(&blk, 0, sizeof blk);
+		blk.off = rq->off;
+		blk.len = rq->len;
+		blk.kind = KGENOME_FN_SCRIPT;
+		return kof_func_name(&blk, NULL, 0, rq->data, rq->data_n, out, cap);
+	}
+	if (rq->fs && rq->fs->n && (i = kgenome_funcs_at(rq->fs, rq->off)) != KGENOME_FUNCS_NONE && i < rq->fs->n)
+		return kof_func_name(&rq->fs->v[i], rq->sym, rq->sym_n, rq->data, rq->data_n, out, cap);
+	return 0;
+}

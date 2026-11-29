@@ -284,6 +284,18 @@ uint8_t kgenome_nucleo_call_role(uint16_t cap, uint16_t row, unsigned i)
 	return row ? kgenome_nucleo_row_role(row, i) : kgenome_nucleo_cap_role(cap, i);
 }
 
+unsigned kgenome_nucleo_call_arg(uint16_t cap, uint16_t row, uint8_t role)
+{
+	unsigned i;
+
+	if (role == 0u)
+		return KGENOME_NUCLEO_ARG_NONE;
+	for (i = 0; i < 8u; i++)
+		if (kgenome_nucleo_call_role(cap, row, i) == role)
+			return i;
+	return KGENOME_NUCLEO_ARG_NONE;
+}
+
 int kgenome_nucleo_call_hands_on(uint16_t cap, uint16_t row)
 {
 	return row ? kgenome_nucleo_row_hands_on(row) : shape_hands_on(cap_shape(cap));

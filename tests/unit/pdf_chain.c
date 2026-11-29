@@ -57,20 +57,20 @@ struct kase {
 static const struct kase CASES[] = {
 	{ "bare flate",
 	  "/Filter /FlateDecode /Length 5",
-	  { KOF_UNP_ZLIB, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_ZLIB, 0, 0, 0 }, 0 },
 	{ "flate in an array",
 	  "/Filter [ /FlateDecode ] /Length 5",
-	  { KOF_UNP_ZLIB, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_ZLIB, 0, 0, 0 }, 0 },
 	/*
 	 * The pair that put the array there. Named in order, both steps, and
 	 * NOT flagged - this build can run both, so there is nothing missing.
 	 */
 	{ "ascii85 then flate",
 	  "/Filter [ /ASCII85Decode /FlateDecode ] /Length 5",
-	  { KOF_UNP_ASCII85, KOF_UNP_ZLIB, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_ASCII85, KUNCOAT_METHOD_ZLIB, 0, 0 }, 0 },
 	{ "ascii85 alone",
 	  "/Filter /ASCII85Decode /Length 5",
-	  { KOF_UNP_ASCII85, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_ASCII85, 0, 0, 0 }, 0 },
 	/*
 	 * A predictor is not a filter - it transforms what the filter produced
 	 * - so the chain is right AND incomplete at once. This is the case that
@@ -78,36 +78,36 @@ static const struct kase CASES[] = {
 	 */
 	{ "flate with a png predictor",
 	  "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 5 >> /Length 5",
-	  { KOF_UNP_ZLIB, 0, 0, 0 }, 1 },
+	  { KUNCOAT_METHOD_ZLIB, 0, 0, 0 }, 1 },
 	/* 1 is the format's default and means no prediction. */
 	{ "flate with predictor 1",
 	  "/Filter /FlateDecode /DecodeParms << /Predictor 1 >> /Length 5",
-	  { KOF_UNP_ZLIB, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_ZLIB, 0, 0, 0 }, 0 },
 	{ "an indirect predictor is treated as present",
 	  "/Filter /FlateDecode /DecodeParms << /Predictor 9 0 R >> /Length 5",
-	  { KOF_UNP_ZLIB, 0, 0, 0 }, 1 },
+	  { KUNCOAT_METHOD_ZLIB, 0, 0, 0 }, 1 },
 	/* Four fit; a fifth cannot be written down, so it is reported. */
 	{ "exactly four",
 	  "/Filter [ /FlateDecode /FlateDecode /FlateDecode /FlateDecode ] /Length 5",
-	  { KOF_UNP_ZLIB, KOF_UNP_ZLIB, KOF_UNP_ZLIB, KOF_UNP_ZLIB }, 0 },
+	  { KUNCOAT_METHOD_ZLIB, KUNCOAT_METHOD_ZLIB, KUNCOAT_METHOD_ZLIB, KUNCOAT_METHOD_ZLIB }, 0 },
 	{ "five is one too many",
 	  "/Filter [ /FlateDecode /FlateDecode /FlateDecode /FlateDecode "
 	  "/FlateDecode ] /Length 5",
-	  { KOF_UNP_ZLIB, KOF_UNP_ZLIB, KOF_UNP_ZLIB, KOF_UNP_ZLIB }, 1 },
+	  { KUNCOAT_METHOD_ZLIB, KUNCOAT_METHOD_ZLIB, KUNCOAT_METHOD_ZLIB, KUNCOAT_METHOD_ZLIB }, 1 },
 	/* The other two transport codings, both decodable now. */
 	{ "asciihex",
 	  "/Filter /ASCIIHexDecode /Length 5",
-	  { KOF_UNP_ASCIIHEX, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_ASCIIHEX, 0, 0, 0 }, 0 },
 	{ "runlength",
 	  "/Filter /RunLengthDecode /Length 5",
-	  { KOF_UNP_RUNLENGTH, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_RUNLENGTH, 0, 0, 0 }, 0 },
 	/* ASCIIHex is bounded by its input, so it may be a middle step. */
 	{ "asciihex then flate",
 	  "/Filter [ /ASCIIHexDecode /FlateDecode ] /Length 5",
-	  { KOF_UNP_ASCIIHEX, KOF_UNP_ZLIB, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_ASCIIHEX, KUNCOAT_METHOD_ZLIB, 0, 0 }, 0 },
 	{ "lzw",
 	  "/Filter /LZWDecode /Length 5",
-	  { KOF_UNP_LZW, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_LZW, 0, 0, 0 }, 0 },
 	/*
 	 * /EarlyChange 0 changes what the decoder must do, and this build does
 	 * the default. Named AND flagged: the chain is right about what the
@@ -116,11 +116,11 @@ static const struct kase CASES[] = {
 	 */
 	{ "lzw with early change off",
 	  "/Filter /LZWDecode /DecodeParms << /EarlyChange 0 >> /Length 5",
-	  { KOF_UNP_LZW, 0, 0, 0 }, 1 },
+	  { KUNCOAT_METHOD_LZW, 0, 0, 0 }, 1 },
 	/* And an EarlyChange that says what this build does is not a refusal. */
 	{ "lzw with early change 1",
 	  "/Filter /LZWDecode /DecodeParms << /EarlyChange 1 >> /Length 5",
-	  { KOF_UNP_LZW, 0, 0, 0 }, 0 },
+	  { KUNCOAT_METHOD_LZW, 0, 0, 0 }, 0 },
 	/*
 	 * A filter with no decoder here. Empty chain AND the flag - empty alone
 	 * would read as stored, which is the opposite of the truth. CCITTFax is

@@ -55,7 +55,7 @@
  * In an ELF a region is nearly always one range. In a CFB a stream is a chain of
  * sectors and its region is one extent per run of consecutive ones - so a pattern
  * lying across the join between two sectors is in neither extent and cannot be
- * found in place. That is what kunp_static_gather_all() is for, and why this format has an
+ * found in place. That is what kof_rebuild_gather_all() is for, and why this format has an
  * unpacker as well as a parser: the parse names the bytes for free, and joining
  * them up costs budget and happens only when something asks.
  *
@@ -408,7 +408,7 @@ static inline const struct kof_docole_info *kof_docole(const struct kof_obj_ctx 
 
 /*
  * THE NEXT STREAM OF THE DOCUMENT, in the order the directory walk found them: row `*cursor`,
- * and the cursor is advanced; NULL at the end. The row's index - what kunp_static_entry takes -
+ * and the cursor is advanced; NULL at the end. The row's index - what kuncoat_decompress_entry takes -
  * is the cursor minus one after the call. See kof_zip_next, which this is the same walk as.
  */
 static inline const struct kof_docole_entry *kof_docole_next(const struct kof_obj_ctx *ctx,

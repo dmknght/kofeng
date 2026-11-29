@@ -11,7 +11,6 @@
 void draft_wipe(struct view *v)
 {
 	draft_clear(&v->ed);
-	v->note_off = 0;
 	v->prow_off = 0;
 	v->prow_home = 1;
 }

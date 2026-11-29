@@ -24,6 +24,28 @@
  * filter, UPX's unfilter) is still an algorithm and lives with the
  * decompressors.
  *
+ * TODO(owner) 2026-11-19, PREDICTING WHETHER A STRING IS ENCRYPTED OR OBFUSCATED (owner: "cần phải có thuật toán dự đoán
+ * đoạn data bị encrypt. cái này dành cho uncoat, là general nhưng sẽ phát triển specific cho từng loại như pe, elf và
+ * scripting"; then: "Không phải đánh dấu. Chỉ là có phương pháp dự đoán đoạn data là string bị mã hóa ... cái này sẽ dùng để
+ * trở thành anomalies phục vụ sample collection với sample chưa có signature").
+ *   WHAT IT IS: not a marker of regions. A PREDICTOR applied to strings that a finder already produced, answering "is this
+ *   string encrypted / obfuscated?" with its evidence. Example: the Delphi string finder (kofmod/delphi.h; to become an engine
+ *   API) lists the program's UnicodeString literals; the predictor then says, for each, whether it looks like plain text or a
+ *   coded one - without knowing any family's cipher (the Fsysna strings were found this way only because its cipher was
+ *   known; a new family's would not be).
+ *   WHAT IT IS FOR: an ANOMALY the engine reports (e.g. "N of M strings of this program look encrypted", with the strings),
+ *   for SAMPLE COLLECTION of samples that no signature matches yet. It is a lead, never a verdict, and never decrypts.
+ *   GENERAL PART (here, format-free, a string in): evidence such as the character-class mix and its distance from natural
+ *   text and identifiers, printable-ratio, bigram plausibility, entropy for the length, repetition/period, fixed-ratio
+ *   expansion (Fsysna: 3 printable units per plain char), base64/hex/char-code shape, and whether one of this lib's own
+ *   transforms turns it into plausible text. Each answer carries its evidence and a state (PROVEN / SUSPECT / UNKNOWN).
+ *   SPECIFIC FEEDERS, each in its own lib (kofeng/CLAUDE.md section 12): which strings to ask about and what plain looks like
+ *   there - PE / ELF (kgenome): toolchain string records (Delphi, later others), resource strings, .rdata tables, stack-built
+ *   strings; SCRIPTING (the script route): literals and concatenations reaching eval-like sinks, long base64/hex/char-code
+ *   literals, number arrays fed to a decoder (obfuscation as well as encryption).
+ *   Rules: measure false positives on clean programs' strings (GUIDs, hashes, base64 assets, minified code are legitimately
+ *   odd); UNKNOWN is not "plain"; a cap bounds cost and is reported.
+ *
  * <status.h> is the status every part reports (enum kuncoat_status);
  * kuncoat_transform (transform.h) is the single entry point for the decryptors
  * and the decoders. A caller that needs one decompressor may include its header
@@ -35,6 +57,7 @@
 #include "transform.h"
 
 #include "uncoat_io.h"
+#include "decompressors/method.h"
 #include "decompressors/aplib.h"
 #include "decompressors/aspack.h"
 #include "decompressors/bcj.h"

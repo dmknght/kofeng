@@ -395,13 +395,24 @@ void hit_row_none(struct view *v, uint32_t arg)
 	(void)arg;
 }
 
-/* [+ Condition] under the Conditions bar - a new top-level one. */
+/* [+ Condition] under the Conditions bar - a new top-level one. Always live: a condition's own [+ Add] makes its leaves (owner,
+ * 2026-11-27), so a draft with none starts here. */
 void hit_row_addcond(struct view *v, uint32_t arg)
 {
 	(void)arg;
-	if (grp_tab_count(&v->ed, DT_PATTERNS) && g_mx >= v->a_c0 &&
-	    g_mx <= v->a_c1)
+	if (g_mx >= v->a_c0 && g_mx <= v->a_c1)
 		cnd_add(&v->ed);
+}
+
+/* Which join of condition `ci` the click is on, or -1: each "and" / "or" has its own span (draw_decl_conds). */
+static int cnd_op_at(const struct view *v, uint32_t ci)
+{
+	uint32_t k;
+
+	for (k = 0; k < LEAF_SLOTS; k++)
+		if (v->cnd_op[ci][k][0] > 0 && g_mx >= v->cnd_op[ci][k][0] && g_mx <= v->cnd_op[ci][k][1])
+			return (int)k;
+	return -1;
 }
 
 /*
@@ -425,24 +436,25 @@ void hit_row_cond(struct view *v, uint32_t g)
 			cnd_remove(&v->ed, ci);
 			return;
 		}
+		/* [+ Add], at the insertion point: the condition's menu (CH_CADD). */
 		if (v->cnd_mt[ci][0] > 0 && g_mx >= v->cnd_mt[ci][0] &&
 		    g_mx <= v->cnd_mt[ci][1])
-			ch_open(v, CH_CMATCH, ci, g_my, g_mx);
-		else if (v->cnd_op[ci][0] > 0 && g_mx >= v->cnd_op[ci][0] &&
-			 g_mx <= v->cnd_op[ci][1])
-			cnd_set_op(&v->ed, ci, !v->ed.dr.cnd[ci].op);
-		/* A typed expression is a FIELD, not a list of ids - so it
-		 * takes the caret rather than having one of its characters
-		 * removed. */
-		else if (v->cnd_ex[ci][0] > 0 && g_mx >= v->cnd_ex[ci][0] &&
-			 g_mx <= v->cnd_ex[ci][1])
+			ch_open(v, CH_CADD, ci, g_my, g_mx);
+		else if (cnd_op_at(v, ci) >= 0)
+			cnd_flip_join(&v->ed, ci, (uint32_t)cnd_op_at(v, ci));
+		/* A sub condition's join to the one before it ("1a or 1b"): pressed like any join. */
+		else if (v->cnd_sj[ci][0] > 0 && g_mx >= v->cnd_sj[ci][0] && g_mx <= v->cnd_sj[ci][1])
+			cnd_flip_sjoin(&v->ed, ci);
+		/* The comment box takes the caret. */
+		else if (v->cnd_nt[ci][0] > 0 && g_mx >= v->cnd_nt[ci][0] &&
+			 g_mx <= v->cnd_nt[ci][1])
 			v->edit = 103 + (int)ci;
 		else
 			cnd_id_click(v, ci);
 		return;
 	}
 
-	/* CS_COND: the type and tag row - its cells are the unit cells' own zones (unit_cells), nothing else is clickable. */
+	/* CS_COND: the verdict row - its cells are the unit cells' own zones (unit_cells), nothing else is clickable. */
 }
 
 /*
@@ -739,6 +751,9 @@ static int click_dialog_text(struct view *v)
 			int rw = g_my - v->dlg_y0;
 			const char *cp = (rw >= 0 && rw < v->dlg_rows)
 				? strstr(v->dlg_line[rw], PROP_CP_LABEL) : 0;
+			/* a press on an obfuscation algorithm's name opens its dialog */
+			if (obfd_press(v, g_my, g_mx, rw, c))
+				return 1;
 
 			if (cp && v->path && v->path[0]) {
 				int x0 = dlg_col_of_byte(v, rw,
@@ -1069,11 +1084,49 @@ static void click_panes(struct view *v)
 		if (g_mx <= TREE_W) {
 			uint32_t k = v->tree_top + (uint32_t)(g_my - hex_top());
 
+			/* KNOWN DEFECT KV-PERF-1 (2026-11-26, M) [sev M]: a press on a region row repaints the whole screen and is slow.
+			 * Trigger: s00ae (8 MB ELF, 54k units). Effect: ~0.2 s and ~18 KB of terminal output per press, the size of a full
+			 * frame; opening it takes ~1.6 s in the viewer against 0.24 s for kofexaminer. Reproducer: /mnt/games/normtest/perf_viewer
+			 * (probe.py, read-only copy). Sink not yet profiled (callgrind run blocked), Inference: goto_node -> view_select redraw.
+			 * Fix: profile the press and the open, repaint only the rows that changed, keep per-object products across a press. */
 			v->pane = 0;
 			goto_node(v, k);
 		} else {
 			v->pane = 1;
 		}
+	}
+}
+
+/*
+ * A press asked of ONE overlay (enum kv_layer): 1 when the overlay took it. The overlays are asked in the reverse of their paint order (click,
+ * below), so what is drawn on top takes the press. A pick-list leaves the field being typed first, as it did when it was asked after the panes'
+ * own edit was left; the others are modal and take every press while they are up.
+ */
+static int layer_click(struct view *v, enum kv_layer l, int rclick)
+{
+	switch (l) {
+	case KV_LAYER_PROP:
+		return click_dialog_text(v);
+	case KV_LAYER_FAM:
+		return fam_click(v, rclick);
+	case KV_LAYER_TAGS:
+		return tags_click(v, rclick);
+	case KV_LAYER_CFGD:
+		return cfgd_click(v, rclick);
+	case KV_LAYER_OBFD:
+		return obfd_click(v, rclick);
+	case KV_LAYER_HELP:
+		return click_help(v);
+	case KV_LAYER_CHOOSER:
+		if (!v->ch.open)
+			return 0;
+		click_leave_edit(v);
+		return click_chooser(v);
+	case KV_LAYER_BAR:
+		/* an item of the open drop-down, then a title on the bar's row, then a press anywhere else closes the drop-down */
+		return click_bar_item(v) || click_bar_title(v) || click_bar_menu(v);
+	default:
+		return 0;
 	}
 }
 
@@ -1111,31 +1164,21 @@ void click(struct view *v, int rclick)
 	if (rclick && (v->menu_open || !hit_probe(v, HIT_R)))
 		return;
 
-	if (click_help(v))
-		return;
-	if (click_bar_item(v))
-		return;
-	if (click_bar_title(v))
-		return;
-	if (click_bar_menu(v))
-		return;
+	/* The overlays first, topmost first: the reverse of the order they are painted in (enum kv_layer), the one z-order. */
+	{
+		int l;
+
+		for (l = (int)KV_LAYER_COUNT; l-- > 0;)
+			if (layer_click(v, (enum kv_layer)l, rclick))
+				return;
+	}
 	if (click_field(v))
-		return;
-	if (fam_click(v, rclick))
-		return;
-	if (tags_click(v, rclick))
-		return;
-	if (cfgd_click(v, rclick))
-		return;
-	if (click_dialog_text(v))
 		return;
 	if (click_boxes(v, rclick))
 		return;
 
 	click_leave_edit(v);
 
-	if (click_chooser(v))
-		return;
 	if (click_menu(v))
 		return;
 	if (click_scrollbar(v))

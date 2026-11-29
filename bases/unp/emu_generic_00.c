@@ -20,7 +20,7 @@
  * WHAT IT DOES WITH WHAT IT FINDS is emu_harvest.h, shared with the family
  * modules that drive the interpreter for a reason of their own.
  *
- * IT ASKS LAST, AND WITHOUT VOUCHING. `kunp_opened_already` is what keeps it
+ * IT ASKS LAST, AND WITHOUT VOUCHING. `kof_rebuild_opened` is what keeps it
  * off an object some other module has already opened, and the run is asked for
  * unvouched - so the host applies its own gate, the one about density and
  * loadability that is the only thing askable about a file nobody recognised.
@@ -48,7 +48,7 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * object has produced the thing worth looking at, and running it as
 	 * well is the payload peeled and then run anyway.
 	 */
-	if (kunp_opened_already())
+	if (kof_rebuild_opened())
 		return;
 
 	/*
@@ -57,5 +57,5 @@ void kof_unpack(const struct kof_obj_ctx *ctx)
 	 * loadability, whether it looks like a loader - which is the only
 	 * question askable about an object no module claimed.
 	 */
-	eh_fold(ctx, kunp_emu_run(0));
+	eh_fold(ctx, kgenome_emu_ask_run(0));
 }
