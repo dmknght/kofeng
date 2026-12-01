@@ -6,6 +6,11 @@
  *
  * The oracle runs such a region as a root of its own with every variable unknown and marks what it sees uncertain; the
  * same programs are also read WITHOUT the stage, where the region must contribute nothing.
+ *
+ * FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader; unreached code is no function): the region is no
+ * function's and the stage has nothing to enter, so WITH the stage too the region contributes nothing - no node, no link
+ * (lg_site_reached, and lg_each runs the oracle with no seeded root). The three campaigns stay: the stage on must equal the
+ * stage off.
  */
 #include "lineage_check.h"
 

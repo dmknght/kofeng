@@ -477,6 +477,43 @@ static void pic_delta_table_stays_unresolved(void)
 	free(in);
 }
 
+/* (6b) 2026-11-30 (tier 1, the one jump-table reader cfg_switch.c): the SAME gcc -O2 PIC bytes with REAL signed deltas in the table now resolve: entry k is
+ * table_va + (int32)delta_k, read through the backward slice lea -> movsxd -> add. RED on base (EXIT: the producer of `jmp rax` is `add`, one hop only),
+ * GREEN here: 8 cases (bound `cmp edi,7` + `ja`: 0..7), every target an instruction of the function. Why the old tests missed it: (b) the fixture's
+ * table held zeros, so a resolver that read deltas could not be told from one that did not. Mutant caught: dropping the sign extension (sext) makes a
+ * negative delta land outside the function and the count falls below 8; reading the bound one too far (ja: idx <= 7) reads 9. */
+static void pic_delta_table_resolves(void)
+{
+	const uint64_t va0 = 0x401000ull, table_va = 0x401020ull;
+	static const uint8_t PIC_TEXT[] = {
+		0x83, 0xff, 0x07, 0x0f, 0x87, 0x11, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x15, 0x00, 0x00, 0x00, 0x00,
+		0x89, 0xff, 0x48, 0x63, 0x04, 0xba, 0x48, 0x01, 0xd0, 0xff, 0xe0, 0xc3
+	};
+	uint8_t buf[sizeof PIC_TEXT], tbl[40];
+	struct fake_table ft = { table_va, tbl, sizeof tbl };
+	struct kgenome_cfg_switch_src sw = { table_read, &ft };
+	struct kgenome_cell_insn *in = NULL;
+	struct kgenome_cfg g;
+	const struct kgenome_cfg_block *disp;
+	enum kgenome_status st;
+	uint32_t k;
+
+	memcpy(buf, PIC_TEXT, sizeof buf);
+	put_u32(buf + 12, (uint32_t)(table_va - (va0 + 0x10)));
+	for (k = 0; k < 10u; k++)       /* entries 8 and 9 are valid too: only the bound (`cmp edi,7`) may stop the read at 8; alternate: the `ret` at 0x1b, the `cmp` at 0: deltas -5 and -0x20 (negative: the sign extension is needed) */
+		put_u32(tbl + 4u * k, (uint32_t)(int32_t)(k & 1u ? (int64_t)0 - 0x20 : (int64_t)0x1b - 0x20));
+	st = build_of(buf, sizeof buf, va0, &sw, &in, &g);
+	CKM(st == KGENOME_OK, "pic2: build status %d", (int)st);
+	disp = block_ending_at(&g, in, va0 + 0x19);
+	CKM(disp != NULL, "pic2: no block ends at jmp rax");
+	if (disp) {
+		CKM(disp->term == KGENOME_CFG_T_SWITCH, "pic2: term %d, want SWITCH", disp->term);
+		CKM(disp->n_switch == 8u && !disp->switch_capped, "pic2: n_switch %u capped %u", disp->n_switch, disp->switch_capped);
+	}
+	kgenome_cfg_free(&g, NULL);
+	free(in);
+}
+
 /*
  * ---- AUD-7 (independent audit 2026-11-16): the bound is what the GUARD states. `cmp edi, 3; jae default` passes idx 0..2 to the table: three cases. The
  * table's fourth slot (the next table, or a constant) also names code of the function and was read as a case: the bound was the cmp's immediate, the
@@ -660,12 +697,12 @@ static void pe64_real_mingw_pic_delta_stays_unresolved(void)
 	disp = block_ending_at(&g, in, PE64_DISPATCH_VA + 0x19u);        /* the real `jmp rax`, at offset 0x19 into dispatch */
 	CKM(disp != NULL, "pe64_real: no block ends at the real jmp rax");
 	if (disp) {
-		CKM(disp->term == KGENOME_CFG_T_EXIT,
-		    "pe64_real: term %d, want EXIT - real mingw x64 PE switch codegen must stay unresolved, matching the ELF PIC-delta case",
-		    disp->term);
-		CK(disp->n_switch == 0);
+		/* FLIPPED 2026-11-30: the PIC-delta limit is lifted by the one jump-table reader (cfg_switch.c), so the real mingw x64 table resolves, as the ELF
+		 * PIC case (pic_delta_table_resolves) does. */
+		CKM(disp->term == KGENOME_CFG_T_SWITCH, "pe64_real: term %d, want SWITCH (the PIC table of deltas is read)", disp->term);
+		CK(disp->n_switch > 0);
 	}
-	CK(g.n_switch_tgt == 0 && g.switch_tgt == NULL);
+	CK(g.n_switch_tgt > 0 && g.switch_tgt != NULL);
 	kgenome_cfg_free(&g, NULL);
 	free(in);
 }
@@ -716,6 +753,7 @@ int main(void)
 	cross_block_producer_does_not_resolve();
 	cap_triggers_and_is_reported();
 	pic_delta_table_stays_unresolved();
+	pic_delta_table_resolves();
 	refusing_callback_falls_back_safely();
 	pe64_real_mingw_pic_delta_stays_unresolved();
 	pe32_real_mingw_direct_table_resolves();

@@ -3,9 +3,9 @@
  *
  *   SELECTION = EAGER  Every generated program is scanned with the stages the class allows run on every function and block (the
  *                      eager reference, KGENOME_LINEAGE_S_EAGER) and with the chain's selection. The links must be the same:
- *                      the selection is a cost, not an answer. (Seeded code - blocks no walk from an entry reaches - is the
- *                      one place two seedings of it may differ, and only in MAY links, so a program with dead regions is held
- *                      to the MUST links being the same.)
+ *                      the selection is a cost, not an answer. FLIP 2026-11-30 (D3: code no path reaches is not decoded by any
+ *                      reader): a dead region is seeded by neither, so a program with dead regions is held to the same links too
+ *                      (it was held to the MUST links only, on a stripped twin).
  *   THE CHAIN          By hand, one program for each thing the selection claims: an obligation that travels across three stages
  *                      (a call's result stored in a heap field and read back), a stage that must NOT run (a global that is
  *                      only read; a call to a function that reaches no node), and the reasons that no stage discharges.
@@ -36,28 +36,15 @@ static void st(int blk, int kind, int x, int e, int a, int b)
 /* ---- selection = eager ---- */
 
 struct eqv {
-	long files, same, only_dead_differs;
+	long files, same;
 	long fns, runs, blocks, blocks_locs, blocks_summ, fns_locs, fns_summ;
 	int without_mem;
 };
 
 /* Links as text, sorted: the comparison does not care which scan made them. */
-static int links_equal(const struct lg_links *a, const struct lg_links *b, int must_only)
+static int links_equal(const struct lg_links *a, const struct lg_links *b)
 {
-	int i = 0, j = 0;
-
-	for (;;) {
-		while (i < a->n && must_only && !a->v[i].must)
-			i++;
-		while (j < b->n && must_only && !b->v[j].must)
-			j++;
-		if (i >= a->n || j >= b->n)
-			return i >= a->n && j >= b->n;
-		if (memcmp(&a->v[i], &b->v[j], sizeof a->v[i]))
-			return 0;
-		i++;
-		j++;
-	}
+	return a->n == b->n && !memcmp(a->v, b->v, (size_t)a->n * sizeof a->v[0]);
 }
 
 static int eqv_one(void *user, const struct lg_prog *pr, const struct lg_cg *cg, const struct lg_img *im,
@@ -79,10 +66,8 @@ static int eqv_one(void *user, const struct lg_prog *pr, const struct lg_cg *cg,
 	lg_actual(&sel, &a);
 	lg_actual(&eager, &b);
 	e->files++;
-	if (links_equal(&sel, &eager, 0)) {
+	if (links_equal(&sel, &eager)) {
 		e->same++;
-	} else if (strip && links_equal(&sel, &eager, 1)) {
-		e->only_dead_differs++;         /* a stripped twin's dead regions are seeded: MAY links may differ, MUST ones may not */
 	} else {
 		printf("  seed %llu %s%s: the selection holds %d links, the eager reference %d, and they differ\n", (unsigned long long)seed,
 		       lg_target_name(target), strip ? " stripped" : "", sel.n, eager.n);
@@ -128,8 +113,8 @@ static void t_equivalence(void)
 	CK(e.fns_locs > 0 && e.fns_locs < e.fns);
 	CK(e.fns_summ > 0 && e.fns_summ < e.fns);
 	CK(e.blocks_locs < e.blocks && e.blocks_summ < e.blocks);
-	printf("lineage_chain: %ld scans, selection = eager in %ld (%ld differ in MAY links through dead regions only); %ld functions read "
-	       "%ld times; LOCS on %ld of them and %ld of %ld blocks, SUMM on %ld and %ld blocks\n", e.files, e.same, e.only_dead_differs,
+	printf("lineage_chain: %ld scans, selection = eager in %ld; %ld functions read "
+	       "%ld times; LOCS on %ld of them and %ld of %ld blocks, SUMM on %ld and %ld blocks\n", e.files, e.same,
 	       e.fns, e.runs, e.fns_locs, e.blocks_locs, e.blocks, e.fns_summ, e.blocks_summ);
 }
 
@@ -349,9 +334,9 @@ static void t_chain(void)
 					p.fn[0].dead = dead;
 					p.fn[0].nparams = 1;
 					st(dead, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_PARAM, 0, -1, -1, 0), -1), 0, 0);
-					/* every input of the connect nothing reaches is unresolved: the ones its ROW names, the socket and the address
-					 * (fd0 src1 on every target; the ELF row named fd0 only before fix_linrow: ROWS-ELF-CONNECT) */
-					check(target, lim[li].stages, &(struct want){ 1, 1, 0, 0, 0, 2, lim[li].why, 1, 0, 0, 0 }, lim[li].name);
+					/* FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader): the connect nothing reaches is no node, so
+					 * it has no input to leave unresolved and no reason to carry - no function is solved, no link, nothing in the set */
+					check(target, lim[li].stages, &(struct want){ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, lim[li].name);
 					continue;
 				}
 				st(blk, LG_S_EVAL, 0, api(LG_CONNECT, arg, -1), 0, 0);
@@ -375,10 +360,13 @@ static void t_chain(void)
 				st(p.fn[0].body, LG_S_ASSIGN, 0, api(LG_SOCKET, -1, -1), 0, 0);
 				st(p.fn[0].body, LG_S_EVAL, 0, ex(LG_E_CALL, 1, -1, -1, 0), 0, 0);
 				st(p.fn[0].body, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_VAR, 0, -1, -1, 0), -1), 0, 0);
+				/* FLIP 2026-11-30 (Q1: a call does not stop a path, noreturn is a label): the descent reads on behind stop(), and the block
+				 * after it belongs to no function - so the connect is a node whose site no solve decoded (W_NOSITE), not a block of a read
+				 * function no walk reached (W_UNREACH) */
 				check(target, KGENOME_LINEAGE_S_ALL, &(struct want){ 2, 2, 0, 0, halts ? 0u : 1u, halts ? 2u : 0u,
-							halts ? KGENOME_LINEAGE_W_UNREACH : 0u, 1, 0, 0, 0 },
+							halts ? KGENOME_LINEAGE_W_NOSITE : 0u, 1, 0, 0, 0 },
 				      halts ? "stop() does not return" : "stop() returns");
-				/* the same, in a region nothing reaches: a seed enters it at the socket */
+				/* the same, in a region nothing reaches */
 				lg_h_new(&p, 2, 0);
 				p.fn[1].halts = halts;
 				st(p.fn[1].body, LG_S_EVAL, 0, api(LG_SOCKET, -1, -1), 0, 0);
@@ -395,8 +383,9 @@ static void t_chain(void)
 
 					if (lg_h_scan(&sc, &g, &c, &p, target, KGENOME_LINEAGE_S_ALL)) {
 						lg_actual(&got, &sc);
-						/* seeded: a MAY link when stop() returns, none when it does not */
-						CK(got.n == (halts ? 0 : 1));
+						/* FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader): no seed enters the region, so
+						 * there is no link whether stop() returns or not (was: a MAY link when it returns) */
+						CK(got.n == 0);
 						kgenome_diag_scan_free(sc.s);
 					} else {
 						CK(0);
@@ -532,35 +521,39 @@ static void t_corners(void)
 		st(p.fn[0].body, LG_S_EVAL, 0, ex(LG_E_CALL, 1, ex(LG_E_VAR, 0, -1, -1, 0), -1, 1), 0, 0);
 		check(target, all, &(struct want){ 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2 }, "a helper that passes a parameter to a sink");
 
-		/* what a seeded region leaves unaccounted for asks for a stage like anything else: a call's result in a region no walk
-		 * reached needs SUMM (the function is read again, with its seeds), a field of an object it made needs LOCS */
+		/* what a region no walk reached holds: a call's result there, and a field of an object made there. FLIP 2026-11-30 (D3: code no path
+		 * reaches is not decoded by any reader): was "needs SUMM" / "needs LOCS" with a MAY link from the seed; the region is read by nothing,
+		 * so its connect is no node: no link and nothing unresolved */
 		lg_h_new(&p, 2, 0);
 		st(p.fn[1].body, LG_S_RET, 0, api(LG_SOCKET, -1, -1), 0, 0);
 		dead = lg_newblk(&p);
 		p.fn[0].dead = dead;
 		st(dead, LG_S_ASSIGN, 0, ex(LG_E_CALL, 1, -1, -1, 0), 0, 0);
 		st(dead, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_VAR, 0, -1, -1, 0), -1), 0, 0);
-		check(target, all, &(struct want){ 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 1 }, "a seeded call's result needs SUMM");
+		check(target, all, &(struct want){ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, "a call's result in a region no walk reached");
 		lg_h_new(&p, 1, 1);
 		dead = lg_newblk(&p);
 		p.fn[0].dead = dead;
 		st(dead, LG_S_ASSIGN, 0, api(LG_MALLOC, -1, -1), 0, 0);
 		st(dead, LG_S_FSTORE, 0, api(LG_SOCKET, -1, -1), 0, 0);
 		st(dead, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_FIELD, 0, -1, -1, 0), -1), 0, 0);
-		check(target, all, &(struct want){ 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 2 }, "a seeded field needs LOCS");
+		check(target, all, &(struct want){ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, "a field in a region no walk reached");
 
 		/* a region no walk reaches that ends in the epilogue the entry reached: the seed must not join into it, or what the region
-		 * leaves in rax would be what the function returns */
+		 * leaves in rax would be what the function returns. FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader): was
+		 * nothing unresolved, f1 solved from the socket node of its region; the region is read by nothing, so f1 reaches no node and is not
+		 * read, and what connect is given is f1's unread return - W_SKIP, as "returns its second parameter, no demand" below. The region's
+		 * rax still never becomes f1's return (no link). */
 		lg_h_new(&p, 2, 0);
 		dead = lg_newblk(&p);
 		p.fn[1].dead = dead;
 		st(dead, LG_S_EVAL, 0, api(LG_SOCKET, -1, -1), 0, 0);
 		st(p.fn[0].body, LG_S_ASSIGN, 0, ex(LG_E_CALL, 1, -1, -1, 0), 0, 0);
 		st(p.fn[0].body, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_VAR, 0, -1, -1, 0), -1), 0, 0);
-		check(target, all, &(struct want){ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, "a seed does not join the epilogue the entry reached");
+		check(target, all, &(struct want){ 0, 0, 0, 0, 0, 1, KGENOME_LINEAGE_W_SKIP, 0, 0, 0, 0 }, "a seed does not join the epilogue the entry reached");
 
-		/* a caller in a region no walk reaches is a context of its callee: it passes a constant, so the link a reached caller makes is
-		 * MAY with the seed and MUST without it */
+		/* a caller in a region no walk reaches passes a constant. FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader):
+		 * it is no context of its callee, so the link the reached caller makes is MUST with the SEED stage too (was MAY with it) */
 		lg_h_new(&p, 2, 0);
 		p.fn[1].nparams = 1;
 		st(p.fn[1].body, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_PARAM, 0, -1, -1, 0), -1), 0, 0);
@@ -569,11 +562,12 @@ static void t_corners(void)
 		dead = lg_newblk(&p);
 		p.fn[0].dead = dead;
 		st(dead, LG_S_EVAL, 0, ex(LG_E_CALL, 1, ex(LG_E_CONST, 0, -1, -1, 0), -1, 1), 0, 0);
-		check(target, all, &(struct want){ 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0 }, "a seeded caller is a context");
+		check(target, all, &(struct want){ 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0 }, "a caller no walk reached is no context");
 		check(target, KGENOME_LINEAGE_S_FLOW | KGENOME_LINEAGE_S_SUMM, &(struct want){ 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0 },
 		      "without the seed the link is sure");
 
-		/* a seeded caller with a producer: the link through it is MAY, whatever the callee's sink says */
+		/* a caller with a producer in a region no walk reaches, the callee's only caller. FLIP 2026-11-30 (D3: code no path reaches is not
+		 * decoded by any reader): was a MAY link through the seeded call; nothing reaches the callee either, so its connect is no node */
 		lg_h_new(&p, 2, 0);
 		p.fn[1].nparams = 1;
 		st(p.fn[1].body, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_PARAM, 0, -1, -1, 0), -1), 0, 0);
@@ -581,18 +575,19 @@ static void t_corners(void)
 		p.fn[0].dead = dead;
 		st(dead, LG_S_ASSIGN, 0, api(LG_SOCKET, -1, -1), 0, 0);
 		st(dead, LG_S_EVAL, 0, ex(LG_E_CALL, 1, ex(LG_E_VAR, 0, -1, -1, 0), -1, 1), 0, 0);
-		check(target, all, &(struct want){ 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0 }, "a link through a seeded call is MAY");
+		check(target, all, &(struct want){ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, "a callee only unreached code calls: no node");
 
-		/* a callee whose only caller is code no walk reached, with no seed: its parameter is a parameter nobody was seen to supply */
+		/* a callee whose only caller is code no walk reached, with no seed. FLIP 2026-11-30 (D3: code no path reaches is not decoded by any
+		 * reader): was "its parameter is a parameter nobody was seen to supply" (W_ENTRY); the callee is reached by nothing, so its connect
+		 * is no node and leaves no input */
 		lg_h_new(&p, 2, 0);
 		p.fn[1].nparams = 1;
 		st(p.fn[1].body, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_PARAM, 0, -1, -1, 0), -1), 0, 0);
 		dead = lg_newblk(&p);
 		p.fn[0].dead = dead;
 		st(dead, LG_S_EVAL, 0, ex(LG_E_CALL, 1, ex(LG_E_CONST, 0, -1, -1, 0), -1, 1), 0, 0);
-		g_next = 2;       /* ENTRY with SUMM on: the parameter machinery ran, no caller was seen to supply it */
-		check(target, KGENOME_LINEAGE_S_FLOW | KGENOME_LINEAGE_S_SUMM, &(struct want){ 0, 0, 0, 0, 0, 1, KGENOME_LINEAGE_W_ENTRY, 1, 0, 0, 0 },
-		      "a parameter whose callers were not seen");
+		check(target, KGENOME_LINEAGE_S_FLOW | KGENOME_LINEAGE_S_SUMM, &(struct want){ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+		      "a callee only unreached code calls, no seed: no node");
 
 		/* a producer on one path and a parameter nobody supplies on the other: the link is MAY and the input is partly known */
 		lg_h_new(&p, 1, 0);

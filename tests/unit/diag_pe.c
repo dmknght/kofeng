@@ -206,7 +206,9 @@ int main(void)
 	 *    still be found. The slot is image_base + FirstThunk (0x1000+0x160).
 	 */
 	memset(code, 0x90, sizeof code);
-	code[0] = 0x06; code[1] = 0x06; code[2] = 0x06; code[3] = 0x06;
+	/* FLIP 2026-11-30 (owner D3: code no path reaches is not decoded): the entry jumps over the two bytes that do not decode, which no path reaches
+	 * (a linear read resynchronised behind four of them; the walk reads only what the entry's path reaches) */
+	code[0] = 0xeb; code[1] = 0x02; code[2] = 0x06; code[3] = 0x06;
 	code[4] = 0xff; code[5] = 0x15;                       /* call [rip+disp] */
 	put32(code, 6, (uint32_t)((TEXT_RVA + IDATA_OFF + 0x60) - (TEXT_RVA + 4u + 6u)));
 	code[10] = 0xc3;
@@ -287,7 +289,9 @@ int main(void)
 	 */
 	g_import = "ExitProcess";
 	memset(code, 0x90, sizeof code);
-	code[0] = 0x06; code[1] = 0x06; code[2] = 0x06; code[3] = 0x06;
+	/* FLIP 2026-11-30 (owner D3: code no path reaches is not decoded): the entry jumps over the two bytes that do not decode, which no path reaches
+	 * (a linear read resynchronised behind four of them; the walk reads only what the entry's path reaches) */
+	code[0] = 0xeb; code[1] = 0x02; code[2] = 0x06; code[3] = 0x06;
 	code[4] = 0xff; code[5] = 0x15;                       /* call [rip+disp] */
 	put32(code, 6, (uint32_t)((TEXT_RVA + IDATA_OFF + 0x60) - (TEXT_RVA + 4u + 6u)));
 	code[10] = 0xc3;
@@ -330,7 +334,7 @@ int main(void)
 				code[0x20] = 0xff; code[0x21] = 0x25;
 				put32(code, 0x22, 0x400000u + TEXT_RVA + IDATA_OFF + 0x60u);
 			} else {
-				code[0] = 0x06; code[1] = 0x06; code[2] = 0x06; code[3] = 0x06;
+				code[0] = 0xeb; code[1] = 0x02; code[2] = 0x06; code[3] = 0x06;     /* (D3, as row 1 above) */
 				code[4] = 0xff; code[5] = 0x15;
 				put32(code, 6, (uint32_t)((TEXT_RVA + IDATA_OFF + 0x60) - (TEXT_RVA + 4u + 6u)));
 				code[10] = 0xc3;
@@ -374,7 +378,9 @@ int main(void)
 			}
 			if (max > 1u)
 				printf("  row %u: an offset decoded %u times\n", row, max);
-			CK(decoded > 8u);
+			/* FLIP 2026-11-30 (owner D3): the walk decodes what the entry reaches - the jmp, the call and the ret (row 0); two calls, the ret and the
+			 * stub (row 1) - and not the nop fill no path reaches */
+			CK(decoded >= (row ? 4u : 3u));
 			CK(max <= 1u);
 			kgenome_diag_scan_free(s);
 		}

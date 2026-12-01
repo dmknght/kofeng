@@ -57,7 +57,7 @@ void kgenome_fntab_pe_export(kof_buf file, const struct kgenome_pe_info *p, stru
 		memset(&f, 0, sizeof f);
 		f.off = off;
 		/* The pair the symbol block keys the export's name on (pe_sym.c, export_put: value = the RVA, shndx 0xffff, "not a section"), so kof_func_name finds it.
-		 * Without it every export was fcn_<off> (NM-1, measured on four x64 DLLs: 19/19, 1/1, 76/76, 4/4 exports unnamed). An export by ordinal has no record and stays unnamed. */
+		 * Without it every export was block_<off> (NM-1, measured on four x64 DLLs: 19/19, 1/1, 76/76, 4/4 exports unnamed). An export by ordinal has no record and stays unnamed. */
 		f.value = rva;
 		f.shndx = 0xffffu;
 		f.source = KGENOME_FN_S_EXPORT;

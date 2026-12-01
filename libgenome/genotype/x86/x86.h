@@ -293,5 +293,8 @@ struct kgenome_x86_sweep {
 };
 
 enum kgenome_status kgenome_x86_sweep(struct kgenome_x86_sweep *out, const uint8_t *p, size_t n, int mode);
+/* The same, with the three operands written straight into `ops` (out->op is not written): the cell adapter's own operand array, whose layout is this one
+ * (decode_x86.c asserts it), so the operands are not built in one place and copied to another. */
+enum kgenome_status kgenome_x86_sweep_ops(struct kgenome_x86_sweep *out, struct kgenome_x86_sop *ops, const uint8_t *p, size_t n, int mode);
 
 #endif /* KGENOME_GENOTYPE_X86_H */

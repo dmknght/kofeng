@@ -118,9 +118,11 @@ static void a_pad(struct asm_t *a, uint32_t start)
 enum { L_SMALL = 150, L_LOOP, L_SWITCH, L_BIG };
 
 static uint32_t f_off[6], f_len[6];
-/* the fifth is a function NO SYMBOL NAMES (an empty name: the engine calls it fcn_<offset>); the sixth, written only by the unit test, has a name that carries an escape sequence */
+/* the fifth is a function NO SYMBOL NAMES (an empty name: the engine calls it block_<offset>); the sixth, written only by the unit test, has a name that carries an escape sequence */
 static const char *f_name[6] = { "cv_small", "cv_loop", "cv_switch", "cv_big", "", "cv\033[31m\007evil" };
 static int n_funcs = 5;
+static int entry_stub;                  /* the self test: a start routine calls every function (tier 1 reaches them; the --write-scene bytes are unchanged) */
+static uint32_t entry_off;
 /*
  * THE LINEAGE SCENE (`--write-lineage <path>`): one function, lg_stager, the shape of a stager's system calls (the bytes are inert and never run):
  * mmap (9) whose answer is kept on the stack, socket (41), connect (42) on socket's descriptor, a test of connect's answer, then on the zero path a
@@ -175,6 +177,15 @@ static void build_code(struct asm_t *a)
 	if (lineage_scene) {
 		build_lineage_code(a);
 		goto fix;
+	}
+	if (entry_stub) {
+		s0 = a->n;
+		a_call(a, L_SMALL); a_call(a, L_SWITCH); a_call(a, L_BIG);
+		for (i = 4; i < n_funcs; i++)
+			a_call(a, 121 + (i - 4));
+		a_ret(a);
+		a_pad(a, s0);
+		entry_off = s0;
 	}
 	/* cv_small: B0 cmp, jz; B1 nop, call cv_loop, syscall, call rax, cmp, jz; B2 nop; B3 ret */
 	a_bind(a, L_SMALL);
@@ -251,6 +262,7 @@ static void build_code(struct asm_t *a)
 	f_off[3] = s0; f_len[3] = a->n - s0;
 	for (i = 4; i < n_funcs; i++) {                             /* two more: a nop and a ret each; only their NAMES are the point */
 		s0 = a->n;
+		a_bind(a, 121 + (i - 4));
 		a_nop(a); a_ret(a);
 		a_pad(a, s0);
 		f_off[i] = s0; f_len[i] = a->n - s0;
@@ -312,7 +324,7 @@ static uint64_t write_scene(uint8_t **out)
 	b = calloc((size_t)n, 1);
 	memcpy(b, "\177ELF\2\1\1", 7);
 	p16(b, 16, 2); p16(b, 18, 0x3e); p32(b, 20, 1);
-	p64(b, 24, TEXT_VA + TEXT_OFF + f_off[0]); p64(b, 32, 64); p64(b, 40, sh_off);
+	p64(b, 24, TEXT_VA + TEXT_OFF + (entry_stub ? entry_off : f_off[0])); p64(b, 32, 64); p64(b, 40, sh_off);
 	p16(b, 52, 64); p16(b, 54, 56); p16(b, 56, 2); p16(b, 58, 64); p16(b, 60, 6); p16(b, 62, 5);
 	/* PT_LOAD 0: the file's first bytes and the code, R+X */
 	p32(b, 64, 1); p32(b, 68, 5); p64(b, 72, 0); p64(b, 80, TEXT_VA); p64(b, 88, TEXT_VA); p64(b, 96, text_end); p64(b, 104, text_end); p64(b, 112, 0x1000);
@@ -561,7 +573,7 @@ static void colour_tests(struct kof_cfgview_req *rq, uint64_t off, uint64_t len)
 	}
 }
 
-/* ONE NAME FOR A FUNCTION, on a real object. The disassembly notes (codenotes) said `sub_<offset>` where the CFG dialog said `fcn_<offset>`. Bytes of the
+/* ONE NAME FOR A FUNCTION, on a real object. The disassembly notes (codenotes) said `sub_<offset>` where the CFG dialog said `block_<offset>`. Bytes of the
  * scene's int3 padding after the sixth function are patched into `call <unnamed>; jmp <unnamed>; call cv_small`; the notes, the xref and the dialog's
  * callee name must all be kof_func_name's word for the unnamed one and the symbol for the named one. Old tests missed it: (a) no test read codenotes
  * and cfgview from one object, (c) each pinned its own spelling. */
@@ -632,7 +644,8 @@ static void one_name(void)
 		at = p;
 	}
 	CK(kof_func_name(f4, o.sym, o.sym_n, o.bytes, o.n, want, sizeof want) == 0);
-	CK(kof_func_name(f0, o.sym, o.sym_n, o.bytes, o.n, sym, sizeof sym) == 1 && !strcmp(sym, "cv_small"));
+	/* FLIP 2026-11-30 (owner N1: the function table reads no symbol, every function is block_<offset>) */
+	CK(kof_func_name(f0, o.sym, o.sym_n, o.bytes, o.n, sym, sizeof sym) == 0 && !strncmp(sym, "block_", 6));
 	CK(kof_codenotes_build(&o.ctx, kof_buf_make(o.bytes, o.n), &o.fs, o.sym, o.sym_n, 0, NULL, &cn) == 1);
 	snprintf(t, sizeof t, "-> %s", want);
 	CKM(note_text(&cn, at, KOF_NOTE_COMMENT) && !strcmp(note_text(&cn, at, KOF_NOTE_COMMENT), t), "call comment '%s' want '%s'", note_text(&cn, at, KOF_NOTE_COMMENT), t);
@@ -726,6 +739,65 @@ static void overview_colours(void)
 	}
 }
 
+/* CFGX-D1 (fixed 2026-11-30): the dialog's frame is made over EVERY range of the function the table names (a cold part, an epilogue a jump reaches across bytes
+ * nothing read), as the scan's feed makes it; it was made over the first range only (the request handed kof_cfgsign_function no table). A table of one function
+ * with one further range, the scene's fourth function: the dialog of the first must read both. Missed before: (a) no scene function had a second range, so
+ * the table's ranges were never read by the dialog. */
+static void multi_range(void)
+{
+	uint8_t *img;
+	uint64_t n;
+	struct obj o;
+	struct kof_cfgview v;
+	struct kof_cfgview_req rq;
+	const struct kgenome_func *f1, *f3;
+	struct kgenome_func one[1];
+	struct kgenome_func_range rng[1];
+	uint32_t by[1] = { 0 }, n1 = 0, n3 = 0;
+	struct kgenome_func_set fs2;
+
+	memset(&o, 0, sizeof o);
+	n_funcs = 6;
+	entry_stub = 1;
+	n = write_scene(&img);
+	CK(obj_open(&o, img, n));
+	f1 = func_by_off(&o, TEXT_OFF + f_off[1]);
+	f3 = func_by_off(&o, TEXT_OFF + f_off[3]);
+	if (!f1 || !f3 || f3->off < f1->off + f1->len) {
+		CKM(0, "multi_range: the scene's functions 1 and 3");
+		goto out;
+	}
+	request(&rq, &o, f1->off, f1->len);
+	rq.funcs = NULL;                /* one range: the function's own extent */
+	CK(kof_cfgview_build(&rq, &v) == 1);
+	n1 = v.n_insn;
+	kof_cfgview_free(&v);
+	request(&rq, &o, f3->off, f3->len);
+	rq.funcs = NULL;
+	CK(kof_cfgview_build(&rq, &v) == 1);
+	n3 = v.n_insn;
+	kof_cfgview_free(&v);
+	memset(&fs2, 0, sizeof fs2);
+	one[0] = *f1;
+	rng[0].off = f3->off;
+	rng[0].len = f3->len;
+	rng[0].fn = 0;
+	fs2.v = one;
+	fs2.n = 1;
+	fs2.rng = rng;
+	fs2.rng_by_fn = by;
+	fs2.n_rng = 1;
+	request(&rq, &o, f1->off, f1->len);
+	rq.funcs = &fs2;
+	CK(kof_cfgview_build(&rq, &v) == 1);
+	CKM(n1 && n3 && v.n_insn == n1 + n3, "CFGX-D1: a function of two ranges reads %u instructions, its ranges %u + %u", v.n_insn, n1, n3);
+	kof_cfgview_free(&v);
+out:
+	obj_close(&o);
+	free(img);
+	entry_stub = 0;
+}
+
 static void self_test(void)
 {
 	uint8_t *img;
@@ -738,36 +810,42 @@ static void self_test(void)
 	double t0, ms[6];
 
 	n_funcs = 6;
+	entry_stub = 1;
 	n = write_scene(&img);
 	CK(obj_open(&o, img, n));
 	CKM(o.ctx.format == KOF_FMT_ELF && o.ctx.arch == KGENOME_ARCH_X86_64, "format %d arch %d", o.ctx.format, o.ctx.arch);
-	CKM(o.fs.n == 6, "the engine lists %u functions", o.fs.n);
+	/* FLIP 2026-11-30 (owner: no symbol table is a function source, "bỏ luôn cái hàm có metadata chính xác"; D3: code no path reaches is not decoded): the
+	 * table is what the walk reaches, so the self test's scene opens with a start routine that calls every function (entry_stub); the table then lists
+	 * the stub and the six functions, each ending at its last reached block (no padding is claimed: "mấy cái padding bỏ"), and no symbol length. */
+	CKM(o.fs.n >= 7, "the engine lists %u units", o.fs.n);
 	CK(o.sym_n > 0);
 	for (i = 0; i < 6; i++) {
 		f[i] = func_by_off(&o, TEXT_OFF + f_off[i]);
-		CKM(f[i] && f[i]->len == f_len[i], "function %s in the engine's table", f_name[i]);
+		CKM(f[i] && f[i]->trust == KGENOME_FN_TRUST_DERIVED && f[i]->len < f_len[i], "function %s in the engine's table", f_name[i]);
 	}
 	if (fails)
 		goto out;
-	/* a function no symbol names is `fcn_<offset>`, in ONE place (kof_func_name): the name of the view, its title line, and what a call to it is called */
+	/* a function no symbol names is `block_<offset>`, in ONE place (kof_func_name): the name of the view, its title line, and what a call to it is called */
 	request(&rq, &o, f[4]->off, f[4]->len);
 	CK(kof_cfgview_build(&rq, &v) == 1);
 	{
 		char want[40];
 
-		snprintf(want, sizeof want, "fcn_%08llx", (unsigned long long)f[4]->off);
-		CKM(!strcmp(v.name, want) && !strncmp(v.text, "function fcn_", 13) && strstr(v.text, want) != NULL, "unnamed function: name '%s' want '%s'", v.name, want);
+		snprintf(want, sizeof want, "block_%08llx", (unsigned long long)f[4]->off);
+		CKM(!strcmp(v.name, want) && !strncmp(v.text, "function block_", 15) && strstr(v.text, want) != NULL, "unnamed function: name '%s' want '%s'", v.name, want);
 		CK(kof_func_name(f[4], o.sym, o.sym_n, o.bytes, o.n, want, sizeof want) == 0 && !strcmp(want, v.name));            /* the same word from the engine's API */
-		CK(kof_func_name(f[0], o.sym, o.sym_n, o.bytes, o.n, want, sizeof want) == 1 && !strcmp(want, "cv_small"));
-		CK(kof_func_name(f[4], NULL, 0, NULL, 0, want, 8) == 0 && !strcmp(want, "fcn_000"));                          /* a short buffer is cut and NUL-ended */
+		CK(kof_func_name(f[0], o.sym, o.sym_n, o.bytes, o.n, want, sizeof want) == 0 && !strncmp(want, "block_", 6));      /* FLIP 2026-11-30 (owner N1) */
+		CK(kof_func_name(f[4], NULL, 0, NULL, 0, want, 8) == 0 && !strcmp(want, "block_0"));                          /* a short buffer is cut and NUL-ended */
 		want[0] = 'x';
 		CK(kof_func_name(f[4], NULL, 0, NULL, 0, want, 0) == 0 && want[0] == 'x');                                     /* no room: nothing written */
 	}
 	kof_cfgview_free(&v);
-	/* a name with an escape sequence and a bell reaches the dialog as printable ASCII */
+	/* a name with an escape sequence and a bell reaches the dialog as printable ASCII. FLIP 2026-11-30 (owner N1): the table carries no symbol, so the
+	 * symbol's escape never reaches a name (block_<offset>); the dialog's text still holds no control byte. The sanitising of a symbol name has no
+	 * caller through the table now (a coverage gap named here, not a test). */
 	request(&rq, &o, f[5]->off, f[5]->len);
 	CK(kof_cfgview_build(&rq, &v) == 1);
-	CKM(!strcmp(v.name, "cv?[31m?evil") && strncmp(v.text, "function cv?[31m?evil\n", 22) == 0, "name '%s' text '%.30s'", v.name, v.text);
+	CKM(!strncmp(v.name, "block_", 6) && strncmp(v.text, "function block_", 15) == 0, "name '%s' text '%.30s'", v.name, v.text);
 	CK(strchr(v.text, 0x1b) == NULL && strchr(v.text, 7) == NULL);
 	kof_cfgview_free(&v);
 	/* every function: a graph, named by the engine's symbol block, the head says what a researcher decides by */
@@ -778,32 +856,33 @@ static void self_test(void)
 		t0 = now_ms();
 		CK(kof_cfgview_build(&rq, &v) == 1);
 		ms[i] = now_ms() - t0;
-		snprintf(want, sizeof want, "function %s\n", f_name[i]);
-		CKM(!strncmp(v.text, want, strlen(want)) && !strcmp(v.name, f_name[i]), "name '%s' text '%.40s'", v.name, v.text);
+		snprintf(want, sizeof want, "function block_%08llx\n", (unsigned long long)f[i]->off);  /* FLIP 2026-11-30 (owner N1) */
+		CKM(!strncmp(v.text, want, strlen(want)) && !strncmp(v.name, want + 9, strlen(v.name)), "name '%s' text '%.40s'", v.name, v.text);
 		snprintf(want, sizeof want, "extent  0x%llx +%llu bytes", (unsigned long long)f[i]->off, (unsigned long long)f[i]->len);
 		CK(strstr(v.text, want) != NULL && v.mapped && v.func_va == TEXT_VA + f[i]->off);
 		CK(strstr(v.text, "x86-64") != NULL && v.n_insn > 0);
-		/* a 256-byte function holds its code then int3 padding: one unreachable block, listed apart */
-		CKM(v.view.n_unr == 1 && strstr(v.text, "unreachable blocks: 1") != NULL && strstr(v.text, "not part of the shape") == NULL, "%s: %u unreachable", f_name[i], v.view.n_unr);
+		/* FLIP 2026-11-30 (owner: "mấy cái padding bỏ"): the function ends at its last reached block, the int3 padding is no part of it: no unreachable block */
+		CKM(v.view.n_unr == 0 && strstr(v.text, "not part of the shape") == NULL, "%s: %u unreachable", f_name[i], v.view.n_unr);
 		CK(v.status == KGENOME_OK || v.status == KGENOME_TRUNCATED);
 		printf("  %-9s extent %u bytes, %u instructions, %u reachable blocks, %u edges, anchor %s, %u call(s), %.3f ms\n", f_name[i], (unsigned)f_len[i], v.n_insn, v.view.n_blk,
 		       v.view.n_edge, v.anchor_pass ? "PASS" : "below", v.n_call, ms[i]);
 		kof_cfgview_free(&v);
 	}
 	/* cv_small: 4 blocks, hashed now, a call named by the symbol block, a syscall, an indirect call. This fixture is below the default
-	 * floor (KGENOME_CFG_ANCHOR_MIN, 5, anchor-floor-1); the point of this case is the call/syscall/indirect extraction, not the floor
-	 * policy, so an explicit anchor_min of 1 (the view's own per-call override, like cfgsign.c's `floor`) keeps it signed as before. */
+	 * floor (KGENOME_CFG_ANCHOR_MIN, a mean of 4 of blocks and calls, anchor-callmean-1); the point of this case is the call/syscall/indirect extraction, not the
+	 * floor policy, so an explicit anchor_min of 1 (the view's own per-call override, like cfgsign.c's `floor`) keeps it signed as before. Its shape has 6 nodes:
+	 * the 4 blocks and the 2 calls that are no system call (owner, 2026-11-30: a call is part of the shape), so 6 keys. */
 	request(&rq, &o, f[0]->off, f[0]->len);
 	rq.anchor_min = 1;
 	CK(kof_cfgview_build(&rq, &v) == 1);
-	CKM(v.view.n_blk == 4 && v.anchor_pass && v.view.n_key == 4 && strstr(v.text, "anchor") == NULL && strstr(v.text, "canon") == NULL && strstr(v.text, "status=") == NULL, "cv_small: %u blocks", v.view.n_blk);
+	CKM(v.view.n_blk == 4 && v.anchor_pass && v.view.n_key == 6 && strstr(v.text, "anchor") == NULL && strstr(v.text, "canon") == NULL && strstr(v.text, "status=") == NULL, "cv_small: %u blocks", v.view.n_blk);
 	CKM(v.n_call == 3, "cv_small: %u calls", v.n_call);
 	if (v.n_call == 3) {
-		CKM(v.call[0].kind == KGENOME_CFG_CK_DIRECT && !strcmp(v.call[0].name, "cv_loop") && v.call[0].target == f[1]->off, "call 0 -> '%s'", v.call[0].name);
+		CKM(v.call[0].kind == KGENOME_CFG_CK_DIRECT && !strncmp(v.call[0].name, "block_", 6) && v.call[0].target == f[1]->off, "call 0 -> '%s'", v.call[0].name);
 		CK(v.call[1].kind == KGENOME_CFG_CK_SYSCALL && v.call[2].kind == KGENOME_CFG_CK_INDIRECT);
 		CK(v.call[0].blk == 1 && v.call[1].blk == 1 && v.call[2].blk == 1);
 	}
-	CK(strstr(v.text, "-> cv_loop") != NULL && strstr(v.text, "calls: 3") != NULL);
+	CK(strstr(v.text, "-> block_") != NULL && strstr(v.text, "calls: 3") != NULL);   /* FLIP 2026-11-30 (owner N1) */
 	/* THE TABS' ROWS (kv_cfgbody.c) of the same function: the Overview is the engine's head lines, then the calls as a table whose cells are the fields of struct kof_cfgview_call, then the
 	 * unreachable blocks; the Graph is the drawing and nothing of the facts. Both are made from the one build above's inputs (one decode). */
 	if (v.n_call == 3) {
@@ -818,7 +897,7 @@ static void self_test(void)
 		CKM(bd.n_head >= 3 && nr > bd.n_head + 4u, "overview: %u rows, head %u", nr, bd.n_head);
 		kv_cfgbody_row(&bd, 0, 0, 4000, row, sizeof row);
 		plain(row);
-		CKM(!strcmp(row, " function cv_small"), "overview row 0 '%s'", row);
+		CKM(!strncmp(row, " function block_", 16), "overview row 0 '%s'", row);       /* FLIP 2026-11-30 (owner N1) */
 		for (r = 0; r < nr; r++) {
 			kv_cfgbody_row(&bd, r, 0, 4000, row, sizeof row);
 			plain(row);
@@ -1234,6 +1313,7 @@ int main(int argc, char **argv)
 	self_test();
 	overview_colours();
 	one_name();
+	multi_range();
 	if (fails) {
 		printf("cfg_view_scene: %d failure(s)\n", fails);
 		return 1;

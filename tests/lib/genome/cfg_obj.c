@@ -361,10 +361,13 @@ static void t_budget(void)
 	memcpy(b + 0x20, "\x74\x02\x90\x90\xc3", 5);
 	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 3);
 	CK(o.g.status == KGENOME_OVER_BUDGET && o.g.n_insn == 3);
+	/* FLIP 2026-11-30 (T1T-4): the path stops after the `je` at 0x20 (the work bound); its block keeps COND and its taken edge, `stop` says BUDGET (it was T_STOP) */
 	for (i = 0; i < o.g.n_b; i++)
-		if (o.g.b[i].term == KGENOME_CFG_OBJ_T_STOP && o.g.b[i].stop == KGENOME_CFG_OBJ_W_BUDGET)
+		if (o.g.b[i].stop == KGENOME_CFG_OBJ_W_BUDGET)
 			stops++;
 	CK(stops == 1);
+	CK(idx(&o.g, 0x20) != KGENOME_CFG_NONE && o.g.b[idx(&o.g, 0x20)].term == KGENOME_CFG_OBJ_T_COND && o.g.b[idx(&o.g, 0x20)].stop == KGENOME_CFG_OBJ_W_BUDGET &&
+	   o.g.b[idx(&o.g, 0x20)].succ[1] == KGENOME_CFG_NONE);
 	kgenome_cfg_obj_free(&o.g, NULL);
 	/* a seed the work bound never reached says so */
 	{
@@ -497,10 +500,10 @@ static void t_arm_pair(void)
 	}
 }
 
-/* ---- A CALL'S FALL-THROUGH WAITS FOR ITS CALLEE (2026-11-16) ---------------------------------------------------------------------------------------------
- * Each object below puts GARBAGE right after a call to a function that cannot return: bytes that, read as code, are a call to a fake function. A descent
- * that assumes every call returns (the code before this change) reads them and makes a block and a CALLED target of them; this one does not read them.
- * Why the old tests missed it: (a) every callee of every old row returned. */
+/* ---- WHETHER A CALL RETURNS IS A LABEL (2026-11-30, owner Q1; it was "the fall-through waits for its callee", 2026-11-16) ---------------------------------
+ * Each object below puts bytes right after a call to a function that cannot return: read as code they are a call to another function. The descent reads them
+ * in the same path (a function is decoded whole: owner 2026-11-30), labels the call NORET (term T_NORET, C_NORET, B_NORET) and starts a block of their own
+ * that nothing flows into. The rows of 2026-11-16 pinned the opposite (the bytes were not read); they are flipped here with the owner's decision. */
 
 /* x86-64: entry `call f; call g; <garbage: call 0x2c>`; f: `xor eax,eax; ret`; g: `mov eax,60; syscall; ud2` (cfg_isa: ud2 is an EXIT, not a return) */
 static void t_noret_x64(void)
@@ -517,15 +520,16 @@ static void t_noret_x64(void)
 	memcpy(b + 0x20, "\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b", 9);
 	b[0x2c] = 0xc3;
 	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
-	CK(o.g.status == KGENOME_OK && o.g.n_insn == 7 && o.g.n_b == 3);
-	CK(kgenome_cfg_obj_block_at(&o.g, 0x0a) == KGENOME_CFG_NONE && kgenome_cfg_obj_block_at(&o.g, 0x2c) == KGENOME_CFG_NONE);
+	CK(o.g.status == KGENOME_OK && o.g.n_insn == 10 && o.g.n_b == 5);
+	CK(blk(&o.g, 0x0a) && blk(&o.g, 0x0a)->n_insn == 2 && blk(&o.g, 0x0a)->term == KGENOME_CFG_OBJ_T_EXIT && blk(&o.g, 0x2c) &&
+	   (blk(&o.g, 0x2c)->flags & KGENOME_CFG_OBJ_B_CALLED));
 	x = blk(&o.g, 0);
 	CK(x && x->len == 10 && x->n_insn == 2 && x->n_call == 2 && x->succ[0] == KGENOME_CFG_NONE && x->succ[1] == KGENOME_CFG_NONE);
 	CK(x && x->term == KGENOME_CFG_OBJ_T_NORET && (x->flags & KGENOME_CFG_OBJ_B_NORET));
 	CK(blk(&o.g, 0x10) && blk(&o.g, 0x10)->term == KGENOME_CFG_OBJ_T_RET && !(blk(&o.g, 0x10)->flags & KGENOME_CFG_OBJ_B_NORET));
 	CK(blk(&o.g, 0x20) && blk(&o.g, 0x20)->term == KGENOME_CFG_OBJ_T_EXIT && (blk(&o.g, 0x20)->flags & (KGENOME_CFG_OBJ_B_CALLED | KGENOME_CFG_OBJ_B_NORET)) ==
 	   (KGENOME_CFG_OBJ_B_CALLED | KGENOME_CFG_OBJ_B_NORET));
-	CK(o.g.n_call == 2 && o.g.call[0].flags == 0 && o.g.call[1].at == 5 && o.g.call[1].flags == KGENOME_CFG_OBJ_C_NORET);
+	CK(o.g.n_call == 3 && o.g.call[0].flags == 0 && o.g.call[1].at == 5 && o.g.call[1].flags == KGENOME_CFG_OBJ_C_NORET && o.g.call[2].flags == 0);
 	CK(o.g.n_noret_call == 1 && o.g.n_assumed == 0 && o.g.n_round == 1 && o.g.n_loose == 0);
 	kgenome_cfg_obj_free(&o.g, NULL);
 }
@@ -543,8 +547,8 @@ static void t_noret_i386(void)
 	memcpy(b + 0x20, "\xeb\xfe", 2);
 	b[0x2c] = 0xc3;
 	one(&o, KGENOME_ARCH_X86, 0, b, sizeof b, s0, 1, 0);
-	CK(o.g.status == KGENOME_OK && o.g.n_insn == 5 && o.g.n_b == 3);
-	CK(kgenome_cfg_obj_block_at(&o.g, 0x0a) == KGENOME_CFG_NONE && kgenome_cfg_obj_block_at(&o.g, 0x2c) == KGENOME_CFG_NONE);
+	CK(o.g.status == KGENOME_OK && o.g.n_insn == 8 && o.g.n_b == 5);
+	CK(blk(&o.g, 0x0a) && !(blk(&o.g, 0x0a)->flags & KGENOME_CFG_OBJ_B_CALLED) && blk(&o.g, 0x2c) && blk(&o.g, 0)->succ[1] == KGENOME_CFG_NONE);
 	CK(blk(&o.g, 0x20) && blk(&o.g, 0x20)->term == KGENOME_CFG_OBJ_T_JUMP && blk(&o.g, 0x20)->succ[0] == idx(&o.g, 0x20));
 	CK(blk(&o.g, 0x20) && (blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_NORET));
 	CK(blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET && o.g.n_noret_call == 1);
@@ -552,7 +556,7 @@ static void t_noret_i386(void)
 }
 
 /* a fixed point over layers: entry `call g2; <garbage>`; g2 `call h; <garbage>`; h `ud2`. g2 does not return because h does not; both calls are NORET and
- * neither garbage run is read. And a tail jump: f `jmp g` where g is `ud2`: f does not return either. */
+ * each garbage run is read as a block of its own. And a tail jump: f `jmp g` where g is `ud2`: f does not return either. */
 static void t_noret_layers(void)
 {
 	static uint8_t b[0x40];
@@ -565,9 +569,8 @@ static void t_noret_layers(void)
 	memcpy(b + 0x30, "\x0f\x0b", 2);
 	b[0x35] = 0xc3;
 	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
-	CK(o.g.status == KGENOME_OK && o.g.n_insn == 3 && o.g.n_b == 3);
-	CK(kgenome_cfg_obj_block_at(&o.g, 5) == KGENOME_CFG_NONE && kgenome_cfg_obj_block_at(&o.g, 0x25) == KGENOME_CFG_NONE &&
-	   kgenome_cfg_obj_block_at(&o.g, 0x35) == KGENOME_CFG_NONE);
+	CK(o.g.status == KGENOME_OK && blk(&o.g, 5) && blk(&o.g, 0x25) && blk(&o.g, 0x35) && blk(&o.g, 0)->succ[1] == KGENOME_CFG_NONE);
+	CK(blk(&o.g, 0) && blk(&o.g, 0)->len == 5 && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET);
 	CK(blk(&o.g, 0x20) && blk(&o.g, 0x20)->term == KGENOME_CFG_OBJ_T_NORET && (blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_NORET));
 	CK(o.g.n_noret_call == 2 && o.g.n_assumed == 0);
 	kgenome_cfg_obj_free(&o.g, NULL);
@@ -577,7 +580,7 @@ static void t_noret_layers(void)
 	memcpy(b + 0x20, "\x0f\x0b", 2);
 	b[0x27] = 0xc3;
 	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
-	CK(o.g.status == KGENOME_OK && o.g.n_insn == 3 && kgenome_cfg_obj_block_at(&o.g, 5) == KGENOME_CFG_NONE && kgenome_cfg_obj_block_at(&o.g, 0x27) == KGENOME_CFG_NONE);
+	CK(o.g.status == KGENOME_OK && blk(&o.g, 5) && blk(&o.g, 0x27) && blk(&o.g, 0)->len == 5);
 	CK(blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET && o.g.n_noret_call == 1);
 	CK(blk(&o.g, 0x20) && (blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_BRANCHED) && !(blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_CALLED));
 	kgenome_cfg_obj_free(&o.g, NULL);
@@ -684,7 +687,7 @@ static void t_recursion(void)
 		memcpy(c, b, 0x30);
 		memcpy(c + 0x30, "\xe8\xdb\xff\xff\xff\x0f\x0b", 7);       /* k 0x30: call 0x10; ud2 */
 		one(&o, KGENOME_ARCH_X86_64, 0, c, 0x37, s1, 1, 0);
-		CK(o.g.status == KGENOME_OK && kgenome_cfg_obj_block_at(&o.g, 5) == KGENOME_CFG_NONE && blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET);
+		CK(o.g.status == KGENOME_OK && blk(&o.g, 5) && blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET && blk(&o.g, 0)->succ[1] == KGENOME_CFG_NONE);
 		CK(o.g.n_assumed == 2 && o.g.n_noret_call == 1 && o.g.n_round == 2 && blk(&o.g, 0x30) && (blk(&o.g, 0x30)->flags & KGENOME_CFG_OBJ_B_NORET));
 		kgenome_cfg_obj_free(&o.g, NULL);
 	}
@@ -709,7 +712,7 @@ static void t_proof_kept(void)
 	memcpy(b + 0x40, "\xe8\xeb\xff\xff\xff\x0f\x0b", 7);                  /* 0x40: call h; ud2 */
 	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s2, 2, 0);
 	CK(o.g.status == KGENOME_OK && o.g.n_round == 1 && o.g.n_assumed == 2 && o.g.n_noret_call == 2);
-	CK(blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET && blk(&o.g, 0)->n_insn == 2 && kgenome_cfg_obj_block_at(&o.g, 0xa) == KGENOME_CFG_NONE);
+	CK(blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET && blk(&o.g, 0)->n_insn == 2 && blk(&o.g, 0xa) && blk(&o.g, 0xa)->term == KGENOME_CFG_OBJ_T_RET);
 	kgenome_cfg_obj_free(&o.g, NULL);
 	memset(b, 0xcc, sizeof b);
 	memcpy(b, "\xe8\x0b\x00\x00\x00\xc3", 6);                              /* 0: call f; ret */
@@ -733,9 +736,9 @@ static void t_proof_kept(void)
 	}
 }
 
-/* THE PROOF ROUND BOUND (KGENOME_CFG_OBJ_PROOF_ROUNDS): a chain of 70 recursion cycles, each reached only from the continuation of the one before it
- * (f_i `call g_i; call f_i+1; ret`, g_i `call f_i; ret`): every cycle costs a round, and past the bound every callee still waiting is resolved as returning
- * at once (assumed, said) and no call waits any more: the rest is read in one pass. All the code is read; the rounds made are the bound plus one. */
+/* A CHAIN OF 70 RECURSION CYCLES, each reached only from the continuation of the one before it (f_i `call g_i; call f_i+1; ret`, g_i `call f_i; ret`). It cost a
+ * proof round per cycle while a continuation waited (2026-11-16: the bound KGENOME_CFG_OBJ_PROOF_ROUNDS fired). Since a call no longer stops a path (2026-11-30)
+ * every continuation is read before the proof, so ONE round finds every cycle and assumes all 140 callees; the bound stays as a guard of work. */
 static void t_round_bound(void)
 {
 	enum { NCYC = 70 };
@@ -761,15 +764,15 @@ static void t_round_bound(void)
 	o.rq.n_seed = 1;
 	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
 	CK(o.g.status == KGENOME_OK && o.g.n_insn == NCYC * 5u + 1u);
-	CK(o.g.n_round == KGENOME_CFG_OBJ_PROOF_ROUNDS + 1u);           /* past the bound no call waits: no further round */
+	CK(o.g.n_round == 1u);
 	for (i = 0; i < o.g.n_b; i++)
 		assumed += (o.g.b[i].flags & KGENOME_CFG_OBJ_B_ASSUMED) != 0;
-	CK(assumed == o.g.n_assumed && o.g.n_assumed == 2u * (KGENOME_CFG_OBJ_PROOF_ROUNDS + 1u));    /* f_i and g_i of every cycle a round reached */
+	CK(assumed == o.g.n_assumed && o.g.n_assumed == 2u * NCYC);    /* f_i and g_i of every cycle */
 	kgenome_cfg_obj_free(&o.g, NULL);
 	(void)s0;
 }
 
-/* the work bound with a call waiting: the call's block says STOP/BUDGET, nothing after it is read */
+/* the work bound: the path says STOP/BUDGET where it fired (a call no longer stops a path: the bound falls on the instruction after it) */
 static void t_wait_budget(void)
 {
 	static uint8_t b[0x20];
@@ -784,7 +787,8 @@ static void t_wait_budget(void)
 	   blk(&o.g, 0)->stop == KGENOME_CFG_OBJ_W_BUDGET);
 	kgenome_cfg_obj_free(&o.g, NULL);
 	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 2);
-	CK(o.g.status == KGENOME_OVER_BUDGET && o.g.n_insn == 2 && blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_STOP);
+	CK(o.g.status == KGENOME_OVER_BUDGET && o.g.n_insn == 2 && blk(&o.g, 0) && blk(&o.g, 0)->n_insn == 2 && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_RET &&
+	   !blk(&o.g, 0x10));
 	kgenome_cfg_obj_free(&o.g, NULL);
 }
 
@@ -800,7 +804,7 @@ static void t_noret_arm(void)
 	memcpy(b + 0x10, "\x1e\xff\x2f\xe1\xfe\xff\xff\xea", 8);           /* 0x10: bx lr; 0x14: b 0x14 */
 	memcpy(b + 0x20, "\x1e\xff\x2f\xe1", 4);
 	one(&o, KGENOME_ARCH_ARM, 0, b, sizeof b, s0, 1, 0);
-	CK(o.g.status == KGENOME_OK && o.g.n_insn == 4 && kgenome_cfg_obj_block_at(&o.g, 8) == KGENOME_CFG_NONE && kgenome_cfg_obj_block_at(&o.g, 0x20) == KGENOME_CFG_NONE);
+	CK(o.g.status == KGENOME_OK && blk(&o.g, 8) && blk(&o.g, 0x20) && (blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_CALLED));
 	CK(blk(&o.g, 0) && blk(&o.g, 0)->n_insn == 2 && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET && o.g.n_noret_call == 1);
 	kgenome_cfg_obj_free(&o.g, NULL);
 	memset(b, 0, sizeof b);
@@ -818,7 +822,7 @@ static void t_noret_arm(void)
 }
 
 /* MIPS32 BE, delay slots: entry `jal f; nop; jal g; nop; <garbage: jal 0x40; nop>`; f `jr ra; nop`; g `b g; nop`. The slot of a call is read with the call and
- * belongs to its block; f's continuation goes on in the same block; g's is not read. */
+ * belongs to its block; f's continuation goes on in the same block; g's is read and starts a block of its own after the slot. */
 static void t_noret_mips(void)
 {
 	static uint8_t b[0x48];
@@ -836,84 +840,14 @@ static void t_noret_mips(void)
 		b[w[i][0] + 3u] = (uint8_t)w[i][1];
 	}
 	one(&o, KGENOME_ARCH_MIPS, 1, b, sizeof b, s0, 1, 0);
-	CK(o.g.status == KGENOME_OK && o.g.n_insn == 8);
+	CK(o.g.status == KGENOME_OK);
 	CK(blk(&o.g, 0) && blk(&o.g, 0)->len == 0x10 && blk(&o.g, 0)->n_insn == 4 && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_NORET);
-	CK(kgenome_cfg_obj_block_at(&o.g, 0x10) == KGENOME_CFG_NONE && kgenome_cfg_obj_block_at(&o.g, 0x40) == KGENOME_CFG_NONE);
+	CK(blk(&o.g, 0x10) && blk(&o.g, 0x40) && (blk(&o.g, 0x40)->flags & KGENOME_CFG_OBJ_B_CALLED));
 	CK(blk(&o.g, 0x20) && blk(&o.g, 0x20)->n_insn == 2 && (blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_NORET));
 	CK(blk(&o.g, 0x30) && blk(&o.g, 0x30)->term == KGENOME_CFG_OBJ_T_RET && o.g.n_noret_call == 1);
 	kgenome_cfg_obj_free(&o.g, NULL);
 }
 
-/* DISABLED by the owner 2026-11-16: these rows exercise the block layer's seeding (kgenome_fntab_blocks, phenotype/fntab_blocks.c), a function finder from decoded code;
- * the partition is made from metadata only and fntab_blocks.c is in #if 0. To re-enable: take this #if 0 out, the one in main and the one in fntab_blocks.c. */
-#if 0
-/* ---- a PE built here, through the walk ------------------------------------------------------------------------------------------------ */
-
-static void pe_blocks(const struct pb *p, struct kgenome_cfg_obj *g, struct kgenome_diag_walk **wk_out)
-{
-	struct tab t;
-	struct kgenome_fntab_blocks_req rq;
-
-	memset(&t, 0, sizeof t);
-	CK(kgenome_pe_image_parse(kof_buf_make(p->b, p->n), &t.info, &t.obj));
-	t.obj.file_header = &t.info;
-	t.obj.obj_size = p->n;
-	memset(&rq, 0, sizeof rq);
-	rq.obj = &t.obj;
-	rq.data = p->b;
-	rq.data_n = p->n;
-	rq.walk = *wk_out = kgenome_diag_walk_new();
-	(void)kgenome_fntab_blocks(&rq, g);
-}
-
-/* x64: f (entry, .pdata) calls g; g is behind a byte that desynchronises the linear walk (0xb8 eats g's first four bytes); h is a far chained part of f, which f jumps to. */
-static void t_pe_one_decode(void)
-{
-	struct pb p;
-	uint32_t t0;
-	uint8_t *c;
-	struct kgenome_cfg_obj g;
-	struct kgenome_diag_walk *wk = NULL;
-	uint64_t asked = 0, served;
-
-	pb_init(&p, 0x4000, 1, 0x8664);
-	t0 = pb_sec(&p, ".text", 0x1000, 0x200, 0x200, CH_CODE);
-	pb_sec(&p, ".rdata", 0x2000, 0x200, 0x200, CH_RDATA);
-	pb_sec(&p, ".pdata", 0x3000, 24, 0x200, CH_RDATA);
-	pb_entry(&p, 0x1000);
-	c = p.b + t0;
-	memset(c, 0xcc, 0x200);
-	memcpy(c, "\x48\x83\xec\x28\xe8\0\0\0\0\x48\x83\xc4\x28\xe9\0\0\0\0", 18);         /* f: sub rsp; call g; add rsp; jmp h */
-	rel32(c, 4, 5, 0x41);
-	rel32(c, 13, 5, 0x100);
-	c[0x40] = 0xb8;                                                                     /* a linear walk reads `mov eax, imm32` over g's first bytes */
-	memcpy(c + 0x41, "\x31\xc0\xff\xc0\x90\xc3", 6);                                   /* g: xor eax,eax; inc eax; nop; ret */
-	memcpy(c + 0x100, "\x31\xc9\xc3", 3);                                              /* h: xor ecx,ecx; ret */
-	memcpy(at_rva(&p, 0x2000), "\x01\0\0\0", 4);                                       /* unwind info of f */
-	memcpy(at_rva(&p, 0x2010), "\x21\0\0\0", 4);                                       /* of h: version 1, CHAININFO */
-	w(at_rva(&p, 0x2014), 0x1000, 4); w(at_rva(&p, 0x2018), 0x1012, 4); w(at_rva(&p, 0x201c), 0x2000, 4);
-	w(at_rva(&p, 0x3000), 0x1000, 4); w(at_rva(&p, 0x3004), 0x1012, 4); w(at_rva(&p, 0x3008), 0x2000, 4);
-	w(at_rva(&p, 0x300c), 0x1100, 4); w(at_rva(&p, 0x3010), 0x1103, 4); w(at_rva(&p, 0x3014), 0x2010, 4);
-	pb_dir(&p, KGENOME_PE_DIR_EXCEPTION, 0x3000, 24);
-	pb_done(&p);
-	pe_blocks(&p, &g, &wk);
-	CK(g.status == KGENOME_OK);
-	CK(blk(&g, t0) && (blk(&g, t0)->flags & KGENOME_CFG_OBJ_B_SEED) && blk(&g, t0)->term == KGENOME_CFG_OBJ_T_JUMP && blk(&g, t0)->succ[0] == idx(&g, t0 + 0x100));
-	CK(blk(&g, t0 + 0x41) && (blk(&g, t0 + 0x41)->flags & (KGENOME_CFG_OBJ_B_CALLED | KGENOME_CFG_OBJ_B_FRESH)) == (KGENOME_CFG_OBJ_B_CALLED | KGENOME_CFG_OBJ_B_FRESH));
-	CK(blk(&g, t0 + 0x100) && (blk(&g, t0 + 0x100)->flags & (KGENOME_CFG_OBJ_B_SEED | KGENOME_CFG_OBJ_B_BRANCHED)) == (KGENOME_CFG_OBJ_B_SEED | KGENOME_CFG_OBJ_B_BRANCHED));
-	CK(!(blk(&g, t0)->flags & KGENOME_CFG_OBJ_B_FRESH) && !(blk(&g, t0 + 0x100)->flags & KGENOME_CFG_OBJ_B_FRESH));
-	/* f's four, g's nop and ret (the walk met them again after the `mov eax` ended) and h's two were read back from the trace; g's first two were not
-	 * where the walk read */
-	CK(g.n_insn == 10 && g.n_fresh == 2);
-	served = kgenome_diag_walk_held_count(wk, &asked);
-	CK(served == 8 && asked == 10);
-	CK(kgenome_cfg_obj_block_at(&g, t0 + 0x40) == KGENOME_CFG_NONE);
-	CK(g.n_e == 2 && g.e[0].src == (KGENOME_FN_S_PDATA | KGENOME_FN_S_ENTRY) && g.e[1].src == KGENOME_FN_S_PDATA);    /* f (.pdata, entry), h (.pdata, chained) */
-	kgenome_cfg_obj_free(&g, NULL);
-	kgenome_diag_walk_free(wk);
-	free(p.b);
-}
-#endif
 
 /* PM5-D2 (2026-11-17): the ONE trap instruction behind a call that does not return goes in the call's block, which still ends T_NORET; a trap a seed names
  * (a leader) is not taken; what is not a trap is not read. 0: call 0x10; 5: hlt; 6: ud2 (not read: one trap only); 0x10: jmp $. RED before traps(): the
@@ -934,34 +868,462 @@ static void t_trap(void)
 	CK(kgenome_cfg_obj_block_at(&o.g, 6) == KGENOME_CFG_NONE && o.g.n_insn == 3);
 	kgenome_cfg_obj_free(&o.g, NULL);
 	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s1, 2, 0);
-	CK(blk(&o.g, 0) && blk(&o.g, 0)->len == 5 && blk(&o.g, 5) && (blk(&o.g, 5)->flags & KGENOME_CFG_OBJ_B_SEED) && !(blk(&o.g, 5)->flags & KGENOME_CFG_OBJ_B_FALLEN));
+	CK(blk(&o.g, 0) && blk(&o.g, 0)->len == 5 && blk(&o.g, 5) && (blk(&o.g, 5)->flags & KGENOME_CFG_OBJ_B_SEED));
 	kgenome_cfg_obj_free(&o.g, NULL);
 }
 
-/* KGENOME_CFG_OBJ_B_FALLEN (2026-11-17): a leader the instruction before runs into, that instruction no call: 0 seed: nop; 1 seed: nop; 2: call 0x10;
- * 7 seed: ret; 0x10: ret. Block 1 is FALLEN (a nop runs into it), block 7 is not (a call's continuation), block 0 is not (nothing before). */
-static void t_fallen(void)
+/* ---- TIER 1 (2026-11-30): what the descent reads beyond the direct flow, the anchor, and every decoded instruction handed out once ----
+ * RED on the base: the wants, the anchor and on_insn did not exist (the request had no fields for them), a pointer and a jump table's cases were never read. */
+
+/* A code pointer (Q_CODEPTR): 0: lea rdi,[rip+0x19] -> 0x20; 7: mov esi,0x400030 (an immediate address) -> 0x30; 0xc: mov edx,0x10 (below 0x1000: a count,
+ * not an address); 0x11: mov rax,[rip+0x29] (a memory operand: a data address, not a pointer) -> 0x40 not entered; 0x18: ret. 0x20, 0x30, 0x40: ret.
+ * Without the want, nothing but the entry is read. And a pointer into another instruction's middle is not code: not entered, not LOOSE. */
+static void t_codeptr(void)
 {
-	static uint8_t b[0x14];
-	static const uint64_t s[3] = { 0, 1, 7 };
+	static uint8_t b[0x48];
+	static const uint64_t s0[1] = { 0 };
 	struct one o;
 
 	memset(b, 0xcc, sizeof b);
-	memcpy(b, "\x90\x90\xe8\x09\x00\x00\x00\xc3", 8);
-	b[0x10] = 0xc3;
-	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s, 3, 0);
-	CK(o.g.status == KGENOME_OK && blk(&o.g, 0) && blk(&o.g, 1) && blk(&o.g, 7));
-	CK(blk(&o.g, 0) && !(blk(&o.g, 0)->flags & KGENOME_CFG_OBJ_B_FALLEN));
-	CK(blk(&o.g, 1) && (blk(&o.g, 1)->flags & KGENOME_CFG_OBJ_B_FALLEN));
-	CK(blk(&o.g, 7) && !(blk(&o.g, 7)->flags & KGENOME_CFG_OBJ_B_FALLEN));
+	memcpy(b, "\x48\x8d\x3d\x19\x00\x00\x00\xbe\x30\x00\x40\x00\xba\x10\x00\x00\x00\x48\x8b\x05\x29\x00\x00\x00\xc3", 25);
+	b[0x20] = b[0x30] = b[0x40] = 0xc3;
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+	CK(o.g.status == KGENOME_OK && o.g.n_b == 1 && o.g.n_pointed == 0);
 	kgenome_cfg_obj_free(&o.g, NULL);
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	o.seed[0].off = 0;
+	o.rq.n_seed = 1;
+	o.rq.want = KGENOME_CFG_OBJ_Q_CODEPTR;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(o.g.status == KGENOME_OK && o.g.n_pointed == 2 && blk(&o.g, 0x20) && blk(&o.g, 0x30) && !blk(&o.g, 0x40));
+	CK(blk(&o.g, 0x20) && (blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_POINTED) && !(blk(&o.g, 0x20)->flags & KGENOME_CFG_OBJ_B_CALLED));
+	kgenome_cfg_obj_free(&o.g, NULL);
+	b[7 + 1] = 0x22;                                                    /* mov esi,0x400022 */
+	b[0x20] = 0xb8;                                                     /* 0x20: mov eax,imm32 (5 bytes): 0x22 is inside it, read first (the second seed) */
+	memset(b + 0x21, 0, 4);
+	b[0x25] = 0xc3;
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	o.seed[0].off = 0;
+	o.seed[1].off = 0x20;
+	o.rq.n_seed = 2;
+	o.rq.want = KGENOME_CFG_OBJ_Q_CODEPTR;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(o.g.status == KGENOME_OK && blk(&o.g, 0x20) && !blk(&o.g, 0x22) && !has_loose(&o.g, 0x22, KGENOME_CFG_OBJ_W_OVERLAP));
+	kgenome_cfg_obj_free(&o.g, NULL);
+}
+
+/* A jump table (Q_SWITCH), the PIC shape, bounded: 0: cmp edi,2; 3: ja 0x30; 5: lea rax,[rip+0x34] (= 0x40, the table); 0xc: movsxd rdx,[rax+rdi*4];
+ * 0x10: add rdx,rax; 0x13: jmp rdx. Table at 0x40: deltas to 0x20, 0x28, 0x30 (int32). Cases 0x20, 0x28: ret; 0x30: ret. The jump is T_SWITCH with three
+ * targets (SWITCHED blocks), the bound read from `cmp`, nothing capped. Without the want it is T_INDIRECT and the cases are not read. And an import slot
+ * jump `jmp [rip+X]` is never read as a table. */
+static void t_switch(void)
+{
+	static uint8_t b[0x50];
+	static const uint64_t s0[1] = { 0 };
+	static const int32_t tab[4] = { 0x20 - 0x40, 0x28 - 0x40, 0x30 - 0x40, 0x38 - 0x40 };
+	struct one o;
+	const struct kgenome_cfg_obj_block *j;
+
+	memset(b, 0xcc, sizeof b);
+	memcpy(b, "\x83\xff\x02\x77\x2b\x48\x8d\x05\x34\x00\x00\x00\x48\x63\x14\xb8\x48\x01\xc2\xff\xe2", 21);
+	b[0x20] = b[0x28] = b[0x30] = b[0x38] = 0xc3;
+	memcpy(b + 0x40, tab, sizeof tab);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+	j = blk(&o.g, 5);
+	CK(o.g.status == KGENOME_OK && j && j->term == KGENOME_CFG_OBJ_T_INDIRECT && !blk(&o.g, 0x20) && o.g.n_switch == 0);
+	kgenome_cfg_obj_free(&o.g, NULL);
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	o.seed[0].off = 0;
+	o.rq.n_seed = 1;
+	o.rq.want = KGENOME_CFG_OBJ_Q_SWITCH;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	j = blk(&o.g, 5);
+	CK(o.g.status == KGENOME_OK && j && j->term == KGENOME_CFG_OBJ_T_SWITCH && j->n_sw == 3 && o.g.n_switch == 1 && o.g.n_sw_nobound == 0 && o.g.n_sw_capped == 0);
+	CK(j && j->n_sw == 3 && o.g.b[o.g.sw[j->sw_first]].off == 0x20 && o.g.b[o.g.sw[j->sw_first + 1u]].off == 0x28 && o.g.b[o.g.sw[j->sw_first + 2u]].off == 0x30);
+	CK(blk(&o.g, 0x28) && (blk(&o.g, 0x28)->flags & KGENOME_CFG_OBJ_B_SWITCHED) && o.g.n_indirect_jmp == 0);
+	kgenome_cfg_obj_free(&o.g, NULL);
+	/* the bound one higher (cmp edi,3) reads the fourth entry (0x38) too: the count follows the bound the code states, so a reader that ignores it (or reads one
+	 * short) fails one of the two rows */
+	b[2] = 3;
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	o.seed[0].off = 0;
+	o.rq.n_seed = 1;
+	o.rq.want = KGENOME_CFG_OBJ_Q_SWITCH;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	j = blk(&o.g, 5);
+	CK(j && j->term == KGENOME_CFG_OBJ_T_SWITCH && j->n_sw == 4);
+	kgenome_cfg_obj_free(&o.g, NULL);
+	/* an import slot is no table */
+	memset(b, 0xcc, sizeof b);
+	memcpy(b, "\xff\x25\x3a\x00\x00\x00", 6);                          /* jmp [rip+0x3a] */
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	o.seed[0].off = 0;
+	o.rq.n_seed = 1;
+	o.rq.want = KGENOME_CFG_OBJ_Q_SWITCH;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(blk(&o.g, 0) && blk(&o.g, 0)->term == KGENOME_CFG_OBJ_T_INDIRECT && o.g.n_switch == 0 && o.g.n_indirect_jmp == 1);
+	kgenome_cfg_obj_free(&o.g, NULL);
+}
+
+/* THE ANCHOR: entry 0 `call 0x40` (the start routine), main at 0x10 (`call 0x20; ret`), 0x20 `ret` (program), the "library" from 0x40: 0x40 `call 0x50;
+ * call 0x60; ret`, 0x50 `nop; nop; ret` (three instructions: the anchor), 0x60 `call 0x70; ret`, 0x70 `ret`. With main at 0x10 the anchor 0x40 is valid (the
+ * root's own lower than 0x50) and a call from main to 0x48 (beyond) is not entered. With main above it the anchor is invalid and nothing is skipped. */
+static void t_anchor(void)
+{
+	static uint8_t b[0x80];
+	static const uint64_t s2[2] = { 0, 0x10 };
+	struct one o;
+
+	memset(b, 0xcc, sizeof b);
+	memcpy(b, "\xe8\x3b\x00\x00\x00", 5);                              /* 0: call 0x40 */
+	memcpy(b + 0x10, "\xe8\x0b\x00\x00\x00\xe8\x9e\x00\x00\x00\xc3", 11); /* 0x10: call 0x20; call 0xb3 (outside: no); ret */
+	memcpy(b + 0x15, "\xe8\x2e\x00\x00\x00", 5);                       /* 0x15: call 0x48 (in the library: beyond a valid anchor) */
+	b[0x20] = 0xc3;
+	memcpy(b + 0x40, "\xe8\x0b\x00\x00\x00\xe8\x16\x00\x00\x00\xc3", 11); /* 0x40: call 0x50; 0x45: call 0x60; 0x4a: ret */
+	memcpy(b + 0x50, "\x90\x90\xc3", 3);
+	memcpy(b + 0x60, "\xe8\x0b\x00\x00\x00\xc3", 6);                   /* 0x60: call 0x70; ret */
+	b[0x70] = 0xc3;
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s2, 0, 0);
+	o.rq.n_seed = 2;
+	o.seed[0].off = 0;
+	o.seed[1].off = 0x10;
+	o.rq.anchor.root = 0x40;
+	o.rq.anchor.floor = 0;
+	o.rq.anchor.main = 0x10;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(o.g.status == KGENOME_OK && o.g.anchor == 0x40 && !o.g.anchor_invalid && o.g.n_beyond >= 1u);
+	CK(blk(&o.g, 0x10) && blk(&o.g, 0x20) && blk(&o.g, 0x40) && blk(&o.g, 0x50) && blk(&o.g, 0x60) && blk(&o.g, 0x70));
+	kgenome_cfg_obj_free(&o.g, NULL);
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s2, 0, 0);
+	o.rq.n_seed = 2;
+	o.seed[0].off = 0;
+	o.seed[1].off = 0x10;
+	o.rq.anchor.root = 0x40;
+	o.rq.anchor.floor = 0;
+	o.rq.anchor.main = 0x60;                                            /* main above every candidate: invalid */
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(o.g.status == KGENOME_OK && o.g.anchor == KGENOME_BROKEN && o.g.anchor_invalid == 1u && o.g.n_beyond == 0u);
+	kgenome_cfg_obj_free(&o.g, NULL);
+}
+
+/* T1-D7 (2026-11-30, M; red before the fix in call_to): the anchor search reads the start routine's closure depth by depth, and a call read there did not
+ * wait for its callee, so a recursion f<->g came out returning with nothing assumed and a call to a function that never returns was no T_NORET. The same
+ * bytes with and without the search: every block's term, NORET and ASSUMED, and the counts, are the same. Bytes: entry 0 `call k; ret`, f 0x10 `call g;
+ * ret`, g 0x20 `call f; ret`, k 0x30 `call f; call 0x40; ret`, 0x40 `ud2`; k is the search's root. */
+static void t_anchor_proof(void)
+{
+	static uint8_t b[0x48];
+	static const uint64_t s0[1] = { 0 };
+	struct one a, o;
+	uint32_t i, diff = 0;
+
+	memset(b, 0xcc, sizeof b);
+	memcpy(b, "\xe8\x2b\x00\x00\x00\xc3", 6);
+	memcpy(b + 0x10, "\xe8\x0b\x00\x00\x00\xc3", 6);
+	memcpy(b + 0x20, "\xe8\xeb\xff\xff\xff\xc3", 6);
+	memcpy(b + 0x30, "\xe8\xdb\xff\xff\xff\xe8\x06\x00\x00\x00\xc3", 11);
+	memcpy(b + 0x40, "\x0f\x0b", 2);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+	memset(&a, 0, sizeof a);
+	one(&a, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	a.seed[0].off = 0;
+	a.seed[0].src = KGENOME_FN_S_ENTRY;
+	a.rq.n_seed = 1;
+	a.rq.anchor.root = 0x30;                                            /* (0 is "no anchor search"; k is read in the search, f and g at its depths) */
+	a.rq.anchor.floor = 0;
+	a.rq.anchor.main = KGENOME_BROKEN;
+	(void)kgenome_cfg_obj_build(&a.rq, &a.g);
+	CK(o.g.status == KGENOME_OK && a.g.status == KGENOME_OK && a.g.anchor_invalid == 1u);
+	CK(o.g.n_b == a.g.n_b && o.g.n_insn == a.g.n_insn);
+	for (i = 0; i < o.g.n_b && i < a.g.n_b; i++)
+		diff += o.g.b[i].off != a.g.b[i].off || o.g.b[i].term != a.g.b[i].term ||
+			(o.g.b[i].flags & (KGENOME_CFG_OBJ_B_ASSUMED | KGENOME_CFG_OBJ_B_NORET)) != (a.g.b[i].flags & (KGENOME_CFG_OBJ_B_ASSUMED | KGENOME_CFG_OBJ_B_NORET));
+	CK(diff == 0);
+	printf("  (anchor proof: assumed %u/%u noret %u/%u rounds %u/%u)\n", a.g.n_assumed, o.g.n_assumed, a.g.n_noret_call, o.g.n_noret_call, a.g.n_round, o.g.n_round);
+	CK(a.g.n_assumed == 2 && o.g.n_assumed == 2 && a.g.n_noret_call == o.g.n_noret_call && o.g.n_noret_call == 2);   /* 0x35 (ud2) and 0 (k reaches no return) */
+	CK(blk(&a.g, 0x10) && (blk(&a.g, 0x10)->flags & KGENOME_CFG_OBJ_B_ASSUMED) && blk(&a.g, 0x40) && (blk(&a.g, 0x40)->flags & KGENOME_CFG_OBJ_B_NORET));
+	kgenome_cfg_obj_free(&o.g, NULL);
+	kgenome_cfg_obj_free(&a.g, NULL);
+}
+
+/* on_insn: every instruction the descent decodes, once, in the order read; `path_start` on each path's first; a call target it answers is entered (CALLED). */
+static uint32_t g_seen[0x40], g_starts;
+static uint64_t insn_cb(void *user, const struct kgenome_cell_insn *in, int path_start)
+{
+	(void)user;
+	if (in->at < 0x40)
+		g_seen[in->at]++;
+	g_starts += path_start ? 1u : 0u;
+	return in->at == 0 ? 0x30u : KGENOME_BROKEN;                     /* the caller resolved a call target at 0x30 */
+}
+
+static void t_on_insn(void)
+{
+	static uint8_t b[0x40];
+	static const uint64_t s0[1] = { 0 };
+	struct one o;
+	uint32_t i, twice = 0, n = 0;
+
+	memset(b, 0xcc, sizeof b);
+	memcpy(b, "\x74\x02\x90\x90\xc3", 5);                              /* 0: je 4; 2: nop; 3: nop; 4: ret */
+	b[0x30] = 0xc3;
+	memset(g_seen, 0, sizeof g_seen);
+	g_starts = 0;
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	o.seed[0].off = 0;
+	o.rq.n_seed = 1;
+	o.rq.on_insn = insn_cb;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	for (i = 0; i < 0x40; i++) {
+		n += g_seen[i];
+		twice += g_seen[i] > 1u;
+	}
+	CK(o.g.status == KGENOME_OK && twice == 0 && n == o.g.n_insn && n == 5 && g_starts == 2u);
+	CK(blk(&o.g, 0x30) && (blk(&o.g, 0x30)->flags & KGENOME_CFG_OBJ_B_CALLED));
+	kgenome_cfg_obj_free(&o.g, NULL);
+}
+
+/* ---- the record table (2026-11-30, perf port M: 24-byte records kept in chunks of 4096 that never move) ------------------------------------------------------- */
+
+/* The smallest byte allowance under which `n` x86-64 instructions (n - 1 nops, a ret) in a 0x3000-byte extent answer OK. The map is the same for every `n`, so two
+ * answers differ by what the records cost. */
+static uint64_t min_allowance(uint32_t n)
+{
+	static uint8_t b[0x3000];
+	static const uint64_t s0[1] = { 0 };
+	struct one o;
+	struct kgenome_budget bud;
+	uint64_t lo = 1, hi = 8u << 20;
+
+	memset(b, 0xcc, sizeof b);
+	memset(b, 0x90, n - 1u);
+	b[n - 1u] = 0xc3;
+	while (lo < hi) {
+		const uint64_t mid = lo + (hi - lo) / 2u;
+
+		memset(&bud, 0, sizeof bud);
+		bud.max_bytes = mid;
+		one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+		o.rq.n_seed = 1;
+		o.rq.budget = &bud;
+		(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+		if (o.g.status == KGENOME_OK && o.g.n_insn == n)
+			hi = mid;
+		else
+			lo = mid + 1u;
+		kgenome_cfg_obj_free(&o.g, NULL);
+	}
+	return lo;
+}
+
+/* Across the chunk boundaries the records read back as they were put (a straight run, a MIPS delay slot whose branch is the last record of the first chunk), and the
+ * table grows a chunk at a time with nothing copied: past two full chunks one more instruction costs exactly one chunk of 24-byte records (4096 x 24). RED on the
+ * table it replaced (32-byte records in one array that doubled, the old and the new held at once, then a second array in address order): there the record
+ * after 8192 cost 16384 x 32 bytes more. Why the old tests missed it: (c) the budget sweep checks the answer under an allowance, not what one record costs. */
+static void t_rec_chunks(void)
+{
+	static uint8_t b[0x3000];
+	static const uint64_t s0[1] = { 0 };
+	static const uint32_t ns[] = { 1, 64, 65, 4095, 4096, 4097, 8192, 8193, 12288 };
+	struct one o;
+	uint32_t i;
+
+	for (i = 0; i < sizeof ns / sizeof ns[0]; i++) {
+		memset(b, 0xcc, sizeof b);
+		memset(b, 0x90, ns[i] - 1u);
+		b[ns[i] - 1u] = 0xc3;
+		one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+		if (o.g.status != KGENOME_OK || o.g.n_insn != ns[i] || o.g.n_b != 1)
+			printf("  %u instructions: status %d, %llu read, %u blocks\n", ns[i], (int)o.g.status, (unsigned long long)o.g.n_insn, o.g.n_b);
+		CK(o.g.status == KGENOME_OK && o.g.n_insn == ns[i] && o.g.n_b == 1 && o.g.b[0].n_insn == ns[i] && o.g.b[0].len == ns[i] &&
+		   o.g.b[0].term == KGENOME_CFG_OBJ_T_RET);
+		kgenome_cfg_obj_free(&o.g, NULL);
+	}
+	/* MIPS32 BE: 4095 nops, `jr $ra` (record 4095, the last of the first chunk), its delay slot (record 4096, the first of the second): one block of 4097 */
+	{
+		static uint8_t m[4097u * 4u];
+
+		memset(m, 0, sizeof m);
+		memcpy(m + 4095u * 4u, "\x03\xe0\x00\x08", 4);
+		one(&o, KGENOME_ARCH_MIPS, 1, m, sizeof m, s0, 1, 0);
+		CK(o.g.status == KGENOME_OK && o.g.n_insn == 4097u && o.g.n_b == 1 && o.g.b[0].n_insn == 4097u && o.g.b[0].term == KGENOME_CFG_OBJ_T_RET);
+		kgenome_cfg_obj_free(&o.g, NULL);
+	}
+	{
+		const uint64_t a = min_allowance(8192), c = min_allowance(8193), d = min_allowance(8194);
+
+		if (c - a != 4096u * 24u || d != c)
+			printf("  allowance: 8192 -> %llu, 8193 -> %llu, 8194 -> %llu\n", (unsigned long long)a, (unsigned long long)c, (unsigned long long)d);
+		CK(c - a == 4096u * 24u);
+		CK(d == c);
+	}
+	/* (a small object does not pay for a whole chunk: the first chunk grows as a table does; t_budget's sweep answers OK under 32 KiB for a 0x30-byte object) */
+	/* a chunk refused by the caller's allocator: NOMEM, nothing held */
+	{
+		uint32_t k;
+		int seen_nomem = 0, ok_after = 0;
+
+		memset(b, 0x90, sizeof b);
+		b[sizeof b - 1u] = 0xc3;
+		for (k = 0; k < 24u; k++) {
+			one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+			o.rq.n_seed = 1;
+			o.rq.mem.alloc = cnt_alloc;
+			o.rq.mem.release = cnt_release;
+			g_left = (int)k;
+			(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+			if (o.g.status == KGENOME_NOMEM) {
+				seen_nomem++;
+				CK(o.g.b == NULL && o.g.n_b == 0);
+			} else if (o.g.status == KGENOME_OK && o.g.n_insn == sizeof b) {
+				ok_after = 1;
+			}
+			kgenome_cfg_obj_free(&o.g, &o.rq.mem);
+			if (ok_after)
+				break;
+		}
+		g_left = -1;
+		CK(seen_nomem > 3 && ok_after);
+	}
+}
+
+/* THE 24-BYTE RECORD'S BOUNDS: a record keeps its place in the map in 32 bits and its extent in 16. A request whose map would pass 4 GiB, or that names more than
+ * 65535 extents, is refused before anything is read, OVER_BUDGET; one byte or one extent less goes on (and then meets the caller's allocator, which refuses a
+ * 4 GiB map: NOMEM). */
+static void *small_alloc(void *u, size_t n) { (void)u; return n > (1u << 24) ? NULL : malloc(n); }
+static void t_rec_bounds(void)
+{
+	static uint8_t b[2u * 65536u];
+	static const struct kgenome_cfg_obj_seed s0 = { 0, KGENOME_FN_S_ENTRY };
+	struct kgenome_cell_space sp;
+	struct kgenome_cfg_obj_req rq;
+	struct kgenome_cfg_obj g;
+	struct kgenome_cfg_obj_ext big, *ex = calloc(65536u, sizeof *ex);
+	uint32_t i;
+
+	CK(ex != NULL);
+	if (!ex)
+		return;
+	memset(b, 0xc3, sizeof b);
+	memset(&sp, 0, sizeof sp);
+	sp.base = b;
+	sp.arch = KGENOME_ARCH_X86_64;
+	sp.seg_at = seg_at;
+	sp.off_of_va = off_of_va;
+	sp.raw = 1;
+	memset(&rq, 0, sizeof rq);
+	rq.sp = &sp;
+	rq.mem.alloc = small_alloc;
+	rq.mem.release = cnt_release;
+	/* the map: 2^32 - 1 bytes passes the bound (and is refused by the allocator), 2^32 is refused by the bound; the bytes are never read */
+	sp.size = (1ull << 32) + 16u;
+	big.off = 0;
+	big.len = (1ull << 32) - 1u;
+	rq.ext = &big;
+	rq.n_ext = 1;
+	(void)kgenome_cfg_obj_build(&rq, &g);
+	CK(g.status == KGENOME_NOMEM && g.n_b == 0);
+	kgenome_cfg_obj_free(&g, &rq.mem);
+	big.len = 1ull << 32;
+	(void)kgenome_cfg_obj_build(&rq, &g);
+	CK(g.status == KGENOME_OVER_BUDGET && g.n_b == 0 && g.n_insn == 0);
+	kgenome_cfg_obj_free(&g, &rq.mem);
+	/* the extents: 65535 one-byte extents apart (each a ret) are read, 65536 are refused */
+	sp.size = sizeof b;
+	for (i = 0; i < 65536u; i++) {
+		ex[i].off = 2u * i;
+		ex[i].len = 1;
+	}
+	rq.ext = ex;
+	rq.seed = &s0;
+	rq.n_seed = 1;
+	rq.n_ext = 65535u;
+	(void)kgenome_cfg_obj_build(&rq, &g);
+	CK(g.status == KGENOME_OK && g.n_insn == 1 && g.n_b == 1 && g.b[0].term == KGENOME_CFG_OBJ_T_RET);
+	kgenome_cfg_obj_free(&g, &rq.mem);
+	rq.n_ext = 65536u;
+	(void)kgenome_cfg_obj_build(&rq, &g);
+	CK(g.status == KGENOME_OVER_BUDGET && g.n_b == 0 && g.n_insn == 0);
+	kgenome_cfg_obj_free(&g, &rq.mem);
+	free(ex);
+}
+
+/* THE ENTRIES BY OFFSET (perf port 4: a radix sort from 256 seeds on, a comparison sort below): seeds in any order, with repeats of one offset under other
+ * evidence bits and offsets far apart (every pass of the radix sort), come out once each, ascending, their bits ORed; the same seeds below 256 answer the same.
+ * Why the old tests missed a fault here: (b) no test gave more than 100 seeds, so the radix path never ran. */
+static void t_seed_order(void)
+{
+	static uint8_t b[0x40];
+	static struct kgenome_cfg_obj_seed sd[600];
+	struct one o;
+	uint32_t i, n = 0, k, bad = 0;
+	uint64_t x = 0x9e3779b97f4a7c15ull;
+
+	memset(b, 0xc3, sizeof b);
+	for (i = 0; i < 300u; i++) {
+		x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+		sd[n].off = i < 0x40u ? i : (x & ((1ull << (i % 60u + 4u)) - 1u)) | 0x40u;
+		sd[n++].src = 1u << (i % 5u);
+		if (i % 3u == 0) {
+			sd[n].off = sd[n - 1u].off;     /* the same place, other evidence */
+			sd[n++].src = 0x100u;
+		}
+	}
+	for (k = 0; k < 2; k++) {
+		const uint32_t m = k ? 200u : n;        /* 200: below the radix sort's floor */
+
+		one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, NULL, 0, 0);
+		o.rq.seed = sd;
+		o.rq.n_seed = m;
+		(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+		CK(o.g.status == KGENOME_OK);
+		for (i = 0; i < o.g.n_e; i++) {
+			uint32_t j, src = 0, seen = 0;
+
+			bad += i && o.g.e[i].off <= o.g.e[i - 1u].off;
+			for (j = 0; j < m; j++)
+				if (sd[j].off == o.g.e[i].off) {
+					src |= sd[j].src;
+					seen = 1;
+				}
+			bad += !seen || src != o.g.e[i].src;
+			bad += o.g.e[i].off < 0x40u ? o.g.e[i].blk == KGENOME_CFG_NONE : o.g.e[i].why != KGENOME_CFG_OBJ_W_OUTSIDE;
+		}
+		{
+			uint32_t distinct = 0, j;
+
+			for (i = 0; i < m; i++) {
+				for (j = 0; j < i && sd[j].off != sd[i].off; j++)
+					;
+				distinct += j == i;
+			}
+			CK(o.g.n_e == distinct);
+		}
+		kgenome_cfg_obj_free(&o.g, NULL);
+	}
+	CK(bad == 0);
 }
 
 int main(void)
 {
+	t_rec_chunks();
+	t_rec_bounds();
+	t_seed_order();
 	t_descent();
 	t_trap();
-	t_fallen();
+	t_codeptr();
+	t_switch();
+	t_anchor();
+	t_anchor_proof();
+	t_on_insn();
 	t_join();
 	t_said();
 	t_budget();
@@ -978,9 +1340,6 @@ int main(void)
 	t_proof_kept();
 	t_noret_arm();
 	t_noret_mips();
-#if 0 /* DISABLED by the owner 2026-11-16: the block layer's seeding */
-	t_pe_one_decode();
-#endif
 	printf("cfg_obj: %d failure(s)\n", fails);
 	return fails != 0;
 }

@@ -34,12 +34,14 @@
 
 #include <kgenome.h>
 #include <phenotype/diag_private.h>
+#include <phenotype/diag_wrapper_private.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static int fails;
+static unsigned g_reached;      /* offsets of the last compare() that a reached instruction starts at (the walk holds them) */
 
 #define CK(cond) do { \
 	if (!(cond)) { \
@@ -151,7 +153,7 @@ static unsigned compare(const struct obj *x, struct kgenome_diag_walk *wk, uint6
 {
 	struct kgenome_cell_space a, b;
 	uint64_t at;
-	unsigned bad = 0, dec = 0;
+	unsigned bad = 0, dec = 0, reached = 0;
 
 	kgenome_cell_space_init(&a, &x->o, x->b, x->n);
 	kgenome_cell_space_init(&b, &x->o, x->b, x->n);
@@ -167,14 +169,26 @@ static unsigned compare(const struct obj *x, struct kgenome_diag_walk *wk, uint6
 		kgenome_cell_seek(&kb, at, 0);
 		ra = kgenome_cell_step(&ka, &a, &ia);
 		rb = kgenome_cell_step(&kb, &b, &ib);
+		dec += ra != 0;
+		/* FLIP 2026-11-30 (owner decision D3: code no path reaches is not decoded by any reader): through the walk, an offset no reached instruction starts
+		 * at is NOT CODE; it was the decoder's reading of those bytes when the walk was the linear decode */
+		if (*held_on && kgenome_diag_walk_not_code(wk, at)) {
+			if (rb) {
+				if (bad < 5)
+					printf("  offset %llu: not reached, yet decoded through the walk\n", (unsigned long long)at);
+				bad++;
+			}
+			continue;
+		}
+		reached += *held_on != 0;
 		if (ra != rb || ka.at != kb.at || (ra && !same_insn(&ia, &ib))) {
 			if (bad < 5)
 				printf("  differs at offset %llu: %d/%d len %u/%u\n", (unsigned long long)at, ra, rb,
 				       ra ? ia.len : 0u, rb ? ib.len : 0u);
 			bad++;
 		}
-		dec += ra != 0;
 	}
+	g_reached = reached;
 	*decoded = dec;
 	return bad;
 }
@@ -199,13 +213,12 @@ static void every_offset(struct obj *x, const char *tag, int expect_held)
 	if (expect_held) {
 		/* one ask per offset; the ones on the walk's alignment are answered from the trace */
 		CK(asked == x->n);
-		CK(served > 0 && served <= asked);
-		/* an offset the walk decoded is one of its records; the rest are other alignments of the same
-	 * bytes, which this reads by decoding. 1 offset in 20 is a loose floor for a stream of 10-byte
-	 * instructions in which all but one offset in ten is somebody else's alignment. */
-	if (served * 20u < decoded)
-		printf("  %s: served %llu of %u decoding offsets\n", tag, (unsigned long long)served, decoded);
-	CK(served * 20u >= decoded);
+		CK(served <= asked);            /* (2026-11-30, D3: a walk that reaches nothing of random bytes serves nothing) */
+		/* FLIP 2026-11-30 (D3): every offset a reached instruction starts at is answered from the trace, and only those (an unreached offset is answered
+		 * "not code" by the walk, not served from the trace); the floor of 1 in 20 decoding offsets held only for the linear decode */
+		if (served != g_reached)
+			printf("  %s: served %llu, %u offsets reached (%u decode)\n", tag, (unsigned long long)served, g_reached, decoded);
+		CK(served == g_reached);
 	} else {
 		CK(asked == 0 && served == 0);
 	}
@@ -391,11 +404,12 @@ static void t_refused(void)
 	kgenome_cell_space_init(&sp, &x.o, small, sizeof small - 1);
 	CK(kgenome_diag_walk_hold(&sp, wk) == 0);
 
-	/* a walk made without a trace holds none */
+	/* a walk made without a trace. FLIP 2026-11-30 (owner decision D3): it still holds - it answers every offset its descent did not reach as not code
+	 * (and decodes the rest); it held none when the walk was the linear decode */
 	nt = kgenome_diag_walk_new();
 	CK(kgenome_diag_walk_ensure(nt, &x.o, x.b, x.n, 0));
 	kgenome_cell_space_init(&sp, &x.o, small, sizeof small);
-	CK(kgenome_diag_walk_hold(&sp, nt) == 0);
+	CK(kgenome_diag_walk_hold(&sp, nt) == 1);
 	/* an empty one, and NULL */
 	kgenome_diag_walk_free(nt);
 	nt = kgenome_diag_walk_new();
@@ -403,10 +417,10 @@ static void t_refused(void)
 	CK(kgenome_diag_walk_hold(&sp, NULL) == 0);
 	kgenome_diag_walk_free(nt);
 
-	/* a trimmed walk (the trace given back) holds none either */
+	/* a trimmed walk (the trace given back). FLIP 2026-11-30 (D3): it holds like a walk made without a trace */
 	kgenome_diag_walk_trim(wk);
 	kgenome_cell_space_init(&sp, &x.o, small, sizeof small);
-	CK(kgenome_diag_walk_hold(&sp, wk) == 0);
+	CK(kgenome_diag_walk_hold(&sp, wk) == 1);
 	kgenome_diag_walk_free(wk);
 }
 
@@ -438,7 +452,9 @@ static void t_huge(void)
 	CK(obj_open(&x, b, n, 1));
 	wk = kgenome_diag_walk_new();
 	CK(kgenome_diag_walk_ensure(wk, &x.o, x.b, x.n, 1));
-	CK(kgenome_diag_walk_capped(wk) > 0);           /* the cut happened, and was reported */
+	/* the cut happened, and was reported. FLIP 2026-11-30 (the walk is the tier-1 descent): the descent's own allowance cuts before the trace's cap does,
+	 * and says OVER_BUDGET. The head is still read and held (below): T1-D6 (M), today the cut descent reads nothing and answers every offset not code */
+	CK(kgenome_diag_walk_capped(wk) > 0 || (kgenome_diag_walk_blocks(wk) && kgenome_diag_walk_blocks(wk)->status == KGENOME_OVER_BUDGET));
 	/* the head of the code (held), the middle of it, the tail (decoded), and a stride through all */
 	bad += compare(&x, wk, code, code + 4096, 1, &decoded, &on);
 	held_on = (unsigned)on;
@@ -447,11 +463,80 @@ static void t_huge(void)
 	bad += compare(&x, wk, code, n, 4099, &dec2, &on);
 	served = kgenome_diag_walk_held_count(wk, &asked);
 	CK(bad == 0);
-	CK(held_on == 1);
-	CK(served > 0);                                 /* the head is held ... */
-	CK(served < asked);                             /* ... and the tail is not: it was cut */
+	/* T1-D6 fixed 2026-11-30: a descent the allowance cut answers no offset "not code" (every offset is decoded, `bad` 0 above). The rest is the
+	 * defect T1-D1 recorded at kgenome_diag_wrapper_reach: the allowance is spent on the whole object's byte map before the first instruction, so the
+	 * cut descent holds nothing (the head is decoded, not served) */
+	CK(held_on == 0);
+	CK(served == 0);                                /* (no hold is installed: nothing is asked of it either) */
 	kgenome_diag_walk_free(wk);
 	free(b);
+}
+
+/* ---- the trace as stored (2026-11-30, perf port M) ---------------------------------------------- */
+
+/* THE TRACE IS STORED IN ORDER, NOT STANDALONE: the walk packs every record standalone (its offset and address delta written) and the store drops what the reader
+ * carries, so every segment's stream is byte for byte what packing its instructions in address order makes (kgenome_diag_wrapper_trace_pack with `first` on an
+ * index entry and the end and delta of the record before), read back through the one reader (an independent round trip: the instruction read is packed again).
+ * RED on the store it replaced (every record kept its 12 bytes of offset and delta). Why the old tests missed it: (c) they check that what is read is the
+ * decoder's answer, which both forms give, never what the record holds. Returns the records that carry no offset (the ones the store shortened). */
+static uint64_t trace_in_order(const struct kgenome_diag_walk *wk, const char *tag)
+{
+	uint64_t short_recs = 0, recs = 0;
+	unsigned sg, bad = 0;
+
+	for (sg = 0; sg < KGENOME_DIAG_WALK_SEGS; sg++) {
+		const struct kgenome_diag_wrapper_seg *g = &wk->tseg[sg];
+		struct kgenome_diag_wrapper_reader rd = { wk->tr + g->pos, 0, 0 };
+		uint64_t pk_end = 0, pk_delta = 0;
+		uint32_t i, ixk = g->ix;
+
+		if (!g->n)
+			continue;
+		for (i = 0; i < g->n && rd.p < wk->tr + g->end; i++) {
+			const uint8_t *rec = rd.p;
+			const int first = ixk < g->ix + g->n_ix && wk->ix[ixk].pos == (uint32_t)(rec - wk->tr);
+			struct kgenome_cell_insn ci;
+			uint8_t want[128];
+			unsigned n;
+
+			ixk += first ? 1u : 0u;
+			memset(&ci, 0, sizeof ci);
+			kgenome_diag_wrapper_trace_get_cell(&rd, &ci);
+			n = kgenome_diag_wrapper_trace_pack(want, &ci, first, pk_end, pk_delta);
+			if (!n || n != rec[0] || memcmp(want, rec, n) || rd.p != rec + rec[0]) {
+				if (bad < 3)
+					printf("  %s: segment %u record %u (offset %llu) is not the in-order record\n", tag, sg, i, (unsigned long long)ci.at);
+				bad++;
+			}
+			short_recs += !(rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_AT);
+			pk_end = ci.at + ci.len;
+			pk_delta = ci.at_va - ci.at;
+			recs++;
+		}
+		CK(i == g->n && rd.p == wk->tr + g->end && ixk == g->ix + g->n_ix);
+	}
+	CK(bad == 0);
+	CK(recs > 0);
+	/* the store kept no more than it holds (given back after the walk) */
+	CK(wk->cap_tr == wk->n_tr);
+	return short_recs;
+}
+
+static void t_compact(int is64)
+{
+	struct obj x;
+	struct kgenome_diag_walk *wk;
+	char tag[64];
+
+	rs = UINT64_C(0x51ed270b27a3f1d9) ^ (uint64_t)is64;
+	elf_head(small, sizeof small, is64);
+	mixture(small, sizeof small, is64 ? 0x78u : 0x54u, is64);
+	CK(obj_open(&x, small, sizeof small, is64));
+	wk = kgenome_diag_walk_new();
+	CK(kgenome_diag_walk_ensure(wk, &x.o, x.b, x.n, 1));
+	snprintf(tag, sizeof tag, "compact, x86%s", is64 ? "-64" : "");
+	CK(trace_in_order(wk, tag) > 0);
+	kgenome_diag_walk_free(wk);
 }
 
 /* ---- the scan's answer ------------------------------------------------------------------------------ */
@@ -497,6 +582,9 @@ static void t_scan(int is64)
 		rs = 4242u + i + (uint64_t)is64;
 		elf_head(img, sizeof img, is64);
 		mixture(img, sizeof img, code, is64);
+		/* (2026-11-30, D3: the walk reads only what is reached) the entry opens with a syscall, so at least one is on a path */
+		img[code] = 0xb8; img[code + 1] = is64 ? 1 : 4; img[code + 2] = img[code + 3] = img[code + 4] = 0;
+		img[code + 5] = is64 ? 0x0f : 0xcd; img[code + 6] = is64 ? 0x05 : 0x80;
 		for (at = code + 64u; at + 16u < sizeof img; at += 97u + rnd() % 64u) {
 			img[at] = 0xb8;
 			img[at + 1] = (uint8_t)(i ? 41u + rnd() % 3u : 1u + rnd() % 60u);
@@ -535,11 +623,10 @@ static void t_scan(int is64)
 		served = kgenome_diag_walk_held_count(w1, &asked);
 		CK(asked > 0);
 		CK(served > 0);
-		/* the sweep reads windows of a stream whose alignment is the walk's, but it stops at a
-		 * byte that does not decode and starts again at an arbitrary one, and this image is full of
-		 * both: half is the floor here (the real binaries measured give nearly all) */
-		CK(served * 2u >= asked);
-		CK(kgenome_diag_walk_held_count(w2, &asked) == 0 && asked == 0);
+		/* FLIP 2026-11-30 (D3): the floor "half of what the sweep asks is served" held for the linear decode; the sweep's asks at offsets no path reached are
+		 * answered not code now, and are not served. The walk with no room for a trace still HOLDS (D3) and serves nothing */
+		CK(served <= asked);
+		CK(kgenome_diag_walk_held_count(w2, &asked) == 0);
 		CK(kgenome_diag_walk_capped(w2) > 0);                  /* the scan did ask for a trace, and was refused */
 		kgenome_diag_scan_free(s1);
 		kgenome_diag_scan_free(s2);
@@ -601,6 +688,7 @@ static void t_self(const char *exe)
 	CK(segs > 0);
 	CK(bad == 0);
 	CK(served > 0);
+	CK(trace_in_order(wk, "real code") > 0);
 	printf("  real code: %llu bytes of executable segments, %llu answered from the trace of %llu asked\n",
 	       (unsigned long long)span, (unsigned long long)served, (unsigned long long)asked);
 	kgenome_diag_walk_free(wk);
@@ -616,6 +704,8 @@ int main(int argc, char **argv)
 	t_soup(1);
 	t_soup(0);
 	t_overlap();
+	t_compact(1);
+	t_compact(0);
 	t_refused();
 	t_scan(1);
 	t_scan(0);

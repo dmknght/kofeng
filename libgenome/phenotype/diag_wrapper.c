@@ -348,6 +348,9 @@ void kgenome_diag_run_wrappers(struct kgenome_diag_scan *s,
 		kgenome_diag_note(s, KGENOME_NOMEM);     /* the decode walk could not be held */
 		return;
 	}
+	/* every read of the code below goes through the walk: its trace where it holds the instruction, and for an ELF (tier 1) "not code" where no path
+	 * reached (D3), whether or not the trace was kept (a cache) */
+	(void)kgenome_diag_walk_hold(&c.sp, wk);
 	if (!wk->n_site)
 		goto opaque;
 	for (i = 0; i < s->n_hit; i++)

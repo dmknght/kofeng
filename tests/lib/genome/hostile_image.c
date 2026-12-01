@@ -226,19 +226,6 @@ static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *
 	kgenome_funcs_free(&fv);
 	kgenome_funcs_free(&fs);
 	{
-		/* the unwind strategy on the same hostile bytes: every entry it keeps lies inside the file */
-		struct kgenome_fntab_list fl;
-		uint32_t q;
-
-		memset(&fl, 0, sizeof fl);
-		kgenome_fntab_fde(f, e, &fl);
-		for (q = 0; q < fl.n; q++)
-			if (fl.v[q].off > n || fl.v[q].len > n - fl.v[q].off)
-				bad("fde extent beyond the object", n);
-		kgenome_fntab_list_free(&fl);
-	}
-
-	{
 		struct kgenome_elf_info c = *e;
 		uint64_t from[2] = { 0, n / 2u }, to[2] = { 0, n / 4u };
 		struct kgenome_offmap m = { from, to, 2, n, n / 2u + 1u };

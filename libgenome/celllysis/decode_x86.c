@@ -170,7 +170,8 @@ uint32_t kgenome_cell_decode_x86(const uint8_t *p, uint32_t n, uint64_t va,
 
 	if (!p || !n || !out)
 		return 0;
-	if (kgenome_x86_sweep(&x, p, n, bits == 32 ? 32 : 64) != KGENOME_OK)
+	/* (2026-11-30, perf idea 3) the operands are built in place, out->o, not in x.op and copied: the layouts are one (the asserts above) */
+	if (kgenome_x86_sweep_ops(&x, (struct kgenome_x86_sop *)(void *)out->o, p, n, bits == 32 ? 32 : 64) != KGENOME_OK)
 		return 0;
 
 	/*
@@ -222,11 +223,10 @@ uint32_t kgenome_cell_decode_x86(const uint8_t *p, uint32_t n, uint64_t va,
 	 */
 	out->target = KGENOME_BROKEN;
 	out->target_va = KGENOME_BROKEN;
-	memcpy(out->o, x.op, sizeof out->o);
 	for (k = 0; k < x.n; k++) {
-		if (x.op[k].kind == KGENOME_CELL_O_REL) {
+		if (out->o[k].kind == KGENOME_CELL_O_REL) {
 			out->target_va = va + x.len +
-					 (uint64_t)(int64_t)(int32_t)x.op[k].imm;
+					 (uint64_t)(int64_t)(int32_t)out->o[k].imm;
 			out->target = out->target_va;
 		}
 	}

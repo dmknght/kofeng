@@ -61,7 +61,8 @@ uint32_t kgenome_cell_decode(unsigned arch, int be, const uint8_t *p, uint32_t n
 {
 	const uint32_t len = decode_arch(arch, be, p, n, va, out);
 
-	if (len)
+	/* (2026-11-30, perf idea 3) the x86 adapter writes every operand slot, an absent one in exactly this form (genotype's KGENOME_X86_SOP_NONE): not twice */
+	if (len && arch != KGENOME_ARCH_X86 && arch != KGENOME_ARCH_X86_64)
 		absent_clear(out);
 	return len;
 }

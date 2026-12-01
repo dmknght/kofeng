@@ -10,6 +10,7 @@
 
 #include "frame.h"
 #include "diag_scan.h"
+#include "diag_private.h"
 #include "../genotype/image/image_addr.h"
 #include "../genotype/image/obj.h"
 
@@ -121,9 +122,23 @@ static uint16_t mem_bits(const struct kgenome_cell_insn *in)
 
 /* Does a jump, conditional jump or loop go out of the extent: through a register or memory, or to a target outside [va, va + len)? (An unknown target,
  * KGENOME_BROKEN, is above every extent, so the range test answers it: a test of its own was a branch no input could tell from the range test.) */
-static int leaves(const struct kgenome_frame *f, const struct kgenome_cell_insn *in)
+static int leaves(const struct kgenome_frame *f, const struct kgenome_cell_insn *all, const struct kgenome_cell_insn *in)
 {
-	return (in->flags & KGENOME_CELL_F_INDIRECT) || in->target_va < f->va || in->target_va - f->va >= f->len;
+	uint32_t lo = 0, hi = f->n_insn;
+
+	if ((in->flags & KGENOME_CELL_F_INDIRECT) || in->target_va < f->va || in->target_va - f->va >= f->len)
+		return 1;
+	if (f->ranges <= 1u)
+		return 0;
+	while (lo < hi) {               /* several ranges: a target between them is not this function's (no instruction of it starts there) */
+		const uint32_t mid = lo + (hi - lo) / 2u;
+
+		if (all[mid].at_va < in->target_va)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
+	return lo >= f->n_insn || all[lo].at_va != in->target_va;
 }
 
 static void record(struct kgenome_frame *f, const struct kgenome_cell_insn *in)
@@ -145,7 +160,7 @@ static void record(struct kgenome_frame *f, const struct kgenome_cell_insn *in)
 				pr |= KGENOME_FRAME_B_PUSH;
 			else if (in[i].op == KGENOME_CELL_RET)
 				pr |= KGENOME_FRAME_B_RET;
-			if ((in[i].op == KGENOME_CELL_JMP || in[i].op == KGENOME_CELL_JCC || in[i].op == KGENOME_CELL_LOOP) && leaves(f, &in[i]))
+			if ((in[i].op == KGENOME_CELL_JMP || in[i].op == KGENOME_CELL_JCC || in[i].op == KGENOME_CELL_LOOP) && leaves(f, in, &in[i]))
 				pr |= KGENOME_FRAME_B_LEAVES;
 			pr |= mem_bits(&in[i]);
 		}
@@ -185,6 +200,102 @@ const uint16_t *kgenome_frame_facts(const struct kgenome_frame *cf, const struct
 	return f->bits;
 }
 
+/* The ranges of the function at rq->off (see kgenome_frame_code_run), each handed to `visit` (NULL: none) in address order; answers the hull's length, `*ranges`
+ * and `*fn`. THE ONE ITERATION over a function's ranges: the decode (kgenome_frame_code_run), the frame's hull and the early count (kgenome_frame_count) ask it. */
+typedef void (*range_visit)(void *user, const struct kgenome_diag_code_req *q);
+
+static uint64_t ranges_of(const struct kgenome_diag_code_req *rq, const struct kgenome_func_set *fs, range_visit visit, void *user, uint32_t *ranges, uint32_t *fn)
+{
+	const uint32_t fi = fs ? kgenome_funcs_start(fs, rq->off) : KGENOME_FUNCS_NONE;
+	const int entry = fi != KGENOME_FUNCS_NONE && fs->v[fi].len == rq->n;
+	const uint32_t nr = entry ? kgenome_funcs_n_ranges(fs, fi) : 1u;
+	uint64_t end = rq->off + rq->n;
+	uint32_t k, read = 1;
+
+	if (visit)
+		visit(user, rq);
+	for (k = 1; k < nr; k++) {
+		const struct kgenome_func_range r = kgenome_funcs_range(fs, fi, k);
+		struct kgenome_diag_code_req q = *rq;
+
+		if (r.fn != fi || r.off < end || !r.len || r.off >= rq->size || r.len > rq->size - r.off)
+			continue;               /* below the entry or overlapping what was read (the limit in frame.h), or not in the object */
+		q.off = r.off;
+		q.n = r.len;
+		q.va = rq->va + (r.off - rq->off);
+		if (visit)
+			visit(user, &q);
+		end = r.off + r.len;
+		read++;
+	}
+	if (ranges)
+		*ranges = read;
+	if (fn)
+		*fn = entry ? fi : KGENOME_FUNCS_NONE;
+	return end - rq->off;
+}
+
+static void run_range(void *user, const struct kgenome_diag_code_req *q)
+{
+	(void)user;
+	kgenome_diag_code_run(q);
+}
+
+uint64_t kgenome_frame_code_run(const struct kgenome_diag_code_req *rq, const struct kgenome_func_set *fs, uint32_t *ranges)
+{
+	return ranges_of(rq, fs, run_range, NULL, ranges, NULL);
+}
+
+/* ---- the early count ---- */
+
+struct count {
+	const struct kgenome_cfg_obj *g;
+	uint32_t n_blk, n_call;
+};
+
+/* The walk's blocks that start inside one range, and their calls: the first at or above its start (a binary search), then in address order. */
+static void count_range(void *user, const struct kgenome_diag_code_req *q)
+{
+	struct count *c = user;
+	const struct kgenome_cfg_obj *g = c->g;
+	uint32_t lo = 0, hi = g->n_b;
+
+	while (lo < hi) {
+		const uint32_t mid = lo + (hi - lo) / 2u;
+
+		if (g->b[mid].off < q->off)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
+	for (; lo < g->n_b && g->b[lo].off - q->off < q->n; lo++) {
+		c->n_blk++;
+		c->n_call += g->b[lo].n_call;
+	}
+}
+
+int kgenome_frame_count(const struct kgenome_frame_src *s, uint64_t off, uint64_t len, struct kgenome_frame_count *out)
+{
+	const struct kgenome_cfg_obj *g;
+	struct count c;
+	uint32_t b;
+
+	if (out)
+		memset(out, 0, sizeof *out);
+	if (!s || !out || !len || off >= s->size || len > s->size - off || !kgenome_diag_walk_is_of(s->wk, s->base, s->size) || !(g = kgenome_diag_walk_blocks(s->wk)) ||
+	    !g->n_b)
+		return 0;               /* (a walk of other bytes - the parent's, given with a view - describes nothing here) */
+	b = kgenome_cfg_obj_block_at(g, off);
+	if (b == KGENOME_CFG_NONE || g->b[b].off != off)
+		return 0;               /* the walk did not start a block at the entry: it does not cover this function, the frame answers */
+	memset(&c, 0, sizeof c);
+	c.g = g;
+	(void)ranges_of(&(const struct kgenome_diag_code_req){ .obj = s->obj, .base = s->base, .size = s->size, .off = off, .n = len }, s->fs, count_range, &c, NULL, NULL);
+	out->n_blk = c.n_blk;
+	out->n_call = c.n_call;
+	return 1;
+}
+
 const uint16_t *kgenome_frame_facts_of(const struct kgenome_frame *f, const struct kgenome_frame_src *s)
 {
 	struct col col;
@@ -197,9 +308,9 @@ const uint16_t *kgenome_frame_facts_of(const struct kgenome_frame *f, const stru
 	memset(&col, 0, sizeof col);
 	col.max_bytes = s->max_bytes ? s->max_bytes : DEFAULT_MAX_BYTES;
 	col.mem = &s->mem;
-	kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
-		.obj = s->obj, .base = s->base, .size = s->size, .off = f->off, .n = f->len, .va = f->va,
-		.fn = collect, .user = &col, .wk = s->wk });
+	(void)kgenome_frame_code_run(&(const struct kgenome_diag_code_req){
+		.obj = s->obj, .base = s->base, .size = s->size, .off = f->off, .n = f->fn != KGENOME_FUNCS_NONE && s->fs && f->fn < s->fs->n ? s->fs->v[f->fn].len : f->len,
+		.va = f->va, .fn = collect, .user = &col, .wk = s->wk }, f->ranges > 1u ? s->fs : NULL, NULL);
 	/* the same instructions the graph was made from: a count that differs is not this function's frame (the walk's trace was dropped between the two reads) */
 	r = !col.over && !col.nomem && col.n == f->n_insn ? kgenome_frame_facts(f, col.v) : NULL;
 	if (col.cap)
@@ -255,6 +366,16 @@ enum kgenome_frame_state kgenome_frame_make(const struct kgenome_frame_src *s, u
 	memset(&col, 0, sizeof col);
 	col.max_bytes = bud.max_bytes;
 	col.mem = mem;
+	{
+		/* a table entry with further ranges: the frame spans them all (kgenome_frame_code_run), the first range keeps the name the caller asked by */
+		const struct kgenome_diag_code_req q = { .obj = s->obj, .base = s->base, .size = s->size, .off = off, .n = len, .va = out->va };
+		uint32_t nr = 1, fi = KGENOME_FUNCS_NONE;
+		const uint64_t hull = ranges_of(&q, s->fs, NULL, NULL, &nr, &fi);
+
+		out->fn = fi;
+		out->ranges = (uint8_t)(nr > 255u ? 255u : nr);
+		out->len = hull;
+	}
 	if (s->pre && s->pre->off == off && s->pre->len == len && !(flags & KGENOME_FRAME_KEEP_INSN)) {
 		/* the caller's decode, read and not made again (the array stays the caller's: col.v is not owned, col.cap stays 0) */
 		col.v = (struct kgenome_cell_insn *)(uintptr_t)s->pre->v;
@@ -264,9 +385,9 @@ enum kgenome_frame_state kgenome_frame_make(const struct kgenome_frame_src *s, u
 			col.over = 1;
 	} else {
 		/* THE ONE DECODE (the walk's trace where the object has one). */
-		kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
+		(void)kgenome_frame_code_run(&(const struct kgenome_diag_code_req){
 			.obj = s->obj, .base = s->base, .size = s->size, .off = off, .n = len, .va = out->va,
-			.fn = collect, .user = &col, .wk = s->wk });
+			.fn = collect, .user = &col, .wk = s->wk }, out->ranges > 1u ? s->fs : NULL, NULL);
 	}
 	out->n_insn = col.n;
 	out->n_skip = col.skipped;
@@ -297,7 +418,7 @@ enum kgenome_frame_state kgenome_frame_make(const struct kgenome_frame_src *s, u
 	cq.arch = s->obj->arch;
 	cq.be = out->be;
 	cq.va_lo = out->va;
-	cq.va_hi = out->va + len;
+	cq.va_hi = out->va + out->len;
 	cq.bytes = s->base;
 	cq.bytes_len = s->size;
 	cq.cut = out->cut;

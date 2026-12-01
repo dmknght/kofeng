@@ -776,6 +776,29 @@ static int ch_open_thresh(struct view *v, struct chooser *c, uint32_t arg)
 
 
 /*
+ * DESIGN UNDER DISCUSSION (owner, 2026-11-29): what generating a lineage signature from the UI lacks. NOTHING HERE IS DECIDED.
+ * Owner: "Tôi vẫn chưa ưng kiểu generate (UI) của lineage hiện tại. Đang thấy nó thiếu gì đó nhưng chưa định nghĩa được nó là gì",
+ * then "rồi comment lại cái này để có căn cứ về sau". The list below is the coordinator's, recorded as the basis for that later talk:
+ * what a lineage signature must be able to say and the UI does not offer yet.
+ *  1. The part that IS the signature: a sub-graph (nodes and links) picked in the view, e.g. socket -> connect -> dup2 -> execve;
+ *     today the view (kof_lineageview_build) only shows the whole graph of a function.
+ *  2. The abstraction level of each node: the exact call name, its nucleo capability (e.g. network connect, libc or direct syscall
+ *     alike), or any.
+ *  3. The kind of each link (produced vs shared value) and the parameter it enters (fd_0, buf_1, arg_2): the links table shows it,
+ *     nothing selects it.
+ *  4. Constraints on values: a constant port, a path string, a value that is constant vs one that comes from outside.
+ *  5. Order and distance: direct (A feeds B) vs eventually (A -> ... -> B).
+ *  6. Alternatives (read or recv, execve or system), possibly as an OR of conditions over leaves.
+ *  7. Binding one node across leaves, the problem the metadata object ids solved (metaid, 2026-11-29): L1 "socket @n1",
+ *     L2 "connect with fd from @n1".
+ *  8. Trying it at once: run the draft on the open file and a few clean files to see hits and false positives; metadata has this
+ *     through the open file's values, lineage does not.
+ *  9. A one-line readable form, e.g. `socket -> connect(fd <- socket) -> dup2(fd, 0..2) -> execve("/bin/sh")`.
+ * [Inference] the coordinator's guess, not the owner's: the felt gap is mostly 1, 2 and 8 - without them the UI shows lineage but
+ * does not build a signature from it. The Lineage row of [+ Add] below (CADD_L, TODO(owner)) stays hidden until this is decided.
+ */
+
+/*
  * [+ Add] OF ONE CONDITION (owner, 2026-11-27: "nút + matcher đổi tên ... sẽ gồm các menu là Pattern matchers, Mutation blocks, Lineage
  * (lineage add sau, để đấy không hiện), File metadata, Sub group, Sub condition"): one row per kind, in that order. A leaf kind opens ONE
  * list (CH_CADD_LEAF) of the leaves of that kind the draft has and this condition does not name, then the new ones the object offers

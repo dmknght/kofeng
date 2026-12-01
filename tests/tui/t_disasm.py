@@ -295,7 +295,7 @@ def fixture_panel():
 def only_engine_data_is_drawn_labels_for_functions_and_nothing_computed():
     # The panel computes no analysis: function labels come from the engine's
     # function table and symbol block; there is no syscall name, no callee
-    # name, no jump label, no loop mark and no invented fcn_ name.
+    # name, no jump label, no loop mark and no invented block_ name.
     with fixture_panel() as v:
         rows = panel_text(v, pages=8)
         lab = rows.pop('labels')
@@ -394,13 +394,13 @@ def analysis_names_entries_of_a_stripped_elf_and_never_a_symbol():
     with Viewer(FIX('disfix_stripped.elf')) as v:
         v.click(10, 4)
         check(v.menu_item('Analysis', 'Show disassembly'))
-        check(row_with(v, 'fcn_') is None and not [r for r in range(dis_head(v) + 1, v.rows) if LABEL.search(v.row(r))],
+        check(row_with(v, 'block_') is None and not [r for r in range(dis_head(v) + 1, v.rows) if LABEL.search(v.row(r))],
               'labels before the analysis, with no symbol to give one')
         analyse(v)
         rows = panel_text(v, pages=8)
         lab = rows.pop('labels')
-        check('fcn_00001000' in lab and 'spin' not in lab and 'emit' not in lab, 'labels: %r' % lab)
-        check('-> fcn_00001000' in rows[0x1051], rows[0x1051])
+        check('block_00001000' in lab and 'spin' not in lab and 'emit' not in lab, 'labels: %r' % lab)
+        check('-> block_00001000' in rows[0x1051], rows[0x1051])
         check('write (1)' in rows[0x1011], rows[0x1011])
 
 
@@ -414,7 +414,7 @@ def analysis_of_a_module_names_the_relocation_symbols():
         check(calls, 'no unrelocated call in the window')
         for t in calls:
             m = re.search(r'; -> ([A-Za-z_][\w.$@]*)', t)
-            check(m and not m.group(1).startswith(('fcn_', '.L')), 'call not named by its relocation: %r' % t)
+            check(m and not m.group(1).startswith(('block_', '.L')), 'call not named by its relocation: %r' % t)
 
 
 @case(A)
@@ -425,9 +425,9 @@ def analysis_of_a_raw_stager_blob_in_32_bit_mode():
         analyse(v)
         rows = panel_text(v, pages=2)
         lab = rows.pop('labels')
-        check(lab == {'.L-7': 0x7, 'fcn_00000010': 0x10}, 'labels: %r' % lab)
+        check(lab == {'.L-7': 0x7, 'block_00000010': 0x10}, 'labels: %r' % lab)
         check('-> .L-7 (backward)' in rows[0x9], rows[0x9])
-        check('-> fcn_00000010' in rows[0xb], rows[0xb])
+        check('-> block_00000010' in rows[0xb], rows[0xb])
         check('linux: execve (11)' in rows[0x18], rows[0x18])
 
 

@@ -422,7 +422,7 @@ static int mtn_take_cb(void *user, uint32_t mask, uint64_t off, uint64_t len,
  *
  * LIMIT (2026-11-16, partition from metadata only): the Blocks table lists every entry of this table as a function row, and does not show the entry's trust
  * (funcs.h enum kgenome_fn_trust) or its further ranges (kgenome_funcs_range): an object with no function metadata shows ONE row per code extent named
- * fcn_<offset> (trust none: an unpartitioned extent, not a function), and a function with a chained .pdata part far from its body shows its first range.
+ * block_<offset> (trust none: an unpartitioned extent, not a function), and a function with a chained .pdata part far from its body shows its first range.
  * kofexaminer --blocks prints both (trust=, ranges=). Showing them here is a UI change for the owner to ask for (no column was added).
  * Round 4: a NONE unit holds the starts the start-only tables declare (kgenome_funcs_starts_in: the entry, init arrays, exports, exidx rows...); the
  * table lists the unit once and does not show those starts (limit; kofexaminer --blocks prints their count, starts=).

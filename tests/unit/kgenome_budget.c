@@ -218,7 +218,9 @@ static void tiny_budget(void)
 	 * what fits is kept, and the status is OVER_BUDGET - not TRUNCATED, because the
 	 * caller's allowance and not the node limit ended it */
 	memset(&b, 0, sizeof b);
-	b.max_bytes = 64u * sizeof(struct kgenome_diag_hit);
+	/* FLIP 2026-12-01 (M6 of fix_t1fix: the walk's bitmap of reached starts is charged to the scan's ledger, as the walk's other memory is): the allowance is
+	 * the first block of 64 nodes and 1 KiB for what the walk holds after it is made (425 bytes for this object); with 64 nodes alone no node fitted */
+	b.max_bytes = 64u * sizeof(struct kgenome_diag_hit) + 1024u;
 	s = scan_budget(300, &b);
 	CK(s != NULL);
 	{

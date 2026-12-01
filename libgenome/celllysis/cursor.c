@@ -156,6 +156,8 @@ static int cell_fetch(struct kgenome_cell_cur *k, const struct kgenome_cell_spac
 	 */
 	va = off_to_va(k, sp, k->at);
 	n = sp->held ? sp->held(sp->held_priv, k->at, va, (uint32_t)left, out) : 0;
+	if (n == KGENOME_CELL_HELD_NOT_CODE)
+		return 0;               /* its owner knows it is no instruction (the tier-1 walk: not reached): not decoded */
 	if (!n)
 		n = kgenome_cell_decode(sp->arch, sp->be && !sp->code_le, sp->base + k->at,
 					(uint32_t)left, va, out);

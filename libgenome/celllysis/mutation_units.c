@@ -74,6 +74,12 @@ int kgenome_mutation_has_blocks(uint32_t format)
  * KGENOME_MUTATION_SIG_CFG again and the #if 0 blocks of the CFG signing in the scan and the table are taken out (scan_feed.c
  * mutation_feed_func, kofmutation.c kof_mutation_cfg_unit, scan_explain.c func_hold, kofexaminer_blocks.c blk_func, kv_mutation.c mtn_mark,
  * kv_decl_blocks.c hit_plg_tick's message; the tests cfg_sig_gen, cfg_sig_threads, cfg_sig_match, scan_modctx).
+ * TODO(owner) (2026-11-30, S3 of the tier-1 order): THE NEW SHAPE IS READY and this switch is unchanged (signing stays off: "tính cfg kiểu gì cũng phải tính
+ * chỉ là giờ chưa có"). A CFG sketch now holds the calls as nodes (cfg_sign.c, THE SHAPE GRAPH), the floor is the mean of blocks and calls (cfg.h
+ * ANCHOR-CALLMEAN-1) and a function below it is refused from the walk's counts before any frame (cfgsign.c, THE EARLY DECISION). On re-enable: the rows
+ * of the disabled tests above still assume the 5-block floor of the block-only shape (cfg_sig_match's units_per_function and signature_vs_oracle,
+ * cfg_sig_gen's floor rows, cfg_sig_threads' small function) and kofexaminer_blocks.c blk_func prints "reachable blocks, the floor is"; a CFG block a
+ * pack made before 2026-11-30 holds block-only keys (the same keys for a function with no call, other keys for one with calls).
  */
 uint32_t kgenome_mutation_signature(const struct kgenome_func *first)
 {

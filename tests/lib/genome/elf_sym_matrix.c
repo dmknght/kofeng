@@ -75,7 +75,8 @@ static void t_degenerate_strip(void)
 		struct kgenome_func_set fs;
 
 		kgenome_diag_funcs_with_walk(&o, B, n, NULL, &fs);
-		CK(fs.ccase == KGENOME_FNTAB_C_NO_META && (fs.partial & KGENOME_FNTAB_P_NO_META));
+		/* FLIP 2026-11-30 (owner: no symbol table is a function source; every ELF is ELF_WALK, the tier-1 walk's blocks) */
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && !(fs.partial & KGENOME_FNTAB_P_NO_META));
 		kgenome_funcs_free(&fs);
 	}
 }

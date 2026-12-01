@@ -732,6 +732,20 @@ static void norm_marks_build(struct norm_work *w, struct kof_obj_ctx *ctx,
 	w->entry_off = ctx->entry_off;
 	if (w->entry_off != KGENOME_NA && w->entry_off != KGENOME_BROKEN)
 		mark_add(w, w->entry_off, buf.n);
+	/* the parent's functions, every range's two ends, when the view's functions will be asked for (the same condition as norm_send_child's):
+	 * they are carried through this table like a region, nothing is searched (kgenome_funcs_remap_offmap) */
+	if (ctx->file_header && sx_mutation_loaded(w->sc)) {
+		const struct kgenome_func_set *pf = oc_funcs(ctx);
+
+		for (a = 0; pf && a < pf->n; a++) {
+			mark_add(w, pf->v[a].off, buf.n);
+			mark_add(w, pf->v[a].len > buf.n - (pf->v[a].off < buf.n ? pf->v[a].off : buf.n) ? buf.n : pf->v[a].off + pf->v[a].len, buf.n);
+		}
+		for (a = 0; pf && a < pf->n_rng; a++) {
+			mark_add(w, pf->rng[a].off, buf.n);
+			mark_add(w, pf->rng[a].len > buf.n - (pf->rng[a].off < buf.n ? pf->rng[a].off : buf.n) ? buf.n : pf->rng[a].off + pf->rng[a].len, buf.n);
+		}
+	}
 	if (ctx->file_header && (ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE)) {
 		w->img_len = ctx->format == KOF_FMT_PE ? (uint32_t)sizeof(struct kgenome_pe_info)
 						       : (uint32_t)sizeof(struct kgenome_elf_info);
@@ -1222,8 +1236,9 @@ static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		sent += take;
 	}
 	/*
-	 * AND ITS FUNCTIONS, taken from the parent's and found again in the
-	 * bytes just produced - see kgenome_funcs_remap. Only for an object whose
+	 * AND ITS FUNCTIONS, taken from the parent's and carried through the
+	 * boundary table (kgenome_funcs_remap_offmap; a view in the other byte order
+	 * is still searched for them, sx_endian_funcs). Only for an object whose
 	 * functions are known (symbols, or the entries diagnose recovers), and
 	 * only when the view went out whole.
 	 *
@@ -1238,15 +1253,15 @@ static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 */
 	kgenome_funcs_free(&sc->pend.funcs);
 	if (sent == w->n && ctx->file_header && sx_mutation_loaded(sc)) {
-		struct kgenome_obj pobj;
-
-		kof_genome_obj(ctx, &pobj);
 		if (w->en.plan.n)
 			sx_endian_funcs(ctx, buf, &w->en, kof_buf_make(w->out, w->n),
 					&sc->pend.funcs);
-		else
-			kgenome_diag_funcs_of_view(&pobj, buf, oc_funcs(ctx),
-					       kof_buf_make(w->out, w->n), &sc->pend.funcs);
+		else {
+			/* through the boundary table the collapse filled: the functions' ends were asked of it (norm_marks_build) */
+			const struct kgenome_offmap m = { .from = w->mk, .to = w->mk_to, .n = w->n_mark, .from_end = buf.n, .to_end = w->n };
+
+			kgenome_funcs_remap_offmap(oc_funcs(ctx), &m, &sc->pend.funcs);
+		}
 	}
 	/* A set the remap or the allocator cut short is a view whose functions are not all there, and a
 	 * rule that reads one sees "no such function": the object says so, as funcs_of does for the

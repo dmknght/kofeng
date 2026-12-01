@@ -2,7 +2,7 @@
  * codenotes.c - kof_codenotes_build. See codenotes.h for what a note is and why a scan never makes one.
  *
  * Names come from three places and only these: the symbol block (a function that starts at an offset), the relocation table (the symbol a module's
- * call is patched to), and the syscall vocabulary (a number's name). An address nothing names is shown as the address - `fcn_<offset>` for an entry
+ * call is patched to), and the syscall vocabulary (a number's name). An address nothing names is shown as the address - `block_<offset>` for an entry
  * the code calls, `.L-<offset>` for a jump's landing - and never as a guess at what it is.
  */
 
@@ -89,7 +89,7 @@ static void note_add(struct nb *b, uint64_t at, unsigned kind, const char *fmt, 
 	o->pool_n += (uint32_t)w + 1u;
 }
 
-/* What a place is called: a function of the table by kof_func_name (its symbol, else `fcn_<offset>`: the ONE spelling, the CFG dialog's too); an entry the
+/* What a place is called: a function of the table by kof_func_name (its symbol, else `block_<offset>`: the ONE spelling, the CFG dialog's too); an entry the
  * code calls that the table lacks by kof_fcn_name; else the jump label `.L-<offset>`, which is not a function and is spelled here. */
 static void place_name(const struct nb *b, uint64_t off, int entry, char *out, size_t cap)
 {
@@ -145,7 +145,7 @@ static int reloc_name(const struct kgenome_elf_relocs *t, kof_buf d, const struc
 /*
  * The label rows: every function the table names (FUNC), and every other place something branches to (LABEL). A FUNC is what the function table says is one: a call target
  * the table does not hold is not a function here (the table is the one answer to "where are the functions"; it was `entry |= kind == CALL`, which listed an entry the table had
- * merged away inside a body as a second function). Such a place is a LABEL, spelled as the call that reaches it spells it (`fcn_<offset>`, place_name), so the label and
+ * merged away inside a body as a second function). Such a place is a LABEL, spelled as the call that reaches it spells it (`block_<offset>`, place_name), so the label and
  * the call site read alike. Labels for jump landings (.L-<offset>) are not function extents and stay a naming of codemap places.
  */
 static void add_places(struct nb *b)
@@ -155,7 +155,7 @@ static void add_places(struct nb *b)
 	char nm[160], xr[200];
 
 	for (i = 0; i < b->funcs->n; i++) {
-		(void)kof_func_name(&b->funcs->v[i], b->sym, b->sym_n, b->data.p, b->data.n, nm, sizeof nm);     /* its symbol, a script's own name, else `fcn_<offset>` */
+		(void)kof_func_name(&b->funcs->v[i], b->sym, b->sym_n, b->data.p, b->data.n, nm, sizeof nm);     /* its symbol, a script's own name, else `block_<offset>` */
 		xref_text(b, b->funcs->v[i].off, xr, sizeof xr);
 		note_add(b, b->funcs->v[i].off, KOF_NOTE_FUNC, "%s:%s", nm, xr);
 	}

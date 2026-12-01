@@ -1,21 +1,14 @@
 /*
- * fntab_elf_initarr.c - the loader-array strategy of the ELF function table: the functions the dynamic loader (or a static binary's own start-up code) calls from
- * .preinit_array, .init_array and .fini_array, which nothing in the program calls directly (constructors, destructors, frame_dummy).
+ * fntab_elf_initarr.c - the ELF loader's arrays (.preinit_array, .init_array, .fini_array) and the dynamic table, read for the object's start points
+ * (elf_kind.c, kgenome_elf_kind_decide). It was also the loader-array strategy of the function table, which the tier-1 walk replaced on 2026-11-30 (an
+ * ELF's functions are its walk's blocks: the arrays' words are read there as words of data that name code).
  *
  * THE FORMAT. Each array is a run of pointers of the class's width (4 or 8 bytes) in the file's byte order, every one the address of a function. Found by section type
  * (SHT_INIT_ARRAY 14, SHT_FINI_ARRAY 15, SHT_PREINIT_ARRAY 16) when the file has a section table; otherwise through PT_DYNAMIC: DT_INIT_ARRAY 25 / DT_INIT_ARRAYSZ 27,
- * DT_FINI_ARRAY 26 / DT_FINI_ARRAYSZ 28, DT_PREINIT_ARRAY 32 / DT_PREINIT_ARRAYSZ 33 (address and size in bytes). Starts only: an array says where a function begins,
- * never where it ends. On ARM a pointer with bit 0 set is a Thumb function (isa_mode THUMB, `off` even).
+ * DT_FINI_ARRAY 26 / DT_FINI_ARRAYSZ 28, DT_PREINIT_ARRAY 32 / DT_PREINIT_ARRAYSZ 33 (address and size in bytes). On ARM a pointer with bit 0 set is a Thumb function.
  *
- * LIMIT (named, not guessed past): a slot of a position-independent file may hold 0 in the file and get its value from a relative relocation at load time (AArch64 by
- * default, any RELA target the linker did not apply in place). Such a slot, and the all-ones sentinel of the old .ctors convention, is counted in out->n_bad and left
- * out: the relocations are not read here. NEXT: read the R_*_RELATIVE relocations that patch the array (the dynamic relocation table is metadata too).
- *
- * ONE READER, TWO CALLERS (2026-11-23): the arrays and the dynamic table are read here and nowhere else. This strategy asks for the LINKER's view (the sections when
- * the file has an array section, the dynamic table only when it has no section table) and keeps every array; the object's start points (elf_kind.c, kgenome_elf_kind_decide)
- * ask for the LOADER's view (the dynamic table when there is one: it is what ld.so reads; the sections otherwise, which is what a static program's own start-up code walks)
- * and only the arrays that run at start. DT_INIT (one function, the dynamic table's) is read for the start points and NOT kept by this strategy: what the function table
- * held before is unchanged (its .init section is a stub section the table already treats as such).
+ * THE LOADER'S VIEW (elf_kind.c asks): the dynamic table when there is one (what ld.so reads), the sections otherwise (what a static program's own start-up code
+ * walks), and only the arrays that run at start; DT_INIT is read for the start points.
  *
  * HOSTILE INPUT: an array is read only as far as the file holds it (its size bounded by the file), a pointer that is not in an executable, file-backed segment or that
  * lies in a stub section is counted (n_bad) and refused; the dynamic table is read until DT_NULL or its segment's end; the list's own cap is reported (P_CAP).
@@ -211,25 +204,3 @@ uint32_t kgenome_elf_loader_arrays(const struct kgenome_elf_arr_req *rq)
 }
 
 /* The strategy's consumer: every array, as a function start of source INITARR. */
-static int add_fn(void *user, unsigned which, uint64_t va, uint64_t off, int thumb)
-{
-	struct kgenome_fntab_list *out = user;
-	struct kgenome_func f;
-
-	(void)which;
-	(void)va;
-	memset(&f, 0, sizeof f);
-	if (thumb)
-		f.isa_mode = KGENOME_FN_ISA_THUMB;
-	f.off = off;
-	f.source = KGENOME_FN_S_INITARR;
-	return kgenome_fntab_list_add(out, &f);
-}
-
-void kgenome_fntab_initarr(kof_buf file, const struct kgenome_elf_info *e, struct kgenome_fntab_list *out)
-{
-	if (!out)
-		return;
-	out->n_bad += kgenome_elf_loader_arrays(&(const struct kgenome_elf_arr_req){
-		.file = file, .e = e, .mask = KGENOME_ELF_ARR_ALL, .fn = add_fn, .user = out });
-}

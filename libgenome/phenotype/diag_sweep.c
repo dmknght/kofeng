@@ -4,6 +4,8 @@
  * files share.
  */
 #include "diag_scan_private.h"
+#include "diag_wrapper_private.h"
+#include "fntab_build_private.h"
 #include <genotype/image/elf_image.h>
 
 /*
@@ -528,6 +530,15 @@ static void sweep_control_out(const struct sweep_rgn *rg, struct kgenome_diag_or
 	}
 }
 
+/* The first offset in [at, end) where the walk holds an instruction (D3: what no path reached is not code), `end` when none: what a window steps over
+ * where a linear decode read padding or code no path reaches (kgenome_diag_code_run does the same). */
+static uint64_t sweep_next_code(const struct kgenome_diag_walk *wk, uint64_t at, uint64_t end)
+{
+	while (at < end && kgenome_diag_walk_not_code(wk, at))
+		at++;
+	return at;
+}
+
 static int sweep_window(const struct sweep_rgn *rg, uint64_t c, uint64_t at,
 			const struct sweep_win *from, struct sweep_win *out,
 			uint64_t *end, int *unread)
@@ -540,6 +551,7 @@ static int sweep_window(const struct sweep_rgn *rg, uint64_t c, uint64_t at,
 	struct sweep_joins *jn = rg->jn;
 	const uint64_t lo = off + at;                   /* where this window begins reading */
 	const uint32_t h0 = s->n_hit, u0 = s->n_unread; /* what the scan held when it began */
+	const uint32_t r0 = s->drops.refused;           /* and what it had refused: a read again refuses its sites again (counted once, 2026-11-30) */
 	const int resumed = from && from->live;
 	struct kgenome_cell_cur k;
 	struct kgenome_cell_insn in;
@@ -589,10 +601,17 @@ again:
 			back_register(rg, &jn->bk[r]);
 	*end = at;
 	for (;;) {
-		if (pending)
+		if (pending) {
 			pending = 0;
-		else if (!(k.at < off + n && kgenome_cell_next(&k, sp, &in)))
-			break;
+		} else {
+			/* a gap no path reached (padding behind a ret, a function nothing calls) is stepped over to the next reached instruction, the
+			 * register map kept as a linear decode of the padding kept it; the cursor would answer nothing there and end the window (D3,
+			 * 2026-11-30: "padding between a ret and its join" lost its link) */
+			if (sp->held_priv == (void *)s->walk && s->walk && k.at < off + n && kgenome_diag_walk_not_code(s->walk, k.at))
+				(void)kgenome_cell_seek(&k, sweep_next_code(s->walk, k.at, off + n), 1);
+			if (!(k.at < off + n && kgenome_cell_next(&k, sp, &in)))
+				break;
+		}
 		/*
 		 * PAST THE CANDIDATE, THE WALK RUNS ON WHAT IT IS
 		 * STILL CARRYING - see the note on DIAG_IDLE.
@@ -724,6 +743,7 @@ leave:
 		pass = 1;
 		s->n_hit = h0;
 		s->n_unread = u0;
+		s->drops.refused = r0;
 		goto again;
 	}
 	return 1;
@@ -745,8 +765,24 @@ static void sweep_region(struct kgenome_diag_scan *s, const struct kgenome_obj *
 	if (off + n > size)
 		n = size - off;
 	kgenome_cell_space_init(&sp, obj, base, size);
-	/* The walk already decoded this code and kept it: read it from there. */
-	kgenome_diag_walk_hold(&sp, s->walk);
+	/* The walk decodes this code once and keeps it: read it from there. The walk is made here when no reader made it before (TIER-1 DESIGN, owner
+	 * 2026-11-30: the walk is the one decode and always runs). The sweep held `s->walk` as it found it, and a scan whose walk was not built yet decoded
+	 * every offset the walk knows is not code (decode_held t_scan: 1046 nodes against 6, 2026-11-30 fourth agent). */
+	{
+		struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
+
+		if (!wk) {
+			kgenome_diag_note(s, KGENOME_NOMEM);
+		} else {
+			const uint32_t runs = kgenome_diag_walk_runs(wk);
+
+			/* 0 with no run made: no walk of this object (no format, a PE that is not x86): the sweep decodes. 0 after a run: the walk was refused
+			 * memory, and what the sweep decodes instead is not what the walk would have answered - said (diag_bin_oom G9) */
+			if (!kgenome_diag_walk_ensure(wk, obj, base, size, 1) && kgenome_diag_walk_runs(wk) != runs)
+				kgenome_diag_note(s, KGENOME_NOMEM);
+		}
+		kgenome_diag_walk_hold(&sp, wk);
+	}
 	rg.s = s; rg.obj = obj; rg.base = base; rg.sp = &sp; rg.off = off; rg.n = n;
 	kgenome_diag_callees_init(&ce, &sp, obj->arch, off, n);
 	rg.ce = &ce;
@@ -793,7 +829,7 @@ static void sweep_region(struct kgenome_diag_scan *s, const struct kgenome_obj *
 				    : kgenome_diag_cand_at(base + off, (from), n))
 	for (c = CAND(0); c < n; c = CAND(c + 1u)) {
 		uint64_t lead = DIAG_LEAD, at, end = done;
-		const uint32_t hits0 = s->n_hit, unread0 = s->n_unread;
+		const uint32_t hits0 = s->n_hit, unread0 = s->n_unread, refused0 = s->drops.refused;
 		int unread = 0, stop = 0;
 
 		if (c < done)
@@ -807,6 +843,12 @@ static void sweep_region(struct kgenome_diag_scan *s, const struct kgenome_obj *
 			 * corp300 069/092/116); aligning finds 44 more nodes. Reproducer: /mnt/games/normtest/fix_gbin/repro. Fix: start at
 			 * the first of the 15 bytes that lands ON the candidate (adds nodes: owner decision on identity). */
 			at = c > lead ? c - lead : 0;
+			/* The walk knows where its instructions start (D3: an offset no path reached is not code, and the cursor answers nothing there): a
+			 * fresh window begins at the first reached instruction at or after its lead, not on a byte the cursor will not read (2026-11-30, fourth
+			 * agent: a lead that fell in a function's int3 padding ended the window before the candidate - diag_graph_bin C1, no node at any depth).
+			 * With no walk held the lead is a byte, as before (defect X10 above). */
+			if (sp.held_priv == (void *)s->walk && s->walk)
+				at = sweep_next_code(s->walk, off + at, off + c) - off;
 			/* A lead that reaches the point a window was put down at
 			 * picks it up (struct sweep_win); one that does not starts
 			 * fresh at its own lead. */
@@ -828,6 +870,7 @@ static void sweep_region(struct kgenome_diag_scan *s, const struct kgenome_obj *
 			 * the first attempt's nodes are dropped. */
 			s->n_hit = hits0;
 			s->n_unread = unread0;
+			s->drops.refused = refused0;    /* (the retry refuses the same sites again: budget_status counted the last one twice) */
 			lead = DIAG_LEAD_WIDE;
 		}
 		if (stop)
@@ -859,6 +902,46 @@ static void sweep_elf(struct kgenome_diag_scan *s, const struct kgenome_obj *obj
 
 	if (!e || !e->valid)
 		return;
+	/* With the tier-1 walk the sweep reads the object's declared code (the walk's own extents, kgenome_fntab_code_extents) and steps over what no path
+	 * reached: kgenome_diag_extent starts an ELF's extent at its first executable section or its ENTRY, which is where a LINEAR decode must start (the
+	 * desync before it), and a sectionless object whose code sits before its entry lost it (diag_wrapper_caller rows 4, 7, 8: the helper before the
+	 * caller, 2026-11-30 fourth agent: base loses them too when the entry is the caller). With no walk the linear rule stands. */
+	{
+		struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
+		const uint32_t runs = wk ? kgenome_diag_walk_runs(wk) : 0u;
+
+		if (wk && !kgenome_diag_walk_ensure(wk, obj, base, size, 1) && kgenome_diag_walk_runs(wk) != runs)
+			kgenome_diag_note(s, KGENOME_NOMEM);        /* refused memory: the sweep decodes, and says so (diag_bin_oom G9) */
+		if (wk && wk->built && wk->reach) {
+			struct kgenome_fntab_extent ext[KGENOME_FNTAB_EXT_MAX];
+			uint32_t n_ext = kgenome_fntab_code_extents(obj, size, ext, KGENOME_FNTAB_EXT_MAX), m = 0, j;
+
+			/* the extents in file order, the ones that touch or overlap made one (the table's list may name a byte twice: a section and its segment's
+			 * rest; read twice, a full node table refused the same site twice - budget_status 39 slots) */
+			for (i = 1; i < n_ext; i++)
+				for (j = i; j && ext[j - 1u].at > ext[j].at; j--) {
+					const struct kgenome_fntab_extent t = ext[j];
+
+					ext[j] = ext[j - 1u];
+					ext[j - 1u] = t;
+				}
+			for (i = 0; i < n_ext; i++) {
+				if (m && ext[i].at <= ext[m - 1u].at + ext[m - 1u].len) {
+					if (ext[i].at + ext[i].len > ext[m - 1u].at + ext[m - 1u].len)
+						ext[m - 1u].len = ext[i].at + ext[i].len - ext[m - 1u].at;
+					continue;
+				}
+				ext[m++] = ext[i];
+			}
+			n_ext = m;
+			for (i = 0; i < n_ext; i++) {
+				sweep_region(s, obj, base, size, ext[i].at, ext[i].len);
+				if (s->halt)
+					return;
+			}
+			return;
+		}
+	}
 	for (i = 0; i < kgenome_diag_extent_count(obj); i++) {
 		uint64_t at, have = kgenome_diag_extent(obj, i, size, &at);
 

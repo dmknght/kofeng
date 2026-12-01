@@ -67,7 +67,7 @@ struct kgenome_func {
 	 * the symbol lookup found nothing - there is no symbol lookup for a script anyway) and for a
 	 * script entry whose shape match found no name (an anonymous closure, `function (...) {}`,
 	 * is valid PHP): kof_func_name then names it `block_<line>` from this entry's own `off`
-	 * (sym_any.c, 2026-11-06) - never the binary's own fcn_<offset>, which a script has no
+	 * (sym_any.c, 2026-11-06) - never the binary's own block_<offset>, which a script has no
 	 * "function" word to imply. */
 	uint32_t name_off, name_len;
 	/* HOW FAR THE ENTRY CAN BE TRUSTED (enum kgenome_fn_trust; appended 2026-11-16, partition from metadata only): set by the function table's
@@ -144,6 +144,7 @@ enum kgenome_fn_isa {
 #define KGENOME_FN_S_UNDECLARED 0x800u  /* NOT a source: code of an extent that no metadata declares (trust NONE, "not declared by metadata"): a gap between declared functions, or the whole extent of an object with no metadata */
 #define KGENOME_FN_S_DERIVED_SEED 0x1000u       /* trust DERIVED: the descent started at this declared start (its own source bits stay beside this one) */
 #define KGENOME_FN_S_DERIVED_CALL 0x2000u       /* trust DERIVED: the target of a direct call the descent read */
+#define KGENOME_FN_S_POINTER 0x8000u       /* ELF tier 1: the address of code in a loaded word, a RELATIVE relocation, an instruction's immediate or `lea`, or main (the start routine's argument) */
 #define KGENOME_FN_S_DERIVED_JUMP 0x4000u       /* trust DERIVED: the target of a direct unconditional jump across code of something else (a tail call to a function no call names; fntab_derive.c promote_jumps) */
 /* A script entry (kind KGENOME_FN_SCRIPT) leaves `source` 0: every bit above names a binary's own
  * evidence (a symbol table, an unwind table, a decode), none of which a script has, and `kind`
@@ -165,10 +166,6 @@ enum kgenome_fn_isa {
 #define KGENOME_FN_F_BROKEN      0x0800u        /* a path of it runs into bytes that decode as nothing, or into the middle of an instruction another path read */
 #define KGENOME_FN_F_ASSUMED_RET 0x1000u        /* it was resolved as RETURNING by assumption: whether it returns depends on a recursion cycle (celllysis/cfg.h, B_ASSUMED) */
 #define KGENOME_FN_F_SHARED      0x2000u        /* a block its entry reaches is reached by another derived function's entry too; the block is the one of them with the lower entry */
-#define KGENOME_FN_F_NO_CALLER   0x4000u        /* (2026-11-17) an FDE whose CFA program marks the return address column UNDEFINED where it begins (DW_CFA_undefined: the
-						 * unwinder's outermost frame - a thread's or a process's first frame): no call enters it (fntab_fde.c cfa_ra) */
-#define KGENOME_FN_F_CFA_UNREAD  0x8000u        /* (2026-11-17) the FDE's CFA program could not be read up to where the function begins (truncated, an opcode this
-						 * does not step over, restore_state): whether its return address is undefined is not known; the unit stands */
 
 /*
  * HOW COMPLETE THE ANSWER IS, as a value (never a silent "none"): COMPLETE means the sources the object has were read to
@@ -191,17 +188,17 @@ enum kgenome_fntab_state {
 #define KGENOME_FNTAB_P_NO_CODE 0x80u   /* the code is not in the file: every executable section of a PE has no raw bytes (the image is built at run time: a packer's output), so the table is empty because there is nothing to read */
 #define KGENOME_FNTAB_P_UNDECLARED 0x400u /* "not declared by metadata": n_undeclared runs of code lie between the declared functions and are entries of trust NONE (source UNDECLARED) */
 #define KGENOME_FNTAB_P_NO_META 0x200u  /* "no function metadata": the object declares no function anywhere (no symbol, unwind, loader or Go table; the entry point alone does not split it), so each code extent is ONE unpartitioned entry of trust NONE (owner 2026-11-16: no guessing) */
-#define KGENOME_FNTAB_P_DERIVE_CAP 0x800u /* a bound of the derivation fired: its memory (KGENOME_FNTAB_DERIVE_BYTES, fntab.h) or its passes of tail-jump promotion (fntab_derive.c): the derived functions are what was read before it, a cut
+#define KGENOME_FNTAB_P_DERIVE_CAP 0x800u /* a bound of the derivation fired: its memory (KGENOME_FNTAB_DERIVE_BYTES, fntab.h, or the room the walk's ledger had left) or its passes of tail-jump promotion (fntab_derive.c): the derived functions are what was read before it, a cut
 					   * body is flagged INCOMPLETE, the rest of the undeclared code stays NONE (state OVER_BUDGET) */
 #define KGENOME_FNTAB_P_EVAL_SKIP 0x100u /* kgenome_script_funcs_build (PHP): an eval()-literal argument was recognised but NOT followed as a nested island - the recursion depth cap (EVAL_LIT_DEPTH) fired, its own braces did not balance, or an allocation failed; the bytes stay ordinary STRING data, as they were before this feature - never a silent truncation (rule 4) */
 
 /* The case the selector chose (fntab.h): which sources the object has and which strategies read them. */
 enum kgenome_fntab_case {
 	KGENOME_FNTAB_C_NONE = 0,       /* not an ELF/PE image, or invalid */
-	KGENOME_FNTAB_C_ELF_SYMTAB,
-	KGENOME_FNTAB_C_ELF_DYNSYM,
-	KGENOME_FNTAB_C_ELF_FDE,
-	KGENOME_FNTAB_C_ELF_WALK,
+	KGENOME_FNTAB_C_ELF_SYMTAB,     /* (no row since 2026-11-30: every ELF is C_ELF_WALK) */
+	KGENOME_FNTAB_C_ELF_DYNSYM,     /* (no row since 2026-11-30) */
+	KGENOME_FNTAB_C_ELF_FDE,        /* (no row since 2026-11-30) */
+	KGENOME_FNTAB_C_ELF_WALK,       /* every ELF (2026-11-30): the tier-1 walk's blocks (phenotype/fntab_build_elf.c) */
 	KGENOME_FNTAB_C_PE_PDATA,
 	KGENOME_FNTAB_C_PE_NONE,
 	KGENOME_FNTAB_C_PE_CLR,         /* managed image */
@@ -210,12 +207,13 @@ enum kgenome_fntab_case {
 	KGENOME_FNTAB_C_PE_NOCODE,      /* no executable section holds a byte of the file: nothing to table (P_NO_CODE) */
 	KGENOME_FNTAB_C_PE_ARM,         /* ARM64 or Thumb-2: the packed exception table (exact), the exports, the TLS callbacks; the walk does not decode this machine's PE (see fntab_pe_select.c) */
 	KGENOME_FNTAB_C_SCRIPT,         /* a script's own declaration shape (kgenome_script_funcs_build, celllysis/script_funcs.c); PHP only today, every other language is C_NONE */
-	KGENOME_FNTAB_C_ELF_META,       /* ELF with no exact source: the start-only loader/ABI tables (init/fini arrays, .ARM.exidx, the entry point) */
-	KGENOME_FNTAB_C_ELF_GO,         /* ELF with no symbol table and a Go function table (.gopclntab): exact */
+	KGENOME_FNTAB_C_ELF_META,       /* (no row since 2026-11-30) */
+	KGENOME_FNTAB_C_ELF_GO,         /* (no row since 2026-11-30) */
 	KGENOME_FNTAB_C_PE_META,        /* PE x86 / x64 with no exact source: the start-only tables (exports, TLS callbacks, CF guard / SafeSEH, the entry point) */
 	KGENOME_FNTAB_C_NO_META         /* no function metadata at all: one unpartitioned entry of trust NONE per code extent (P_NO_META) */
 };
-/* (KGENOME_FNTAB_C_ELF_WALK and KGENOME_FNTAB_C_PE_WALK name the cases of the entry walk, DISABLED by the owner 2026-11-16: no selector row answers them; kept so the numbering of the others does not move.) */
+/* (KGENOME_FNTAB_C_PE_WALK names the case of the PE entry walk, DISABLED by the owner 2026-11-16, and ELF_SYMTAB, ELF_DYNSYM, ELF_FDE, ELF_META, ELF_GO the ELF cases
+ * the tier-1 walk replaced on 2026-11-30: no selector row answers them; kept so the numbering of the others does not move.) */
 
 struct kgenome_func_set {
 	struct kgenome_func *v;     /* malloc'd; NULL when n is zero */
@@ -243,7 +241,6 @@ struct kgenome_func_set {
 	/* THE DERIVATION (phase 2, appended 2026-11-16, fntab_derive.c) */
 	uint32_t n_derive_into_high;        /* direct branch or call targets the descent met inside an exact (HIGH) body and not at its start: dropped */
 	uint32_t n_derive_skipped;          /* declared starts in undeclared code that derived nothing: another instruction set (an ARM Thumb start), bytes that are not code, an architecture with no control-flow rules */
-	uint32_t n_fde_refused;             /* (appended 2026-11-17) FDEs no symbol confirms that the descent found not to be one function: code leaves them, or they hold two entries (fntab_derive.c kgenome_fntab_fde_check); their bytes are undeclared */
 };
 
 /* A DECLARED START (round 4): a start-only source named it (entry, init/fini/preinit arrays, exports, TLS, SafeSEH, CF guard, .ARM.exidx, a size-0 or NOTYPE
@@ -316,6 +313,17 @@ uint32_t kgenome_funcs_start(const struct kgenome_func_set *fs, uint64_t off);
 void kgenome_funcs_remap(const uint8_t *par, uint64_t par_n,
 		     const struct kgenome_func_set *pf, const uint8_t *view,
 		     uint64_t view_n, struct kgenome_func_set *out);
+
+/*
+ * THE FUNCTIONS OF A VIEW THROUGH ITS BOUNDARY TABLE (offmap.h): what a function is in the parent is a PLACE, and the transform that made the view
+ * says where every place it was asked about went - so each range's start and end (asked of the transform: the caller made them marks) is carried
+ * through `m`, and nothing is searched. A range the transform took down to nothing (a cut library, a range inside a collapsed run) is not in the
+ * view: a function whose first range is gone is not in the set, a further range that is gone is dropped from its function. The set's case,
+ * state and partial are the parent's; its status is the remap's own (OK, or NOMEM: the parent's own status is said where the parent's set is made). Replaces the byte search for a view whose order the transform kept (2026-11-30: the tier-1
+ * table's thousands of small functions ran kgenome_funcs_remap's work bound out on an honest PE, corp300 171_120.bin "Limit reached").
+ */
+struct kgenome_offmap;
+void kgenome_funcs_remap_offmap(const struct kgenome_func_set *pf, const struct kgenome_offmap *m, struct kgenome_func_set *out);
 
 /*
  * The same, for a view whose byte order was changed (endian.h): each function is

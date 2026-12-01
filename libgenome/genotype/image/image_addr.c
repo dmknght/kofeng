@@ -69,11 +69,13 @@ uint64_t kgenome_image_addr_to_off(const struct kgenome_obj *obj, uint64_t addr)
 	if (obj->format == KGENOME_FMT_PE) {
 		const struct kgenome_pe_info *p = kgenome_obj_pe(obj);
 
-		/* PE stores an RVA, so the image base comes off first when the
-		 * caller handed over a virtual address. */
-		if (addr >= p->image_base)
-			addr -= p->image_base;
-		return kgenome_pe_rva_to_off(p, addr);
+		/* An ADDRESS, never an RVA: the image base comes off, and a value below it is no address of the image. T1-D8 (2026-11-30, M, fixed): a value
+		 * below the base was taken as an RVA, so the tier-1 walk's code pointers (an immediate, cfg_obj.c code_ptrs) made a small constant - a
+		 * count, a size, a flag word - a function start inside .text (lineage_flow pe32 rows). Every caller hands an address (a decoded target, a
+		 * rip, a data word checked against the image's range); an RVA is asked of kgenome_pe_rva_to_off. */
+		if (addr < p->image_base)
+			return KGENOME_BROKEN;
+		return kgenome_pe_rva_to_off(p, addr - p->image_base);
 	}
 	if (obj->format == KGENOME_FMT_ELF) {
 		uint64_t off;

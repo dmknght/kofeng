@@ -102,6 +102,10 @@ struct kgenome_cell_space {
 	int      raw;
 };
 
+/* What `held` answers for an offset its owner KNOWS is no instruction (the tier-1 walk of an ELF: an offset no path reached is not code, owner decision D3,
+ * kgenome_diag_walk_hold): the cursor then does not decode it and answers nothing. 0 still means "not held: decode it". */
+#define KGENOME_CELL_HELD_NOT_CODE 0xffffffffu
+
 /*
  * ---- THE CURSOR -----------------------------------------------------------
  *

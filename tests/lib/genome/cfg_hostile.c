@@ -4,6 +4,7 @@
  *   SHAPES      a 200000-block function (ladder, all branches to the end, deep nesting, a self loop, all but the entry
  *               unreachable): linear in the blocks - the time at 4x the size is under 8x - and under a few seconds
  *   TINY        an empty array, one instruction, a function that falls off its end
+ *   GAP         an instruction that does not follow the one before it starts a block nothing falls into (a further range of a function)
  *   PREFIXES    every prefix of random programs (a truncated instruction array): the graph is consistent
  *   RANDOM      random instruction fields (any op, any flags, targets anywhere, addresses near the top of the space):
  *               the graph's invariants hold, no crash
@@ -18,7 +19,8 @@
 #include <pthread.h>
 
 /* ---- consistency of any graph the lib returns ---- */
-static int cfg_consistent(const struct kgenome_cfg *g, uint32_t n_in)
+/* `in` (may be NULL: contiguous instructions): a block falls off with no successor at the last block or where the next block does not follow it in the bytes */
+static int cfg_consistent(const struct kgenome_cfg *g, uint32_t n_in, const struct kgenome_cell_insn *in)
 {
 	uint32_t k, sum = 0, n_blk = 0, n_edge = 0, *indeg, *stk, sp = 0;
 	uint8_t *reach;
@@ -46,7 +48,11 @@ static int cfg_consistent(const struct kgenome_cfg *g, uint32_t n_in)
 		case KGENOME_CFG_T_EXIT: ok &= out == 0; break;
 		case KGENOME_CFG_T_JUMP: ok &= out == 1 && b->succ[1] == KGENOME_CFG_NONE; break;
 		case KGENOME_CFG_T_COND: ok &= out >= 1 && b->succ[0] != KGENOME_CFG_NONE; break;
-		case KGENOME_CFG_T_FALL: ok &= out <= 1 && b->succ[1] == KGENOME_CFG_NONE && (out == 0 ? k + 1u == g->n_all : b->succ[0] == k + 1u); break;
+		case KGENOME_CFG_T_FALL:
+			ok &= out <= 1 && b->succ[1] == KGENOME_CFG_NONE &&
+			      (out == 0 ? k + 1u == g->n_all || (in && in[g->b[k + 1u].first - 1u].at_va + in[g->b[k + 1u].first - 1u].len != in[g->b[k + 1u].first].at_va)
+					: b->succ[0] == k + 1u);
+			break;
 		default: ok = 0;
 		}
 	}
@@ -150,7 +156,7 @@ static double run_shape(enum shape sh, uint32_t nb, int check, uint32_t *n_blk_o
 	CK(kgenome_cfg_sign(&sq, &s) == KGENOME_OK);
 	t1 = now_ms();
 	if (check)
-		CKM(cfg_consistent(&g, n_in), "shape %d, %u blocks: inconsistent", (int)sh, nb);
+		CKM(cfg_consistent(&g, n_in, in), "shape %d, %u blocks: inconsistent", (int)sh, nb);
 	if (n_blk_out)
 		*n_blk_out = g.n_blk;
 	kgenome_cfg_free(&g, NULL);
@@ -209,6 +215,33 @@ static void shapes(void)
 }
 
 /* ---- tiny ---- */
+/* 2026-11-30 (T1-D10 root, the frame over every range of a function): an instruction that does not follow the one before it in the bytes starts a
+ * block and nothing falls into it - the bytes between are not the function's (a further range: an epilogue reached across bytes nothing read).
+ * `nop; <gap>; nop; ret`: block 0 FALLs with no successor, block 1 starts at the instruction after the gap and is not reached; a jump to it does
+ * reach it. RED before: block 0 fell into block 1 (one block, or a fall edge across the gap). Why the old tests missed it: (b) every array was
+ * contiguous but the random one, whose invariant took a fall to the next block as the only fall (c: it pinned the old rule). */
+static void gap_fall(void)
+{
+	struct kgenome_cell_insn in[3];
+	struct kgenome_cfg_req rq;
+	struct kgenome_cfg g;
+
+	put(in, 0, KGENOME_CELL_NOP, KGENOME_BROKEN);
+	put(in, 1, KGENOME_CELL_NOP, KGENOME_BROKEN);
+	put(in, 2, KGENOME_CELL_RET, KGENOME_BROKEN);
+	in[1].at_va += 4u;              /* 0x400005: four bytes nobody read after the first nop */
+	in[2].at_va += 4u;
+	memset(&rq, 0, sizeof rq);
+	rq.in = in; rq.n_in = 3; rq.arch = KGENOME_ARCH_X86_64; rq.va_lo = 0x400000u; rq.va_hi = 0x400100u;
+	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_all == 2 && g.b[0].term == KGENOME_CFG_T_FALL && g.b[0].succ[0] == KGENOME_CFG_NONE &&
+	   g.b[1].first == 1u && !g.b[1].reach && g.n_blk == 1 && cfg_consistent(&g, 3, in));
+	kgenome_cfg_free(&g, NULL);
+	put(in, 0, KGENOME_CELL_JMP, 0x400005u);        /* jmp over the gap: the block after it is reached */
+	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_all == 2 && g.b[0].term == KGENOME_CFG_T_JUMP && g.b[0].succ[0] == 1u && g.b[1].reach &&
+	   cfg_consistent(&g, 3, in));
+	kgenome_cfg_free(&g, NULL);
+}
+
 static void tiny(void)
 {
 	struct kgenome_cell_insn in[2];
@@ -282,7 +315,7 @@ static void prefixes(void)
 								kgenome_cfg_build(&rq, &g));
 
 				CKM(st == KGENOME_OK || st == KGENOME_TRUNCATED, "%s prefix %u/%u: status %d", ISAS[ii].name, k, n, (int)st);
-				CKM(cfg_consistent(&g, k), "%s prefix %u/%u: inconsistent", ISAS[ii].name, k, n);
+				CKM(cfg_consistent(&g, k, in), "%s prefix %u/%u: inconsistent", ISAS[ii].name, k, n);
 				CK(sign_of(&g, 0, &s) == st);
 				kgenome_cfg_free(&g, NULL);
 			}
@@ -327,7 +360,7 @@ static void random_fields(void)
 		rq.bytes = (const uint8_t *)in; rq.bytes_len = crng_below(&rg, 2) ? n * sizeof *in : 7u;
 		rq.flags = crng_below(&rg, 2) ? KGENOME_CFG_F_SPLIT_EXITS : 0u;
 		(void)kgenome_cfg_build(&rq, &g);
-		CKM(cfg_consistent(&g, rq.n_in), "random %u: inconsistent", round);
+		CKM(cfg_consistent(&g, rq.n_in, in), "random %u: inconsistent", round);
 		(void)kgenome_cfg_sign(&(struct kgenome_cfg_sign_req){ .g = &g, .rounds = (uint8_t)crng_below(&rg, 4) }, &s);
 		kgenome_cfg_free(&g, NULL);
 		free(in);
@@ -382,7 +415,7 @@ static void budget(void)
 
 			if (st == KGENOME_OK) {
 				if (!first_ok_build) first_ok_build = b;
-				CKM(cfg_consistent(&g, n), "budget %llu: inconsistent", (unsigned long long)b);
+				CKM(cfg_consistent(&g, n, in), "budget %llu: inconsistent", (unsigned long long)b);
 			} else {
 				CKM(st == KGENOME_OVER_BUDGET && g.b == NULL && g.n_all == 0, "budget %llu: status %d", (unsigned long long)b, (int)st);
 				CKM(!first_ok_build, "budget %llu: refused after an OK at %llu (not monotone)", (unsigned long long)b, (unsigned long long)first_ok_build);
@@ -501,7 +534,7 @@ static void allocator(void)
 				CKM(total == 6, "the pipeline makes %u allocations (build 3: temporary, blocks, calls; sign 1; view 2)", total);
 			} else if (N <= total) {
 				CKM(sb == KGENOME_NOMEM || ss == KGENOME_NOMEM || sv == KGENOME_NOMEM, "N=%u: no stage said NOMEM (%d %d %d)", N, (int)sb, (int)ss, (int)sv);
-				CK(sb != KGENOME_OK || cfg_consistent(&g, n));
+				CK(sb != KGENOME_OK || cfg_consistent(&g, n, in));
 				CK(sb == KGENOME_NOMEM ? g.b == NULL : 1);
 				if (ss == KGENOME_NOMEM)
 					CK(s.n_key == 0);
@@ -599,6 +632,7 @@ int main(void)
 {
 	shapes();
 	tiny();
+	gap_fall();
 	prefixes();
 	random_fields();
 	budget();

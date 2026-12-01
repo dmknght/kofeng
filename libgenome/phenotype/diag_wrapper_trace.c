@@ -292,11 +292,13 @@ static uint32_t walk_held(void *priv, uint64_t off, uint64_t va, uint32_t left, 
 		}
 		if (i == KGENOME_DIAG_WALK_SEGS) {
 			wk->h_p = NULL;
-			return 0;
+			return kgenome_diag_walk_not_code(wk, off) ? KGENOME_CELL_HELD_NOT_CODE : 0u;
 		}
 	}
 	kgenome_diag_wrapper_trace_get_cell(&t, out);
-	if (out->at != off || out->len > left)
+	if (out->at != off)             /* (T1-D5) the record in hand begins elsewhere: `off` is in a gap of the trace, which is no code the walk reached (D3) */
+		return kgenome_diag_walk_not_code(wk, off) ? KGENOME_CELL_HELD_NOT_CODE : 0u;
+	if (out->len > left)
 		return 0;
 	wk->h_p = t.p;
 	wk->h_at = t.at;
@@ -320,7 +322,8 @@ static uint32_t walk_held(void *priv, uint64_t off, uint64_t va, uint32_t left, 
 
 int kgenome_diag_walk_hold(struct kgenome_cell_space *sp, struct kgenome_diag_walk *wk)
 {
-	if (!wk || !wk->built || !wk->has_trace || !wk->tr || wk->base != sp->base || wk->size != sp->size ||
+	/* a tier-1 walk is held even when its trace was refused (a cache): what it knows is not code is said from `starts`, the rest is decoded (D3) */
+	if (!wk || !wk->built || ((!wk->has_trace || !wk->tr) && !wk->reach) || wk->base != sp->base || wk->size != sp->size ||
 	    wk->arch != sp->arch)
 		return 0;
 	sp->held = walk_held;

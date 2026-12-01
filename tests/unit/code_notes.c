@@ -69,9 +69,9 @@ static void t_blob(void)
 	CK(is(note(&n, 7, KOF_NOTE_LABEL), ".L-7:  ; xrefs: 9 jcc"));
 	CK(note(&n, 7, KOF_NOTE_FUNC) == NULL);                 /* a jump's landing is a label and never a function */
 	CK(is(note(&n, 9, KOF_NOTE_COMMENT), "-> .L-7 (backward)"));
-	CK(is(note(&n, 11, KOF_NOTE_COMMENT), "-> fcn_00000010"));
+	CK(is(note(&n, 11, KOF_NOTE_COMMENT), "-> block_00000010"));
 	/* a call target the (empty) function table does not hold is not a function: a LABEL, spelled as the call that reaches it spells it (FUNC-12: the table is the one answer) */
-	CK(is(note(&n, 16, KOF_NOTE_LABEL), "fcn_00000010:  ; xrefs: b call"));
+	CK(is(note(&n, 16, KOF_NOTE_LABEL), "block_00000010:  ; xrefs: b call"));
 	CK(note(&n, 16, KOF_NOTE_FUNC) == NULL);
 	CK(is(note(&n, 24, KOF_NOTE_COMMENT), "linux: execve (11)"));  /* a blob: whose table is said */
 	CK(note(&n, 26, KOF_NOTE_COMMENT) == NULL);             /* ret says nothing */
@@ -109,7 +109,7 @@ static void t_other_reads(void)
 
 
 /*
- * THE NAME OF A FUNCTION NO SYMBOL NAMES IS ONE WORD, kof_func_name's. The disassembly said `sub_<offset>` and the CFG dialog `fcn_<offset>` for the same
+ * THE NAME OF A FUNCTION NO SYMBOL NAMES IS ONE WORD, kof_func_name's. The disassembly said `sub_<offset>` and the CFG dialog `block_<offset>` for the same
  * function: two spellings, in codenotes.c and sym_any.c. Old tests missed it (a) no test put the two surfaces side by side, and (c) each pinned only its
  * own spelling. Here every small offset is the target of a call, of a jump, and (with a table entry) of both: the FUNC note, the xref text and the comment
  * must be the API's string, character for character.
@@ -184,15 +184,15 @@ static void t_one_spelling(void)
 				f.off = offs[i];
 				kof_fcn_name(offs[i], a, cap);
 				CK(kof_func_name(&f, NULL, 0, NULL, 0, b, cap) == 0 && !strcmp(a, b) && strlen(a) < cap);
-				CK(!strncmp(a, "fcn_", cap < 5 ? cap - 1u : 4u));
+				CK(!strncmp(a, "block_", cap < 7 ? cap - 1u : 6u));
 			}
 		{
 			char a[24];
 
 			kof_fcn_name(0, a, sizeof a);
-			CK(!strcmp(a, "fcn_00000000"));
+			CK(!strcmp(a, "block_00000000"));
 			kof_fcn_name(0x123456789abcdef0ull, a, sizeof a);
-			CK(!strcmp(a, "fcn_123456789abcdef0"));
+			CK(!strcmp(a, "block_123456789abcdef0"));
 		}
 	}
 }
@@ -225,7 +225,7 @@ static void t_request(void)
 	for (i = 0; i < a.n && i < b.n && i < c.n; i++)
 		CK(a.v[i].at == b.v[i].at && a.v[i].kind == b.v[i].kind && !strcmp(kof_codenotes_text(&a, &a.v[i]), kof_codenotes_text(&b, &b.v[i])) &&
 		   a.v[i].at == c.v[i].at && !strcmp(kof_codenotes_text(&a, &a.v[i]), kof_codenotes_text(&c, &c.v[i])));
-	CK(is(note(&a, 16, KOF_NOTE_FUNC), "fcn_00000010:  ; xrefs: b call"));      /* the table entry that a call reaches: a function */
+	CK(is(note(&a, 16, KOF_NOTE_FUNC), "block_00000010:  ; xrefs: b call"));      /* the table entry that a call reaches: a function */
 	CK(note(&a, 16, KOF_NOTE_LABEL) == NULL);
 	CK(note(&a, 26, KOF_NOTE_FUNC) != NULL);                                     /* a table function nothing refers to: still a function */
 	kof_codenotes_free(&a);

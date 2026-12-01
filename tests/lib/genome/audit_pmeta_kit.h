@@ -48,6 +48,8 @@ struct ak_elf {
 	uint64_t size;          /* file size */
 	struct ak_sec sec[AK_MAXSEC];   /* sec[0] is the null section */
 	unsigned nsec;
+	uint64_t load;          /* 0: the PT_LOAD maps the whole file; else the bytes it maps from offset 0 (a linker maps the SHF_ALLOC part, not .symtab or
+				 * the section table: since 2026-11-30 every loaded word that names code seeds the walk, so a test of the walk maps what a real file does) */
 };
 
 static HK_UNUSED uint64_t ak_addr(const struct ak_elf *e, uint64_t off)
@@ -95,7 +97,7 @@ static HK_UNUSED size_t ak_elf_finish(uint8_t *img, size_t cap, struct ak_elf *e
 		ak16(img + 58, 64); ak16(img + 60, e->no_shdr ? 0 : e->nsec + 1); ak16(img + 62, e->no_shdr ? 0 : shs_idx);
 		if (e->etype != 1) {
 			ak32(img + 64, 1); ak32(img + 68, 5); ak64(img + 72, 0); ak64(img + 80, e->base); ak64(img + 88, e->base);
-			ak64(img + 96, size); ak64(img + 104, size); ak64(img + 112, 0x1000);
+			ak64(img + 96, e->load ? e->load : size); ak64(img + 104, e->load ? e->load : size); ak64(img + 112, 0x1000);
 		}
 	} else {
 		ak32(img + 24, e->entry);
@@ -106,7 +108,7 @@ static HK_UNUSED size_t ak_elf_finish(uint8_t *img, size_t cap, struct ak_elf *e
 		ak16(img + 46, 40); ak16(img + 48, e->no_shdr ? 0 : e->nsec + 1); ak16(img + 50, e->no_shdr ? 0 : shs_idx);
 		if (e->etype != 1) {
 			ak32(img + 52, 1); ak32(img + 56, 0); ak32(img + 60, e->base); ak32(img + 64, e->base);
-			ak32(img + 68, size); ak32(img + 72, size); ak32(img + 76, 5); ak32(img + 80, 0x1000);
+			ak32(img + 68, e->load ? e->load : size); ak32(img + 72, e->load ? e->load : size); ak32(img + 76, 5); ak32(img + 80, 0x1000);
 		}
 	}
 	if (e->no_shdr)

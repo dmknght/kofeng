@@ -234,7 +234,7 @@ void kof_sym_name_at(const uint8_t *blk, uint32_t n, const uint64_t *value,
 void kof_fcn_name(uint64_t off, char *out, size_t cap)
 {
 	if (cap)
-		snprintf(out, cap, "fcn_%08llx", (unsigned long long)off);
+		snprintf(out, cap, "block_%08llx", (unsigned long long)off);
 }
 
 /*
@@ -297,12 +297,12 @@ int kof_func_name(const struct kgenome_func *f, const uint8_t *blk, uint32_t n,
 	 * KGENOME_FN_SCRIPT entry for the mutation cut's "remainder" between real functions,
 	 * kv_mutation.c/kofexaminer_blocks.c) - is still "no function name" in the owner's own
 	 * words (2026-11-06): named by the 1-based source line its `off` sits on, `block_<N>`,
-	 * instead of the made-up fcn_<offset>, which never meant anything for a script anyway (a
+	 * instead of the made-up block_<offset>, which never meant anything for a script anyway (a
 	 * script has no "function" word for a bare file offset to imply the way a symbol-table
 	 * stripped ELF/PE function does). `off` is bounds-checked against `data_n` first, exactly
-	 * as the name span is above; past it, or with no `data` at all, falls to fcn_<offset> same
+	 * as the name span is above; past it, or with no `data` at all, falls to block_<offset> same
 	 * as before - never an out-of-bounds read. ELF/PE (kind != KGENOME_FN_SCRIPT) never takes
-	 * this branch and keeps fcn_<offset> exactly as it always has.
+	 * this branch and keeps block_<offset> exactly as it always has.
 	 */
 	if (f && f->kind == KGENOME_FN_SCRIPT && !f->name_len && data && f->off <= data_n) {
 		uint64_t ln = kof_script_line_of(data, f->off);
@@ -317,7 +317,7 @@ int kof_func_name(const struct kgenome_func *f, const uint8_t *blk, uint32_t n,
 		 * position again. Needs a column-counting twin of kof_script_line_of below (distance to
 		 * the nearest preceding '\n', or `off` itself when there is none before it) - not built.
 		 */
-		/* A MADE-UP NAME, like fcn_<offset>: returns 0, same as that fallback - neither is
+		/* A MADE-UP NAME, like block_<offset>: returns 0, same as that fallback - neither is
 		 * something the file's author wrote, both are positions dressed as names. */
 		snprintf(out, cap, "block_%llu", (unsigned long long)ln);
 		return 0;
@@ -329,7 +329,7 @@ int kof_func_name(const struct kgenome_func *f, const uint8_t *blk, uint32_t n,
 /* KNOWN DEFECT MTN-NAME-2 (2026-11-26, M) [sev M]: a hashed piece outside every function gets no name.
  * Trigger: CODE bytes before .text or between bodies (s00ae: 426 of 722 hashed units, e.g. off 0x270). Effect: the Blocks row
  * and kofexaminer --blocks show no func=. Reproducer: kofexaminer --blocks --db build/release/databases on the s00ae copy in
- * /mnt/games/normtest/perf_viewer. Fix: the existing rule (owner): no original name -> named by offset (kof_fcn_name, fcn_<off>),
+ * /mnt/games/normtest/perf_viewer. Fix: the existing rule (owner): no original name -> named by offset (kof_fcn_name, block_<off>),
  * applied to the piece's own offset when no function holds it. */
 int kof_unit_name(const struct kof_unit_name_req *rq, char *out, size_t cap)
 {

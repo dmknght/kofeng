@@ -636,7 +636,7 @@ static void script_functions(void)
 		 * RED on the code before this patch (struct kgenome_func had no name field at all, so
 		 * kof_func_name - the engine's ONE spelling, funcs.h's own header, the same call
 		 * kofexaminer_blocks.c's --blocks and kofviewer's Blocks table both make) always fell
-		 * back to fcn_<offset> for a script function. GREEN here: the owner's whole ask was
+		 * back to block_<offset> for a script function. GREEN here: the owner's whole ask was
 		 * "connect the mutation blocks to the function DISPLAY for scripting languages" -
 		 * this is that connection, through the one function every display path already calls,
 		 * not a new one.
@@ -647,12 +647,12 @@ static void script_functions(void)
 			kof_fcn_name(fs.v[0].off, want0, sizeof want0);
 			kof_fcn_name(fs.v[1].off, want1, sizeof want1);
 			check(kof_func_name(&fs.v[0], NULL, 0, (const uint8_t *)php, sizeof php - 1u, nm0, sizeof nm0) == 1 &&
-			      !strcmp(nm0, "tiny"), "tiny's own declared name, not fcn_<offset>");
+			      !strcmp(nm0, "tiny"), "tiny's own declared name, not block_<offset>");
 			check(kof_func_name(&fs.v[1], NULL, 0, (const uint8_t *)php, sizeof php - 1u, nm1, sizeof nm1) == 1 &&
-			      !strcmp(nm1, "outer"), "outer's own declared name, not fcn_<offset>, and not inner's (the nested one the dedup folded away)");
+			      !strcmp(nm1, "outer"), "outer's own declared name, not block_<offset>, and not inner's (the nested one the dedup folded away)");
 			/* a script function is never confused with the made-up name of its OWN offset */
 			check(strcmp(nm0, want0) != 0 && strcmp(nm1, want1) != 0,
-			      "a real declared name is never the same text as the made-up fcn_<offset> one");
+			      "a real declared name is never the same text as the made-up block_<offset> one");
 			/* data_n too small for the captured span (a caller handing in fewer bytes than the
 			 * table was built from, or a mismatched object): falls back cleanly, never reads
 			 * past what it was given. */
@@ -660,7 +660,7 @@ static void script_functions(void)
 			      !strcmp(nm0, want0), "a short data_n is refused, not read out of bounds");
 			/* NULL data with a real name_len: the same clean fallback, not a NULL deref. */
 			check(kof_func_name(&fs.v[0], NULL, 0, NULL, 0, nm0, sizeof nm0) == 0 && !strcmp(nm0, want0),
-			      "no object bytes at all: fcn_<offset>, not a crash");
+			      "no object bytes at all: block_<offset>, not a crash");
 		}
 	}
 
@@ -822,7 +822,7 @@ static void script_block_naming(void)
 			      !strcmp(nm, "block_2"),
 			      "an anonymous closure (one newline before its own \"function\") is block_2, the 1-based line it starts on");
 			check(strcmp(nm, fallback) != 0,
-			      "and never the binary's own fcn_<offset> - a script has no \"function\" word for a bare offset to imply");
+			      "and never the binary's own block_<offset> - a script has no \"function\" word for a bare offset to imply");
 		}
 		kgenome_funcs_free(&fs);
 	}
@@ -905,7 +905,7 @@ static void script_block_naming(void)
 
 	/*
 	 * REGRESSION GUARD, the one that matters most: an ELF/PE entry (kind != KGENOME_FN_SCRIPT) with
-	 * no symbol is UNCHANGED - still exactly fcn_<offset>, byte for byte, even with real `data`
+	 * no symbol is UNCHANGED - still exactly block_<offset>, byte for byte, even with real `data`
 	 * handed in (so the new branch could fire if the kind check were ever dropped or widened by
 	 * accident; this is the test that would catch that).
 	 */
@@ -918,7 +918,7 @@ static void script_block_naming(void)
 		f.off = 0x1234u; f.len = 16u; f.kind = KGENOME_FN_FUNC; f.name_len = 0u;
 		kof_fcn_name(f.off, want, sizeof want);
 		check(kof_func_name(&f, NULL, 0, bin, sizeof bin, nm, sizeof nm) == 0 && !strcmp(nm, want),
-		      "an ELF/PE function nothing names is still fcn_<offset>, unaffected by the script fallback");
+		      "an ELF/PE function nothing names is still block_<offset>, unaffected by the script fallback");
 	}
 
 	/* A NAMED script function is unaffected: the name span branch returns before the new one is

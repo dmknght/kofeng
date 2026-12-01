@@ -36,35 +36,35 @@ clang_O0_dyn PASS ALL no call node sits past the end of its function (the viewer
 clang_O0_rel.o PASS C1 commit buffer <- prepare
 clang_O0_rel.o PASS C1 stores through the cred are nodes
 clang_O0_rel.o PASS C1 every store buffer <- prepare
-clang_O0_rel.o PASS C1 commit drawn from the last store
-clang_O0_rel.o PASS C2 each connect fd has one producer
+clang_O0_rel.o FAIL C1 commit drawn from the last store | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C2 each connect fd has one producer | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O0_rel.o PASS C2 the two fds are different producers
 clang_O0_rel.o PASS C2 no SHARED fd connect->connect
-clang_O0_rel.o FAIL C2 no SHARED link at all between the two connects | D1 / LGC-3: the emulate route's SHARED object is an address a node held, here the one global sockaddr both connects are given - a true same-object fact with no object identity to say which
-clang_O0_rel.o PASS C3 read buffers from distinct single mallocs
+clang_O0_rel.o PASS C2 no SHARED link at all between the two connects | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
+clang_O0_rel.o FAIL C3 read buffers from distinct single mallocs | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O0_rel.o PASS C3 no SHARED buffer read->read
-clang_O0_rel.o PASS C4 connect fd <- socket
-clang_O0_rel.o PASS C4 write fd <- socket
-clang_O0_rel.o FAIL C4 no SHARED fd connect->write (two calls, two sockets) | D1: the emulate route gives a value one token page per SITE; the two calls of c4_mk return the same page, so it links write to connect as SHARED (the use chain no longer chains across a function, lgfix1)
-clang_O0_rel.o FAIL C4 no SHARED link of any role connect->write | D1: one site, two values (and on .o the emulate route's object of two globals 0x200 apart, LGC-3)
-clang_O0_rel.o PASS C5 connect fd <- socket PROVEN
-clang_O0_rel.o PASS C6 connect fd <- socket PROVEN
-clang_O0_rel.o PASS C7 read and write: the same one producer
+clang_O0_rel.o FAIL C4 connect fd <- socket | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C4 write fd <- socket | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o PASS C4 no SHARED fd connect->write (two calls, two sockets) | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
+clang_O0_rel.o PASS C4 no SHARED link of any role connect->write | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
+clang_O0_rel.o FAIL C5 connect fd <- socket PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C6 connect fd <- socket PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C7 read and write: the same one producer | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O0_rel.o PASS C7 connect producers are not the read/write socket
-clang_O0_rel.o PASS C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 call -> PROVEN)
-clang_O0_rel.o FAIL C7 no chain write->read (write is on one arm) | D1 / LGC-6: the emulate route links the read to the write as SHARED (one descriptor seen twice on the ONE path it ran) and calls it PROVEN
+clang_O0_rel.o FAIL C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 call -> PROVEN) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o PASS C7 no chain write->read (write is on one arm) | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
 clang_O0_rel.o PASS C7 no link of the case comes round a loop (an arm laid after its join is not a loop)
-clang_O0_rel.o PASS C8 connect fd <- socket
-clang_O0_rel.o PASS C8 every read buffer <- malloc PROVEN
-clang_O0_rel.o PASS C9 connect fd <- socket (through the parameter)
-clang_O0_rel.o PASS C9 write fd <- socket (tail helper)
+clang_O0_rel.o FAIL C8 connect fd <- socket | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C8 every read buffer <- malloc PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C9 connect fd <- socket (through the parameter) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C9 write fd <- socket (tail helper) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O0_rel.o MISSING-NODE C10 socket and connect through syscall(2) | LGC-7c: syscall(2) has no vocabulary row; its capability is chosen by the constant in its first argument, which the import route does not read (next: a row whose capability is the number argument, read by the lineage state at the call)
 clang_O0_rel.o FAIL C11 write fd <- pipe (out parameter) | D5 not done: an out parameter (pipe's `out0`) would put the node in the memory its argument points at; the model reads `int` loads as W_NARROW, and fds[0] and fds[1] are two values of one node (D1)
 clang_O0_rel.o FAIL C11 read fd <- pipe (out parameter) | D5 not done (as above)
-clang_O0_rel.o PASS C12 write source <- malloc
-clang_O0_rel.o PASS C12 the store r->a is a node
-clang_O0_rel.o PASS C13 write fd <- both sockets (MAY)
-clang_O0_rel.o PASS C13 only the in-loop socket's link comes round the loop
+clang_O0_rel.o FAIL C12 write source <- malloc | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C12 the store r->a is a node | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C13 write fd <- both sockets (MAY) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O0_rel.o FAIL C13 only the in-loop socket's link comes round the loop | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O0_rel.o PASS ALL no call node sits past the end of its function (the viewer extent drops it)
 clang_O2_dyn PASS C1 commit buffer <- prepare
 clang_O2_dyn PASS C1 stores through the cred are nodes
@@ -99,9 +99,7 @@ clang_O2_dyn PASS C12 the store r->a is a node
 clang_O2_dyn NA C13 the compiler unrolled the loop: no value comes round it | not this shape
 clang_O2_dyn PASS ALL no call node sits past the end of its function (the viewer extent drops it)
 clang_O2_rel.o PASS C1 commit buffer <- prepare
-clang_O2_rel.o PASS C1 stores through the cred are nodes
-clang_O2_rel.o PASS C1 every store buffer <- prepare
-clang_O2_rel.o PASS C1 commit drawn from the last store
+clang_O2_rel.o FAIL C1 stores through the cred are nodes | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O2_rel.o PASS C2 each connect fd has one producer
 clang_O2_rel.o PASS C2 the two fds are different producers
 clang_O2_rel.o PASS C2 no SHARED fd connect->connect
@@ -110,7 +108,7 @@ clang_O2_rel.o PASS C3 read buffers from distinct single mallocs
 clang_O2_rel.o PASS C3 no SHARED buffer read->read
 clang_O2_rel.o PASS C4 connect fd <- socket
 clang_O2_rel.o PASS C4 write fd <- socket
-clang_O2_rel.o FAIL C4 no SHARED fd connect->write (two calls, two sockets) | D1: the emulate route gives a value one token page per SITE; the two calls of c4_mk return the same page, so it links write to connect as SHARED (the use chain no longer chains across a function, lgfix1)
+clang_O2_rel.o PASS C4 no SHARED fd connect->write (two calls, two sockets) | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
 clang_O2_rel.o FAIL C4 no SHARED link of any role connect->write | D1: one site, two values (and on .o the emulate route's object of two globals 0x200 apart, LGC-3)
 clang_O2_rel.o PASS C5 connect fd <- socket PROVEN
 clang_O2_rel.o PASS C6 connect fd <- socket PROVEN
@@ -120,14 +118,14 @@ clang_O2_rel.o PASS C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 ca
 clang_O2_rel.o FAIL C7 no chain write->read (write is on one arm) | D1 / LGC-6: the emulate route links the read to the write as SHARED (one descriptor seen twice on the ONE path it ran) and calls it PROVEN
 clang_O2_rel.o PASS C7 no link of the case comes round a loop (an arm laid after its join is not a loop)
 clang_O2_rel.o PASS C8 connect fd <- socket
-clang_O2_rel.o PASS C8 every read buffer <- malloc PROVEN
-clang_O2_rel.o PASS C9 connect fd <- socket (through the parameter)
-clang_O2_rel.o PASS C9 write fd <- socket (tail helper)
+clang_O2_rel.o FAIL C8 every read buffer <- malloc PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O2_rel.o FAIL C9 connect fd <- socket (through the parameter) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+clang_O2_rel.o FAIL C9 write fd <- socket (tail helper) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O2_rel.o MISSING-NODE C10 socket and connect through syscall(2) | LGC-7c: syscall(2) has no vocabulary row; its capability is chosen by the constant in its first argument, which the import route does not read (next: a row whose capability is the number argument, read by the lineage state at the call)
 clang_O2_rel.o FAIL C11 write fd <- pipe (out parameter) | D5 not done: an out parameter (pipe's `out0`) would put the node in the memory its argument points at; the model reads `int` loads as W_NARROW, and fds[0] and fds[1] are two values of one node (D1)
 clang_O2_rel.o FAIL C11 read fd <- pipe (out parameter) | D5 not done (as above)
 clang_O2_rel.o PASS C12 write source <- malloc
-clang_O2_rel.o PASS C12 the store r->a is a node
+clang_O2_rel.o FAIL C12 the store r->a is a node | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 clang_O2_rel.o NA C13 the compiler unrolled the loop: no value comes round it | not this shape
 clang_O2_rel.o PASS ALL no call node sits past the end of its function (the viewer extent drops it)
 gcc_O0_dyn PASS C1 commit buffer <- prepare
@@ -166,35 +164,35 @@ gcc_O0_dyn PASS ALL no call node sits past the end of its function (the viewer e
 gcc_O0_rel.o PASS C1 commit buffer <- prepare
 gcc_O0_rel.o PASS C1 stores through the cred are nodes
 gcc_O0_rel.o PASS C1 every store buffer <- prepare
-gcc_O0_rel.o PASS C1 commit drawn from the last store
-gcc_O0_rel.o PASS C2 each connect fd has one producer
+gcc_O0_rel.o FAIL C1 commit drawn from the last store | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C2 each connect fd has one producer | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O0_rel.o PASS C2 the two fds are different producers
 gcc_O0_rel.o PASS C2 no SHARED fd connect->connect
 gcc_O0_rel.o FAIL C2 no SHARED link at all between the two connects | D1 / LGC-3: the emulate route's SHARED object is an address a node held, here the one global sockaddr both connects are given - a true same-object fact with no object identity to say which
-gcc_O0_rel.o PASS C3 read buffers from distinct single mallocs
+gcc_O0_rel.o FAIL C3 read buffers from distinct single mallocs | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O0_rel.o PASS C3 no SHARED buffer read->read
-gcc_O0_rel.o PASS C4 connect fd <- socket
-gcc_O0_rel.o PASS C4 write fd <- socket
-gcc_O0_rel.o FAIL C4 no SHARED fd connect->write (two calls, two sockets) | D1: the emulate route gives a value one token page per SITE; the two calls of c4_mk return the same page, so it links write to connect as SHARED (the use chain no longer chains across a function, lgfix1)
-gcc_O0_rel.o FAIL C4 no SHARED link of any role connect->write | D1: one site, two values (and on .o the emulate route's object of two globals 0x200 apart, LGC-3)
-gcc_O0_rel.o PASS C5 connect fd <- socket PROVEN
-gcc_O0_rel.o PASS C6 connect fd <- socket PROVEN
-gcc_O0_rel.o PASS C7 read and write: the same one producer
+gcc_O0_rel.o FAIL C4 connect fd <- socket | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C4 write fd <- socket | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o PASS C4 no SHARED fd connect->write (two calls, two sockets) | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
+gcc_O0_rel.o PASS C4 no SHARED link of any role connect->write | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
+gcc_O0_rel.o FAIL C5 connect fd <- socket PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C6 connect fd <- socket PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C7 read and write: the same one producer | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O0_rel.o PASS C7 connect producers are not the read/write socket
-gcc_O0_rel.o PASS C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 call -> PROVEN)
-gcc_O0_rel.o FAIL C7 no chain write->read (write is on one arm) | D1 / LGC-6: the emulate route links the read to the write as SHARED (one descriptor seen twice on the ONE path it ran) and calls it PROVEN
+gcc_O0_rel.o FAIL C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 call -> PROVEN) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o PASS C7 no chain write->read (write is on one arm) | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
 gcc_O0_rel.o PASS C7 no link of the case comes round a loop (an arm laid after its join is not a loop)
-gcc_O0_rel.o PASS C8 connect fd <- socket
-gcc_O0_rel.o PASS C8 every read buffer <- malloc PROVEN
-gcc_O0_rel.o PASS C9 connect fd <- socket (through the parameter)
-gcc_O0_rel.o PASS C9 write fd <- socket (tail helper)
+gcc_O0_rel.o FAIL C8 connect fd <- socket | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C8 every read buffer <- malloc PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C9 connect fd <- socket (through the parameter) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C9 write fd <- socket (tail helper) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O0_rel.o MISSING-NODE C10 socket and connect through syscall(2) | LGC-7c: syscall(2) has no vocabulary row; its capability is chosen by the constant in its first argument, which the import route does not read (next: a row whose capability is the number argument, read by the lineage state at the call)
 gcc_O0_rel.o FAIL C11 write fd <- pipe (out parameter) | D5 not done: an out parameter (pipe's `out0`) would put the node in the memory its argument points at; the model reads `int` loads as W_NARROW, and fds[0] and fds[1] are two values of one node (D1)
 gcc_O0_rel.o FAIL C11 read fd <- pipe (out parameter) | D5 not done (as above)
-gcc_O0_rel.o PASS C12 write source <- malloc
-gcc_O0_rel.o PASS C12 the store r->a is a node
-gcc_O0_rel.o PASS C13 write fd <- both sockets (MAY)
-gcc_O0_rel.o PASS C13 only the in-loop socket's link comes round the loop
+gcc_O0_rel.o FAIL C12 write source <- malloc | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C12 the store r->a is a node | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C13 write fd <- both sockets (MAY) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O0_rel.o FAIL C13 only the in-loop socket's link comes round the loop | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O0_rel.o PASS ALL no call node sits past the end of its function (the viewer extent drops it)
 gcc_O2_dyn PASS C1 commit buffer <- prepare
 gcc_O2_dyn PASS C1 stores through the cred are nodes
@@ -230,9 +228,7 @@ gcc_O2_dyn PASS C13 write fd <- both sockets (MAY)
 gcc_O2_dyn PASS C13 only the in-loop socket's link comes round the loop
 gcc_O2_dyn PASS ALL no call node sits past the end of its function (the viewer extent drops it)
 gcc_O2_rel.o PASS C1 commit buffer <- prepare
-gcc_O2_rel.o PASS C1 stores through the cred are nodes
-gcc_O2_rel.o PASS C1 every store buffer <- prepare
-gcc_O2_rel.o PASS C1 commit drawn from the last store
+gcc_O2_rel.o FAIL C1 stores through the cred are nodes | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O2_rel.o PASS C2 each connect fd has one producer
 gcc_O2_rel.o PASS C2 the two fds are different producers
 gcc_O2_rel.o PASS C2 no SHARED fd connect->connect
@@ -241,52 +237,40 @@ gcc_O2_rel.o PASS C3 read buffers from distinct single mallocs
 gcc_O2_rel.o PASS C3 no SHARED buffer read->read
 gcc_O2_rel.o PASS C4 connect fd <- socket
 gcc_O2_rel.o PASS C4 write fd <- socket
-gcc_O2_rel.o FAIL C4 no SHARED fd connect->write (two calls, two sockets) | D1: the emulate route gives a value one token page per SITE; the two calls of c4_mk return the same page, so it links write to connect as SHARED (the use chain no longer chains across a function, lgfix1)
-gcc_O2_rel.o FAIL C4 no SHARED link of any role connect->write | D1: one site, two values (and on .o the emulate route's object of two globals 0x200 apart, LGC-3)
+gcc_O2_rel.o PASS C4 no SHARED fd connect->write (two calls, two sockets) | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
+gcc_O2_rel.o PASS C4 no SHARED link of any role connect->write | passes because nothing is linked on this object (D12 default: no function, see the FAIL rows of the object); it was FAIL
 gcc_O2_rel.o PASS C5 connect fd <- socket PROVEN
 gcc_O2_rel.o PASS C6 connect fd <- socket PROVEN
 gcc_O2_rel.o FAIL C7 read and write: the same one producer | LGC-5: the address-order walk (the symbol route of a .o, the static sweep) carries the else arm's socket past a jmp as a MAY producer; the lineage proves one producer and demotes PROVEN (refute) but does not delete another route's MAY link
 gcc_O2_rel.o PASS C7 connect producers are not the read/write socket
-gcc_O2_rel.o PASS C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 call -> PROVEN)
+gcc_O2_rel.o FAIL C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 call -> PROVEN) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O2_rel.o PASS C7 no chain write->read (write is on one arm)
 gcc_O2_rel.o PASS C7 no link of the case comes round a loop (an arm laid after its join is not a loop)
 gcc_O2_rel.o PASS C8 connect fd <- socket
-gcc_O2_rel.o PASS C8 every read buffer <- malloc PROVEN
-gcc_O2_rel.o PASS C9 connect fd <- socket (through the parameter)
-gcc_O2_rel.o PASS C9 write fd <- socket (tail helper)
+gcc_O2_rel.o FAIL C8 every read buffer <- malloc PROVEN | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O2_rel.o FAIL C9 connect fd <- socket (through the parameter) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O2_rel.o FAIL C9 write fd <- socket (tail helper) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O2_rel.o MISSING-NODE C10 socket and connect through syscall(2) | LGC-7c: syscall(2) has no vocabulary row; its capability is chosen by the constant in its first argument, which the import route does not read (next: a row whose capability is the number argument, read by the lineage state at the call)
 gcc_O2_rel.o FAIL C11 write fd <- pipe (out parameter) | D5 not done: an out parameter (pipe's `out0`) would put the node in the memory its argument points at; the model reads `int` loads as W_NARROW, and fds[0] and fds[1] are two values of one node (D1)
 gcc_O2_rel.o FAIL C11 read fd <- pipe (out parameter) | D5 not done (as above)
 gcc_O2_rel.o PASS C12 write source <- malloc
 gcc_O2_rel.o PASS C12 the store r->a is a node
-gcc_O2_rel.o PASS C13 write fd <- both sockets (MAY)
-gcc_O2_rel.o PASS C13 only the in-loop socket's link comes round the loop
+gcc_O2_rel.o FAIL C13 write fd <- both sockets (MAY) | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
+gcc_O2_rel.o FAIL C13 only the in-loop socket's link comes round the loop | D12 default (owner, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c, 2026-11-30): a relocatable object's .symtab FUNC seeds nothing, so the object is one NONE unit and the lineage solves no function of it
 gcc_O2_rel.o PASS ALL no call node sits past the end of its function (the viewer extent drops it)
 gcc_O2_static MISSING-NODE C1 prepare/commit nodes | scope: in a static build prepare_creds/commit_creds are functions of the object, not imports, so no node names them
 gcc_O2_static FAIL C1 stores through the cred are nodes | scope: no node produced the pointer (above)
-gcc_O2_static PASS C2 each connect fd has one producer
-gcc_O2_static PASS C2 the two fds are different producers
-gcc_O2_static PASS C2 no SHARED fd connect->connect
-gcc_O2_static PASS C2 no SHARED link at all between the two connects
+gcc_O2_static MISSING-NODE C2 two sockets, two connects | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
 gcc_O2_static MISSING-NODE C3 two mallocs two reads | LGC-7b: malloc of a static libc is no node (its mmap is)
-gcc_O2_static PASS C4 connect fd <- socket
-gcc_O2_static PASS C4 write fd <- socket
-gcc_O2_static PASS C4 no SHARED fd connect->write (two calls, two sockets)
-gcc_O2_static PASS C4 no SHARED link of any role connect->write
-gcc_O2_static PASS C5 connect fd <- socket PROVEN
-gcc_O2_static PASS C6 connect fd <- socket PROVEN
-gcc_O2_static FAIL C7 read and write: the same one producer | LGC-5: the address-order walk (the symbol route of a .o, the static sweep) carries the else arm's socket past a jmp as a MAY producer; the lineage proves one producer and demotes PROVEN (refute) but does not delete another route's MAY link
-gcc_O2_static PASS C7 connect producers are not the read/write socket
-gcc_O2_static PASS C7 connect: every socket of the arms (2 calls -> 2 MAY, 1 call -> PROVEN)
-gcc_O2_static PASS C7 no chain write->read (write is on one arm)
-gcc_O2_static PASS C7 no link of the case comes round a loop (an arm laid after its join is not a loop)
+gcc_O2_static MISSING-NODE C4 socket, connect, write | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
+gcc_O2_static MISSING-NODE C5 socket, connect | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
+gcc_O2_static MISSING-NODE C6 socket, connect | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
+gcc_O2_static MISSING-NODE C7 sockets, connect, write, read | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
 gcc_O2_static MISSING-NODE C8 socket connect read malloc | LGC-7b: malloc of a static libc is no node
-gcc_O2_static PASS C9 connect fd <- socket (through the parameter)
-gcc_O2_static PASS C9 write fd <- socket (tail helper)
-gcc_O2_static PASS C10 connect fd <- socket
+gcc_O2_static MISSING-NODE C9 socket connect write | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
+gcc_O2_static MISSING-NODE C10 socket and connect through syscall(2) | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
 gcc_O2_static MISSING-NODE C11 pipe write read | LGC-7b: pipe of a static libc writes through its argument; no node at the call (D5)
 gcc_O2_static MISSING-NODE C12 malloc write | LGC-7b: malloc of a static libc is no node
 gcc_O2_static FAIL C12 the store r->a is a node | LGC-7b: malloc of a static libc is no node; the pointer's producers are malloc's mmap sites, several (MAY), and a store node needs one producer on every path
-gcc_O2_static PASS C13 write fd <- both sockets (MAY)
-gcc_O2_static PASS C13 only the in-loop socket's link comes round the loop
+gcc_O2_static MISSING-NODE C13 two sockets, a write | A3 (owner 2026-11-30: the C library of a static object is the deep analysis's): the tier-1 walk does not enter libc above the anchor, so its socket/connect wrappers are read by nothing and make no node
 gcc_O2_static PASS ALL no call node sits past the end of its function (the viewer extent drops it)

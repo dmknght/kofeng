@@ -60,8 +60,24 @@ int kgenome_cfg_isa_returns(const struct kgenome_cfg_isa *isa, const struct kgen
  * the word is read back from `bytes` (`n` of them, `code_be`: the code is big-endian). Every other row: no. The block layer asks before it follows a call. */
 int kgenome_cfg_isa_interworks(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n, int code_be);
 int kgenome_cfg_isa_linked(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *prev, const struct kgenome_cell_insn *in);
+/* Is `in` a DIRECT or indirect call by itself: a CALL of the decoder, or a branch that links (MIPS bltzal / bgezal, `bal`: cfg_isa.c). The ARM linked pair is
+ * kgenome_cfg_isa_linked (it needs the instruction before). */
+int kgenome_cfg_isa_call(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in);
 /* The trap a compiler puts behind a call that does not return: ud2 / udf on every row, x86 `hlt` and `int3` (cfg_isa.c). */
 int kgenome_cfg_isa_trap(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n);
+
+/* WHAT AN INSTRUCTION DOES TO THE STACK POINTER, for one question: does the place a jump reaches free a frame it did not build (cfg_obj.c, block fact
+ * KGENOME_CFG_OBJ_K_FREES; read by the function table's tail-jump rule, fntab_derive.c promote_jumps). A tail call leaves with the stack as its function
+ * was entered, so what it reaches never frees stack before it takes some. x86 and x86-64 rows only (cfg_isa.c); every other row answers UNKNOWN, which
+ * decides nothing (named limit: ARM `pop`/`ldm sp!`, AArch64 `ldp ..., [sp], #n`, MIPS `addiu sp, sp, n` are the next rows). `bytes`/`n`: the object
+ * (x86 `leave` is told by its opcode byte). */
+enum kgenome_cfg_sp {
+	KGENOME_CFG_SP_NONE = 0,                /* does not move it (a call: its callee gives back what it takes) */
+	KGENOME_CFG_SP_RAISE,                   /* frees stack: pop, leave, add sp +n, lea sp [sp+n] or [bp+d], mov sp, bp */
+	KGENOME_CFG_SP_LOWER,                   /* takes stack: push, sub sp +n, add sp -n, and sp (alignment) */
+	KGENOME_CFG_SP_UNKNOWN                  /* writes it some other way, or the row does not say */
+};
+enum kgenome_cfg_sp kgenome_cfg_isa_sp(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n);
 
 /* Is this a syscall instruction (the SYSCALL class, or `int N` where the row says so)? Asked of every instruction twice by the builder: inline, the
  * common answer is one compare (measured: 29.4 M Ir of 245 M in kgenome_cfg_build as a call, over 1.85 M instructions). */
@@ -71,6 +87,37 @@ static inline int kgenome_cfg_isa_is_syscall(const struct kgenome_cfg_isa *isa, 
 		return 1;
 	return in->op == KGENOME_CELL_INT && isa->int_syscall && in->n_op && in->o[0].kind == KGENOME_CELL_O_IMM && in->o[0].imm == isa->int_syscall;
 }
+
+/* A call that is a node of the shape (cfg_sign.c, THE SHAPE GRAPH) and is counted by the floor (cfg_anchor.c): every call of a reachable block but a system call.
+ * One test, so the signature and the floor cannot count different calls. */
+static inline int kgenome_cfg_shape_call(const struct kgenome_cfg_call *c)
+{
+	return c->kind != KGENOME_CFG_CK_SYSCALL;
+}
+
+/* ---- the jump table of an indirect jump (cfg_switch.c): ONE reader for the function's graph (cfg_build.c) and the object's descent (cfg_obj.c) ---- */
+
+/* An address is 8 bytes wide on these architectures (a code pointer, a jump table entry of an absolute table). */
+static inline int kgenome_cfg_wide(unsigned arch)
+{
+	return arch == KGENOME_ARCH_X86_64 || arch == KGENOME_ARCH_ARM64 || arch == KGENOME_ARCH_PPC64 || arch == KGENOME_ARCH_MIPS64;
+}
+
+/* The table an indirect jump reads: entry k is the `esize`-byte word at VA table + k * esize, sign-extended when `sext`, and the target is it plus `add`
+ * (0 for an absolute table; the table's own address for a PIC table of deltas). `index` is the register that selects the entry and `ipos` where it is read;
+ * `bound` the last index the code allows, when `have_bound`. */
+struct kgenome_cfg_jtab {
+	uint64_t table, add, bound;
+	uint32_t ipos;
+	uint8_t esize, sext, have_bound, index;
+};
+
+/* The table of the indirect jump in[ji], from a backward slice over in[lo, ji) (instructions in execution order, decoded once by the caller). 1: found. */
+int kgenome_cfg_jtab_find(const struct kgenome_cell_insn *in, uint32_t lo, uint32_t ji, int wide, struct kgenome_cfg_jtab *out);
+/* The bound a `cmp index_reg, imm` (and its jcc) in in[lo, hi) states; `taken`: the path took that jcc. 1: found. */
+int kgenome_cfg_jtab_bound_in(const struct kgenome_cell_insn *in, uint32_t lo, uint32_t hi, uint8_t index_reg, int taken, uint64_t *bound);
+/* The target an entry `word` (as read, zero-extended) names. */
+uint64_t kgenome_cfg_jtab_target(const struct kgenome_cfg_jtab *t, uint64_t word, int wide);
 
 /* ---- memory and the budget (cfg_build.c) ---- */
 

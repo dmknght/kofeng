@@ -15,6 +15,7 @@
 #include "../../libkofeng/kofcore/kofmod/kofsig.h"
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
 #include <phenotype/diag_private.h>
+#include <phenotype/diag_wrapper_private.h>
 #include <phenotype/codemap.h>
 #include "../../libkofeng/analyzers/genome_obj.h"
 
@@ -193,7 +194,28 @@ int main(void)
 	CK(kgenome_codemap_build(&gobj, img, SZ, NULL, wk, &b) == 1);
 	printf("  with walk: %llu decodes, %llu of them an instruction in the code\n", (unsigned long long)g_calls, (unsigned long long)g_ok_code);
 	CK(g_ok_code == 0u);                            /* what the trace holds is not decoded again; bytes that do not decode are tried once */
-	CK(a.n == b.n && a.n_to == b.n_to && !memcmp(a.v, b.v, (size_t)a.n * sizeof *a.v));
+	/* FLIP 2026-11-30 (owner D3: code no path reaches is not decoded by any reader): with the tier-1 walk the map holds what a path reached, so it is the
+	 * linear map's refs at reached instruction starts - every ref of B starts where a path reached, the same ref as A's at that offset when A has one, and
+	 * every ref of A at a reached start is in B */
+	{
+		uint32_t j, k = 0, in_b = 0, bad = 0, a_reached = 0;
+
+		for (j = 0; j < b.n; j++) {
+			if (kgenome_diag_walk_not_code(wk, b.v[j].at))
+				bad++;
+			while (k < a.n && a.v[k].at < b.v[j].at)
+				k++;
+			if (k < a.n && a.v[k].at == b.v[j].at) {
+				in_b++;
+				if (memcmp(&a.v[k], &b.v[j], sizeof a.v[k]))
+					bad++;
+			}
+		}
+		for (j = 0; j < a.n; j++)
+			a_reached += !kgenome_diag_walk_not_code(wk, a.v[j].at);
+		printf("  with walk: %u refs (%u of the linear map's %u at reached starts are among them)\n", b.n, in_b, a_reached);
+		CK(bad == 0 && b.n > 0u && in_b == a_reached);
+	}
 	kgenome_codemap_free(&a);
 	kgenome_codemap_free(&b);
 	kgenome_funcs_free(&fs);

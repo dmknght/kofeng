@@ -127,8 +127,8 @@ int kgenome_lineage_fn_get(const struct kgenome_lineage *L, uint32_t fi, struct 
 
 	/* AN UNPARTITIONED EXTENT IS NOT A FUNCTION (trust NONE: the object declares no function, fntab_build.c): it has no entry to solve from and no callers, so it is
 	 * neither solved nor a call target here; its nodes stay unlinked by the static lineage. LIMIT, named: such an object gets links only from the emulate route (next:
-	 * the emulate-gap route reads the same table). A function's further ranges (a chained .pdata part, kgenome_funcs_range) are not read here: the solve covers range 0,
-	 * so a node in a far part maps to its function (kgenome_funcs_at) and is not reached by that function's solve (limit; next: the frame over every range).
+	 * the emulate-gap route reads the same table). A function's further ranges (kgenome_funcs_range) are read with it from its entry on (kgenome_frame_code_run,
+	 * 2026-11-30: the frame over every range); a range below the entry is not (the limit in frame.h).
 	 * TODO(owner): default applied 2026-11-16 = NONE units are not solved (measured cost: links apt 118->114, set356 8696->7402, pe120 1137->931, every loss
 	 * in code no metadata declares); the alternative is solving a NONE unit from the entry point until the emulate-gap route exists.
 	 * A DERIVED function (phase 2, fntab_derive.c: an entry the descent reached and the blocks it reaches) IS solved: it has an entry and a proven body.
@@ -281,6 +281,10 @@ int kgenome_lineage_slot_pop(const struct kgenome_lineage *L, uint64_t slot)
  * a function that is one `jmp [slot]` is the import. See kgenome_lineage_state_call for why the count is known or the
  * stack pointer is not. PE x86 only: the one ABI whose callee pops.
  */
+/* (T1-D9, fixed 2026-11-30: the epilogue a jump reached across unread bytes was split into a function of its own and the body lost its `ret N`; the
+ * epilogue is now the body's further range, fntab_derive.c promote_jumps, and a part's `ret N` counts for its function through kgenome_funcs_at.)
+ * LIMIT: a function whose every return is a tail jump pops what its callee pops, which is not read here (its count stays unknown; next: the
+ * tail callee's count when the function has no return of its own). */
 static int pops_build(struct kgenome_lineage *L)
 {
 	const struct kgenome_codemap *cm;

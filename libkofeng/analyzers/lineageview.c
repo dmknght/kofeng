@@ -1,5 +1,7 @@
 /*
  * lineageview.c - kof_lineageview_build: see lineageview.h.
+ * What generating a lineage SIGNATURE from this view still lacks (open, owner 2026-11-29): the block
+ * "DESIGN UNDER DISCUSSION" above the [+ Add] menu in kofexamine/kv_chooser_open.inc.
  */
 #define _GNU_SOURCE
 

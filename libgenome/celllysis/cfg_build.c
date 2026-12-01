@@ -96,6 +96,12 @@ void kgenome_cfg_free(struct kgenome_cfg *g, const struct kgenome_cfg_mem *mem)
 	memset(g, 0, sizeof *g);
 }
 
+/* Does instruction `i` (> 0) start where the one before it ends: the bytes run on into it. */
+static int follows(const struct kgenome_cell_insn *in, uint32_t i)
+{
+	return in[i - 1u].at_va + in[i - 1u].len == in[i].at_va;
+}
+
 /* Passes 1-3: classes, targets, leaders. Returns a status (BAD_INPUT: addresses not increasing). */
 static enum kgenome_status classify(const struct kgenome_cfg_req *r, const struct kgenome_cfg_isa *isa, uint32_t *tj,
 				    uint8_t *cls, int *degraded, int *slot_missing, uint32_t *n_calls_all)
@@ -110,8 +116,8 @@ static enum kgenome_status classify(const struct kgenome_cfg_req *r, const struc
 		if (i && in[i].at_va <= in[i - 1u].at_va)
 			return KGENOME_BAD_INPUT;
 		tj[i] = KGENOME_CFG_NONE;
-		if (in[i].op == KGENOME_CELL_CALL || kgenome_cfg_isa_is_syscall(isa, &in[i]))
-			(*n_calls_all)++;
+		if (kgenome_cfg_isa_call(isa, &in[i]) || kgenome_cfg_isa_is_syscall(isa, &in[i]))
+			(*n_calls_all)++;               /* (a MIPS `bal` is a call: kgenome_cfg_isa_call, T1T-5) */
 		/* FNR-1 fix (2026-11-04): a one-byte int3/hlt is the mark of a non-returning call (the MSVC
 		 * "call does not return" idiom: `call X; int3`) only when it sits right after a CALL in this
 		 * same instruction stream. An int3 found anywhere else in the body (instrumented or obfuscated
@@ -182,6 +188,11 @@ static enum kgenome_status classify(const struct kgenome_cfg_req *r, const struc
 			cls[e + 1u] |= F_LEAD;
 		i = e + 1u;
 	}
+	/* An instruction that does not follow the one before it in the bytes starts a block: what lies between is not this function's (a further range of a
+	 * function, kgenome_funcs_range: an epilogue a jump reaches across bytes nothing read; bytes that decoded as nothing). Nothing falls into it (below). */
+	for (i = 1; i < n; i++)
+		if (!follows(in, i) && !(cls[i] & F_SLOT))
+			cls[i] |= F_LEAD;               /* (a delay slot stays its branch's) */
 	/* pass 3: local targets */
 	for (i = 0; i < n; i++) {
 		const unsigned x = cls[i] & X_MASK;
@@ -263,132 +274,9 @@ static uint32_t term_at(const uint8_t *cls, uint32_t first, uint32_t n_insn)
  *     not chased").
  */
 
-/* The constant base VA of MEM operand `o`, encoded by `owner` (needed for a RIP-relative `disp`): 1 when it is one of
- * the two shapes this resolver trusts (an absolute address - truncated to what a 4-byte-wide addressing mode can
- * encode - or `[rip+disp]`), as kgenome_cell_slot_of (cell_slot.c) trusts for the single-slot case; 0 for a register
- * base (a further hop, not chased: see the NAMED LIMITS note above) or fs:/gs: (thread data, never a table). */
-static int switch_const_base(const struct kgenome_cell_insn *owner, const struct kgenome_cell_operand *o, uint64_t *base_va)
-{
-	if (o->seg != KGENOME_CELL_REG_NONE && o->seg != KGENOME_CELL_SEG_DS)
-		return 0;
-	if (o->flags & KGENOME_CELL_OF_RIPREL) {
-		if (owner->at_va == KGENOME_BROKEN)
-			return 0;
-		*base_va = owner->at_va + owner->len + (uint64_t)o->disp;
-		return 1;
-	}
-	if (o->reg != KGENOME_CELL_REG_NONE)
-		return 0;
-	*base_va = o->size >= 8u ? (uint64_t)o->disp : (uint64_t)o->disp & 0xffffffffu;
-	return 1;
-}
-
-/* Is `o` a packed array of pointers this resolver can read: a scaled index (a non-scaled MEM is a single slot, not a
- * table), an entry width of 4 or 8 bytes equal to the scale (a stride that does not match the read width is a shape
- * - e.g. a byte/word-indexed delta table - this round does not chase), and a constant base. */
-static int switch_table_shape(const struct kgenome_cell_insn *owner, const struct kgenome_cell_operand *o, uint64_t *base_va)
-{
-	if (o->kind != KGENOME_CELL_O_MEM || o->index == KGENOME_CELL_REG_NONE)
-		return 0;
-	if (o->size != 4u && o->size != 8u)
-		return 0;
-	if (o->scale != o->size)
-		return 0;
-	return switch_const_base(owner, o, base_va);
-}
-
-/* Steps 1-2: the table of the indirect jmp at `ji` (whose own block is `[first, ji]`). Case (a): `jmp [...]` reads
- * its own operand. Case (b): `jmp reg` backward-scans [first, ji) - THIS BLOCK ONLY - for the nearest instruction
- * that writes `reg`; a MOV/MOVZX/MOVSX/LEA with an explicit destination operand naming `reg` and an explicit MEM
- * source of a table shape resolves it (one hop); anything else (an implicit write, a non-load opcode, no producer
- * in the block at all) is UNRESOLVED. */
-static int switch_find_table(const struct kgenome_cell_insn *in, uint32_t first, uint32_t ji, uint64_t *base_va,
-			     uint8_t *index_reg, uint32_t *entry_size)
-{
-	const struct kgenome_cell_insn *j = &in[ji];
-	const struct kgenome_cell_operand *o = j->n_op ? &j->o[0] : NULL;
-	uint32_t p;
-
-	if (!o)
-		return 0;
-	if (o->kind == KGENOME_CELL_O_MEM) {
-		if (!switch_table_shape(j, o, base_va))
-			return 0;
-		*index_reg = o->index;
-		*entry_size = o->size;
-		return 1;
-	}
-	if (o->kind != KGENOME_CELL_O_REG || o->reg == KGENOME_CELL_REG_NONE)
-		return 0;
-	for (p = ji; p > first;) {
-		const struct kgenome_cell_insn *pi = &in[--p];
-		const struct kgenome_cell_operand *mem = NULL;
-		int has_dst = 0;
-		uint32_t k;
-
-		if (!(pi->wmask & (1ull << o->reg)))
-			continue;
-		if (pi->op != KGENOME_CELL_MOV && pi->op != KGENOME_CELL_MOVZX && pi->op != KGENOME_CELL_MOVSX && pi->op != KGENOME_CELL_LEA)
-			return 0;        /* writes the register, but not a load this resolver trusts: one hop only */
-		for (k = 0; k < pi->n_op; k++) {
-			if (pi->o[k].kind == KGENOME_CELL_O_REG && pi->o[k].reg == o->reg)
-				has_dst = 1;
-			else if (pi->o[k].kind == KGENOME_CELL_O_MEM)
-				mem = &pi->o[k];
-		}
-		if (!has_dst || !mem || !switch_table_shape(pi, mem, base_va))
-			return 0;
-		*index_reg = mem->index;
-		*entry_size = mem->size;
-		return 1;
-	}
-	return 0;        /* no producer in this block (cfg.h step 2: a chain across blocks is not chased) */
-}
-
-/*
- * Step 3: THE BOUND THE CODE STATES - the nearest `cmp index_reg, imm` in `in[lo, hi)`, read with the conditional jump after it in the range when there
- * is one: the path into the table holds idx <= imm when it fell through `ja` or took `jbe`, idx < imm when it fell through `jae` or took `jb` (bound
- * imm - 1); `taken`: the path reached the table through that jump taken. A guard of another kind (signed, equality, the default on the other side) states
- * no bound (0: the cost bound applies, and says so). A cmp with no jump in the range (the guard is the predecessor's terminator, outside it) keeps imm.
- * Before (audit AUD-7, 2026-11-16, M): the immediate of the nearest cmp OR `sub` was the bound and the jump was not read - `cmp idx, N; jae` read one
- * entry past the table, and a `sub idx, k` (a rebase, no bound) was one. x86 condition codes (the tttn nibble: B 2, AE 3, BE 6, A 7).
- */
-static int switch_find_bound_in(const struct kgenome_cell_insn *in, uint32_t lo, uint32_t hi, uint8_t index_reg, int taken, uint64_t *bound)
-{
-	uint32_t p = hi, j = KGENOME_CFG_NONE;
-
-	while (p > lo) {
-		const struct kgenome_cell_insn *pi = &in[--p];
-
-		if (pi->op == KGENOME_CELL_JCC) {
-			j = p;
-			continue;
-		}
-		if (pi->op == KGENOME_CELL_CMP && pi->n_op == 2u && pi->o[0].kind == KGENOME_CELL_O_REG && pi->o[0].reg == index_reg &&
-		    pi->o[1].kind == KGENOME_CELL_O_IMM) {
-			const uint64_t imm = pi->o[1].imm;
-			unsigned cond;
-
-			if (j == KGENOME_CFG_NONE) {
-				*bound = imm;
-				return 1;
-			}
-			cond = in[j].cond ^ (taken ? 1u : 0u);  /* taken: the path holds the opposite of what falling through holds */
-			if (cond == 7u) {
-				*bound = imm;
-				return 1;
-			}
-			if (cond == 3u && imm) {
-				*bound = imm - 1u;
-				return 1;
-			}
-			return 0;
-		}
-		if (pi->wmask & (1ull << index_reg))
-			j = KGENOME_CFG_NONE;   /* the index written after a cmp further back: that cmp does not bound it */
-	}
-	return 0;
-}
+/* Steps 1-3 (the table, its index and the bound the code states) are the ONE jump-table reader, cfg_switch.c (kgenome_cfg_jtab_find, kgenome_cfg_jtab_bound_in),
+ * shared with the object's descent (cfg_obj.c): a backward slice over the block. It now resolves the PIC table of signed deltas and a rebased index too
+ * (2026-11-30, tier 1): the limit named above is lifted. */
 
 /* Step 3's "at most one predecessor block" (cfg.h): `pred1[k]` is the ONE block whose succ[0]/succ[1] targets `k`,
  * when there is exactly one; KGENOME_CFG_NONE for zero or several (never chased further - no chain of blocks).
@@ -419,20 +307,21 @@ static void switch_preds(const struct kgenome_cfg_block *b, uint32_t nb, uint32_
 }
 
 /* Append one resolved target (an instruction index) to the function's switch_tgt array, doubling it as cfg_build.c's
- * other products are grown - budget-checked by the total size, through the caller's allocator. 0 on a refusal
- * (OVER_BUDGET or NOMEM): the caller stops reading this table (cfg.h: a cap is reported, not silent), but every
- * target already pushed - for this site and any earlier one - stays. */
-static int switch_tgt_push(const struct kgenome_cfg_req *r, struct kgenome_cfg *out, uint32_t v)
+ * other products are grown - budget-checked by the total size, through the caller's allocator. KGENOME_OK, or WHICH refusal:
+ * KGENOME_OVER_BUDGET (the allowance) or KGENOME_NOMEM (the allocator) - T1T-8, fixed 2026-11-30: both were 0 and read as NOMEM.
+ * On a refusal the caller stops reading this table (cfg.h: a cap is reported, not silent), but every target already pushed -
+ * for this site and any earlier one - stays. */
+static enum kgenome_status switch_tgt_push(const struct kgenome_cfg_req *r, struct kgenome_cfg *out, uint32_t v)
 {
 	if (out->n_switch_tgt == out->switch_cap_) {
 		const uint32_t newcap = out->switch_cap_ ? out->switch_cap_ * 2u : 64u;
 		uint32_t *nv;
 
 		if (kgenome_cfg_over(r->budget, (uint64_t)newcap * sizeof *nv))
-			return 0;
+			return KGENOME_OVER_BUDGET;
 		nv = kgenome_cfg_alloc(&r->mem, (size_t)newcap * sizeof *nv);
 		if (!nv)
-			return 0;
+			return KGENOME_NOMEM;
 		if (out->switch_tgt) {
 			memcpy(nv, out->switch_tgt, (size_t)out->n_switch_tgt * sizeof *nv);
 			kgenome_cfg_release(&r->mem, out->switch_tgt, (size_t)out->switch_cap_ * sizeof *nv);
@@ -441,7 +330,7 @@ static int switch_tgt_push(const struct kgenome_cfg_req *r, struct kgenome_cfg *
 		out->switch_cap_ = newcap;
 	}
 	out->switch_tgt[out->n_switch_tgt++] = v;
-	return 1;
+	return KGENOME_OK;
 }
 
 /* Pass 6: see the family comment above. Reads at most KGENOME_CFG_SWITCH_MAX_CASES entries (or the found bound,
@@ -457,6 +346,7 @@ static enum kgenome_status resolve_switches(const struct kgenome_cfg_req *r, con
 	uint32_t *pred1 = NULL;
 	enum kgenome_status st = KGENOME_OK;
 	int have_preds = 0, abort_all = 0;
+	const int wide = kgenome_cfg_wide(r->arch);
 	uint32_t k;
 
 	if (!r->switch_src.read_at)
@@ -464,6 +354,7 @@ static enum kgenome_status resolve_switches(const struct kgenome_cfg_req *r, con
 	for (k = 0; k < nb && !abort_all; k++) {
 		const uint32_t ji = term_at(cls, b[k].first, b[k].n_insn);
 		const struct kgenome_cell_insn *j = &r->in[ji];
+		struct kgenome_cfg_jtab jt;
 		uint64_t base_va = 0, bound = 0;
 		uint8_t index_reg = KGENOME_CELL_REG_NONE;
 		uint32_t entry_size = 0, cap_cases, start, n = 0;
@@ -473,9 +364,13 @@ static enum kgenome_status resolve_switches(const struct kgenome_cfg_req *r, con
 			continue;
 		if (j->op != KGENOME_CELL_JMP || !(j->flags & KGENOME_CELL_F_INDIRECT))
 			continue;
-		if (!switch_find_table(r->in, b[k].first, ji, &base_va, &index_reg, &entry_size))
+		if (!kgenome_cfg_jtab_find(r->in, b[k].first, ji, wide, &jt))
 			continue;        /* UNRESOLVED (step 1-2): left as a plain EXIT, exactly as before */
-		have_bound = switch_find_bound_in(r->in, b[k].first, ji, index_reg, 0, &bound);
+		base_va = jt.table;
+		index_reg = jt.index;
+		entry_size = jt.esize;
+		have_bound = jt.have_bound;
+		bound = jt.bound;
 		if (!have_bound) {
 			if (!have_preds) {
 				if (kgenome_cfg_over(r->budget, (uint64_t)nb * sizeof *pred1)) {
@@ -494,7 +389,7 @@ static enum kgenome_status resolve_switches(const struct kgenome_cfg_req *r, con
 				const uint32_t pb = pred1[k];
 				const uint32_t pji = term_at(cls, b[pb].first, b[pb].n_insn);
 
-				have_bound = switch_find_bound_in(r->in, b[pb].first, pji + 1u, index_reg, b[pb].succ[0] == k, &bound);
+				have_bound = kgenome_cfg_jtab_bound_in(r->in, b[pb].first, pji + 1u, index_reg, b[pb].succ[0] == k, &bound);
 			}
 		}
 		cap_cases = (have_bound && bound < (uint64_t)KGENOME_CFG_SWITCH_MAX_CASES - 1u) ? (uint32_t)bound + 1u : KGENOME_CFG_SWITCH_MAX_CASES;
@@ -509,22 +404,26 @@ static enum kgenome_status resolve_switches(const struct kgenome_cfg_req *r, con
 
 			if (!r->switch_src.read_at(r->switch_src.user, base_va + (uint64_t)n * entry_size, raw, entry_size))
 				break;
-			tva = entry_size == 8u
+			tva = kgenome_cfg_jtab_target(&jt, entry_size == 8u
 				? (r->be ? ((uint64_t)raw[0] << 56 | (uint64_t)raw[1] << 48 | (uint64_t)raw[2] << 40 | (uint64_t)raw[3] << 32 |
 					    (uint64_t)raw[4] << 24 | (uint64_t)raw[5] << 16 | (uint64_t)raw[6] << 8 | raw[7])
 					 : ((uint64_t)raw[7] << 56 | (uint64_t)raw[6] << 48 | (uint64_t)raw[5] << 40 | (uint64_t)raw[4] << 32 |
 					    (uint64_t)raw[3] << 24 | (uint64_t)raw[2] << 16 | (uint64_t)raw[1] << 8 | raw[0]))
 				: (r->be ? ((uint64_t)raw[0] << 24 | (uint64_t)raw[1] << 16 | (uint64_t)raw[2] << 8 | raw[3])
-					 : ((uint64_t)raw[3] << 24 | (uint64_t)raw[2] << 16 | (uint64_t)raw[1] << 8 | raw[0]));
+					 : ((uint64_t)raw[3] << 24 | (uint64_t)raw[2] << 16 | (uint64_t)raw[1] << 8 | raw[0])), wide);
 			if (tva < r->va_lo || tva >= r->va_hi)
 				break;
 			idx = find_va(r->in, r->n_in, tva);
 			if (idx == KGENOME_CFG_NONE)
 				break;
-			if (!switch_tgt_push(r, out, idx)) {
-				st = kgenome_status_merge(st, KGENOME_NOMEM);
-				abort_all = 1;
-				break;
+			{
+				const enum kgenome_status ps = switch_tgt_push(r, out, idx);
+
+				if (ps != KGENOME_OK) {
+					st = kgenome_status_merge(st, ps);
+					abort_all = 1;
+					break;
+				}
 			}
 		}
 		if (n) {
@@ -632,7 +531,9 @@ enum kgenome_status kgenome_cfg_build(const struct kgenome_cfg_req *r, struct kg
 	for (k = 0; k < nb; k++) {
 		const uint32_t t = term_at(cls, b[k].first, b[k].n_insn);
 		const unsigned x = cls[t] & X_MASK;
-		const uint32_t next = k + 1u < nb ? k + 1u : KGENOME_CFG_NONE;
+		/* the next block, when this one runs into it: the bytes are contiguous (a gap is not this function's: falling into it leaves). An annulled
+		 * delay slot is the next block whatever its bytes (it is the branch's own slot). */
+		const uint32_t next = k + 1u < nb && follows(r->in, b[k + 1u].first) ? k + 1u : KGENOME_CFG_NONE;
 
 		b[k].term = KGENOME_CFG_T_FALL;
 		if (cls[t] & F_ANNUL_SLOT) {
@@ -654,8 +555,8 @@ enum kgenome_status kgenome_cfg_build(const struct kgenome_cfg_req *r, struct kg
 				/* CL-3: taken runs the slot block (wired to the target above); not-taken
 				 * skips the slot entirely, straight to whatever follows it. */
 				b[k].term = KGENOME_CFG_T_COND;
-				b[k].succ[0] = next;
-				b[k].succ[1] = (next != KGENOME_CFG_NONE && next + 1u < nb) ? next + 1u : KGENOME_CFG_NONE;
+				b[k].succ[0] = k + 1u < nb ? k + 1u : KGENOME_CFG_NONE;
+				b[k].succ[1] = k + 2u < nb && follows(r->in, b[k + 2u].first) ? k + 2u : KGENOME_CFG_NONE;
 			} else if (tj[t] != KGENOME_CFG_NONE) {
 				b[k].term = KGENOME_CFG_T_COND;
 				b[k].succ[0] = bo[tj[t]];
@@ -725,7 +626,7 @@ enum kgenome_status kgenome_cfg_build(const struct kgenome_cfg_req *r, struct kg
 			const int sys = kgenome_cfg_isa_is_syscall(isa, &r->in[q]);
 
 			out->n_sys += (uint32_t)sys;
-			if (r->in[q].op == KGENOME_CELL_CALL || sys) {
+			if (sys || kgenome_cfg_isa_call(isa, &r->in[q])) {
 				struct kgenome_cfg_call *c = &out->call[out->n_call++];
 
 				c->insn = q;

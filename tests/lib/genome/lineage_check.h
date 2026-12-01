@@ -85,6 +85,56 @@ static LA_UNUSED unsigned lg_cap_of_site(const struct lg_prog *p, int target, in
 	return kgenome_nucleo_cap_of_name(lg_namespace(target), lg_import_name(target, p->site_api[s]));
 }
 
+/* 1 when expression `e` (or one inside it) is the API call of site `s`. */
+static LA_UNUSED int lg_expr_has_site(const struct lg_prog *p, int e, int s)
+{
+	return e >= 0 && ((p->ex[e].kind == LG_E_API && p->ex[e].site == s) || lg_expr_has_site(p, p->ex[e].arg[0], s) ||
+			  lg_expr_has_site(p, p->ex[e].arg[1], s));
+}
+
+/* 1 when block `b` (or a block nested in it) holds the API call of site `s`. */
+static LA_UNUSED int lg_block_has_site(const struct lg_prog *p, int b, int s)
+{
+	int i;
+
+	if (b < 0)
+		return 0;
+	for (i = 0; i < p->blk[b].n; i++) {
+		const struct lg_stmt *st = &p->st[p->blk[b].st[i]];
+
+		if (lg_expr_has_site(p, st->e, s))
+			return 1;
+		if ((st->kind == LG_S_IF || st->kind == LG_S_WHILE) && (lg_block_has_site(p, st->a, s) || lg_block_has_site(p, st->b, s)))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * 1 when call site `s` is in code a path reaches: not inside a function's dead region (the statements after its last jump). FLIP 2026-11-30 (D3: code
+ * no path reaches is not decoded by any reader): a call in the dead region is no node and no link, on every image and with every stage.
+ */
+static LA_UNUSED int lg_site_reached(const struct lg_prog *p, int s)
+{
+	int f;
+
+	for (f = 0; f < p->nf; f++)
+		if (p->fn[f].dead >= 0 && lg_block_has_site(p, p->fn[f].dead, s))
+			return 0;
+	return 1;
+}
+
+/* The call sites of the program in code a path reaches (lg_site_reached). */
+static LA_UNUSED uint32_t lg_reached_sites(const struct lg_prog *p)
+{
+	uint32_t n = 0;
+	int s;
+
+	for (s = 0; s < p->nsite; s++)
+		n += (uint32_t)lg_site_reached(p, s);
+	return n;
+}
+
 /* The links the oracle says the program has. */
 static LA_UNUSED void lg_expected(struct lg_links *out, const struct lg_oracle *o, const struct lg_prog *p,
 			const struct lg_cg *c, const struct lg_img *g, int target)
@@ -240,13 +290,11 @@ static LA_UNUSED void lg_actual(struct lg_links *out, const struct lg_scan *sc)
 
 /*
  * 1 when every link the engine holds is one the oracle has, and no MUST of the engine's is a MAY of the oracle's: the
- * comparison for an object whose functions the engine had to find for itself. A stripped ELF is cut where its calls
- * and jumps say a function begins, and a loop's back edge that follows a jump looks like the thunk a libc starts a
- * function with - so the partition is the engine's to get wrong, a link is found or lost with it, and what must hold is
- * that no link the engine does hold is false.
+ * comparison for programs the engine is specified to lose links in (lg_soft), where what must hold is that no link the
+ * engine does hold is false. FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader): a link of a dead
+ * region is no longer accepted whatever its strength (the region was read as a function a stripped cut made of it).
  */
-static LA_UNUSED int lg_subset(const struct lg_links *want, const struct lg_links *dead, const struct lg_links *got, const char *what,
-		     int *found)
+static LA_UNUSED int lg_subset(const struct lg_links *want, const struct lg_links *got, const char *what, int *found)
 {
 	int i, j, ok = 1;
 
@@ -256,12 +304,6 @@ static LA_UNUSED int lg_subset(const struct lg_links *want, const struct lg_link
 		for (j = 0; j < want->n; j++)
 			if (want->v[j].child == got->v[i].child && want->v[j].parent == got->v[i].parent &&
 			    want->v[j].role == got->v[i].role && (!got->v[i].must || want->v[j].must))
-				hit = 1;
-		/* Code nothing reaches that the cut made the start of a "function" is read as one, and what it holds is
-		 * true of it: a link of such a region, whichever strength, is not a false one. */
-		for (j = 0; j < dead->n; j++)
-			if (dead->v[j].child == got->v[i].child && dead->v[j].parent == got->v[i].parent &&
-			    dead->v[j].role == got->v[i].role)
 				hit = 1;
 		if (!hit) {
 			printf("  %s: a link the oracle does not have: child %x parent %x role %u %s\n", what, got->v[i].child,
@@ -380,9 +422,9 @@ static const char *lg_target_name(int t)
  * oracle has the producers that reached it (a bit each), whether some execution brought a constant (LG_CONSTV) and whether some
  * brought something nothing names (LG_OTHER). The engine's unresolved set must hold the input exactly when the second is
  * true: an unknown part is never reported as resolved, and a constant or a producer is never reported as unknown.
- * Checked on the image that keeps its symbols (the engine's functions are the program's); on a stripped one the engine's
- * partition is its own and so is what it cannot see. An input the oracle never saw reached (a bit for nothing) is code nothing
- * runs - dead - and may be listed or not.
+ * Checked on both twins: FLIP 2026-11-30 (the symbol table is neither a function source nor a seed) the functions are the walk's
+ * whether the image keeps its symbols or not (it was checked on the image with symbols only). An input the oracle never saw
+ * reached (a bit for nothing) is code nothing runs - dead - and may be listed or not.
  */
 static LA_UNUSED unsigned lg_oblig_why(const struct lg_scan *sc, uint32_t at_off, uint8_t role, int *listed)
 {
@@ -530,8 +572,9 @@ static HK_UNUSED int lg_each(unsigned feat, int n, uint64_t seed0, const unsigne
 				continue;
 			}
 			if (oracle) {
-				lg_oracle(&o, &p, (*oracle & KGENOME_LINEAGE_S_SUMM) != 0, (*oracle & KGENOME_LINEAGE_S_LOCS) != 0,
-					  (*oracle & KGENOME_LINEAGE_S_SEED) != 0);
+				/* FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader): the dead region is no function's and the
+				 * SEED stage has nothing to enter, so the oracle never runs it as a root, with the stage or without */
+				lg_oracle(&o, &p, (*oracle & KGENOME_LINEAGE_S_SUMM) != 0, (*oracle & KGENOME_LINEAGE_S_LOCS) != 0, 0);
 				if (o.runs >= 400000) {
 					lg_skip[1]++;
 					continue;
@@ -557,8 +600,7 @@ static HK_UNUSED int lg_each(unsigned feat, int n, uint64_t seed0, const unsigne
 static int lg_camp_one(void *user, const struct lg_prog *p, const struct lg_cg *c, const struct lg_img *g,
 		       const struct lg_oracle *o, int target, int strip, uint64_t s)
 {
-	static struct lg_links want, got, dead;
-	static struct lg_oracle od;
+	static struct lg_links want, got;
 	struct lg_camp *k = user;
 	struct lg_scan sc;
 	char what[96];
@@ -572,20 +614,25 @@ static int lg_camp_one(void *user, const struct lg_prog *p, const struct lg_cg *
 	lg_actual(&got, &sc);
 	snprintf(what, sizeof what, "seed %llu %s%s stages %u", (unsigned long long)s, lg_target_name(target),
 		 strip ? " stripped" : "", k->stages);
-	if (strip || lg_soft) {
-		/* what the dead regions hold, read as the functions a stripped cut may make of them */
-		lg_oracle(&od, p, k->summ, k->mem, 1);
-		lg_expected(&dead, &od, p, c, g, target);
-		if (!lg_subset(&want, &dead, &got, what, k->found))
+	/*
+	 * FLIP 2026-11-30 (the symbol table is neither a function source nor a seed; D3: code no path reaches is not decoded): the functions of a stripped
+	 * twin are the walk's, the same as those of the image that keeps its symbols, and no dead region is read as a function - so a stripped twin is held
+	 * to the oracle link for link, as the image with symbols is, and the soft comparison tolerates no link of a dead region.
+	 */
+	if (lg_soft) {
+		if (!lg_subset(&want, &got, what, k->found))
 			fails++;
-		*k->links_stripped += want.n;
 	} else {
 		if (!lg_compare(&want, &got, kgenome_diag_scan_status(sc.s), what))
 			fails++;
+		else if (strip)
+			*k->found += got.n;
 		fails += lg_check_oblig(o, p, c, g, target, &sc, what);
 	}
-	if (lg_call_nodes(sc.s) != (uint32_t)p->nsite) {
-		printf("  %s: %u nodes, the program has %d call sites\n", what, lg_call_nodes(sc.s), p->nsite);
+	if (strip)
+		*k->links_stripped += want.n;
+	if (lg_call_nodes(sc.s) != lg_reached_sites(p)) {      /* FLIP 2026-11-30 (D3): a call in the dead region is no node */
+		printf("  %s: %u nodes, the program has %u call sites a path reaches\n", what, lg_call_nodes(sc.s), lg_reached_sites(p));
 		fails++;
 	}
 	if (!strip)

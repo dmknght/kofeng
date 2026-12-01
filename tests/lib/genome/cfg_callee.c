@@ -249,7 +249,8 @@ static void unresolved(void)
 		kgenome_cfg_free(&cg, NULL); free(in);
 	}
 	CKM(b.n_cid == 8 && b.n_ckey == a.n_ckey && b.ccanon == a.ccanon && !memcmp(a.ckey, b.ckey, sizeof a.ckey), "unresolved calls changed the callee signature (%u,%u)", a.n_cid, b.n_cid);
-	CK(kgenome_cfg_pct_callee(&a, &b) == 100u && a.canon == b.canon);
+	/* the three calls more are three nodes more of the shape (owner, 2026-11-30: a call is part of the shape, its identity is not): the structural hash moves */
+	CK(kgenome_cfg_pct_callee(&a, &b) == 100u && a.canon != b.canon);
 }
 
 static void multiset_counts(void)

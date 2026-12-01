@@ -9,7 +9,7 @@
  * anchor. A big-endian stream is decoded big-endian (the engine's untraced reader used to read it byte-reversed: CV-1). Around that: a row that is
  * not a function, an extent that leaves the object, a function cut inside its last instruction (TRUNCATED, a graph all the same), a function below
  * and above the anchor, a huge function against a budget (OVER_BUDGET, nothing claimed) and against the default (answered, time printed), the call
- * table (kinds, blocks, names that are the object's own and `fcn_<offset>` where nothing names), the text equal to the lib's own drawing of the
+ * table (kinds, blocks, names that are the object's own and `block_<offset>` where nothing names), the text equal to the lib's own drawing of the
  * same view, and the time of the ask for a small and a large function.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -106,6 +106,16 @@ static void direct_free(struct direct *d)
 	free(d->label);
 }
 
+/* THE DEFAULT FLOOR, spelled out from the owner's words (anchor-callmean-1, 2026-11-30): (reachable blocks + calls that are no system call) / 2 >= min. */
+static int floor_of(uint32_t n_blk, const struct kof_cfgview *v, uint32_t min)
+{
+	uint32_t k, nc = 0;
+
+	for (k = 0; k < v->n_call; k++)
+		nc += v->call[k].kind != KGENOME_CFG_CK_SYSCALL;
+	return n_blk && n_blk + nc >= 2u * min;
+}
+
 /* The engine's view is the lib's graph, field for field. `where` names the case for a failure line. */
 static void same_as_direct(const struct kof_cfgview *v, const struct direct *d, const char *where)
 {
@@ -116,7 +126,7 @@ static void same_as_direct(const struct kof_cfgview *v, const struct direct *d, 
 	CKM(v->view.n_blk == d->g.n_blk && v->view.n_edge == d->g.n_edge && v->n_all == d->g.n_all && v->view.n_unr == d->g.n_all - d->g.n_blk,
 	    "%s: counts differ (blk %u/%u edge %u/%u all %u/%u)", where, v->view.n_blk, d->g.n_blk, v->view.n_edge, d->g.n_edge, v->n_all, d->g.n_all);
 	CKM(v->n_insn == d->n_in, "%s: decoded %u instructions, direct %u", where, v->n_insn, d->n_in);
-	CKM(v->anchor_pass == (d->g.n_blk >= KGENOME_CFG_ANCHOR_MIN) && v->anchor_min == KGENOME_CFG_ANCHOR_MIN, "%s: anchor", where);
+	CKM(v->anchor_pass == floor_of(d->g.n_blk, v, KGENOME_CFG_ANCHOR_MIN) && v->anchor_min == KGENOME_CFG_ANCHOR_MIN, "%s: anchor", where);
 	for (i = 0; i < d->g.n_all; i++) {
 		const struct kgenome_cfg_block *b = &d->g.b[i];
 
@@ -311,7 +321,7 @@ static void anchor(void)
 		request(&rq, &s);
 		CK(kof_cfgview_build(&rq, &v) == 1);
 		CKM(v.view.n_blk == nb, "blocks %u of %u", v.view.n_blk, nb);
-		CKM(v.anchor_pass == (v.view.n_blk >= KGENOME_CFG_ANCHOR_MIN), "nb %u: pass %d at %u reachable blocks", nb, v.anchor_pass, v.view.n_blk);
+		CKM(v.anchor_pass == floor_of(v.view.n_blk, &v, KGENOME_CFG_ANCHOR_MIN), "nb %u: pass %d at %u reachable blocks", nb, v.anchor_pass, v.view.n_blk);
 		/* no anchor line in either case: the floor is 1 and the line was always PASS */
 		CK(strstr(v.text, "anchor") == NULL && strstr(v.text, "PASS") == NULL && strstr(v.text, "BELOW") == NULL);
 		kof_cfgview_free(&v);
@@ -358,7 +368,7 @@ static void calls(void)
 	CKM(v.n_call == 4, "n_call %u", v.n_call);
 	if (v.n_call == 4) {
 		CK(v.call[0].kind == KGENOME_CFG_CK_DIRECT && v.call[0].at == BASE_OFF + 1u && v.call[0].target == s.fs.v[1].off);
-		snprintf(want, sizeof want, "fcn_%08llx", (unsigned long long)s.fs.v[1].off);
+		snprintf(want, sizeof want, "block_%08llx", (unsigned long long)s.fs.v[1].off);
 		CKM(!strcmp(v.call[0].name, want), "name '%s' want '%s'", v.call[0].name, want);
 		CK(v.call[1].kind == KGENOME_CFG_CK_INDIRECT && !strcmp(v.call[1].name, "indirect") && v.call[1].target == KGENOME_BROKEN);
 		CKM(v.call[2].kind == KGENOME_CFG_CK_SYSCALL && !strcmp(v.call[2].name, "syscall, number not known here"), "'%s'", v.call[2].name);   /* rax is a call's result */
@@ -368,7 +378,7 @@ static void calls(void)
 		for (i = 0; i < 4; i++)
 			CK(v.call[i].blk < v.view.n_blk);
 	}
-	CK(v.text && strstr(v.text, "calls: 4") && strstr(v.text, "-> fcn_") && strstr(v.text, "syscall") && !strstr(v.text, "not evidence") && strstr(v.text, "calls: 4\n"));
+	CK(v.text && strstr(v.text, "calls: 4") && strstr(v.text, "-> block_") && strstr(v.text, "syscall") && !strstr(v.text, "not evidence") && strstr(v.text, "calls: 4\n"));
 	kof_cfgview_free(&v);
 	scene_free(&s);
 }
@@ -493,7 +503,7 @@ static void text_is_the_facts(void)
 		CKM(strstr(v.text, want) != NULL, "no counts line '%s'", want);
 		CK(strstr(v.text, "canon") == NULL && strstr(v.text, "anchor") == NULL && strstr(v.text, "all=") == NULL && strstr(v.text, "unreachable=") == NULL &&
 		   strstr(v.text, "status=") == NULL);
-		CK(v.anchor_pass == (v.view.n_blk >= KGENOME_CFG_ANCHOR_MIN));
+		CK(v.anchor_pass == floor_of(v.view.n_blk, &v, KGENOME_CFG_ANCHOR_MIN));
 	}
 	/* the unit id is the id the Blocks table gives the row (kv_mutation.c: kof_cfgsign_function, then kof_mutation_fold of the keys) */
 	{

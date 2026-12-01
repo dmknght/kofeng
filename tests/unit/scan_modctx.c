@@ -694,7 +694,9 @@ static int cfg_crash1_child(void *arg)
 
 		for (i = 0; i < fs.n; i++)
 			decl += fs.v[i].trust != KGENOME_FN_TRUST_NONE;     /* round 2: undeclared code is an entry of trust NONE besides the two */
-		if (decl != 2u)
+		/* FLIP 2026-11-30 (owner: the table is the tier-1 walk's; D3): the entry's function is DERIVED and the second, which nothing calls, is code no path
+		 * reaches - a NONE unit - so the table holds one function and the units the paths below list are that function and the NONE units */
+		if (decl != 1u || fs.n < 2u)
 			fs.n = 0;
 	}
 	if (!fs.n) {

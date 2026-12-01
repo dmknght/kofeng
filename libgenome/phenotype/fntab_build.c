@@ -1,51 +1,16 @@
 /*
- * fntab_build.c - THE FUNCTION TABLE OF AN OBJECT, built once: the probe, the selector's answer, the strategies it names, the merge and the ends.
- * This file is the run and what every format ends with (extents, ends, trust, the parts, the object with no metadata, the state); the strategies a case runs are the
- * format's own (fntab_build_elf.c, fntab_build_pe.c). See genotype/image/fntab.h for the shape and fntab_select.c / fntab_pe_select.c for the decision tables.
+ * fntab_build.c - THE FUNCTION TABLE OF AN OBJECT, built once: the probe, the selector's answer (the case), and the table of that case; what every case ends
+ * with (the code extents, the code no function holds as NONE units, the parts as ranges, the state).
  *
- * FROM LOADER / ABI METADATA ONLY (owner 2026-11-16: "apply the information we have to implement the algorithm; do not use heuristics or disassembly analysis that is
- * error-prone and lacks coverage"; design: /mnt/games/normtest/design_partition_meta.md). No strategy of the table decodes code; the table decodes nothing.
+ * THE CASES (fntab_select.c, fntab_pe_select.c). Every ELF and every x86 / x64 PE is the WALK case: the table is the tier-1 walk's blocks (fntab_build_walk.c;
+ * owner 2026-11-30: "đưa tầng 1 vào là thay thế luôn thuật toán cũ", "bỏ luôn cái hàm có metadata chính xác", "đáng lẽ giờ này là PE cũng phải dùng thuật
+ * toán mới luôn rồi"). A managed PE and a PE with no code in the file have an empty table that says why (P_MANAGED, P_NO_CODE); a PE of another machine is one
+ * NONE unit per code extent (P_NO_TABLE: no walk decodes it).
  *
- * INVENTORY of what the table did on main before this change, each step classified (METADATA: kept; DECODE-DERIVED: disabled, code in #if 0 with its head comment):
- *   METADATA        kgenome_fntab_probe / kgenome_fntab_select / kgenome_pe_probe / kgenome_pe_select  (fntab_select.c, fntab_pe_select.c): read headers only. KEPT, rows rewritten.
- *   METADATA        kgenome_fntab_symtab (.symtab, .dynsym; funcs.c): start and st_size. KEPT.
- *   METADATA        kgenome_fntab_fde (.eh_frame by section, or through PT_GNU_EH_FRAME / .eh_frame_hdr with no section table; fntab_fde.c). KEPT.
- *   METADATA        kgenome_fntab_pdata (x64 .pdata incl. chained entries; fntab_pe_pdata.c), kgenome_fntab_pdata_arm (ARM64 / Thumb-2 .pdata). KEPT; a chained part that
- *                   does not continue its function is now a RANGE of the function (kgenome_funcs_range), not dropped.
- *   METADATA        kgenome_fntab_pe_coff (COFF symbols, aux size), kgenome_fntab_pe_export (export address table), kgenome_fntab_pe_tls (TLS callbacks),
- *                   kgenome_fntab_pe_cfg (CF guard function table, x86 SafeSEH handler table). KEPT.
- *   METADATA        kgenome_fntab_merge (fntab_merge.c): rank, one start one function, DISAGREE recorded, check-only. KEPT.
- *   METADATA        kgenome_fntab_ends (fntab_ends.c): the end of a start-only entry is the next start or the end of its code extent (END_OPEN). KEPT; it now sets the trust.
- *   METADATA        the entry point: was taken by the walk strategy; now its own strategy (genotype/image/fntab_entry.c).
- *   DECODE-DERIVED  kgenome_fntab_walk (fntab_walk.c): the direct call targets the walk's linear decode found. DISABLED.
- *   DECODE-DERIVED  kgenome_fntab_pe_thunk (fntab_pe_thunk.c): the import stubs `jmp [iat]` the walk's decode recognised (kind THUNK, end_source INSN). DISABLED: it is found
- *                   by decoding, not declared by any table (the import table names the slots, not the stubs).
- *   DECODE-DERIVED  kgenome_fntab_reach (fntab_reach.c): ends from the blocks an entry reaches, the GAPS starts behind bodies (flag GAP), the prologue recognisers. DISABLED.
- *   DECODE-DERIVED  the padding trim of the ends step (kgenome_fntab_ends' `pad`, the walk's runs of nop / int3; end_source TRIMMED). DISABLED (fntab_ends.c).
- *   DECODE-DERIVED  kgenome_fntab_run_walk (below): the walk asked by the table. DISABLED: the walk is still made by the readers that need its decode (the routes, the
- *                   lineage, the signing), on their own demand; the table no longer asks for it.
- *   DECODE-DERIVED  kgenome_fntab_blocks (fntab_blocks.c, the block layer of STEP B 1b, tests and harnesses only, never on the scan path). DISABLED.
- * NEW METADATA SOURCES (2026-11-16): .init_array / .fini_array / .preinit_array (fntab_elf_initarr.c), .ARM.exidx rows (fntab_elf_exidx.c), the Go function table
- * .gopclntab (fntab_elf_gopcln.c). The SafeSEH table and the CF guard table were already read (fntab_pe_cfg.c).
- *
- * THE ALGORITHM. 1. every source the selector names appends its entries; 2. the entry point is added only when another source named a function (an entry alone does not
- * split an object); 3. one merge (exact over start-only, DISAGREE recorded); 4. the ends: an exact entry is a unit of trust HIGH; a start-only entry is a DECLARED START
- * (the set's starts, round 4: no format declares its end) and the code no exact source declares is one NONE unit per gap, not cut at those starts; 5. the chained .pdata parts become ranges of their
- * root; 6. an object for which nothing gave an entry (no metadata at all: stripped static with no unwind table, packed code, shellcode) is ONE entry of trust NONE per code
- * extent, case NO_META, state PARTIAL with P_NO_META ("no function metadata"). No guess fills it: the next route is the emulator, not a heuristic.
- * 7. (round 2) every byte of a code extent that no declared function holds is an entry of trust NONE, source UNDECLARED (P_UNDECLARED, n_undeclared):
- * step 6 is its special case, one function (undeclared_fill).
- * ROUND 4 (2026-11-16, design "Research: what the formats and loaders declare"): only an EXTENT source (symbol with a size, FDE, .pdata, COFF aux size,
- * Go table) makes a unit (trust HIGH). A start-only source (the entry, init/fini arrays, exports, TLS, SafeSEH, CF guard, .ARM.exidx, a size-0 or NOTYPE
- * symbol) declares a START: it is kept in the sorted starts of the set (kgenome_funcs_starts_in) inside the NONE unit of its gap, which it does not cut.
- * MEDIUM (a start closed at the next start) is removed: no format declares that end. The entry point is always recorded as a start.
- * PHASE 2 (2026-11-16, design "Phase 2"; fntab_derive.c, derive_into below): the undeclared code is read by ONE recursive descent from its declared starts
- * (celllysis/cfg_obj.c); every entry it reaches (a declared start, a direct call's target) is a function of trust DERIVED, its extent the blocks it reaches;
- * the NONE units are then made again around them by the same undeclared_fill. HIGH units are never touched.
- * (2026-11-17, owner decision on FPART-D1, option b) between the ends and the undeclared fill, every FDE no symbol confirms is checked by the same descent
- * (fntab_derive.c kgenome_fntab_fde_check): an FDE whose code leaves it, or that holds two entries, gives no unit (n_fde_refused); its bytes are undeclared.
- * LIMITS, named: a function nothing declares and no descent reaches (address-taken, a jump table's case, dead code) stays in a NONE unit; a PIE's init_array slot filled by a relocation is not read (fntab_elf_initarr.c); a PE's Go table is not read (fntab_elf_gopcln.c); a view's table (the
- * normalised view, kgenome_funcs_remap) carries the first range of a function only.
+ * WHAT WENT WITH THE METADATA PARTITION (2026-11-30), so that it is not tried again without a reason: the strategies that took functions from the image's
+ * tables (.symtab/.dynsym, .eh_frame FDEs, .gopclntab, .ARM.exidx, init arrays for an ELF; .pdata, ARM .pdata, COFF symbols, exports, TLS, CF guard / SafeSEH
+ * and the entry point for a PE), the merge of them, the ends step, the FDE check and the derivation of the undeclared code from declared starts. The tables a
+ * walk can start from are its seeds now (diag_wrapper_reach.c); their functions are what the walk reaches.
  */
 #include "fntab_build_private.h"
 
@@ -73,7 +38,7 @@
 	 * 5-byte `jmp 0x408fc0` at 0x4004b0 in the file above), so that a function's representation does not depend on how much padding follows it or on whether a run of padding makes a function look bigger or a unit swallow its neighbour.
 	 * Not done: the CFG builder and the extent code take the bytes/instructions as they come (NOP is the opcode class KGENOME_CELL_NOP, celllysis/cell.h: the place to drop it once, where the instructions are decoded). */
 	/* IMPROVE func-data-1 (owner, 2026-11-01; ONE file, measured): HEUR-Backdoor.Linux.Mirai.mr-2c1f3e99 (/mnt/games/virus_share/Bazaar.2026.08/; ELF ARM 32-bit static, no section headers, packed: object //0 390484 bytes, its normalised view //0//0:norm 373064 bytes,
-	 * one R-X PT_LOAD of 371740 bytes, so with no sections the whole segment is region CODE). `kofexaminer --db D --blocks` lists a unit off=0x57e04 len=292 cfg_blocks=2 block_id=27bd1ce8 (the viewer row `fcn_00057e04`): it is NOT a function.
+	 * one R-X PT_LOAD of 371740 bytes, so with no sections the whole segment is region CODE). `kofexaminer --db D --blocks` lists a unit off=0x57e04 len=292 cfg_blocks=2 block_id=27bd1ce8 (the viewer row `block_00057e04`): it is NOT a function.
 	 * Bytes there (words): 0x75f9 0x8c3e 0x6ef0 0x2000 0x1856 0xff28 0x8ef4d7a3 0x65733a33 (ASCII `3:se` inside): a table/text mixed with constants; rizin decodes it as nonsense (andeq/invalid/.dword) and reports DATA XREFs to it from fcn.000233f8
 	 * (0x23404..0x23420): code reads it as data. rizin also makes a 40-byte fcn.0005fe04 there (it lists a CALL XREF from fcn.000340cc +0x140): the same wrong function in both tools. Not determined: which branch/entry makes the engine's walk start a function at 0x57e04.
 	 * Rule to find: a unit/function whose bytes do not decode as a plausible instruction run (invalid opcodes, conditional-execute junk) and that is referenced as DATA is data in an executable segment: a start found by a call target must be checked against that before it becomes a function. */
@@ -105,25 +70,6 @@
 	 *     The walk's trace records carry the whole decoded instruction (immediates, targets, rip-relative slots): no value was found that needs a re-decode (not every reader tried). The trace holds every architecture (trace_arch.c) and is read through the one reader kgenome_diag_code_run. */
 
 
-/* DISABLED by the owner 2026-11-16: the table asked the walk (the linear decode) for call targets and padding runs, which is disassembly analysis the owner ruled out for the
- * partition (error-prone, lacks coverage); to re-enable: take this #if 0 out, set KGENOME_FNTAB_X_WALK in the selector rows and call it from the format's collector. */
-#if 0
-int kgenome_fntab_run_walk(struct kgenome_fntab_run *r)
-{
-	if (!r->walk)
-		r->walk = r->own = kgenome_diag_walk_new();
-	/* The walk is asked WITH the trace: it is the decode every later reader shares, and a walk made without it is made again when one asks (FP-9). */
-	if (r->walk && kgenome_diag_walk_ensure(r->walk, r->obj, r->data, r->data_n, 1)) {
-		kgenome_fntab_walk(r->obj, r->walk, &r->l);
-		r->pad = kgenome_diag_walk_pads(r->walk, &r->n_pad);
-		r->walked = 1;
-		return 1;
-	}
-	r->l.status = KGENOME_NOMEM;            /* the walk could not be held: a table that is short, said */
-	return 0;
-}
-#endif
-
 int kgenome_fntab_parts_add(struct kgenome_fntab_parts *p, uint64_t at, uint64_t len, uint64_t root)
 {
 	if (p->n == p->cap) {
@@ -148,7 +94,7 @@ int kgenome_fntab_parts_add(struct kgenome_fntab_parts *p, uint64_t at, uint64_t
 /* The parts of a function (a chained .pdata entry that does not continue its root's body, a derived function's block run apart from its entry's): a range of the
  * root. A fragment wholly inside its root's first range was joined by kgenome_fntab_pdata already. A part whose root is no function of the table is counted
  * (n_rng_orphan). */
-static void parts_attach(struct kgenome_func_set *out, const struct kgenome_fntab_parts *pt)
+void kgenome_fntab_parts_attach(struct kgenome_func_set *out, const struct kgenome_fntab_parts *pt)
 {
 	struct kgenome_func_range *pv;
 	uint32_t i, n = 0;
@@ -203,8 +149,8 @@ static int fn_cmp_off(const void *a, const void *b)
 	return x->off < y->off ? -1 : x->off > y->off;
 }
 
-static uint32_t undeclared_fill(struct kgenome_func_set *out, const struct kgenome_fntab_extent *ext, uint32_t n_ext,
-				const struct kgenome_fntab_parts *pt)
+uint32_t kgenome_fntab_undeclared_fill(struct kgenome_func_set *out, const struct kgenome_fntab_extent *ext, uint32_t n_ext,
+				       const struct kgenome_fntab_parts *pt)
 {
 	struct cov_iv *cov, *ex;
 	struct kgenome_func *nv;
@@ -321,10 +267,8 @@ done:
  * section), the walk's question; this is which bytes are declared code, the table's. Measured (audit, set356): 51 ELF files without a section table lost
  * the code below the entry (6.1 MB); every gcc/ld executable lost the PLT's FDEs. Overlapping extents are merged by the caller's gap step.
  */
-#define FNTAB_EXT_MAX (KGENOME_ELF_MAX_SECTIONS > KGENOME_ELF_MAX_SEGMENTS ? (KGENOME_ELF_MAX_SECTIONS > KGENOME_PE_MAX_SECTIONS ? KGENOME_ELF_MAX_SECTIONS : KGENOME_PE_MAX_SECTIONS) : \
-		       (KGENOME_ELF_MAX_SEGMENTS > KGENOME_PE_MAX_SECTIONS ? KGENOME_ELF_MAX_SEGMENTS : KGENOME_PE_MAX_SECTIONS))
 
-static uint32_t fntab_code_extents(const struct kgenome_obj *obj, uint64_t size, struct kgenome_fntab_extent *ext, uint32_t cap)
+uint32_t kgenome_fntab_code_extents(const struct kgenome_obj *obj, uint64_t size, struct kgenome_fntab_extent *ext, uint32_t cap)
 {
 	uint32_t i, n = 0;
 
@@ -382,58 +326,12 @@ static uint32_t fntab_code_extents(const struct kgenome_obj *obj, uint64_t size,
 	return n;
 }
 
-/*
- * PHASE 2: THE FUNCTIONS OF THE UNDECLARED CODE (fntab_derive.c, run after the first fill). The descent reads the NONE units from their declared starts; what it
- * derives replaces the NONE units, and the NONE units are made again around the derived bodies by the same undeclared_fill (one function for both fills): the
- * code no traversal reached (address-taken functions, data, dead code) stays NONE and is counted (n_undeclared). Exact metadata is untouched: the descent reads
- * only the NONE units, so a derived body never covers a HIGH one.
- */
-static void derive_into(struct kgenome_fntab_run *r, struct kgenome_func_set *out, const struct kgenome_fntab_extent *ext, uint32_t n_ext,
-			struct kgenome_fntab_parts *pt)
-{
-	struct kgenome_fntab_derived d;
-	struct kgenome_func *nv;
-	uint32_t i, k = 0;
-
-	memset(&d, 0, sizeof d);
-	d.parts = pt;
-	kgenome_fntab_derive(r, out, &d);
-	out->n_derive_into_high = d.n_into_high;
-	out->n_derive_skipped = d.n_skipped;
-	if (d.over)
-		out->partial |= KGENOME_FNTAB_P_DERIVE_CAP;
-	if (d.status == KGENOME_NOMEM)
-		out->status = KGENOME_NOMEM;
-	if (!d.fn.n) {
-		kgenome_fntab_list_free(&d.fn);
-		return;
-	}
-	nv = realloc(out->v, ((size_t)out->n + d.fn.n) * sizeof *nv);
-	if (!nv) {
-		out->status = KGENOME_NOMEM;    /* the table keeps its NONE units: short of the derivation, said */
-		kgenome_fntab_list_free(&d.fn);
-		return;
-	}
-	out->v = nv;
-	for (i = 0; i < out->n; i++)
-		if (out->v[i].trust != KGENOME_FN_TRUST_NONE)
-			out->v[k++] = out->v[i];
-	memcpy(out->v + k, d.fn.v, (size_t)d.fn.n * sizeof *d.fn.v);
-	out->n = k + d.fn.n;
-	kgenome_fntab_list_free(&d.fn);
-	qsort(out->v, out->n, sizeof *out->v, fn_cmp_off);
-	out->n_undeclared = undeclared_fill(out, ext, n_ext, pt);
-}
-
 void kgenome_diag_funcs_with_walk(const struct kgenome_obj *obj, const uint8_t *data,
 			      uint64_t data_n, struct kgenome_diag_walk *walk,
 			      struct kgenome_func_set *out)
 {
 	struct kgenome_fntab_run r;
-	struct kgenome_fntab_extent ext[FNTAB_EXT_MAX];
-	struct kgenome_fntab_parts pt;
-	uint32_t n_ext = 0, i;
-	int has_meta;
+	struct kgenome_fntab_plan plan;
 
 	if (!out)
 		return;
@@ -449,62 +347,33 @@ void kgenome_diag_funcs_with_walk(const struct kgenome_obj *obj, const uint8_t *
 	    obj->format == KGENOME_FMT_PE ? !((const struct kgenome_pe_info *)obj->file_header)->valid : 1)
 		return;
 	memset(&r, 0, sizeof r);
-	memset(&pt, 0, sizeof pt);
 	r.obj = obj;
 	r.data = data;
 	r.data_n = data_n;
 	r.file = kof_buf_make(data, data_n);
-	r.walk = walk;          /* not a source of the table (the walk's call targets are DISABLED); the derivation reads its trace, the one decode every later reader shares */
+	r.walk = walk;          /* the table is its walk's blocks: the one decode every later reader shares */
 	kgenome_fntab_probe(obj->format, r.file, obj->file_header, &r.meta);
-	/* THE CASE'S STRATEGIES: the selector of the format (the decision table is at the head of its file) chooses, the format's own function runs them */
-	if (obj->format == KGENOME_FMT_ELF)
-		kgenome_fntab_collect_elf(&r);
-	else
-		kgenome_fntab_collect_pe(&r);
-	/* THE ENTRY POINT is a declared start like any other (round 4: nothing cuts the code at a start, so the entry is recorded always); an object whose one
-	 * fact is its entry still has no function metadata (case NO_META) */
-	has_meta = r.l.n != 0;
-	if (r.plan.run & KGENOME_FNTAB_X_ENTRY)
-		kgenome_fntab_entry(obj->entry_off, obj->format == KGENOME_FMT_ELF && ((const struct kgenome_elf_info *)obj->file_header)->e_machine == 40u &&
-				    (((const struct kgenome_elf_info *)obj->file_header)->entry_addr & 1u), &r.l);
-	/* the chained parts: masks for the merge, then ranges of their root */
-	for (i = 0; i < r.l.n; i++)
-		if (r.l.v[i].kind == KGENOME_FN_FRAGMENT && r.l.v[i].len && !kgenome_fntab_parts_add(&pt, r.l.v[i].off, r.l.v[i].len, r.l.v[i].value)) {
-			r.l.status = KGENOME_NOMEM;
-			break;
-		}
-	kgenome_fntab_merge(&r.l, r.plan.check_only, out);
-	kgenome_fntab_list_free(&r.l);
-	out->ccase = r.plan.ccase;
-	/* THE CODE EXTENTS of the table (fntab_code_extents: every executable section, or every executable PT_LOAD less the headers) */
-	n_ext = fntab_code_extents(obj, data_n, ext, (uint32_t)(sizeof ext / sizeof *ext));
-	/* THE ENDS: a declared extent is a HIGH unit; every other entry is a declared START (out->st), not a body (round 4) */
-	if (out->n)
-		kgenome_fntab_ends(out, ext, n_ext, NULL, 0u);
-	/* AN FDE NO SYMBOL CONFIRMS IS CHECKED (owner decision 2026-11-17, option b): it gives no unit when code leaves it or it holds two entries */
-	if (obj->format == KGENOME_FMT_ELF && out->n)
-		kgenome_fntab_fde_check(&r, out);
-	/* THE UNDECLARED CODE: every byte of the extents in one entry; with no declared function at all, the whole extent (NO_META). The managed image and the
-	 * image with no code in the file keep their empty answer (their own P_ bit says why). Then PHASE 2 derives functions in it from its declared starts. The
-	 * parts are attached after: the indices are final then. */
-	if (r.plan.ccase != KGENOME_FNTAB_C_PE_CLR && r.plan.ccase != KGENOME_FNTAB_C_PE_NOCODE && r.plan.ccase != KGENOME_FNTAB_C_NONE) {
-		out->n_undeclared = undeclared_fill(out, ext, n_ext, &pt);
-		if (out->n_undeclared && out->n_st)
-			derive_into(&r, out, ext, n_ext, &pt);
-		if (!has_meta) {
-			out->ccase = KGENOME_FNTAB_C_NO_META;
-			out->partial |= KGENOME_FNTAB_P_NO_META;
-		}
-		if (out->n_undeclared)
-			out->partial |= KGENOME_FNTAB_P_UNDECLARED;
+	plan = kgenome_fntab_select(&r.meta);
+	out->ccase = plan.ccase;
+	if (plan.run & KGENOME_FNTAB_X_WALK) {
+		kgenome_fntab_build_walk(&r, out);
+		kgenome_diag_walk_free(r.own);
+		return;
 	}
-	parts_attach(out, &pt);
-	/* THE STATE, as a value: what the case says, and what the run found */
-	out->partial |= r.add_partial;
-	out->state = (out->partial & (KGENOME_FNTAB_P_CAP | KGENOME_FNTAB_P_DERIVE_CAP)) ? KGENOME_FNTAB_OVER_BUDGET :
-		     out->partial ? KGENOME_FNTAB_PARTIAL : KGENOME_FNTAB_COMPLETE;
-	free(pt.at);
-	free(r.outer);
-	free(pt.root);
-	kgenome_diag_walk_free(r.own);          /* the walk the derivation made when the caller had none */
+	/* no walk: a managed image and an image with no code in the file keep their empty answer (their own P_ bit says why); a machine the walk does not
+	 * decode is one NONE unit per code extent */
+	if (plan.ccase == KGENOME_FNTAB_C_PE_CLR)
+		out->partial = KGENOME_FNTAB_P_MANAGED;
+	else if (plan.ccase == KGENOME_FNTAB_C_PE_NOCODE)
+		out->partial = KGENOME_FNTAB_P_NO_CODE;
+	else if (plan.ccase == KGENOME_FNTAB_C_PE_NONE) {
+		struct kgenome_fntab_extent ext[KGENOME_FNTAB_EXT_MAX];
+		struct kgenome_fntab_parts pt;
+		const uint32_t n_ext = kgenome_fntab_code_extents(obj, data_n, ext, KGENOME_FNTAB_EXT_MAX);
+
+		memset(&pt, 0, sizeof pt);
+		out->n_undeclared = kgenome_fntab_undeclared_fill(out, ext, n_ext, &pt);
+		out->partial = KGENOME_FNTAB_P_NO_TABLE | (out->n_undeclared ? KGENOME_FNTAB_P_UNDECLARED : 0u);
+	}
+	out->state = out->partial ? KGENOME_FNTAB_PARTIAL : KGENOME_FNTAB_COMPLETE;
 }

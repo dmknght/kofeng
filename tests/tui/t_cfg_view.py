@@ -80,7 +80,7 @@ def blocks(path=None, rows=60, cols=200):
 
 
 def function_rows(v):
-    """The rows that are a function: the engine names them (a symbol, or fcn_<offset>) and they are CODE. A signed one shows its unit id in the hash column,
+    """The rows that are a function: the engine names them (a symbol, or block_<offset>) and they are CODE. A signed one shows its unit id in the hash column,
     one the engine did not sign shows `-` (the floor of 12 reachable blocks is gone: a small function is signed)."""
     return [r for r in table(v) if r[3] and r[4] == 'CODE']
 
@@ -193,8 +193,8 @@ def function_rows_are_named_by_the_engine_and_nothing_says_show_cfg():
         check(len(fn) == 5, 'function rows: %r' % [r[3] for r in rows])
         check(data, 'no data row in the scene: %r' % [r[3] for r in rows])
         eq([r[3] for r in fn[:4]], ['cv_small', 'cv_loop', 'cv_switch', 'cv_big'], 'the names of the functions the symbols name')
-        # the function no symbol names is fcn_<offset>, the offset of its row (it is a unit of its own)
-        eq(fn[4][3], 'fcn_%08x' % fn[4][1], 'an unnamed function is fcn_<offset>')
+        # the function no symbol names is block_<offset>, the offset of its row (it is a unit of its own)
+        eq(fn[4][3], 'block_%08x' % fn[4][1], 'an unnamed function is block_<offset>')
         for r in data:
             check(r[3] == '', 'a data row has a name: %r' % (r,))
         # FORBIDDEN: a button or cell of its own anywhere on the screen
@@ -211,7 +211,7 @@ def function_rows_are_named_by_the_engine_and_nothing_says_show_cfg():
 def pressing_a_function_name_opens_the_dialog_and_it_shows_the_body_the_engine_side_makes():
     p = scene()
     with blocks(p) as v:
-        for name in ('cv_small', 'cv_loop', 'cv_switch', 'cv_big', 'fcn_'):
+        for name in ('cv_small', 'cv_loop', 'cv_switch', 'cv_big', 'block_'):
             row = row_named(v, name)
             off = func_off(v, row)
             rows, w, title = inner(v)

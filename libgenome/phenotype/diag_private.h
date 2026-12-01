@@ -326,18 +326,14 @@ struct kgenome_diag_walk *kgenome_diag_scan_walk(struct kgenome_diag_scan *s);
  * (NULL) - see diag_wrapper_walk.c. */
 void kgenome_diag_walk_bind(struct kgenome_diag_walk *wk, struct kgenome_ledger *lg);
 const uint64_t *kgenome_diag_walk_entries(const struct kgenome_diag_walk *wk, uint32_t *n);
-const uint64_t *kgenome_diag_walk_pads(const struct kgenome_diag_walk *wk, uint32_t *n);
-/* One `jmp [slot]` of a PE through a fixed slot (the decode's own operand, kgenome_cell_slot_of): an import stub when the slot is an import. `start` says it stands where a function
- * starts (after a ret, a jump, padding), `iat` that the slot is an entry of the IAT the image declares (or it declares none): the function table kinds only the stubs that are both a THUNK;
- * the lineage asks the slot of any jump a function of the table opens with, and the import table decides which slot is an import. */
-struct kgenome_diag_stub { uint64_t at, len, slot; uint8_t iat, start; };
+/* One `jmp [slot]` of a PE through a fixed slot (the decode's own operand, kgenome_cell_slot_of) the walk reached: an import stub when the slot is an import. `iat` says the
+ * slot is an entry of the IAT the image declares (or it declares none); the lineage asks the slot of any jump a function of the table opens with, and the import table decides
+ * which slot is an import. */
+struct kgenome_diag_stub { uint64_t at, len, slot; uint8_t iat; };
 /* The import stubs of a PE the one decode met: `*n` stubs, sorted by offset. */
 const struct kgenome_diag_stub *kgenome_diag_walk_thunks(const struct kgenome_diag_walk *wk, uint32_t *n);
 /* The slot the stub at offset `at` goes through, or KGENOME_BROKEN when no stub starts there. */
 uint64_t kgenome_diag_walk_thunk_slot(const struct kgenome_diag_walk *wk, uint64_t at);
-struct kgenome_fntab_list;
-void kgenome_fntab_walk(const struct kgenome_obj *obj, const struct kgenome_diag_walk *walk, struct kgenome_fntab_list *out);
-void kgenome_fntab_pe_thunk(const struct kgenome_diag_walk *walk, struct kgenome_fntab_list *out);   /* fntab_pe_thunk.c */
 void kgenome_diag_wrap_settle(struct kgenome_diag_scan *s);   /* the socketcall site list: once each, plus a sorted copy */
 void kgenome_diag_wrapper_param_settle(struct kgenome_diag_scan *s);   /* after the routes: no capability node at a kernel entry whose number its callers give (s->param_site) */
 void kgenome_diag_run_wrappers(struct kgenome_diag_scan *s, const struct kgenome_obj *obj,
@@ -390,20 +386,11 @@ uint32_t kgenome_diag_extent_count(const struct kgenome_obj *obj);
 uint64_t kgenome_diag_extent(const struct kgenome_obj *obj, uint32_t i, uint64_t size,
 			 uint64_t *at);
 
-/*
- * THE BLOCK LAYER OF AN OBJECT (fntab_blocks.c; celllysis/cfg.h kgenome_cfg_obj_build): recursive descent from every start the headers declare, read from
- * the walk's one decode (`walk` is ensured WITH its trace here). `max_insn` is the work bound the caller sizes from the root (0: the code's bytes); `budget`
- * and `mem` bound and own what it holds. STEP B 1b: tests and harnesses only until STEP B 2 makes the function table a view of it.
- */
-struct kgenome_fntab_blocks_req {
-	const struct kgenome_obj *obj;
-	const uint8_t *data;
-	uint64_t data_n;
-	struct kgenome_diag_walk *walk;
-	uint64_t max_insn;
-	struct kgenome_budget *budget;
-	struct kgenome_cfg_mem mem;
-};
-enum kgenome_status kgenome_fntab_blocks(const struct kgenome_fntab_blocks_req *rq, struct kgenome_cfg_obj *out);
+/* The blocks of an ELF's walk (the tier-1 descent, diag_wrapper_reach.c), NULL for a walk that has none (a PE's, an architecture with no control-flow rules). */
+const struct kgenome_cfg_obj *kgenome_diag_walk_blocks(const struct kgenome_diag_walk *wk);
+/* 1 when the walk was built over exactly these bytes (the same buffer and size): what it holds (trace, blocks) describes them. A view of the object is another
+ * buffer, and a walk of the parent says nothing about it. */
+int kgenome_diag_walk_is_of(const struct kgenome_diag_walk *wk, const uint8_t *base, uint64_t size);
+
 
 #endif /* KGENOME_DIAG_PRIVATE_H */

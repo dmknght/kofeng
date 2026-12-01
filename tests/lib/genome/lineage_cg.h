@@ -393,8 +393,12 @@ static LA_UNUSED void lg_stmt(struct lg_cg *c, int si, int epi)
 		const struct lg_expr *x = &c->p->ex[s->e];
 		const int callee = x->x;
 		/* an i386 tail call keeps its arguments where the function's own are (the callee reads the same words above its return
-		 * address), so it takes no more than the function was given and both clean up the same way */
-		const int ok = c->wide || x->nargs == 0 ||
+		 * address), so it takes no more than the function was given and both clean up the same way. With no argument the two still
+		 * clean up the same way: what the callee's return pops is what the function's caller expects popped (T1-D9, 2026-11-30: a stdcall
+		 * function with parameters tail-jumped to a callee that pops nothing; its own `ret N` stood only in the code after the jump, which
+		 * no path runs - the bytes left the caller's stack 4N bytes off while the oracle followed the IR; base read the unreached `ret N`) */
+		const int pops_cur = c->fn_std[c->cur] ? c->p->fn[c->cur].nparams : 0, pops_callee = c->fn_std[callee] ? c->p->fn[callee].nparams : 0;
+		const int ok = c->wide || (x->nargs == 0 && pops_cur == pops_callee) ||
 			       (x->nargs <= c->p->fn[c->cur].nparams && !c->fn_std[c->cur] && !c->fn_std[callee]);
 
 		if (!ok) {              /* an i386 tail call with stack arguments is a call and a return */

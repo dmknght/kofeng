@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2283)
+== libkofeng.a (2282)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -115,15 +115,21 @@ kgenome_cell_state_track
 kgenome_cell_step
 kgenome_cfg_alloc
 kgenome_cfg_anchor  [exports_kept]
+kgenome_cfg_anchor_counts
 kgenome_cfg_build
 kgenome_cfg_free
 kgenome_cfg_gv_make
+kgenome_cfg_isa_call
 kgenome_cfg_isa_class
 kgenome_cfg_isa_interworks
 kgenome_cfg_isa_linked  [exports_kept]
 kgenome_cfg_isa_of
 kgenome_cfg_isa_returns  [exports_kept]
+kgenome_cfg_isa_sp
 kgenome_cfg_isa_trap
+kgenome_cfg_jtab_bound_in
+kgenome_cfg_jtab_find
+kgenome_cfg_jtab_target
 kgenome_cfg_keys_sign  [exports_kept]
 kgenome_cfg_obj_block_at  [exports_kept]
 kgenome_cfg_obj_build  [exports_kept]
@@ -303,14 +309,15 @@ kgenome_diag_text_reads_view
 kgenome_diag_text_serves
 kgenome_diag_text_target  [exports_kept]
 kgenome_diag_walk_bind
+kgenome_diag_walk_blocks
 kgenome_diag_walk_capped
 kgenome_diag_walk_ensure
 kgenome_diag_walk_entries
 kgenome_diag_walk_free
 kgenome_diag_walk_held_count  [exports_kept]
 kgenome_diag_walk_hold
+kgenome_diag_walk_is_of
 kgenome_diag_walk_new
-kgenome_diag_walk_pads
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
 kgenome_diag_walk_thunk_slot
@@ -331,14 +338,8 @@ kgenome_diag_wrapper_isrc_seek
 kgenome_diag_wrapper_isrc_walk
 kgenome_diag_wrapper_param_settle
 kgenome_diag_wrapper_pass_b
-kgenome_diag_wrapper_pe_boundary
-kgenome_diag_wrapper_pe_close
-kgenome_diag_wrapper_pe_data
-kgenome_diag_wrapper_pe_pad_from
-kgenome_diag_wrapper_pe_start
-kgenome_diag_wrapper_pe_stub
-kgenome_diag_wrapper_pe_zero
 kgenome_diag_wrapper_push_u64
+kgenome_diag_wrapper_reach
 kgenome_diag_wrapper_site_made
 kgenome_diag_wrapper_site_open
 kgenome_diag_wrapper_site_wrapped
@@ -355,8 +356,12 @@ kgenome_diag_wrapper_tgt_unique
 kgenome_diag_wrapper_trace_get
 kgenome_diag_wrapper_trace_get_cell
 kgenome_diag_wrapper_trace_lower
+kgenome_diag_wrapper_trace_pack
+kgenome_diag_wrapper_trace_store
 kgenome_diag_wrapper_tseen_retry
+kgenome_diag_wrapper_walk_alloc
 kgenome_diag_wrapper_walk_drop_trace
+kgenome_diag_wrapper_walk_release
 kgenome_disasm
 kgenome_disasm_align
 kgenome_disasm_arch
@@ -509,6 +514,7 @@ kgenome_dtx_walk
 kgenome_dtx_walk_range
 kgenome_dtx_word_in
 kgenome_elf_dyn_read
+kgenome_elf_eh_frame
 kgenome_elf_entry_sec
 kgenome_elf_extent
 kgenome_elf_hdr_valid
@@ -780,30 +786,18 @@ kgenome_endian_range
 kgenome_endian_wanted
 kgenome_endian_wide
 kgenome_fn_trust_name
-kgenome_fntab_bound
-kgenome_fntab_collect_elf
-kgenome_fntab_collect_pe
-kgenome_fntab_derive
+kgenome_fntab_blocks_derive
+kgenome_fntab_build_walk
+kgenome_fntab_code_extents
 kgenome_fntab_eh_section
 kgenome_fntab_eh_segment
 kgenome_fntab_elf_code_va
-kgenome_fntab_elf_section
-kgenome_fntab_ends
-kgenome_fntab_entry
-kgenome_fntab_exidx
-kgenome_fntab_fde
-kgenome_fntab_fde_check
-kgenome_fntab_gopcln
-kgenome_fntab_in_stub_section
-kgenome_fntab_initarr
 kgenome_fntab_list_add
 kgenome_fntab_list_free
 kgenome_fntab_merge
-kgenome_fntab_pad_at
-kgenome_fntab_pad_before
 kgenome_fntab_parts_add
+kgenome_fntab_parts_attach
 kgenome_fntab_pdata
-kgenome_fntab_pdata_arm
 kgenome_fntab_pe_cfg
 kgenome_fntab_pe_code_rva
 kgenome_fntab_pe_coff
@@ -812,12 +806,15 @@ kgenome_fntab_pe_tls
 kgenome_fntab_probe
 kgenome_fntab_select
 kgenome_fntab_symtab
+kgenome_fntab_undeclared_fill
 kgenome_frame_cache_built
 kgenome_frame_cache_bytes
 kgenome_frame_cache_free
 kgenome_frame_cache_hits
 kgenome_frame_cache_new
 kgenome_frame_cache_refused
+kgenome_frame_code_run
+kgenome_frame_count
 kgenome_frame_facts
 kgenome_frame_facts_of
 kgenome_frame_get
@@ -833,6 +830,7 @@ kgenome_funcs_n_ranges
 kgenome_funcs_range
 kgenome_funcs_remap
 kgenome_funcs_remap_endian
+kgenome_funcs_remap_offmap
 kgenome_funcs_set_ranges
 kgenome_funcs_start
 kgenome_funcs_starts_in
@@ -1231,6 +1229,7 @@ kgenome_x86_root  [no_public_header]
 kgenome_x86_shorten
 kgenome_x86_space_nodes  [no_public_header]
 kgenome_x86_sweep
+kgenome_x86_sweep_ops
 kgenome_x86_tpls  [no_public_header]
 kgenome_x86_tri  [no_public_header]
 kgenome_x86_vmask  [no_public_header]
@@ -2288,7 +2287,7 @@ sx_verdict_make
 sx_views_release
 sx_walk_check
 
-== libkgenome.a (1191)
+== libkgenome.a (1190)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -2352,15 +2351,21 @@ kgenome_cell_state_track
 kgenome_cell_step
 kgenome_cfg_alloc
 kgenome_cfg_anchor  [exports_kept]
+kgenome_cfg_anchor_counts
 kgenome_cfg_build
 kgenome_cfg_free
 kgenome_cfg_gv_make
+kgenome_cfg_isa_call
 kgenome_cfg_isa_class
 kgenome_cfg_isa_interworks
 kgenome_cfg_isa_linked  [exports_kept]
 kgenome_cfg_isa_of
 kgenome_cfg_isa_returns  [exports_kept]
+kgenome_cfg_isa_sp
 kgenome_cfg_isa_trap
+kgenome_cfg_jtab_bound_in
+kgenome_cfg_jtab_find
+kgenome_cfg_jtab_target
 kgenome_cfg_keys_sign  [exports_kept]
 kgenome_cfg_obj_block_at  [exports_kept]
 kgenome_cfg_obj_build  [exports_kept]
@@ -2540,14 +2545,15 @@ kgenome_diag_text_reads_view
 kgenome_diag_text_serves
 kgenome_diag_text_target  [exports_kept]
 kgenome_diag_walk_bind
+kgenome_diag_walk_blocks
 kgenome_diag_walk_capped
 kgenome_diag_walk_ensure
 kgenome_diag_walk_entries
 kgenome_diag_walk_free
 kgenome_diag_walk_held_count  [exports_kept]
 kgenome_diag_walk_hold
+kgenome_diag_walk_is_of
 kgenome_diag_walk_new
-kgenome_diag_walk_pads
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
 kgenome_diag_walk_thunk_slot
@@ -2568,14 +2574,8 @@ kgenome_diag_wrapper_isrc_seek
 kgenome_diag_wrapper_isrc_walk
 kgenome_diag_wrapper_param_settle
 kgenome_diag_wrapper_pass_b
-kgenome_diag_wrapper_pe_boundary
-kgenome_diag_wrapper_pe_close
-kgenome_diag_wrapper_pe_data
-kgenome_diag_wrapper_pe_pad_from
-kgenome_diag_wrapper_pe_start
-kgenome_diag_wrapper_pe_stub
-kgenome_diag_wrapper_pe_zero
 kgenome_diag_wrapper_push_u64
+kgenome_diag_wrapper_reach
 kgenome_diag_wrapper_site_made
 kgenome_diag_wrapper_site_open
 kgenome_diag_wrapper_site_wrapped
@@ -2592,8 +2592,12 @@ kgenome_diag_wrapper_tgt_unique
 kgenome_diag_wrapper_trace_get
 kgenome_diag_wrapper_trace_get_cell
 kgenome_diag_wrapper_trace_lower
+kgenome_diag_wrapper_trace_pack
+kgenome_diag_wrapper_trace_store
 kgenome_diag_wrapper_tseen_retry
+kgenome_diag_wrapper_walk_alloc
 kgenome_diag_wrapper_walk_drop_trace
+kgenome_diag_wrapper_walk_release
 kgenome_disasm
 kgenome_disasm_align
 kgenome_disasm_arch
@@ -2746,6 +2750,7 @@ kgenome_dtx_walk
 kgenome_dtx_walk_range
 kgenome_dtx_word_in
 kgenome_elf_dyn_read
+kgenome_elf_eh_frame
 kgenome_elf_entry_sec
 kgenome_elf_extent
 kgenome_elf_hdr_valid
@@ -3017,30 +3022,18 @@ kgenome_endian_range
 kgenome_endian_wanted
 kgenome_endian_wide
 kgenome_fn_trust_name
-kgenome_fntab_bound
-kgenome_fntab_collect_elf
-kgenome_fntab_collect_pe
-kgenome_fntab_derive
+kgenome_fntab_blocks_derive
+kgenome_fntab_build_walk
+kgenome_fntab_code_extents
 kgenome_fntab_eh_section
 kgenome_fntab_eh_segment
 kgenome_fntab_elf_code_va
-kgenome_fntab_elf_section
-kgenome_fntab_ends
-kgenome_fntab_entry
-kgenome_fntab_exidx
-kgenome_fntab_fde
-kgenome_fntab_fde_check
-kgenome_fntab_gopcln
-kgenome_fntab_in_stub_section
-kgenome_fntab_initarr
 kgenome_fntab_list_add
 kgenome_fntab_list_free
 kgenome_fntab_merge
-kgenome_fntab_pad_at
-kgenome_fntab_pad_before
 kgenome_fntab_parts_add
+kgenome_fntab_parts_attach
 kgenome_fntab_pdata
-kgenome_fntab_pdata_arm
 kgenome_fntab_pe_cfg
 kgenome_fntab_pe_code_rva
 kgenome_fntab_pe_coff
@@ -3049,12 +3042,15 @@ kgenome_fntab_pe_tls
 kgenome_fntab_probe
 kgenome_fntab_select
 kgenome_fntab_symtab
+kgenome_fntab_undeclared_fill
 kgenome_frame_cache_built
 kgenome_frame_cache_bytes
 kgenome_frame_cache_free
 kgenome_frame_cache_hits
 kgenome_frame_cache_new
 kgenome_frame_cache_refused
+kgenome_frame_code_run
+kgenome_frame_count
 kgenome_frame_facts
 kgenome_frame_facts_of
 kgenome_frame_get
@@ -3070,6 +3066,7 @@ kgenome_funcs_n_ranges
 kgenome_funcs_range
 kgenome_funcs_remap
 kgenome_funcs_remap_endian
+kgenome_funcs_remap_offmap
 kgenome_funcs_set_ranges
 kgenome_funcs_start
 kgenome_funcs_starts_in
@@ -3468,6 +3465,7 @@ kgenome_x86_root  [no_public_header]
 kgenome_x86_shorten
 kgenome_x86_space_nodes  [no_public_header]
 kgenome_x86_sweep
+kgenome_x86_sweep_ops
 kgenome_x86_tpls  [no_public_header]
 kgenome_x86_tri  [no_public_header]
 kgenome_x86_vmask  [no_public_header]
@@ -3520,7 +3518,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2723)
+== header-func (2720)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -3700,17 +3698,23 @@ kgenome_cell_state_track
 kgenome_cell_step
 kgenome_cfg_alloc
 kgenome_cfg_anchor
+kgenome_cfg_anchor_counts
 kgenome_cfg_avalanche
 kgenome_cfg_build
 kgenome_cfg_free
 kgenome_cfg_gv_make
+kgenome_cfg_isa_call
 kgenome_cfg_isa_class
 kgenome_cfg_isa_interworks
 kgenome_cfg_isa_is_syscall
 kgenome_cfg_isa_linked
 kgenome_cfg_isa_of
 kgenome_cfg_isa_returns
+kgenome_cfg_isa_sp
 kgenome_cfg_isa_trap
+kgenome_cfg_jtab_bound_in
+kgenome_cfg_jtab_find
+kgenome_cfg_jtab_target
 kgenome_cfg_key
 kgenome_cfg_keys_sign
 kgenome_cfg_mix
@@ -3723,9 +3727,11 @@ kgenome_cfg_overlap
 kgenome_cfg_pct
 kgenome_cfg_pct_callee
 kgenome_cfg_release
+kgenome_cfg_shape_call
 kgenome_cfg_sign
 kgenome_cfg_view_free
 kgenome_cfg_view_make
+kgenome_cfg_wide
 kgenome_clr_add_ranges
 kgenome_clr_anomaly_name
 kgenome_clr_claims
@@ -3892,14 +3898,16 @@ kgenome_diag_text_reads_view
 kgenome_diag_text_serves
 kgenome_diag_text_target
 kgenome_diag_walk_bind
+kgenome_diag_walk_blocks
 kgenome_diag_walk_capped
 kgenome_diag_walk_ensure
 kgenome_diag_walk_entries
 kgenome_diag_walk_free
 kgenome_diag_walk_held_count
 kgenome_diag_walk_hold
+kgenome_diag_walk_is_of
 kgenome_diag_walk_new
-kgenome_diag_walk_pads
+kgenome_diag_walk_not_code
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
 kgenome_diag_walk_thunk_slot
@@ -3922,14 +3930,8 @@ kgenome_diag_wrapper_isrc_seek
 kgenome_diag_wrapper_isrc_walk
 kgenome_diag_wrapper_param_settle
 kgenome_diag_wrapper_pass_b
-kgenome_diag_wrapper_pe_boundary
-kgenome_diag_wrapper_pe_close
-kgenome_diag_wrapper_pe_data
-kgenome_diag_wrapper_pe_pad_from
-kgenome_diag_wrapper_pe_start
-kgenome_diag_wrapper_pe_stub
-kgenome_diag_wrapper_pe_zero
 kgenome_diag_wrapper_push_u64
+kgenome_diag_wrapper_reach
 kgenome_diag_wrapper_site_made
 kgenome_diag_wrapper_site_open
 kgenome_diag_wrapper_site_wrapped
@@ -3946,8 +3948,12 @@ kgenome_diag_wrapper_tgt_unique
 kgenome_diag_wrapper_trace_get
 kgenome_diag_wrapper_trace_get_cell
 kgenome_diag_wrapper_trace_lower
+kgenome_diag_wrapper_trace_pack
+kgenome_diag_wrapper_trace_store
 kgenome_diag_wrapper_tseen_retry
+kgenome_diag_wrapper_walk_alloc
 kgenome_diag_wrapper_walk_drop_trace
+kgenome_diag_wrapper_walk_release
 kgenome_diag_wrapper_winsn_of
 kgenome_disasm
 kgenome_disasm_align
@@ -4093,6 +4099,7 @@ kgenome_dtx_walk
 kgenome_dtx_walk_range
 kgenome_dtx_word_in
 kgenome_elf_dyn_read
+kgenome_elf_eh_frame
 kgenome_elf_entry_sec
 kgenome_elf_extent
 kgenome_elf_hdr_valid
@@ -4387,50 +4394,36 @@ kgenome_endian_range
 kgenome_endian_wanted
 kgenome_endian_wide
 kgenome_fn_trust_name
-kgenome_fntab_blocks
-kgenome_fntab_bound
-kgenome_fntab_collect_elf
-kgenome_fntab_collect_pe
-kgenome_fntab_derive
+kgenome_fntab_blocks_derive
+kgenome_fntab_build_walk
+kgenome_fntab_code_extents
 kgenome_fntab_eh_section
 kgenome_fntab_eh_segment
 kgenome_fntab_elf_code_va
-kgenome_fntab_elf_section
-kgenome_fntab_ends
-kgenome_fntab_entry
 kgenome_fntab_exact
-kgenome_fntab_exidx
-kgenome_fntab_fde
-kgenome_fntab_fde_check
-kgenome_fntab_gopcln
-kgenome_fntab_in_stub_section
-kgenome_fntab_initarr
 kgenome_fntab_list_add
 kgenome_fntab_list_free
 kgenome_fntab_merge
-kgenome_fntab_pad_at
-kgenome_fntab_pad_before
 kgenome_fntab_parts_add
+kgenome_fntab_parts_attach
 kgenome_fntab_pdata
-kgenome_fntab_pdata_arm
 kgenome_fntab_pe_cfg
 kgenome_fntab_pe_code_rva
 kgenome_fntab_pe_coff
 kgenome_fntab_pe_export
-kgenome_fntab_pe_thunk
 kgenome_fntab_pe_tls
 kgenome_fntab_probe
-kgenome_fntab_reach
-kgenome_fntab_run_walk
 kgenome_fntab_select
 kgenome_fntab_symtab
-kgenome_fntab_walk
+kgenome_fntab_undeclared_fill
 kgenome_frame_cache_built
 kgenome_frame_cache_bytes
 kgenome_frame_cache_free
 kgenome_frame_cache_hits
 kgenome_frame_cache_new
 kgenome_frame_cache_refused
+kgenome_frame_code_run
+kgenome_frame_count
 kgenome_frame_facts
 kgenome_frame_facts_of
 kgenome_frame_get
@@ -4446,6 +4439,7 @@ kgenome_funcs_n_ranges
 kgenome_funcs_range
 kgenome_funcs_remap
 kgenome_funcs_remap_endian
+kgenome_funcs_remap_offmap
 kgenome_funcs_set_ranges
 kgenome_funcs_start
 kgenome_funcs_starts_in
@@ -4906,6 +4900,7 @@ kgenome_x86_operands
 kgenome_x86_repeated
 kgenome_x86_shorten
 kgenome_x86_sweep
+kgenome_x86_sweep_ops
 kgenome_x86_wgpr
 kgenome_xref_begin
 kgenome_xref_feed
@@ -6245,7 +6240,7 @@ wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (923)
+== header-type (926)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -6387,12 +6382,15 @@ kgenome_cfg_call_kind
 kgenome_cfg_callee_src
 kgenome_cfg_gv_req
 kgenome_cfg_isa
+kgenome_cfg_jtab
 kgenome_cfg_mem
 kgenome_cfg_obj
+kgenome_cfg_obj_anchor
 kgenome_cfg_obj_block
 kgenome_cfg_obj_call
 kgenome_cfg_obj_entry
 kgenome_cfg_obj_ext
+kgenome_cfg_obj_insn_fn
 kgenome_cfg_obj_loose
 kgenome_cfg_obj_req
 kgenome_cfg_obj_seed
@@ -6401,6 +6399,7 @@ kgenome_cfg_obj_why
 kgenome_cfg_req
 kgenome_cfg_sign
 kgenome_cfg_sign_req
+kgenome_cfg_sp
 kgenome_cfg_switch_src
 kgenome_cfg_term
 kgenome_cfg_view
@@ -6473,7 +6472,6 @@ kgenome_diag_wrapper_index
 kgenome_diag_wrapper_insn
 kgenome_diag_wrapper_isrc
 kgenome_diag_wrapper_op
-kgenome_diag_wrapper_pe
 kgenome_diag_wrapper_pending
 kgenome_diag_wrapper_reader
 kgenome_diag_wrapper_seg
@@ -6580,7 +6578,6 @@ kgenome_fn_end
 kgenome_fn_isa
 kgenome_fn_kind
 kgenome_fn_trust
-kgenome_fntab_blocks_req
 kgenome_fntab_case
 kgenome_fntab_derived
 kgenome_fntab_extent
@@ -6591,6 +6588,7 @@ kgenome_fntab_plan
 kgenome_fntab_run
 kgenome_fntab_state
 kgenome_frame
+kgenome_frame_count
 kgenome_frame_insns
 kgenome_frame_src
 kgenome_frame_state
@@ -7170,7 +7168,7 @@ sink_carry
 sx_endian
 walk
 
-== header-member (5626)
+== header-member (5630)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -7412,20 +7410,33 @@ kgenome_cfg_isa.int_syscall
 kgenome_cfg_isa.jcc_always_hi
 kgenome_cfg_isa.jcc_always_lo
 kgenome_cfg_isa.predicated
+kgenome_cfg_jtab.add
+kgenome_cfg_jtab.bound
+kgenome_cfg_jtab.esize
+kgenome_cfg_jtab.have_bound
+kgenome_cfg_jtab.index
+kgenome_cfg_jtab.ipos
+kgenome_cfg_jtab.sext
+kgenome_cfg_jtab.table
 kgenome_cfg_mem.alloc
 kgenome_cfg_mem.release
 kgenome_cfg_mem.user
+kgenome_cfg_obj.anchor
+kgenome_cfg_obj.anchor_invalid
 kgenome_cfg_obj.b
 kgenome_cfg_obj.call
 kgenome_cfg_obj.cap_b_
 kgenome_cfg_obj.cap_call_
 kgenome_cfg_obj.cap_e_
 kgenome_cfg_obj.cap_loose_
+kgenome_cfg_obj.cap_sw_
 kgenome_cfg_obj.e
 kgenome_cfg_obj.loose
 kgenome_cfg_obj.n_assumed
 kgenome_cfg_obj.n_b
+kgenome_cfg_obj.n_beyond
 kgenome_cfg_obj.n_call
+kgenome_cfg_obj.n_deferred
 kgenome_cfg_obj.n_e
 kgenome_cfg_obj.n_fresh
 kgenome_cfg_obj.n_indirect_call
@@ -7433,17 +7444,28 @@ kgenome_cfg_obj.n_indirect_jmp
 kgenome_cfg_obj.n_insn
 kgenome_cfg_obj.n_loose
 kgenome_cfg_obj.n_noret_call
+kgenome_cfg_obj.n_pointed
 kgenome_cfg_obj.n_round
+kgenome_cfg_obj.n_sw
+kgenome_cfg_obj.n_sw_capped
+kgenome_cfg_obj.n_sw_nobound
+kgenome_cfg_obj.n_switch
 kgenome_cfg_obj.status
+kgenome_cfg_obj.sw
+kgenome_cfg_obj_anchor.floor
+kgenome_cfg_obj_anchor.main
+kgenome_cfg_obj_anchor.root
 kgenome_cfg_obj_block.call_first
 kgenome_cfg_obj_block.flags
 kgenome_cfg_obj_block.len
 kgenome_cfg_obj_block.n_call
 kgenome_cfg_obj_block.n_insn
+kgenome_cfg_obj_block.n_sw
 kgenome_cfg_obj_block.off
-kgenome_cfg_obj_block.pad_
+kgenome_cfg_obj_block.stack
 kgenome_cfg_obj_block.stop
 kgenome_cfg_obj_block.succ
+kgenome_cfg_obj_block.sw_first
 kgenome_cfg_obj_block.term
 kgenome_cfg_obj_call.at
 kgenome_cfg_obj_call.blk
@@ -7462,14 +7484,18 @@ kgenome_cfg_obj_loose.from
 kgenome_cfg_obj_loose.pad_
 kgenome_cfg_obj_loose.target
 kgenome_cfg_obj_loose.why
+kgenome_cfg_obj_req.anchor
 kgenome_cfg_obj_req.budget
 kgenome_cfg_obj_req.ext
 kgenome_cfg_obj_req.max_insn
 kgenome_cfg_obj_req.mem
 kgenome_cfg_obj_req.n_ext
 kgenome_cfg_obj_req.n_seed
+kgenome_cfg_obj_req.on_insn
+kgenome_cfg_obj_req.on_insn_user
 kgenome_cfg_obj_req.seed
 kgenome_cfg_obj_req.sp
+kgenome_cfg_obj_req.want
 kgenome_cfg_obj_seed.off
 kgenome_cfg_obj_seed.src
 kgenome_cfg_req.arch
@@ -7828,7 +7854,6 @@ kgenome_diag_stub.at
 kgenome_diag_stub.iat
 kgenome_diag_stub.len
 kgenome_diag_stub.slot
-kgenome_diag_stub.start
 kgenome_diag_text_island.at
 kgenome_diag_text_island.data
 kgenome_diag_text_island.len
@@ -7911,12 +7936,14 @@ kgenome_diag_walk.base
 kgenome_diag_walk.built
 kgenome_diag_walk.cap_bytes
 kgenome_diag_walk.cap_ix
-kgenome_diag_walk.cap_pad
 kgenome_diag_walk.cap_site
 kgenome_diag_walk.cap_tgt
 kgenome_diag_walk.cap_thk
 kgenome_diag_walk.cap_tr
 kgenome_diag_walk.capped
+kgenome_diag_walk.g
+kgenome_diag_walk.g_bytes
+kgenome_diag_walk.g_charged
 kgenome_diag_walk.h_asked
 kgenome_diag_walk.h_at
 kgenome_diag_walk.h_delta
@@ -7927,21 +7954,25 @@ kgenome_diag_walk.has_trace
 kgenome_diag_walk.ix
 kgenome_diag_walk.lg
 kgenome_diag_walk.lg_charged
+kgenome_diag_walk.main_off
 kgenome_diag_walk.mips_gp
 kgenome_diag_walk.mips_gp_known
 kgenome_diag_walk.n_ix
-kgenome_diag_walk.n_pad
 kgenome_diag_walk.n_site
 kgenome_diag_walk.n_tgt
 kgenome_diag_walk.n_thk
 kgenome_diag_walk.n_tr
-kgenome_diag_walk.pad
 kgenome_diag_walk.pk_delta
 kgenome_diag_walk.pk_end
+kgenome_diag_walk.reach
 kgenome_diag_walk.runs
 kgenome_diag_walk.site
 kgenome_diag_walk.sites
 kgenome_diag_walk.size
+kgenome_diag_walk.start_off
+kgenome_diag_walk.starts
+kgenome_diag_walk.starts_lo
+kgenome_diag_walk.starts_n
 kgenome_diag_walk.tgt
 kgenome_diag_walk.thk
 kgenome_diag_walk.tr
@@ -7974,6 +8005,7 @@ kgenome_diag_wrapper_ctx.s
 kgenome_diag_wrapper_ctx.size
 kgenome_diag_wrapper_ctx.sp
 kgenome_diag_wrapper_ctx.steps
+kgenome_diag_wrapper_ctx.tr_need
 kgenome_diag_wrapper_ctx.tseen
 kgenome_diag_wrapper_ctx.var
 kgenome_diag_wrapper_ctx.w
@@ -8023,9 +8055,6 @@ kgenome_diag_wrapper_op.scale
 kgenome_diag_wrapper_op.seg
 kgenome_diag_wrapper_op.size
 kgenome_diag_wrapper_op.v
-kgenome_diag_wrapper_pe.pe
-kgenome_diag_wrapper_pe.tboundary
-kgenome_diag_wrapper_pe.zero_from
 kgenome_diag_wrapper_pending.at
 kgenome_diag_wrapper_pending.f
 kgenome_diag_wrapper_pending.n
@@ -9011,16 +9040,8 @@ kgenome_endian_plan.v
 kgenome_endian_span.lay
 kgenome_endian_span.len
 kgenome_endian_span.off
-kgenome_fntab_blocks_req.budget
-kgenome_fntab_blocks_req.data
-kgenome_fntab_blocks_req.data_n
-kgenome_fntab_blocks_req.max_insn
-kgenome_fntab_blocks_req.mem
-kgenome_fntab_blocks_req.obj
-kgenome_fntab_blocks_req.walk
 kgenome_fntab_derived.fn
-kgenome_fntab_derived.n_into_high
-kgenome_fntab_derived.n_skipped
+kgenome_fntab_derived.lg
 kgenome_fntab_derived.over
 kgenome_fntab_derived.parts
 kgenome_fntab_derived.status
@@ -9032,47 +9053,25 @@ kgenome_fntab_list.n_bad
 kgenome_fntab_list.partial
 kgenome_fntab_list.status
 kgenome_fntab_list.v
-kgenome_fntab_meta.coff_empty
-kgenome_fntab_meta.dynsym_empty
 kgenome_fntab_meta.elf_rel
 kgenome_fntab_meta.format
-kgenome_fntab_meta.has_dynsym
-kgenome_fntab_meta.has_exidx
-kgenome_fntab_meta.has_gopcln
-kgenome_fntab_meta.has_initarr
-kgenome_fntab_meta.has_symtab
-kgenome_fntab_meta.has_unwind
-kgenome_fntab_meta.pdata_empty
-kgenome_fntab_meta.pe_arm
 kgenome_fntab_meta.pe_clr
-kgenome_fntab_meta.pe_coff
 kgenome_fntab_meta.pe_nocode
-kgenome_fntab_meta.pe_x64_pdata
 kgenome_fntab_meta.pe_x86
-kgenome_fntab_meta.symtab_empty
 kgenome_fntab_parts.at
 kgenome_fntab_parts.cap
 kgenome_fntab_parts.n
 kgenome_fntab_parts.root
 kgenome_fntab_plan.ccase
-kgenome_fntab_plan.check_only
 kgenome_fntab_plan.run
-kgenome_fntab_run.add_partial
 kgenome_fntab_run.data
 kgenome_fntab_run.data_n
-kgenome_fntab_run.entry_insn
 kgenome_fntab_run.file
-kgenome_fntab_run.l
 kgenome_fntab_run.meta
-kgenome_fntab_run.n_outer
-kgenome_fntab_run.n_pad
 kgenome_fntab_run.obj
-kgenome_fntab_run.outer
 kgenome_fntab_run.own
-kgenome_fntab_run.pad
 kgenome_fntab_run.plan
 kgenome_fntab_run.walk
-kgenome_fntab_run.walked
 kgenome_frame.be
 kgenome_frame.bits
 kgenome_frame.bits_bytes_
@@ -9088,10 +9087,13 @@ kgenome_frame.mem_
 kgenome_frame.n_insn
 kgenome_frame.n_skip
 kgenome_frame.off
+kgenome_frame.ranges
 kgenome_frame.self_bytes_
 kgenome_frame.state
 kgenome_frame.status
 kgenome_frame.va
+kgenome_frame_count.n_blk
+kgenome_frame_count.n_call
 kgenome_frame_insns.len
 kgenome_frame_insns.n
 kgenome_frame_insns.off
@@ -9128,7 +9130,6 @@ kgenome_func_set.n_derive_into_high
 kgenome_func_set.n_derive_skipped
 kgenome_func_set.n_disagree
 kgenome_func_set.n_extra
-kgenome_func_set.n_fde_refused
 kgenome_func_set.n_rng
 kgenome_func_set.n_rng_orphan
 kgenome_func_set.n_st
@@ -10257,6 +10258,7 @@ kof_catstore_out.text
 kof_catstore_out.user
 kof_catstore_out.what
 kof_cfgsign.be
+kof_cfgsign.early
 kof_cfgsign.func_va
 kof_cfgsign.g
 kof_cfgsign.in

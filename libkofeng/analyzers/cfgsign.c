@@ -1,9 +1,14 @@
 /*
  * cfgsign.c - kof_cfgsign_function. See cfgsign.h for what it decides.
  *
- * ORDER OF WORK: the FRAME of the function (kgenome_frame_make through the object's cache: ONE decode through kgenome_diag_code_run, which given the object's walk
- * READS the walk's trace and decodes nothing, the precondition - can the algorithm hash this function - and the graph, built once for whoever asks: the signing
- * and the lineage read the same one) -> kgenome_cfg_sign -> the floor (kgenome_cfg_anchor). Nothing is decoded twice and no block is found twice.
+ * ORDER OF WORK: THE EARLY DECISION (owner, 2026-11-30: "đếm lượng block và lượng call ngay khi phân tích. expect là early decision thay vì làm toàn bộ tính edge
+ * rồi băm"): when the object's walk covers the function, its blocks inside the function's ranges and their calls (kgenome_frame_count: no decode, no graph) are
+ * asked the floor (kgenome_cfg_anchor_counts, the one rule); below it the function is BELOW_FLOOR and no frame is made, no edge counted, nothing hashed
+ * (measured on exp_t1perf/cfgx: 699,457 of 1,183,188 functions refused there, 25.4% of the frame and signing time, none of them one the full build admits).
+ * A function the walk does not cover, and a viewer that keeps the graph (it draws a function below the floor too), go the full way: the FRAME of the function
+ * (kgenome_frame_make through the object's cache: ONE decode through kgenome_diag_code_run, which given the object's walk READS the walk's trace and decodes
+ * nothing, the precondition - can the algorithm hash this function - and the graph, built once for whoever asks: the signing and the lineage read the same one)
+ * -> kgenome_cfg_sign -> the floor (kgenome_cfg_anchor). Nothing is decoded twice and no block is found twice.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -111,6 +116,18 @@ enum kof_cfgsign_state kof_cfgsign_function(const struct kof_cfgsign_req *rq, st
 	if (h)
 		src.mem = h->mem;
 	src.max_bytes = h && h->max_bytes ? h->max_bytes : DEFAULT_MAX_BYTES;
+	memset(&aq, 0, sizeof aq);
+	aq.min_blk = rq->floor ? rq->floor : KGENOME_CFG_ANCHOR_MIN;
+	if (!rq->keep) {
+		/* THE EARLY DECISION: the walk's counts, before any frame (see the head of this file) */
+		struct kgenome_frame_count fc;
+
+		if (kgenome_frame_count(&src, rq->off, rq->len, &fc) && !kgenome_cfg_anchor_counts(fc.n_blk, fc.n_call, &aq)) {
+			out->early = 1;
+			out->status = KGENOME_OK;
+			return finish(out, KOF_CFGSIGN_BELOW_FLOOR);
+		}
+	}
 	/* THE FRAME: from the object's cache when the caller has one (the lineage reads the same), else made here; a viewer that keeps the graph makes its own, with the instructions. */
 	if (rq->keep) {
 		(void)kgenome_frame_make(&src, rq->off, rq->len, KGENOME_FRAME_KEEP_INSN, &own);
@@ -158,8 +175,6 @@ enum kof_cfgsign_state kof_cfgsign_function(const struct kof_cfgsign_req *rq, st
 		memset(&out->sign, 0, sizeof out->sign);
 		return finish(out, s);
 	}
-	memset(&aq, 0, sizeof aq);
-	aq.min_blk = rq->floor ? rq->floor : KGENOME_CFG_ANCHOR_MIN;
 	{
 		const int pass = kgenome_cfg_anchor(&f->cfg, &aq);
 

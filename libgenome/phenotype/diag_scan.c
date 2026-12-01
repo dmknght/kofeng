@@ -998,15 +998,16 @@ struct kgenome_diag_scan *kgenome_diag_scan_with_inputs(const struct kgenome_obj
 				break;
 		}
 	}
-	/* A walk the scan made for itself has no other reader once the stages are done: its trace goes now
-	 * (a tool that keeps a scan alive to show it must not keep an object's worth of decode with it). */
-	if (s->own_walk)
-		kgenome_diag_walk_trim(s->own_walk);
 	kgenome_diag_links_settle(s);
 	caps_settle(s);
 	exec_content_settle(s);
 	order_settle(s, obj);
 	kgenome_diag_nodes_keep(s);     /* (only when the table refused a node) */
+	/* A walk the scan made for itself has no other reader once the stages AND the settling are done: its trace goes now (a tool that keeps a scan
+	 * alive to show it must not keep an object's worth of decode with it). Trimmed before the settling, the walk was made a second time when the
+	 * settling read the function table (2026-11-30, fourth agent: two walks per SWEEP scan once the sweep makes the walk, diag_graph_bin X3 loops) */
+	if (s->own_walk)
+		kgenome_diag_walk_trim(s->own_walk);
 	return s;
 }
 
@@ -1102,10 +1103,12 @@ const struct kgenome_func_set *kgenome_diag_funcs(struct kgenome_diag_scan *s,
 		s->funcs = s->funcs_fn(s->funcs_user);        /* the caller's own table, made now that someone reads it */
 	if (!s->funcs) {
 		if (obj && obj->file_header) {
+			struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
+
 			s->own |= KGENOME_DIAG_OWN_FUNCS;
-			kgenome_diag_funcs_with_walk(obj, s->base, s->size,
-						 kgenome_diag_scan_walk(s),
-						 &s->own_funcs);
+			if (!wk)
+				kgenome_diag_note(s, KGENOME_NOMEM);    /* the scan's walk could not be held: the table makes one of its own, said */
+			kgenome_diag_funcs_with_walk(obj, s->base, s->size, wk, &s->own_funcs);
 			/* The set is built by the part that knows the object, so it is
 			 * charged when it is done: past the allowance the scan says
 			 * KGENOME_OVER_BUDGET (the set is kept - it is the answer the

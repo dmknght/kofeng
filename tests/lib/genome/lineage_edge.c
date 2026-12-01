@@ -216,29 +216,38 @@ static void t_consumer_cap(void)
 		static struct lg_links got;
 		struct lg_scan sc;
 		struct kgenome_diag_lineage_stats stt;
-		int bD, bC1, bC2, k;
+		int bM, bD, bC1, bC2, k;
 
+		/* FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader): D was the entry and C1, C2 were named by the symbol
+		 * table only, so nothing reached them; the entry is now a main that calls C1 and C2 (fn 0), and D, C1, C2 are fn 1, 2, 3 */
 		memset(&p, 0, sizeof p);
-		p.nf = 3;
+		p.nf = 4;
+		bM = lg_newblk(&p);
 		bD = lg_newblk(&p);
 		bC1 = lg_newblk(&p);
 		bC2 = lg_newblk(&p);
-		p.fn[0].body = bD;
+		p.fn[0].body = bM;
 		p.fn[0].dead = -1;
-		p.fn[0].nparams = 1;
-		p.fn[1].body = bC1;
+		p.fn[0].nparams = 0;
+		p.fn[1].body = bD;
 		p.fn[1].dead = -1;
-		p.fn[1].nparams = 0;
-		p.fn[2].body = bC2;
+		p.fn[1].nparams = 1;
+		p.fn[2].body = bC1;
 		p.fn[2].dead = -1;
 		p.fn[2].nparams = 0;
+		p.fn[3].body = bC2;
+		p.fn[3].dead = -1;
+		p.fn[3].nparams = 0;
+		/* main() { C1(); C2(); } */
+		st(bM, LG_S_EVAL, 0, ex(LG_E_CALL, 2, -1, -1, 0), 0, 0);
+		st(bM, LG_S_EVAL, 0, ex(LG_E_CALL, 3, -1, -1, 0), 0, 0);
 		/* D(x) { connect(x); } */
 		st(bD, LG_S_EVAL, 0, api(LG_CONNECT, ex(LG_E_PARAM, 0, -1, -1, 0), -1), 0, 0);
 		/* C1, C2: ten calls each to D(malloc()), each malloc a distinct producer node */
 		for (k = 0; k < 10; k++)
-			st(bC1, LG_S_EVAL, 0, ex(LG_E_CALL, 0, api(LG_MALLOC, -1, -1), -1, 1), 0, 0);
+			st(bC1, LG_S_EVAL, 0, ex(LG_E_CALL, 1, api(LG_MALLOC, -1, -1), -1, 1), 0, 0);
 		for (k = 0; k < 10; k++)
-			st(bC2, LG_S_EVAL, 0, ex(LG_E_CALL, 0, api(LG_MALLOC, -1, -1), -1, 1), 0, 0);
+			st(bC2, LG_S_EVAL, 0, ex(LG_E_CALL, 1, api(LG_MALLOC, -1, -1), -1, 1), 0, 0);
 		CK(lg_h_scan(&sc, &g, &c, &p, LG_T_ELF64, KGENOME_LINEAGE_S_FLOW | KGENOME_LINEAGE_S_SUMM));
 		lg_actual(&got, &sc);
 		CK(kgenome_diag_lineage_stats_of(sc.s, &stt));

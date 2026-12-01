@@ -431,6 +431,11 @@ const uint8_t *oc_syms(const struct kof_obj_ctx *ctx, uint32_t *nbytes)
 
 
 /* The object's walk, empty until the first reader fills it. */
+/* KNOWN DEFECT T1-D1B (2026-11-30, R) [sev M]: oc_walk binds the walk to no ledger, and the lib charges the walk's memory (descent, trace) to the ledger that holds it
+ * (kgenome_diag_walk_bind), so a walk funcs_of builds - the first reader - is charged to nothing; only a diagnose scan binds it (its own ledger, charged to the scanner).
+ * Trigger: any ELF / x86 PE whose table is built before a diagnose scan. Effect: up to KGENOME_FNTAB_DERIVE_BYTES plus the trace outside sc->ledger while it is built.
+ * Reproducer: read kgenome_diag_walk_ensure's c.wk->lg under funcs_of (NULL); exp_t1perf/exp/t1x.c MEMW. Fix: the scanner holds a kgenome_ledger sized from oc_scan_room for
+ * the walk's life, binds it here and charges sc->ledger with what it holds (the diagnose scan then reads the walk without charging it twice); owner decision (memory design). */
 static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc)
 {
 	if (!sc->obj.diag.walk) {
@@ -474,6 +479,16 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 
 			kof_genome_obj(ctx, &gobj);
 			kof_prod_ran(sc, KOF_PROD_FUNCS);
+			/* PERFORMANCE (2026-11-30): the table is the tier-1 walk's blocks (ELF and x86 / x64 PE), so building it runs the walk, the
+			 * pipeline's one decode of the object (owner: the walk always runs; a decoded byte is not walked again). Its consumers are the
+			 * signing of function units (CFG signing, disabled by the owner 2026-11-15: units are unsigned today, the signing is not built
+			 * yet) and the normalisation of the data blocks the code uses (the next pipeline change). The cost is the walk's own, measured
+			 * (agent-reported, not a warm A/B by the coordinator): whole kofscanner scan of 109 dynamic x86-64 ELF, 8 interleaved warm rounds,
+			 * 4.30 s before -> 6.00 s after, +15.6 ms a file (fix_mainwalk/work/ab_time.txt): the table before read the symbol table of an ELF
+			 * that had one and decoded nothing. PE, the table build alone (harness exp/t1pe.c, 701 files, one run, 4 in parallel): mean 16.89
+			 * -> 22.35 ms, median 5.16 -> 7.62 ms, with half the decodes (114.5 M -> 52.7 M calls). One file's profile: decode 23%, the
+			 * descent's own logic ~20%, packing and storing the trace ~10%, the return proof ~8%, the derivation 5%. The work is to make the
+			 * walk cheaper with the same output (function table, blocks, decode count): exp_t1perf. */
 			kgenome_diag_funcs_with_walk(&gobj, sc->match.m.data.p, sc->match.m.data.n,
 						 oc_walk(sc),
 						 &sc->obj.sym.funcs);

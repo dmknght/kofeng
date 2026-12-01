@@ -133,8 +133,17 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 		FZ_CHECK(c, s->info.kind == kind && !memcmp(&was, &s->info.starts, sizeof was), "the kind decision moved when asked again");
 		fz_digest(c, kind + ((uint64_t)s->info.starts.n << 8) + ((uint64_t)s->info.starts.n_bad << 16));
 	}
+	/* the unwind table's bytes (elf_eh.c): inside the buffer, the same answer when asked again */
+	{
+		uint64_t eo = 0, en = 0, eo2 = 1, en2 = 1;
+		const int got = kgenome_elf_eh_frame(f, &s->info, &eo, &en);
+
+		FZ_CHECK(c, !got || (eo <= n && en <= n - eo), "the unwind table placed outside the buffer");
+		FZ_CHECK(c, kgenome_elf_eh_frame(f, &s->info, &eo2, &en2) == got && eo2 == eo && en2 == en, "the unwind table moved when asked again");
+		fz_digest(c, eo ^ (en << 11));
+	}
 	infect_check(c, &s->obj, f, infect_call);
 }
 
-FZ_ADAPTER(elf_hdr, .name = "kgenome/elf_hdr", .covers = "kgenome_elf_seg_align kgenome_elf_sec_layout kgenome_infect_regions kgenome_elf_kind_decide",
+FZ_ADAPTER(elf_hdr, .name = "kgenome/elf_hdr", .covers = "kgenome_elf_seg_align kgenome_elf_sec_layout kgenome_infect_regions kgenome_elf_kind_decide kgenome_elf_eh_frame",
 	   .shape = FZ_PARSE, .seeds = seeds, .parse = parse, .walk = walk);

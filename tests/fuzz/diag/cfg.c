@@ -10,7 +10,8 @@
  *   DETERMINISM  the graph and the signatures of a second build equal the first (the digest also takes the canonical hash)
  *   SIGN      a graph with a reachable block has a sketch of 1..32 ascending distinct keys; pct of a sketch with itself is 100; both
  *             policies and the callees' sketch (identities made from the instruction index, a third of them unresolved)
- *   ANCHOR    the anchor passes at exactly the number of reachable blocks and fails one above it
+ *   ANCHOR    the anchor passes at exactly the mean of the reachable blocks and the calls (no system call) and fails one above it; the graph's
+ *             answer is kgenome_cfg_anchor_counts'; the sketch holds at most one element a node of the shape
  *   VIEW      one entry per reachable block, successors inside the table, the canonical hash carried
  *   GRAPH     the view as a graph to look at (kgenome_cfg_gv_make, and the generic type: kgenome_gv_alloc, kgenome_gv_loops, kgenome_gv_box_line, kgenome_gv_free): a box
  *             row is NUL-ended, a loop link is a retreating edge, the head of a loop link is flagged, a graph of random edges (cycles, self loops, nodes nothing reaches)
@@ -207,11 +208,25 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 				 "the minimum of a block: a function region may be a CFG block, every other region keeps the window minimum");
 			FZ_CHECK(c, s[pass].n_ckey == 0 || kgenome_cfg_pct_callee(&s[pass], &s[pass]) == 100u, "the callee sketch is not 100 percent like itself");
 		}
-		memset(&ar, 0, sizeof ar);
-		ar.min_blk = g[pass].n_blk ? g[pass].n_blk : 1u;
-		FZ_CHECK(c, kgenome_cfg_anchor(&g[pass], &ar) == (g[pass].n_blk != 0), "the anchor does not pass at the exact block count");
-		ar.min_blk = g[pass].n_blk + 1u;
-		FZ_CHECK(c, !kgenome_cfg_anchor(&g[pass], &ar), "the anchor passes above the block count");
+		{
+			/* THE FLOOR IS THE MEAN of the reachable blocks and the calls that are no system call (anchor-callmean-1): it passes at exactly that mean,
+			 * fails one above it, and the graph's answer is the count-only answer (the early decision asks the same rule) */
+			uint32_t nc = 0, q, mean;
+
+			for (q = 0; q < g[pass].n_call; q++)
+				nc += g[pass].call[q].kind != KGENOME_CFG_CK_SYSCALL;
+			mean = (g[pass].n_blk + nc) / 2u;
+			memset(&ar, 0, sizeof ar);
+			ar.min_blk = mean ? mean : 1u;
+			FZ_CHECK(c, kgenome_cfg_anchor(&g[pass], &ar) == (g[pass].n_blk != 0 && mean != 0), "the anchor does not pass at the exact mean of blocks and calls");
+			FZ_CHECK(c, kgenome_cfg_anchor(&g[pass], &ar) == kgenome_cfg_anchor_counts(g[pass].n_blk, nc, &ar), "the graph's anchor is not the count-only anchor");
+			ar.min_blk = mean + 1u;
+			FZ_CHECK(c, !kgenome_cfg_anchor(&g[pass], &ar) && !kgenome_cfg_anchor_counts(g[pass].n_blk, nc, &ar), "the anchor passes above the mean");
+			FZ_CHECK(c, !kgenome_cfg_anchor_counts(0u, nc + 64u, NULL), "a function with no reachable block passes");
+			if (st == KGENOME_OK && g[pass].n_blk)
+				FZ_CHECK(c, s[pass].n_key <= (g[pass].n_blk + nc < KGENOME_CFG_KEYS ? g[pass].n_blk + nc : KGENOME_CFG_KEYS),
+					 "the sketch holds more elements than the shape has nodes");
+		}
 		if (label) {
 			memset(&vq, 0, sizeof vq);
 			vq.g = &g[pass]; vq.sign = &s[pass]; vq.label = label; vq.in = v;
@@ -253,7 +268,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 }
 
 FZ_ADAPTER(cfg, .name = "kgenome/diag_cfg",
-	   .covers = "kgenome_cfg_build kgenome_cfg_free kgenome_cfg_sign kgenome_cfg_pct kgenome_cfg_pct_callee kgenome_cfg_overlap kgenome_cfg_keys_sign kgenome_mutation_block_min kgenome_cfg_anchor kgenome_cfg_view_make kgenome_cfg_view_free "
+	   .covers = "kgenome_cfg_build kgenome_cfg_free kgenome_cfg_sign kgenome_cfg_pct kgenome_cfg_pct_callee kgenome_cfg_overlap kgenome_cfg_keys_sign kgenome_mutation_block_min kgenome_cfg_anchor kgenome_cfg_anchor_counts kgenome_cfg_view_make kgenome_cfg_view_free "
 		 "kgenome_cfg_gv_make kgenome_gv_alloc kgenome_gv_free kgenome_gv_loops kgenome_gv_box_line kgenome_dom_make kgenome_dom_dominates kgenome_dom_free",
 	   .flags = 0, .backstop_s = 300, .steps_base = 100000u, .steps_per_byte = 64,
 	   .shape = FZ_REQ, .seeds = seeds, .run = run);

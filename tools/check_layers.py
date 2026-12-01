@@ -417,6 +417,7 @@ EXEMPT = {
         'libkoforbit/grille/wevt_decode.c': 'Windows-only, cannot be compiled or checked on this host',
         'libkoforbit/grille/wproc.c': 'Windows-only, cannot be compiled or checked on this host',
         'libkofeng/detectors/mutations/kofmutation.c': 'cohesive: the similarity matcher (the index probe, the per-object state, and its two scoring kinds - window containment and the CFG sketch\'s votes - share the batch, the filters and the state tables; a cut would export every static of it)',
+        'libgenome/celllysis/cfg_obj.c': 'cohesive: one descent of an object (the read, the proof whether a call returns, the blocks; the wants and the anchor are steps of the same read) share one byte map, one record table and one worklist; a cut would export every static of it',
         'libgenome/celllysis/decode_arm64.c': 'cohesive: the AArch64 decoder, one handler per encoding group; no function is long, nothing in it is read apart from the rest',
         'libuncoat/decompressors/ppmd.c': 'cohesive: one PPMd variant H decoder (model, range coder, symbol decode share one state)',
         'tools/genotype/x86_gen.c': 'needs the external reference decoder to build or verify a split',

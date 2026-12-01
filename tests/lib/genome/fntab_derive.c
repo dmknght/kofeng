@@ -7,6 +7,8 @@
  *             fake call target it would spell; entry, f and g are DERIVED (entry: ENTRY|DERIVED_SEED, f and g: DERIVED_CALL); the rest is NONE
  *   tail      a jump to another entry is a tail call (not body); a jump to a place no call names is body, a further range when only padding separates it;
  *             across another function or exact code it starts a function (DERIVED_JUMP, PM5-D1) unless a conditional branch of the body also reaches it
+ *   epilogue  (2026-11-30, T1-D9/T1-D10) a jump across unread bytes to a block that frees a frame it did not build is the jumper's further range,
+ *             not a function; a target that lowers the stack first or moves it not at all still starts one
  *   trap      (2026-11-17, PM5-D2) the trap behind a call that does not return (ud2, hlt, int3) is the caller's; a nop there is not
  *   hole      (2026-11-17, FU-PM5-3) a gap between two runs of one body that is one run of the walk's padding is the body's (one range); a jump across bytes
  *             nothing read that are not padding leaves its target NONE and the jumper INCOMPLETE
@@ -60,6 +62,7 @@ static size_t build(int is64, uint16_t machine, const uint8_t *code, size_t n, u
 		memcpy(img + at + 2u * es, str, sizeof str);
 	}
 	e.nsec = k;
+	e.load = at;            /* the PT_LOAD maps the headers and .text, not .symtab and the section table (2026-11-30: loaded words seed the walk) */
 	return ak_elf_finish(img, sizeof img, &e, at + 0x80u, at + 0x100u);
 }
 
@@ -71,9 +74,12 @@ static const struct kgenome_func *unit(const struct kgenome_func_set *fs, uint64
 	return i == KGENOME_FUNCS_NONE ? NULL : &fs->v[i];
 }
 
+/* (2026-11-30: the POINTER bit is left out of the source compared here: the ELF header's own e_entry word seeds the entry as a code pointer too, T1-D3;
+ * t_noret pins that row once) */
 static int derived(const struct kgenome_func *f, uint64_t len, uint16_t src, uint16_t flags)
 {
-	return f && f->trust == KGENOME_FN_TRUST_DERIVED && f->len == len && f->source == src && f->flags == flags && f->end_source == KGENOME_FN_E_REACH;
+	return f && f->trust == KGENOME_FN_TRUST_DERIVED && f->len == len && (f->source & ~KGENOME_FN_S_POINTER) == src && f->flags == flags &&
+	       f->end_source == KGENOME_FN_E_REACH;
 }
 
 /* Every byte of [TX, TX + n) in exactly one unit (every range of every unit), the units sorted and apart. */
@@ -126,11 +132,14 @@ static void t_noret(void)
 		CK(derived(unit(&fs, 0x10), 3, KGENOME_FN_S_DERIVED_CALL, 0));
 		CK(derived(unit(&fs, 0x20), w ? 2 : 9, KGENOME_FN_S_DERIVED_CALL, 0));
 		CK(unit(&fs, 0x0a) && unit(&fs, 0x0a)->trust == KGENOME_FN_TRUST_NONE && unit(&fs, 0x0a)->len == 6);    /* the garbage: undeclared, not read */
-		CK(unit(&fs, 0x2c) == NULL && kgenome_funcs_at(&fs, TX + 0x2c) != KGENOME_FUNCS_NONE &&
-		   fs.v[kgenome_funcs_at(&fs, TX + 0x2c)].trust == KGENOME_FN_TRUST_NONE);
-		CK(fs.n == 6 && fs.n_undeclared == 3 && fs.n_derive_skipped == 0 && fs.n_derive_into_high == 0);
-		CK(fs.ccase == KGENOME_FNTAB_C_NO_META && fs.state == KGENOME_FNTAB_PARTIAL &&
-		   (fs.partial & (KGENOME_FNTAB_P_NO_META | KGENOME_FNTAB_P_UNDECLARED)) == (KGENOME_FNTAB_P_NO_META | KGENOME_FNTAB_P_UNDECLARED));
+		/* FLIP 2026-11-30 (owner Q1: a call does not stop a path, noreturn is a label): the descent reads on behind `call g` into the garbage (its block is
+		 * cut there and belongs to no function: the NONE unit above), so the call the garbage spells is read and 0x2c is a function of its own */
+		CK(derived(unit(&fs, 0x2c), 1, KGENOME_FN_S_DERIVED_CALL, 0));
+		CK(fs.n == 8 && fs.n_undeclared == 4);
+		/* FLIP 2026-11-30 (owner: no metadata source; every ELF is ELF_WALK): no NO_META case */
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && fs.state == KGENOME_FNTAB_PARTIAL && fs.partial == KGENOME_FNTAB_P_UNDECLARED);
+		/* T1-D3 (M): the entry is a seed, not a code pointer; today the ELF header's e_entry word, read as a loaded data word, adds POINTER */
+		CK(unit(&fs, 0) && !(unit(&fs, 0)->source & KGENOME_FN_S_POINTER));
 		CK(covered_once(&fs, sizeof c));
 		kgenome_funcs_free(&fs);
 	}
@@ -157,17 +166,11 @@ static void t_tail(void)
 	CK(derived(unit(&fs, 0), 16, KGENOME_FN_S_ENTRY | KGENOME_FN_S_DERIVED_SEED, 0));
 	CK(derived(unit(&fs, 0x10), 5, KGENOME_FN_S_DERIVED_CALL, 0) && kgenome_funcs_n_ranges(&fs, kgenome_funcs_start(&fs, TX + 0x10)) == 1);
 	CK(derived(unit(&fs, 0x20), 1, KGENOME_FN_S_DERIVED_CALL, 0));
-	k = unit(&fs, 0x30);
-	CK(k && k->trust == KGENOME_FN_TRUST_DERIVED && k->source == KGENOME_FN_S_DERIVED_CALL && k->flags == 0);
-	if (k) {
-		const uint32_t ki = (uint32_t)(k - fs.v);
-
-		/* FU-PM5-3 (2026-11-17): the gap 0x35..0x50 is one run of int3 padding the walk saw, nothing read in it: a hole of k's body, so k is ONE range
-		 * 0x30..0x51 (it was two ranges with a NONE unit between: RED before hole_is_body) */
-		CK(kgenome_funcs_n_ranges(&fs, ki) == 1 && k->len == 0x21);
-		CK(kgenome_funcs_at(&fs, TX + 0x50) == ki && kgenome_funcs_at(&fs, TX + 0x40) == ki);
-	}
-	CK(unit(&fs, 0x50) == NULL && covered_once(&fs, sizeof c));
+	/* FLIP 2026-11-30 (owner: "mấy cái padding bỏ" - no padding runs, no padding claimed): the int3 run 0x35..0x50 is no hole of k's body any more but
+	 * bytes nothing read, so the jump across it starts a function (DERIVED_JUMP, as across unread code); k is its own 5 bytes (it was one range 0x30..0x51) */
+	CK(derived(unit(&fs, 0x30), 5, KGENOME_FN_S_DERIVED_CALL, 0) && kgenome_funcs_n_ranges(&fs, kgenome_funcs_start(&fs, TX + 0x30)) == 1);
+	CK(derived(unit(&fs, 0x50), 1, KGENOME_FN_S_DERIVED_JUMP, 0));
+	CK(covered_once(&fs, sizeof c));
 	kgenome_funcs_free(&fs);
 	/* a tail jump BACK to an entry below it is a tail call too (no SHARED: an entry is nobody's body); and a body block below its own entry is a further
 	 * range, the first range starts at the entry: entry `call g; call k2; call q; ret`, g `ret`, k2 `jmp g`, q `jmp b` with b below q (`ret`) */
@@ -181,13 +184,10 @@ static void t_tail(void)
 	CK(n && ak_table(img, n, &fs));
 	CK(derived(unit(&fs, 0x30), 2, KGENOME_FN_S_DERIVED_CALL, 0) && derived(unit(&fs, 0x20), 1, KGENOME_FN_S_DERIVED_CALL, 0));
 	k = unit(&fs, 0x40);
-	CK(derived(k, 2, KGENOME_FN_S_DERIVED_CALL, 0));
-	if (k) {
-		const uint32_t ki = (uint32_t)(k - fs.v);
-
-		r = kgenome_funcs_range(&fs, ki, 1);
-		CK(kgenome_funcs_n_ranges(&fs, ki) == 2 && r.off == TX + 0x38 && r.len == 8 && kgenome_funcs_at(&fs, TX + 0x38) == ki);   /* b and the padding hole to q */
-	}
+	CK(derived(k, 2, KGENOME_FN_S_DERIVED_CALL, 0) && kgenome_funcs_n_ranges(&fs, kgenome_funcs_start(&fs, TX + 0x40)) == 1);
+	/* FLIP 2026-11-30 ("mấy cái padding bỏ"): b, below q across unread int3, is a function of its own (DERIVED_JUMP), not a range of q with a padding hole */
+	CK(derived(unit(&fs, 0x38), 1, KGENOME_FN_S_DERIVED_JUMP, 0));
+	(void)r;
 	CK(covered_once(&fs, sizeof c));
 	kgenome_funcs_free(&fs);
 	/* PM5-D1: a tail jump ACROSS another function to a place no call names starts a function of its own (DERIVED_JUMP), it is not a range of the jumper:
@@ -204,10 +204,10 @@ static void t_tail(void)
 	CK(derived(unit(&fs, 0x50), 1, KGENOME_FN_S_DERIVED_JUMP, 0) && derived(unit(&fs, 0x40), 1, KGENOME_FN_S_DERIVED_CALL, 0));
 	CK(covered_once(&fs, sizeof c));
 	kgenome_funcs_free(&fs);
-	/* ... and across a byte of an exact (HIGH) unit: .symtab h FUNC 1 at 0x40, the same code */
+	/* ... and with a .symtab h FUNC 1 at 0x40, the same code. FLIP 2026-11-30 (owner: no symbol is a function source): h is the DERIVED callee, not HIGH */
 	n = build(1, 62, c, sizeof c, 0, 0, 0x40, 1);
 	CK(n && ak_table(img, n, &fs));
-	CK(derived(unit(&fs, 0x50), 1, KGENOME_FN_S_DERIVED_JUMP, 0) && unit(&fs, 0x40) && unit(&fs, 0x40)->trust == KGENOME_FN_TRUST_HIGH);
+	CK(derived(unit(&fs, 0x50), 1, KGENOME_FN_S_DERIVED_JUMP, 0) && derived(unit(&fs, 0x40), 1, KGENOME_FN_S_DERIVED_CALL, 0));
 	kgenome_funcs_free(&fs);
 	/* the NEAREST other run decides: A `jmp T` with only padding between A and T (T stays A's, a hole), T `jmp U` across h (U starts a function) */
 	{
@@ -221,7 +221,8 @@ static void t_tail(void)
 		c2[0x60] = 0xc3;                                                          /* U */
 		n = build(1, 62, c2, sizeof c2, 0, 0, 0, 0);
 		CK(n && ak_table(img, n, &fs));
-		CK(derived(unit(&fs, 0x30), 0x15, KGENOME_FN_S_DERIVED_CALL, 0) && unit(&fs, 0x40) == NULL && kgenome_funcs_at(&fs, TX + 0x40) == kgenome_funcs_start(&fs, TX + 0x30));
+		/* FLIP 2026-11-30 ("mấy cái padding bỏ"): the int3 between A and T is no padding hole: T starts a function (DERIVED_JUMP) like U */
+		CK(derived(unit(&fs, 0x30), 2, KGENOME_FN_S_DERIVED_CALL, 0) && derived(unit(&fs, 0x40), 5, KGENOME_FN_S_DERIVED_JUMP, 0));
 		CK(derived(unit(&fs, 0x60), 1, KGENOME_FN_S_DERIVED_JUMP, 0) && covered_once(&fs, sizeof c2));
 		kgenome_funcs_free(&fs);
 	}
@@ -244,10 +245,72 @@ static void t_tail(void)
 	c[0x50] = 0xc3;                                                         /* m3 */
 	n = build(1, 62, c, sizeof c, 0, 0, 0, 0);
 	CK(n && ak_table(img, n, &fs));
-	CK(derived(unit(&fs, 0x30), 2, KGENOME_FN_S_DERIVED_CALL, KGENOME_FN_F_INCOMPLETE) && kgenome_funcs_n_ranges(&fs, kgenome_funcs_start(&fs, TX + 0x30)) == 1);
-	CK(unit(&fs, 0x50) == NULL && kgenome_funcs_at(&fs, TX + 0x50) != KGENOME_FUNCS_NONE && fs.v[kgenome_funcs_at(&fs, TX + 0x50)].trust == KGENOME_FN_TRUST_NONE);
+	/* FLIP 2026-11-30 ("mấy cái padding bỏ": with no padding runs, padding and unread code are alike - bytes nothing read - and a jump across them starts
+	 * a function, fntab_derive.c promote_jumps): m3 is DERIVED_JUMP and k5 is complete (it was: m3 NONE, k5 INCOMPLETE) */
+	CK(derived(unit(&fs, 0x30), 2, KGENOME_FN_S_DERIVED_CALL, 0) && kgenome_funcs_n_ranges(&fs, kgenome_funcs_start(&fs, TX + 0x30)) == 1);
+	CK(derived(unit(&fs, 0x50), 1, KGENOME_FN_S_DERIVED_JUMP, 0));
 	CK(covered_once(&fs, sizeof c));
 	kgenome_funcs_free(&fs);
+}
+
+/* T1-D9 / T1-D10 (2026-11-30): a jump across bytes no path read to a block that FREES a frame it did not build (its first instruction that moves the stack
+ * pointer raises it: `leave`, `pop`, `add sp, imm`, `mov sp, bp`) is the jumper's own epilogue, not a function: a tail call leaves with the stack as it was
+ * entered, so the place a tail call reaches never starts by freeing stack. x86-64 entry `call k; ret`; k `push rbp; mov rbp,rsp; sub rsp,0x20; jmp L` over
+ * `mov rax,rdi; ret` that no path reads; L = each epilogue below: k holds L as its second range and no function starts at L. RED before the fix: L was
+ * DERIVED_JUMP (the stdcall body lost its `ret N`, the caller's tail jump returned what nothing solved). The contrast rows keep the tail-call rule: L that
+ * lowers the stack first (`push rbx`) or moves it not at all (`ret`) still starts a function. i386 `add esp,8; ret 8` (stdcall) is an epilogue too.
+ * Why the old tests missed it: (b) every jump-across row had a target that is a whole function (`ret`); none jumped to a frame's teardown. */
+static void t_epilogue(void)
+{
+	static const struct { const char *b; unsigned n; int is64; int epi; } row[] = {
+		{ "\xc9\xc3", 2, 1, 1 },                             /* leave; ret */
+		{ "\x5d\xc3", 2, 1, 1 },                             /* pop rbp; ret */
+		{ "\x48\x83\xc4\x20\x5d\xc3", 6, 1, 1 },         /* add rsp,0x20; pop rbp; ret */
+		{ "\x48\x89\xec\x5d\xc3", 5, 1, 1 },             /* mov rsp,rbp; pop rbp; ret */
+		{ "\x31\xc0\x48\x8d\x65\x00\x5d\xc3", 8, 1, 1 }, /* xor eax,eax; lea rsp,[rbp+0]; pop rbp; ret */
+		{ "\x83\xc4\x08\xc2\x08\x00", 6, 0, 1 },         /* i386: add esp,8; ret 8 */
+		{ "\x53\x5b\xc3", 3, 1, 0 },                        /* push rbx; pop rbx; ret: lowers first, a function */
+		{ "\xc3", 1, 1, 0 },                                  /* ret: moves nothing, a function */
+		{ "\x48\x83\xec\x08\x48\x83\xc4\x08\xc3", 9, 1, 0 }, /* sub rsp,8; add rsp,8; ret: a function */
+	};
+	uint8_t c[0x60];
+	struct kgenome_func_set fs;
+	unsigned i;
+
+	printf("epilogue across unread bytes\n");
+	for (i = 0; i < sizeof row / sizeof row[0]; i++) {
+		const struct kgenome_func *k;
+		struct kgenome_func_range r;
+		size_t n;
+		uint32_t ki;
+		const int f0 = hk_fails;
+
+		memset(c, 0xcc, sizeof c);
+		memcpy(c, "\xe8\x2b\x00\x00\x00\xc3", 6);                         /* call 0x30; ret */
+		if (row[i].is64)
+			memcpy(c + 0x30, "\x55\x48\x89\xe5\x48\x83\xec\x20\xeb\x16", 10); /* k: push rbp; mov rbp,rsp; sub rsp,0x20; jmp 0x50 */
+		else
+			memcpy(c + 0x30, "\x55\x89\xe5\x83\xec\x20\x90\x90\xeb\x16", 10);   /* k: push ebp; mov ebp,esp; sub esp,0x20; nop; nop; jmp 0x50 */
+		memcpy(c + 0x40, "\x48\x89\xf8\xc3", 4);                               /* unread */
+		memcpy(c + 0x50, row[i].b, row[i].n);                                    /* L */
+		n = build(row[i].is64, row[i].is64 ? 62 : 3, c, sizeof c, 0, 0, 0, 0);
+		CK(n && ak_table(img, n, &fs));
+		k = unit(&fs, 0x30);
+		ki = kgenome_funcs_start(&fs, TX + 0x30);
+		if (row[i].epi) {
+			CK(derived(k, 10, KGENOME_FN_S_DERIVED_CALL, 0) && kgenome_funcs_n_ranges(&fs, ki) == 2);
+			r = ki == KGENOME_FUNCS_NONE || kgenome_funcs_n_ranges(&fs, ki) < 2 ? (struct kgenome_func_range){ 0, 0, 0 } : kgenome_funcs_range(&fs, ki, 1);
+			CK(r.off == TX + 0x50 && r.len == row[i].n);
+			CK(unit(&fs, 0x50) == NULL);
+		} else {
+			CK(derived(k, 10, KGENOME_FN_S_DERIVED_CALL, 0) && kgenome_funcs_n_ranges(&fs, ki) == 1);
+			CK(derived(unit(&fs, 0x50), row[i].n, KGENOME_FN_S_DERIVED_JUMP, 0));
+		}
+		CK(covered_once(&fs, sizeof c));
+		if (hk_fails != f0)
+			printf("  row %u\n", i);
+		kgenome_funcs_free(&fs);
+	}
 }
 
 /* PM5-D2 (2026-11-17): the trap behind a call that does not return is the caller's. entry `call g; <T>` with g `jmp $` (x86-64): T = ud2 (0f 0b), hlt (f4),
@@ -321,6 +384,8 @@ static void t_recursion(void)
 	n = build(1, 62, c, sizeof c, 0, 0, 0, 0);
 	CK(n && ak_table(img, n, &fs));
 	CK(derived(unit(&fs, 0), 6, KGENOME_FN_S_ENTRY | KGENOME_FN_S_DERIVED_SEED, 0));
+	/* T1-D7 (M, fixed 2026-11-30 in cfg_obj.c call_to): the library-anchor search of a static object read f and g without their calls waiting, so they
+	 * came out returning with NO assumption said; a call read in the search now waits as after it (cfg_obj.c t_anchor_proof) */
 	CK(derived(unit(&fs, 0x10), 6, KGENOME_FN_S_DERIVED_CALL, KGENOME_FN_F_ASSUMED_RET));
 	CK(derived(unit(&fs, 0x20), 6, KGENOME_FN_S_DERIVED_CALL, KGENOME_FN_F_ASSUMED_RET));
 	kgenome_funcs_free(&fs);
@@ -341,10 +406,12 @@ static void t_high(void)
 	memcpy(c + 0x40, "\x90\x90\x90\x90\x90\x90\x90\xc3", 8);
 	n = build(1, 62, c, sizeof c, 0, 0, 0x40, 8);
 	CK(n && ak_table(img, n, &fs));
+	/* FLIP 2026-11-30 (owner: no symbol is a function source): h is no HIGH body; the call to h+3 and the call to h each start a DERIVED function (h is 3
+	 * nops up to the start the other call names, then 5 bytes to the ret), nothing is dropped */
 	h = unit(&fs, 0x40);
-	CK(h && h->trust == KGENOME_FN_TRUST_HIGH && h->len == 8 && h->source == KGENOME_FN_S_SYMTAB);
+	CK(derived(h, 3, KGENOME_FN_S_DERIVED_CALL, 0) && derived(unit(&fs, 0x43), 5, KGENOME_FN_S_DERIVED_CALL, 0));
 	CK(derived(unit(&fs, 0), 11, KGENOME_FN_S_ENTRY | KGENOME_FN_S_DERIVED_SEED, 0));
-	CK(fs.n_derive_into_high == 1 && fs.n_derive_skipped == 0 && covered_once(&fs, sizeof c));
+	CK(fs.n_derive_into_high == 0 && covered_once(&fs, sizeof c));
 	kgenome_funcs_free(&fs);
 }
 
@@ -364,11 +431,14 @@ static void t_arm(void)
 	CK(n && ak_table(img, n, &fs));
 	CK(derived(unit(&fs, 0), 8, KGENOME_FN_S_ENTRY | KGENOME_FN_S_DERIVED_SEED, 0));
 	CK(derived(unit(&fs, 0x10), 4, KGENOME_FN_S_DERIVED_CALL, 0) && derived(unit(&fs, 0x14), 4, KGENOME_FN_S_DERIVED_CALL, 0));
-	CK(unit(&fs, 8) && unit(&fs, 8)->trust == KGENOME_FN_TRUST_NONE && unit(&fs, 0x20) == NULL && covered_once(&fs, sizeof c));
+	/* FLIP 2026-11-30 (owner Q1: the path reads on behind `bl g`): the garbage `bl 0x20` is read, its block is no function's (NONE), 0x20 is a function */
+	CK(unit(&fs, 8) && unit(&fs, 8)->trust == KGENOME_FN_TRUST_NONE && derived(unit(&fs, 0x20), 4, KGENOME_FN_S_DERIVED_CALL, 0) && covered_once(&fs, sizeof c));
 	kgenome_funcs_free(&fs);
 	n = build(0, 40, c, sizeof c, 0, 1, 0, 0);
 	CK(n && ak_table(img, n, &fs));
-	CK(fs.n == 1 && fs.v[0].trust == KGENOME_FN_TRUST_NONE && fs.n_derive_skipped == 1 && covered_once(&fs, sizeof c));
+	/* a Thumb entry: the walk reads one instruction set per space (its named limit), so nothing is derived from it, and never from the ODD offset.
+	 * T1-D4 (M): today the walk seeds offset 1 and decodes it as A32 (a DERIVED function at 1) */
+	CK(unit(&fs, 1) == NULL && fs.n == 1 && fs.v[0].trust == KGENOME_FN_TRUST_NONE && covered_once(&fs, sizeof c));
 	kgenome_funcs_free(&fs);
 }
 
@@ -404,7 +474,8 @@ static void t_walk(void)
 		       a.v[i].flags == b.v[i].flags;
 	CK(same);
 	served = kgenome_diag_walk_held_count(wk, &asked);
-	CK(asked == 8 && served == asked);      /* 7 read, and the place behind the call to g that does not return, looked at for a trap (cfg_obj.c traps): served too */
+	/* FLIP 2026-11-30 (owner: the table IS the tier-1 walk's blocks): the table asks the trace nothing - it is made of what the one descent read */
+	CK(asked == 0 && served == 0);
 	kgenome_funcs_free(&a);
 	kgenome_funcs_free(&b);
 	kgenome_diag_walk_free(wk);
@@ -445,9 +516,11 @@ static void t_cap(void)
 		CK(n && kgenome_elf_image_parse(kof_buf_make(b, n), &ei, &obj));
 		obj.file_header = &ei;
 		kgenome_diag_funcs_of(&obj, b, n, &fs);
+		/* FLIP 2026-11-30 (no NO_META case): the small text is one DERIVED function over all of it, nothing undeclared: COMPLETE. The big one must say
+		 * the cut (P_DERIVE_CAP, OVER_BUDGET): T1-D6 (M), today the walk's descent is refused before its first instruction and the table says nothing */
 		if (w)
 			CK(fs.n == 1 && fs.v[0].trust == KGENOME_FN_TRUST_DERIVED && fs.v[0].len == n_text && !(fs.partial & KGENOME_FNTAB_P_DERIVE_CAP) &&
-			   fs.state == KGENOME_FNTAB_PARTIAL);
+			   fs.state == KGENOME_FNTAB_COMPLETE);
 		else
 			CK(fs.n == 1 && fs.v[0].trust == KGENOME_FN_TRUST_NONE && fs.v[0].len == n_text && (fs.partial & KGENOME_FNTAB_P_DERIVE_CAP) &&
 			   fs.state == KGENOME_FNTAB_OVER_BUDGET);
@@ -461,6 +534,7 @@ int main(void)
 	t_trap();
 	t_noret();
 	t_tail();
+	t_epilogue();
 	t_flags();
 	t_recursion();
 	t_high();

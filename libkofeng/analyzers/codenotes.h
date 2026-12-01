@@ -7,9 +7,9 @@
  * nothing here depends on what it shows. A scan does not build this: it costs a read of the whole code, and only a reader who asked for it pays.
  *
  * THREE KINDS OF NOTE, because they are drawn differently and must never be read as one another:
- *   FUNC     a function's name, where it starts: a function of the function table, by its symbol or `fcn_<offset>` (kof_func_name) when no symbol names it. A call target the table does not
+ *   FUNC     a function's name, where it starts: a function of the function table, by its symbol or `block_<offset>` (kof_func_name) when no symbol names it. A call target the table does not
  *            hold is not a function (the table is the one answer).
- *   LABEL    a place something branches to that is not a function of the table: `.L-<offset>` for a jump landing, `fcn_<offset>` for a call target the table lacks (spelled as the call that reaches
+ *   LABEL    a place something branches to that is not a function of the table: `.L-<offset>` for a jump landing, `block_<offset>` for a call target the table lacks (spelled as the call that reaches
  *            it spells it). A jump label is NOT a function name and never borrows one.
  *   COMMENT  what an instruction does: where a call or jump goes, that a jump goes backward (a loop's back edge is one, but a backward jump is not always a loop: that takes the flow graph), which syscall a syscall is.
  * A FUNC or LABEL text ends with `  ; xrefs: ...` - who refers to the place - and a viewer draws that part as a comment.
@@ -48,7 +48,7 @@ struct kof_codenotes {
  * Analyse `data` (the object's bytes, `ctx` its context). `funcs` and `sym`/`sym_n` are the object's function table and symbol block as the caller
  * holds them. `bits` is 32 or 64, the width to read an object that does not say (a raw blob); 0 leaves the object's own. Returns 1 when `out` holds
  * the analysis (possibly empty), 0 when there is no decoder for the object's architecture or memory was refused; `out` then owns nothing. `names`, when not NULL, is the object's call-name table (callnames.h): a call or
- * jump that lands on a PLT stub or PE thunk, or goes through an import slot, is then named `rand@plt` instead of `fcn_<offset>`. Free it
+ * jump that lands on a PLT stub or PE thunk, or goes through an import slot, is then named `rand@plt` instead of `block_<offset>`. Free it
  * with kof_codenotes_free.
  */
 /*

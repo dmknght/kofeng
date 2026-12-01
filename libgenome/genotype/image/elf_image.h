@@ -355,6 +355,9 @@ int kgenome_elf_va_to_off(const struct kgenome_elf_info *e, uint64_t va, uint64_
 const struct kgenome_elf_seg *kgenome_elf_load_at_off(const struct kgenome_elf_info *e,
 						  uint64_t off);
 
+/* The bytes of the unwind table (.eh_frame) as file offsets [*off, *off + *n), up to its terminator; 1 when it was located (elf_eh.c). */
+int kgenome_elf_eh_frame(kof_buf file, const struct kgenome_elf_info *e, uint64_t *off, uint64_t *n);
+
 /*
  * THE HEADER FIELDS THE PARSE DOES NOT KEEP, read back from the header record.
  *

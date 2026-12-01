@@ -181,7 +181,7 @@ static void obs(void *u, const struct kgenome_cell_insn *in)
 	}
 }
 
-static uint64_t t_hi, t_both, t_insns;
+static uint64_t t_hi, t_both, t_insns, t_walked;
 
 static uint64_t round_trip(const struct obj *x, struct kgenome_diag_walk *wk, const char *tag)
 {
@@ -204,25 +204,36 @@ static uint64_t round_trip(const struct obj *x, struct kgenome_diag_walk *wk, co
 			.obj = &x->o, .base = x->b, .size = x->n, .off = at, .n = have, .va = va, .fn = obs, .user = &c1, .wk = wk, .st = &st });
 		kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
 			.obj = &x->o, .base = x->b, .size = x->n, .off = at, .n = have, .va = va, .fn = obs, .user = &c2 });
-		if (c1.n != c2.n || c1.nul != c2.nul) {
-			printf("  FAIL %s: %u/%u instructions, %u/%u unreadable\n", tag, c1.n, c2.n, c1.nul, c2.nul);
+		/* the walk holds what its descent reached and nothing else (owner D3: unreached code is not decoded by any reader): each instruction run through
+		 * it is the decoder's instruction at that offset, field for field; the decoder alone reads every offset */
+		for (k = 0; k < c1.n; k++) {
+			struct col one;
+			const uint64_t o = c1.v[k].at;
+
+			memset(&one, 0, sizeof one);
+			kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
+				.obj = &x->o, .base = x->b, .size = x->n, .off = o, .n = c1.v[k].len, .va = va + (o - at), .fn = obs, .user = &one });
+			if (one.n != 1u || !same_insn(&c1.v[k], &one.v[0])) {
+				printf("  FAIL %s: instruction %u at %llx differs between the trace and the decoder\n", tag, k, (unsigned long long)o);
+				fails++;
+				free(one.v);
+				break;
+			}
+			free(one.v);
+		}
+		if (c1.n > c2.n) {
+			printf("  FAIL %s: %u instructions through the walk, %u through the decoder\n", tag, c1.n, c2.n);
 			fails++;
-		} else {
-			for (k = 0; k < c1.n; k++)
-				if (!same_insn(&c1.v[k], &c2.v[k])) {
-					printf("  FAIL %s: instruction %u at %llx differs between the trace and the decoder\n", tag, k, (unsigned long long)c1.v[k].at);
-					fails++;
-					break;
-				}
 		}
 		from_trace += st.from_trace;
-		total += c2.n;
+		total += c1.n;
 		t_hi += c2.hi_mask;
 		t_both += c2.both_fields;
 		free(c1.v);
 		free(c2.v);
 	}
 	t_insns += total;
+	t_walked += total;
 	if (from_trace != total) {
 		printf("  FAIL %s: %llu of %llu instructions came from the trace\n", tag, (unsigned long long)from_trace, (unsigned long long)total);
 		fails++;
@@ -252,6 +263,14 @@ static unsigned compare(const struct obj *x, struct kgenome_diag_walk *wk, uint6
 		kgenome_cell_seek(&kb, at, 0);
 		ra = kgenome_cell_step(&ka, &a, &ia);
 		rb = kgenome_cell_step(&kb, &b, &ib);
+		if (*held_on && kgenome_diag_walk_not_code(wk, at)) {
+			if (rb) {                       /* an offset no reached instruction starts at is not code through the walk (D3) */
+				if (bad < 5)
+					printf("  offset %llu: not reached, yet decoded through the walk\n", (unsigned long long)at);
+				bad++;
+			}
+			continue;
+		}
 		if (ra != rb || ka.at != kb.at || (ra && !same_insn(&ia, &ib))) {
 			if (bad < 5)
 				printf("  differs at offset %llu: %d/%d\n", (unsigned long long)at, ra, rb);
@@ -303,10 +322,10 @@ static void t_isa(const struct isa *isa)
 			CK(kgenome_diag_walk_ensure(wk, &x.o, x.b, x.n, 1));
 			total = round_trip(&x, wk, tag);
 			bad = compare(&x, wk, 0, x.n, &held_on);
-			if (bad || held_on != (total > 0))
-				printf("  FAIL %s: %u offsets differ, held %d\n", tag, bad, held_on);
+			if (bad || !held_on)
+				printf("  FAIL %s: %u offsets differ, held %d (%llu reached)\n", tag, bad, held_on, (unsigned long long)total);
 			CK(bad == 0);
-			CK(held_on == (total > 0));     /* a walk that decoded nothing holds nothing: bytes no instruction starts with (all ones, on x86) */
+			CK(held_on);                    /* a walk holds even when it reached nothing: every offset is then not code (D3) */
 			kgenome_diag_walk_free(wk);
 		}
 }
@@ -326,6 +345,13 @@ static void t_other_address(const struct isa *isa)
 	snprintf(tag, sizeof tag, "%s at another address", isa->name);
 	rs = 31337u + isa->machine;
 	fill(isa, 0, code);
+	if (isa->arch == KGENOME_ARCH_X86 || isa->arch == KGENOME_ARCH_X86_64) {
+		/* the walk reads only what its descent reaches (D3): x86 opens with relative branches it reaches, so a record made at the first address is asked
+		 * at the second (nop; call +0; jmp +0; ret) */
+		static const uint8_t lead[] = { 0x90, 0xe8, 0, 0, 0, 0, 0xeb, 0x00, 0xc3 };
+
+		memcpy(img + code, lead, sizeof lead);
+	}
 	CK(obj_open(&x, img, sizeof img, isa));
 	CK(kgenome_diag_walk_ensure(wk, &x.o, x.b, x.n, 1));
 	/* the header says the segment is somewhere else; the bytes of the code are the ones the walk was made of */
@@ -398,7 +424,8 @@ static void t_walk(void)
 	CK(obj_open(&x, img, sizeof img, arm));
 	CK(kgenome_diag_walk_ensure(wk, &x.o, x.b, x.n, 0));
 	kgenome_cell_space_init(&sp, &x.o, x.b, x.n);
-	CK(kgenome_diag_walk_hold(&sp, wk) == 0);               /* a walk made without a trace holds none, on any architecture */
+	CK(kgenome_diag_walk_hold(&sp, wk) == 1);               /* FLIP (owner decision D3, 2026-11-30): a walk made without a trace still holds - it answers
+								 * every offset its descent did not reach as not code; it was 0 when the walk was the linear decode */
 	CK(kgenome_diag_walk_ensure(wk, &x.o, x.b, x.n, 1));    /* asked for the trace later: made again, with it */
 	kgenome_cell_space_init(&sp, &x.o, x.b, x.n);
 	CK(kgenome_diag_walk_hold(&sp, wk) == 1);
@@ -414,113 +441,6 @@ static void t_walk(void)
 	kgenome_diag_walk_free(wk);
 }
 
-/* D2: the assembler pads between functions with `lea r,[r+0]` forms (x86 reports them as a LEA, not a nop). The walk takes the ones that change nothing as padding, so a function's end
- * is cut in front of them (the table's ends read the walk's runs). A LEA that computes (`lea eax,[rsi+8]`, a displacement, another register) is code. RED on main: no run for the lea. */
-static void t_pad_lea(void)
-{
-	static const struct { const char *name; int arch64; const uint8_t b[16]; unsigned n; int pad; } row[] = {
-		{ "lea esi,[rsi+0] (6)", 1, { 0xc3, 0x8d, 0xb6, 0, 0, 0, 0, 0xc3 }, 8, 1 },
-		{ "lea esi,[rsi+0] (3)", 1, { 0xc3, 0x8d, 0x76, 0x00, 0xc3 }, 5, 1 },
-		{ "lea rsi,[rsi*1+0] sib (4)", 1, { 0xc3, 0x8d, 0x74, 0x26, 0x00, 0xc3 }, 6, 1 },
-		{ "lea esi,[esi+eiz*1+0] (7)", 0, { 0xc3, 0x8d, 0xb4, 0x26, 0, 0, 0, 0, 0xc3 }, 9, 1 },
-		{ "lea esi,[esi+0] i386", 0, { 0xc3, 0x8d, 0x76, 0x00, 0xc3 }, 5, 1 },
-		{ "lea eax,[rsi+8]", 1, { 0xc3, 0x8d, 0x46, 0x08, 0xc3 }, 5, 0 },
-		{ "lea eax,[rax+8]", 1, { 0xc3, 0x8d, 0x40, 0x08, 0xc3 }, 5, 0 },
-		{ "lea eax,[rsi+0]", 1, { 0xc3, 0x8d, 0x46, 0x00, 0xc3 }, 5, 0 },
-		{ "lea esi,[rsi+rax*1]", 1, { 0xc3, 0x8d, 0x34, 0x06, 0xc3 }, 5, 0 },       /* an index register: a sum, not a pad */
-	};
-	unsigned r;
-
-	for (r = 0; r < sizeof row / sizeof row[0]; r++) {
-		const struct isa *isa = row[r].arch64 ? &ISA[0] : &ISA[1];
-		const unsigned code = isa->is64 ? 0x78u : 0x54u;
-		struct obj x;
-		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-		const uint64_t *pads;
-		uint32_t np = 0;
-
-		memset(img, 0xcc, sizeof img);
-		elf_head(img, sizeof img, isa, BASE);
-		memset(img + code, 0x90, 64);
-		memcpy(img + code, row[r].b, row[r].n);
-		CK(obj_open(&x, img, 64u + code, isa));
-		CK(kgenome_diag_walk_ensure(wk, &x.o, x.b, x.n, 1));
-		pads = kgenome_diag_walk_pads(wk, &np);
-		{
-			unsigned i, hit = 0;
-
-			for (i = 0; i < np; i++)
-				if (pads[2u * i] == code + 1u)
-					hit = 1;
-			if (hit != (unsigned)row[r].pad)
-				printf("  %s: padding run at the lea %s, wanted %s\n", row[r].name, hit ? "found" : "not found", row[r].pad ? "found" : "not found");
-			CK(hit == (unsigned)row[r].pad);
-		}
-		kgenome_diag_walk_free(wk);
-	}
-}
-
-/* DISABLED by the owner 2026-11-16: the signal-return stub was made a start by the entry walk (a decoded pattern after a ret); the function table is made from
- * metadata only and no strategy decodes. To re-enable: take this #if 0 out (and the call in main) with the walk strategy (phenotype/fntab_walk.c). */
-#if 0
-/* D3: the C library's signal-return trampolines are called by no one (the kernel returns into them) and follow the function before them with no padding: the entry walk saw no start and the
- * stub was merged into the function before it. Their bytes are fixed by the ABI; where they stand after a ret or padding they are a start. The same bytes after an instruction that does not
- * end a function are not. RED on main: no entry for the stub. */
-static void t_sigreturn_stub(void)
-{
-	static const uint8_t k64[] = { 0x48, 0xc7, 0xc0, 0x0f, 0, 0, 0, 0x0f, 0x05 };
-	static const uint8_t k32a[] = { 0x58, 0xb8, 0x77, 0, 0, 0, 0xcd, 0x80 };
-	static const uint8_t k32b[] = { 0xb8, 0xad, 0, 0, 0, 0xcd, 0x80 };
-	static const struct { const char *name; int arch64; const uint8_t *stub; unsigned n; unsigned lead; int start; } row[] = {
-		{ "x86-64 mov rax,15; syscall after ret", 1, k64, sizeof k64, 0, 1 },
-		{ "x86-64 after int3 padding", 1, k64, sizeof k64, 1, 1 },
-		{ "x86-64 after a mov (not a function end)", 1, k64, sizeof k64, 2, 0 },
-		{ "i386 pop eax; mov eax,119; int 0x80", 0, k32a, sizeof k32a, 0, 1 },
-		{ "i386 mov eax,173; int 0x80", 0, k32b, sizeof k32b, 0, 1 },
-		{ "i386 after a mov (not a function end)", 0, k32b, sizeof k32b, 2, 0 },
-	};
-	unsigned r;
-
-	for (r = 0; r < sizeof row / sizeof row[0]; r++) {
-		const struct isa *isa = row[r].arch64 ? &ISA[0] : &ISA[1];
-		const unsigned code = isa->is64 ? 0x78u : 0x54u;
-		struct obj x;
-		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-		struct kgenome_func_set fs;
-		unsigned at, i, found = 0;
-
-		memset(img, 0xcc, sizeof img);
-		elf_head(img, sizeof img, isa, BASE);
-		memset(img + code, 0x90, 64);
-		img[code] = 0x55;                                      /* push rbp */
-		img[code + 1] = 0xc3;                                  /* ret */
-		if (row[r].lead == 1u) {
-			img[code + 2] = 0xcc;
-			at = code + 3u;
-		} else if (row[r].lead == 2u) {
-			img[code + 1] = 0xb8;                          /* mov eax,imm32: it does not end the function */
-			img[code + 2] = img[code + 3] = img[code + 4] = img[code + 5] = 0;
-			at = code + 6u;                                /* the stub follows the mov at once */
-		} else {
-			at = code + 2u;
-		}
-		memcpy(img + at, row[r].stub, row[r].n);
-		img[at + row[r].n] = 0xc3;
-		CK(obj_open(&x, img, 96u + code, isa));
-		memset(&fs, 0, sizeof fs);
-		kgenome_diag_funcs_with_walk(&x.o, x.b, x.n, wk, &fs);
-		for (i = 0; i < fs.n; i++)
-			if (fs.v[i].off == at)
-				found = 1;
-		if (found != (unsigned)row[r].start)
-			printf("  %s: start %s, wanted %s\n", row[r].name, found ? "made" : "not made", row[r].start ? "made" : "not made");
-		CK(found == (unsigned)row[r].start);
-		kgenome_funcs_free(&fs);
-		kgenome_diag_walk_free(wk);
-	}
-}
-#endif
-
 int main(void)
 {
 	unsigned i;
@@ -531,13 +451,10 @@ int main(void)
 	}
 	t_walk();
 	t_walk_edges();
-	t_pad_lea();
-#if 0 /* DISABLED by the owner 2026-11-16: see t_sigreturn_stub */
-	t_sigreturn_stub();
-#endif
 	/* the corners exist in the images above, or the rows prove nothing about them */
 	CK(t_hi > 0);
 	CK(t_both > 0);
+	CK(t_walked > 0);               /* the walk reached code in the images, or the comparison of its records proves nothing */
 	printf("trace_arch: %u architectures, %llu instructions through the trace and the decoder, %llu with a mask above bit 15, %llu with the other field of an operand set, %d failure(s)\n",
 	       (unsigned)N_ISA, (unsigned long long)t_insns, (unsigned long long)t_hi, (unsigned long long)t_both, fails);
 	return fails != 0;

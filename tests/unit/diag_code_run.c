@@ -21,6 +21,7 @@
 #include "../../libkofeng/kofcore/kofmod/kofsig.h"
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
 #include <phenotype/diag_private.h>
+#include <phenotype/diag_wrapper_private.h>
 #include "../../libkofeng/analyzers/genome_obj.h"
 
 static int fails;
@@ -173,28 +174,49 @@ static unsigned run(struct kgenome_diag_walk *wk, const struct kof_obj_ctx *ctx,
 	return n_out;
 }
 
-/* One case: the same run with and without the trace. */
+/* One case: the same run with and without the walk.
+ * FLIP 2026-11-30 (owner D3: code no path reaches is not decoded by any reader): with a tier-1 walk the run reads only what a path reached - every other
+ * byte is a step over (a len-0 observation) - so the two streams are no longer equal; what still holds, and is checked here, is that every instruction the
+ * run hands over with the walk is the one the decoder makes at that offset (field for field), that it starts where a path reached, and that every byte
+ * stepped over is a byte the walk knows is not code or one the decoder cannot read within the window. The run with no walk is the linear decode, as before. */
+static struct rec bb[SZ + 8];
+
 static void same(const char *tag, struct kgenome_diag_walk *wk,
 		 const struct kof_obj_ctx *ctx, uint64_t off, uint64_t n,
 		 uint64_t va, int want_trace_use)
 {
 	static struct rec a[SZ + 8];
-	struct kgenome_diag_code_run_stats sa, sb;
+	struct kgenome_diag_code_run_stats sa, sb, s1;
 	unsigned na = run(NULL, ctx, off, n, va, &sa, a);
-	unsigned nb = run(wk, ctx, off, n, va, &sb, NULL);
-	unsigned i, bad = 0;
+	unsigned nb = run(wk, ctx, off, n, va, &sb, bb);
+	unsigned i, bad = 0, ninsn = 0;
+	uint64_t pos = off;
 
-	if (na != nb) {
-		printf("  FAIL %s: %u observations decoded, %u with a trace\n",
-		       tag, na, nb);
-		fails++;
-		return;
+	for (i = 0; i < nb && pos < off + n; i++) {
+		if (bb[i].len) {
+			struct rec one;
+			unsigned k = run(NULL, ctx, pos, bb[i].len, va + (pos - off), &s1, NULL);
+
+			one = out[0];
+			if (kgenome_diag_walk_not_code(wk, pos) || k == 0 || memcmp(&one, &bb[i], sizeof one))
+				bad++;
+			ninsn++;
+			pos += bb[i].len;
+		} else {
+			unsigned k = run(NULL, ctx, pos, off + n - pos, va + (pos - off), &s1, NULL);
+
+			if (!kgenome_diag_walk_not_code(wk, pos) && k && out[0].len)
+				bad++;          /* a reached start the decoder reads, stepped over */
+			pos++;
+		}
 	}
-	for (i = 0; i < na; i++)
-		if (memcmp(&a[i], &out[i], sizeof a[i]))
-			bad++;
 	if (bad) {
-		printf("  FAIL %s: %u of %u observations differ\n", tag, bad, na);
+		printf("  FAIL %s: %u of %u observations with the walk are not the decoder's at a reached place\n", tag, bad, nb);
+		fails++;
+	}
+	if (sb.from_trace + sb.decoded + sb.skipped != nb) {
+		printf("  FAIL %s: with the walk the counts say %llu/%llu/%llu of %u\n", tag, (unsigned long long)sb.from_trace,
+		       (unsigned long long)sb.decoded, (unsigned long long)sb.skipped, nb);
 		fails++;
 	}
 	if (sa.from_trace || sa.decoded + sa.skipped != na) {
@@ -213,7 +235,7 @@ static void same(const char *tag, struct kgenome_diag_walk *wk,
 		       tag, (unsigned long long)sb.from_trace);
 		fails++;
 	}
-	if (!na) {
+	if (!na || (want_trace_use && !ninsn)) {
 		printf("  FAIL %s: nothing was read\n", tag);
 		fails++;
 	}

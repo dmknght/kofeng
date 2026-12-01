@@ -2,20 +2,25 @@
  * genome / cfg_sign - the signature of a function's shape (celllysis/cfg.h: labels, one WL round, canonical hash,
  * bottom-32 sketch, pct, anchor, view), through <kgenome.h> alone.
  *
- *   HAND         canonical hash and key of three tiny graphs computed step by step from the label rule (R)
+ *   HAND         canonical hash and key of three tiny graphs, and of two with call nodes (a call chain ending in ret, a call before a
+ *                fall), computed step by step from the label rule (R)
  *   EXHAUSTIVE   every layout-valid graph of 1..5 blocks (each block: exit, fall, jump t, cond t): the canonical
  *                hash is the same for isomorphic graphs under ANY renumbering of the non-entry blocks, and
  *                the PARTITION of the graphs by canonical hash equals the partition by the exact WL1 multiset
  *                (labels as strings, no hash): equal hash exactly when the multisets are equal. The non-isomorphic
  *                graphs WL1 cannot tell apart are COUNTED and pinned: that number is the known limit.
  *   ISAS         the same graph assembled for six architectures has one signature
- *   PROPERTIES   random functions, fixed seeds: padding, calls, call targets, address shifts, unreachable junk
+ *   PROPERTIES   random functions, fixed seeds: padding, call targets, address shifts, unreachable junk
  *                after an exit, relayout of fall-through chains, and a swap of a conditional's successors do not
- *                move the signature; an exit turned into a jump, an extra edge and a removed block do
- *   DIFFERENTIAL the sketch equals the survey harness' sorted algorithm (cfg_kit.h ref_sign) element for element
+ *                move the signature; an exit turned into a jump, an extra edge, a removed block and a call added or
+ *                removed (a call is a node of the shape, owner 2026-11-30) do
+ *   DIFFERENTIAL the sketch equals the survey harness' sorted algorithm over the shape with its call nodes (cfg_kit.h ref_sign,
+ *                written apart from cfg_sign.c) element for element
  *   PCT          identical 100, disjoint 0, symmetric, monotone in the blocks changed, error against the exact
  *                Jaccard measured and bounded
- *   ANCHOR       11/12/13 reachable blocks; unreachable blocks do not count; the OR flags
+ *   ANCHOR       the mean of reachable blocks and calls (anchor-callmean-1) over 1..20 blocks x 0..9 calls, the sums 7/8, a lone
+ *                block's call chain, syscalls not counted, the count-only form equal to the graph's; unreachable blocks do not
+ *                count; the OR flags
  *   VIEW         the table a viewer draws: indices, labels, the status carried
  */
 #include "cfg_kit.h"
@@ -24,8 +29,10 @@
 #define EXPECT_GRAPHS 128387u
 #define EXPECT_WL1_COLLISIONS 2792u
 #define EXPECT_WL1_ISO 8015u
-/* measured 0.53 and 12.44 points over 1529 pairs (the survey's bk32 mean was 1.1): the bounds are twice and 1.6x those */
-#define EXPECT_ERR_MEAN 1.1
+/* measured 0.53 and 12.44 points over 1529 pairs of the block-only shape (the survey's bk32 mean was 1.1); with the calls as nodes (2026-11-30) the same
+ * random functions hold more elements than the 32 a sketch keeps more often, and the bottom-32 estimate is a sample of more: measured 1.25 and 13.78 over 1716
+ * pairs. The bounds are twice and 1.45x the measurement with calls */
+#define EXPECT_ERR_MEAN 2.5
 #define EXPECT_ERR_MAX 20.0
 
 /* The element of a sketch for (label, k-th occurrence), spelled out: the high word of the mix that starts at the domain seed (cfg.h), the run avalanched first (rkey in cfg_kit.h). */
@@ -84,6 +91,50 @@ static void hand(void)
 		CK(s.n_blk == 4 && s.canon == rmix(rmix(rmix(0x5151u, 4u), 4u), sum));
 		/* B1 (jump) and B2 (fall) differ only in their terminator class: four distinct labels, four elements */
 		CK(s.n_key == 4);
+	}
+	{
+		/*
+		 * THE CALLS ARE NODES (owner, 2026-11-30), by hand. One block: a call, a call, ret. The shape is a chain of three nodes: the head (in 0, out 1, FALL 0),
+		 * the first call (in 1, out 1, CALL 7), the last call that also ends the block with its ret (in 1, out 0, EXIT 3 + 8). Two edges.
+		 */
+		const uint64_t h0 = rmix(rmix(rmix(7u, 0u), 1u), 0u), h1 = rmix(rmix(rmix(7u, 1u), 1u), 7u), h2 = rmix(rmix(rmix(7u, 1u), 0u), 11u);
+		const uint64_t x0 = rmix(rmix(h0, 0u), rmix(h1, 2u)), x1 = rmix(rmix(h1, rmix(h0, 1u)), rmix(h2, 2u)), x2 = rmix(rmix(h2, rmix(h1, 1u)), 0u);
+		const uint64_t sum = rmix(x0, 0x4d554c5449534554ull) + rmix(x1, 0x4d554c5449534554ull) + rmix(x2, 0x4d554c5449534554ull);
+		uint32_t e[3] = { KEYOF(x0, 0u), KEYOF(x1, 0u), KEYOF(x2, 0u) }, t;
+		unsigned i, j;
+
+		for (i = 0; i < 3; i++) for (j = i + 1; j < 3; j++) if (e[i] > e[j]) { t = e[i]; e[i] = e[j]; e[j] = t; }
+		memset(&g, 0, sizeof g);
+		g.nb = 1; g.kind[0] = G_EXIT; g.calls[0] = 2;
+		{
+			struct kgenome_cfg c;
+			struct kgenome_cfg_sign_req sq;
+			uint64_t lab[2] = { 0, 0 };
+
+			CK(gspec_sign(&ISAS[0], &g, 0x1000, 0, &s, &c));
+			CK(s.n_blk == 1 && s.n_key == 3 && s.key[0] == e[0] && s.key[1] == e[1] && s.key[2] == e[2]);
+			CK(s.canon == rmix(rmix(rmix(0x5151u, 3u), 2u), sum));
+			/* the label a viewer shows for the block is its HEAD node's (cfg.h, kgenome_cfg_sign_req.label), not its last call's */
+			memset(&sq, 0, sizeof sq);
+			sq.g = &c; sq.label = lab;
+			CK(kgenome_cfg_sign(&sq, &s) == KGENOME_OK && c.n_all == 1u && lab[0] == x0 && lab[0] != x2);
+			kgenome_cfg_free(&c, NULL);
+		}
+	}
+	{
+		/*
+		 * A call before a FALL: B0 COND ->2 (falls into B1), B1 = a call, falls into B2 (B0's target names it), B2 EXIT. Nodes: B0 (in 0, out 2, COND 1); B1's head
+		 * (in 1, out 1, FALL 0) and its call, which ends a block that falls, so CALL 7 and not FALL + 8 (in 1, out 1); B2 (in 2, out 0, EXIT 3). Four edges.
+		 */
+		const uint64_t a0 = rmix(rmix(rmix(7u, 0u), 2u), 1u), a1 = rmix(rmix(rmix(7u, 1u), 1u), 0u), a2 = rmix(rmix(rmix(7u, 1u), 1u), 7u), a3 = rmix(rmix(rmix(7u, 2u), 0u), 3u);
+		const uint64_t b0 = rmix(rmix(a0, 0u), rmix(a3, 2u) + rmix(a1, 2u)), b1 = rmix(rmix(a1, rmix(a0, 1u)), rmix(a2, 2u));
+		const uint64_t b2 = rmix(rmix(a2, rmix(a1, 1u)), rmix(a3, 2u)), b3 = rmix(rmix(a3, rmix(a0, 1u) + rmix(a2, 1u)), 0u);
+		const uint64_t sum = rmix(b0, 0x4d554c5449534554ull) + rmix(b1, 0x4d554c5449534554ull) + rmix(b2, 0x4d554c5449534554ull) + rmix(b3, 0x4d554c5449534554ull);
+
+		memset(&g, 0, sizeof g);
+		g.nb = 3; g.kind[0] = G_COND; g.t[0] = 2; g.kind[1] = G_FALL; g.calls[1] = 1; g.kind[2] = G_EXIT;
+		CK(gspec_sign(&ISAS[0], &g, 0x1000, 0, &s, NULL));
+		CKM(s.n_blk == 3 && s.n_key == 4 && s.canon == rmix(rmix(rmix(0x5151u, 4u), 4u), sum), "call before a fall: blk %u keys %u", s.n_blk, s.n_key);
 	}
 }
 
@@ -501,7 +552,7 @@ static void gspec_relayout(const struct gspec *g, struct crng *r, struct gspec *
 static void properties(void)
 {
 	struct crng rg;
-	unsigned trial, tested = 0, changed_exit = 0, tried_exit = 0, changed_edge = 0, tried_edge = 0;
+	unsigned trial, tested = 0, changed_exit = 0, tried_exit = 0, changed_edge = 0, tried_edge = 0, changed_call = 0;
 
 	crng_seed(&rg, 424242);
 	for (trial = 0; trial < 1500; trial++) {
@@ -519,11 +570,29 @@ static void properties(void)
 		snprintf(tag, sizeof tag, "trial %u (%s, %u blocks)", trial, isa->name, nb);
 		CK(gspec_sign(&ISAS[0], &g, 0x1000, 0, &s0, NULL));
 
-		/* padding, calls, another address, another architecture: addresses, sizes and displacements move, the shape does not */
+		/* padding, another address, another architecture: addresses, sizes and displacements move, the shape does not */
 		v = g;
-		for (b = 0; b < v.nb; b++) { v.pad[b] = (uint8_t)crng_below(&rg, 4); v.calls[b] = (uint8_t)crng_below(&rg, 3); }
+		for (b = 0; b < v.nb; b++) v.pad[b] = (uint8_t)crng_below(&rg, 4);
 		CK(gspec_sign(isa, &v, 0x400000u + 4u * crng_below(&rg, 4096), 0, &s1, NULL));
-		CKM(sign_eq(&s0, &s1), "%s: padding / calls / rebase / ISA moved the signature", tag);
+		CKM(sign_eq(&s0, &s1), "%s: padding / rebase / ISA moved the signature", tag);
+		/* A CALL IS A NODE (owner, 2026-11-30): one call more or less on a reachable block moves the signature (the mutant that ignores calls is caught),
+		 * and the pct to the original stays what the similarity is for (the owner's "thay đổi 1, 2 call không ảnh hưởng nhiều": measured, not asserted here) */
+		{
+			struct refg r;
+			uint32_t cand[64], ncand = 0;
+
+			gspec_ref(&g, &r);
+			for (b = 0; b < g.nb; b++)
+				if (r.reach[b])
+					cand[ncand++] = b;
+			refg_free(&r);
+			v = g;
+			b = cand[crng_below(&rg, ncand)];
+			v.calls[b] = (uint8_t)(v.calls[b] ? (crng_below(&rg, 2) ? v.calls[b] - 1u : v.calls[b] + 1u) : 1u);
+			CK(gspec_sign(&ISAS[0], &v, 0x1000, 0, &s1, NULL));
+			CKM(!sign_eq(&s0, &s1) && s0.canon != s1.canon, "%s: a call added or removed on block %u did not move the signature", tag, b);
+			changed_call++;
+		}
 
 		/* unreachable junk after an exit or a jump, jumping anywhere (also into the live code) */
 		v = g;
@@ -624,8 +693,9 @@ static void properties(void)
 			refg_free(&r);
 		}
 	}
-	printf("  properties: %u functions; exit->jump changed %u of %u, jump->exit changed %u of %u\n", tested, changed_exit, tried_exit, changed_edge, tried_edge);
-	CK(tested > 500);
+	printf("  properties: %u functions; exit->jump changed %u of %u, jump->exit changed %u of %u, a call more or less changed %u\n", tested, changed_exit, tried_exit, changed_edge,
+	       tried_edge, changed_call);
+	CK(tested > 500 && changed_call == tested);
 	CKM(changed_exit * 100 >= tried_exit * 97, "exit->jump moved the signature in only %u of %u", changed_exit, tried_exit);
 	CKM(changed_edge * 100 >= tried_edge * 97, "jump->exit moved the signature in only %u of %u", changed_edge, tried_edge);
 }
@@ -828,30 +898,104 @@ static void anchor(void)
 {
 	unsigned nb;
 
-	for (nb = 1; nb <= 20; nb++) {
-		struct gspec g;
-		struct kgenome_cfg_sign s;
-		struct kgenome_cfg c;
-		struct kgenome_cfg_anchor_req r = { .min_blk = 0 };
-		uint32_t b;
+	unsigned nc;
 
-		/* a chain of jumps, all reachable, then five unreachable blocks that must not count */
-		memset(&g, 0, sizeof g);
-		g.nb = nb + 5u;
-		for (b = 0; b < nb; b++) { g.kind[b] = b + 1u == nb ? G_EXIT : G_JUMP; g.t[b] = b + 1u; }
-		for (b = nb; b < nb + 5u; b++) { g.kind[b] = G_EXIT; }
-		CK(gspec_sign(&ISAS[0], &g, 0x1000, 0, &s, &c));
-		CKM(c.n_blk == nb && c.n_all == nb + 5u, "chain %u: n_blk %u n_all %u", nb, c.n_blk, c.n_all);
-		CKM(kgenome_cfg_anchor(&c, &r) == (nb >= KGENOME_CFG_ANCHOR_MIN), "%u reachable blocks: anchor %d (the default floor is %u, anchor-floor-1, measured)",
-		    nb, kgenome_cfg_anchor(&c, &r), KGENOME_CFG_ANCHOR_MIN);
-		CKM(kgenome_cfg_anchor(&c, NULL) == (nb >= KGENOME_CFG_ANCHOR_MIN), "NULL request is the default");
-		r.min_blk = 5;
-		CKM(kgenome_cfg_anchor(&c, &r) == (nb >= 5u), "min 5, %u blocks", nb);
-		r.min_blk = 13;
-		CKM(kgenome_cfg_anchor(&c, &r) == (nb >= 13u), "min 13, %u blocks", nb);
-		kgenome_cfg_free(&c, NULL);
+	/*
+	 * ANCHOR-CALLMEAN-1 (owner, 2026-11-30): the default floor is (reachable blocks + calls) / 2 >= 4, so blocks + calls >= 8. Every pair of 1..20 blocks
+	 * (a chain of jumps, then five unreachable blocks with calls that must not count) and 0..9 calls on the entry block: the boundary rows are the sums
+	 * 7 (refused) and 8 (admitted), a 1-block function with 7 calls (admitted: the straight call chain the owner's mean lets in, the recorded limit) and
+	 * with 6 (refused); a system call on the entry block is never counted.
+	 */
+	for (nb = 1; nb <= 20; nb++)
+		for (nc = 0; nc <= 9; nc++) {
+			struct gspec g;
+			struct kgenome_cfg_sign s;
+			struct kgenome_cfg c;
+			struct kgenome_cfg_anchor_req r = { .min_blk = 0 };
+			uint32_t b;
+			const int want = nb + nc >= 8u;
+
+			memset(&g, 0, sizeof g);
+			g.nb = nb + 5u;
+			for (b = 0; b < nb; b++) { g.kind[b] = b + 1u == nb ? G_EXIT : G_JUMP; g.t[b] = b + 1u; }
+			for (b = nb; b < nb + 5u; b++) { g.kind[b] = G_EXIT; g.calls[b] = 3; }
+			g.calls[0] = (uint8_t)nc;
+			CK(gspec_sign(&ISAS[0], &g, 0x1000, 0, &s, &c));
+			CKM(c.n_blk == nb && c.n_all == nb + 5u, "chain %u: n_blk %u n_all %u", nb, c.n_blk, c.n_all);
+			CKM(kgenome_cfg_anchor(&c, &r) == want, "%u reachable blocks, %u calls: anchor %d (the default floor is a mean of %u, anchor-callmean-1, measured)",
+			    nb, nc, kgenome_cfg_anchor(&c, &r), KGENOME_CFG_ANCHOR_MIN);
+			CKM(kgenome_cfg_anchor(&c, NULL) == want, "NULL request is the default");
+			CKM(kgenome_cfg_anchor_counts(nb, nc, NULL) == want && kgenome_cfg_anchor_counts(nb, nc, &r) == want, "the count-only floor is the graph's (%u, %u)", nb, nc);
+			CKM(s.n_key == (nb + nc < KGENOME_CFG_KEYS ? nb + nc : KGENOME_CFG_KEYS), "%u blocks %u calls: %u keys, one a node of the shape", nb, nc, s.n_key);
+			r.min_blk = 5;
+			CKM(kgenome_cfg_anchor(&c, &r) == (nb + nc >= 10u), "min 5, %u blocks %u calls", nb, nc);
+			r.min_blk = 13;
+			CKM(kgenome_cfg_anchor(&c, &r) == (nb + nc >= 26u), "min 13, %u blocks %u calls", nb, nc);
+			r.min_blk = 1;
+			CKM(kgenome_cfg_anchor(&c, &r) == (nb + nc >= 2u), "min 1, %u blocks %u calls: a lone block with no call is below a mean of 1", nb, nc);
+			kgenome_cfg_free(&c, NULL);
+		}
+	/* the arithmetic at its edges: no block never passes; the sum is taken without overflow */
+	CK(!kgenome_cfg_anchor_counts(0u, 0xffffffffu, NULL) && !kgenome_cfg_anchor_counts(0u, 8u, NULL));
+	CK(kgenome_cfg_anchor_counts(0xffffffffu, 0xffffffffu, &(struct kgenome_cfg_anchor_req){ .min_blk = 0xffffffffu }));
+	CK(!kgenome_cfg_anchor_counts(0xffffffffu, 0xfffffffeu, &(struct kgenome_cfg_anchor_req){ .min_blk = 0xffffffffu }));
+	CK(kgenome_cfg_anchor_counts(1u, 7u, NULL) && !kgenome_cfg_anchor_counts(1u, 6u, NULL) && kgenome_cfg_anchor_counts(4u, 4u, NULL) && !kgenome_cfg_anchor_counts(4u, 3u, NULL));
+	CK(KGENOME_CFG_ANCHOR_MIN == 4u && KGENOME_CFG_MIN_KEYS == 5u);
+	{
+		/* A HAND-MADE GRAPH IS NOT TRUSTED for its node count: one that claims 2^30 reachable blocks and holds none has no node (the work area follows the
+		 * blocks it holds), and its call slices are read only inside the call array. An allowance smaller than the table refuses it, said. */
+		struct kgenome_cfg big;
+		struct kgenome_cfg_sign bs;
+		struct kgenome_cfg_block bb[2];
+		struct kgenome_cfg_call cc[1];
+
+		memset(&big, 0, sizeof big);
+		big.n_blk = 0x40000000u;
+		CK(sign_of(&big, 0, &bs) == KGENOME_OK && bs.n_key == 0u);
+		memset(bb, 0, sizeof bb);
+		memset(cc, 0, sizeof cc);
+		bb[0].reach = 1; bb[0].succ[0] = bb[0].succ[1] = KGENOME_CFG_NONE; bb[0].term = KGENOME_CFG_T_EXIT;
+		bb[0].call_first = 0; bb[0].n_call = 1000u;     /* a slice past the array of one call */
+		bb[1] = bb[0]; bb[1].call_first = 5u;           /* a slice that starts past it */
+		cc[0].kind = KGENOME_CFG_CK_DIRECT;
+		big.b = bb; big.n_all = 2; big.n_blk = 2; big.call = cc; big.n_call = 1;
+		CK(sign_of(&big, 0, &bs) == KGENOME_OK && bs.n_key == 3u);   /* 2 blocks and the one call the array holds */
+		big.b = NULL; big.n_all = 0; big.call = NULL; big.n_call = 0; big.n_blk = 0x3fffffffu;
+		{
+			struct kgenome_budget bud = { .max_bytes = 64u };
+			struct kgenome_cfg_sign_req rq;
+
+			memset(&rq, 0, sizeof rq);
+			rq.g = &big; rq.budget = &bud;
+			CK(kgenome_cfg_sign(&rq, &bs) == KGENOME_OVER_BUDGET && bs.n_key == 0u);
+		}
 	}
-	CK(KGENOME_CFG_ANCHOR_MIN == 5u && KGENOME_CFG_MIN_KEYS == 5u);
+	{
+		/* a system call is no node and does not count: 1 block, 7 calls and a syscall passes, 1 block, 6 calls and two syscalls does not */
+		static const uint32_t ncall[2] = { 7u, 6u }, nsys[2] = { 1u, 2u };
+		unsigned t, i;
+
+		for (t = 0; t < 2u; t++) {
+			struct prog p = { 0 };
+			struct blob x;
+			struct kgenome_cell_insn *in = NULL;
+			struct kgenome_cfg g;
+			struct kgenome_cfg_sign sg;
+
+			prog_add(&p, O_NOP, 0);
+			for (i = 0; i < ncall[t]; i++)
+				prog_add(&p, O_CALL, OUT);
+			for (i = 0; i < nsys[t]; i++)
+				prog_add(&p, O_SYS, 0);
+			prog_add(&p, O_RET, 0);
+			CK(blob_make(&ISAS[0], &p, 0x1000, &x));
+			CK(blob_cfg(&ISAS[0], &p, &x, &in, &g) == KGENOME_OK && g.n_blk == 1u && g.n_sys == nsys[t] && g.n_call == ncall[t] + nsys[t]);
+			CKM(kgenome_cfg_anchor(&g, NULL) == (t == 0u), "1 block, %u calls, %u syscalls", ncall[t], nsys[t]);
+			CK(sign_of(&g, 0, &sg) == KGENOME_OK && sg.n_key == 1u + ncall[t]);
+			kgenome_cfg_free(&g, NULL);
+			free(in); blob_free(&x); prog_free(&p);
+		}
+	}
 	CK(!kgenome_cfg_anchor(NULL, NULL));
 	{
 		/* syscall and site flags: a 3-block function with a syscall and a marked instruction */

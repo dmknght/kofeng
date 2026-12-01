@@ -6,12 +6,20 @@
  * that survives is found at its new offset with its symbol fields intact; one the
  * library owned (cut out) and one whose body the collapse rewrote are absent; the
  * order is kept; and nothing is read past either buffer.
+ *
+ * THROUGH THE BOUNDARY TABLE (2026-11-30, kgenome_funcs_remap_offmap, the engine's path for a view in the parent's byte order): the same view,
+ * the functions' ends asked of the collapse: A, B and C are kept - C with the run it holds shortened - and the library's is not. And the tier-1
+ * shape: 4000 small functions, each with an immediate whose zero bytes the collapse shortens (`mov eax, 1` is b8 01 00 00 00): every one is kept at
+ * its two answers. RED before (the engine searched for the bytes, kgenome_funcs_remap): none of them is found and the windows of the search grow
+ * until its work bound fires (OVER_BUDGET) - corp300 171_120.bin, a PE DLL whose tier-1 table has 4969 units, came back "Limit reached". Why the
+ * old rows missed it: (b) four large functions, none of which the collapse touched but C, which the row pinned as dropped (c: the limit as answer).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../../libkofeng/analyzers/parsers/binaries/funcs.h"
+#include <genotype/image/offmap.h>
 
 static int failures;
 
@@ -84,6 +92,68 @@ int main(void)
 	check(out.n == 0, "an extent past the parent is skipped, not read");
 	kgenome_funcs_remap(NULL, 0, &pf, view, at, &out);
 	check(out.n == 0, "no parent, no functions");
+
+	/* the same view through its boundary table: marks at A, LIB, B, C's ends; C's inner run of 4 zeros (at 208+30..) became 2 */
+	{
+		const uint64_t mk[] = { 0, 64, 80, 144, 208, 272 }, to[] = { 0, 64, 66, 66, 130, 172 };
+		const struct kgenome_offmap m = { .from = mk, .to = to, .n = 6, .from_end = sizeof par, .to_end = at };
+
+		f[0].off = 0; f[0].len = 64;
+		memset(&pf, 0, sizeof pf);
+		pf.v = f; pf.n = 4; pf.status = KGENOME_OK;
+		kgenome_funcs_remap_offmap(&pf, &m, &out);
+		check(out.n == 3 && out.status == KGENOME_OK, "offmap: A, B and C (shortened) are kept, the library's is not");
+		if (out.n == 3) {
+			check(out.v[0].off == 0 && out.v[0].len == 64 && out.v[0].value == 0x1000, "offmap: A at 0 with its fields");
+			check(out.v[1].off == 66 && out.v[1].len == 64 && out.v[1].value == 0x1090, "offmap: B at 66");
+			check(out.v[2].off == 130 && out.v[2].len == 42, "offmap: C at 130, two bytes shorter");
+		}
+		kgenome_funcs_free(&out);
+	}
+	/* the tier-1 shape: N functions of 8 bytes `b8 01 00 00 00 90 90 c3`, each followed by 8 zero bytes; the view collapses every zero run of
+	 * three or more to two */
+	{
+		enum { N = 4000, FL = 8, GAP = 8 };
+		uint8_t *pp = calloc((size_t)N * (FL + GAP), 1), *vv = calloc((size_t)N * (FL + GAP), 1);
+		struct kgenome_func *ff = calloc(N, sizeof *ff);
+		uint64_t *mk = calloc(2u * N, sizeof *mk), *to = calloc(2u * N, sizeof *to), vn = 0;
+		struct kgenome_func_set ps;
+		uint32_t i;
+		int ok = 1;
+
+		for (i = 0; pp && vv && ff && mk && to && i < N; i++) {
+			const uint64_t o = (uint64_t)i * (FL + GAP);
+
+			memcpy(pp + o, "\xb8\x01\x00\x00\x00\x90\x90\xc3", FL);
+			ff[i].off = o;
+			ff[i].len = FL;
+			mk[2u * i] = o;
+			to[2u * i] = vn;
+			memcpy(vv + vn, "\xb8\x01\x00\x00\x90\x90\xc3", FL - 1u);   /* the immediate's three zeros became two */
+			vn += FL - 1u;
+			mk[2u * i + 1u] = o + FL;
+			to[2u * i + 1u] = vn;
+			vn += 2u;                                                      /* the gap's eight zeros became two */
+		}
+		if (pp && vv && ff && mk && to) {
+			const struct kgenome_offmap m = { .from = mk, .to = to, .n = 2u * N, .from_end = (uint64_t)N * (FL + GAP), .to_end = vn };
+
+			memset(&ps, 0, sizeof ps);
+			ps.v = ff;
+			ps.n = N;
+			kgenome_funcs_remap_offmap(&ps, &m, &out);
+			check(out.n == N && out.status == KGENOME_OK, "offmap: every one of 4000 small functions is kept");
+			for (i = 0; out.n == N && i < N; i++)
+				ok &= out.v[i].off == (uint64_t)i * (FL - 1u + 2u) && out.v[i].len == FL - 1u;
+			check(ok, "offmap: each at its two answers");
+			kgenome_funcs_free(&out);
+			/* the byte search the engine used before: none is found (the bytes changed) and the search's work bound fires */
+			kgenome_funcs_remap(pp, (uint64_t)N * (FL + GAP), &ps, vv, vn, &out);
+			check(out.n < N, "the byte search loses functions whose immediate the collapse shortened (why the engine stopped using it)");
+			kgenome_funcs_free(&out);
+		}
+		free(pp); free(vv); free(ff); free(mk); free(to);
+	}
 
 	if (failures) {
 		printf("funcs_remap: %d failure(s)\n", failures);

@@ -67,13 +67,14 @@ int kgenome_lineage_decode(struct kgenome_lineage *L, const struct kgenome_linea
 {
 	L->n_in = 0;
 	L->n_skip = 0;
+	/* every range of the function from its entry on, as the frame reads it (the two arrays are compared: kgenome_frame_code_run is the one reader of both) */
 	/* KNOWN DEFECT CS-2 (2026-10-30, M) [sev M]: kgenome_lineage_decode decodes the whole extent linearly, so literal pools, padding and jump-table data become instructions and leaders() makes blocks of them.
 	 * Trigger: a function with an inline pool or trailing data (ARM, x86-64, MIPS). Effect: blocks with no incoming edge: 13% of ARM, 10.9% of x86-64, 2.3% of MIPS; 2088 UD on ARM; every signature built on them is polluted.
 	 * Reproducer: /mnt/games/normtest/briefs/cfg_decision.md (section EVIDENCE) and /mnt/games/normtest/fix_cfg_survey/h/cfgsv.c.
 	 * Fix: build blocks from the entry only (reachable blocks): the cfg builder lifted from this unit; this comment goes with the swap (CS-3). */
-	kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
+	(void)kgenome_frame_code_run(&(const struct kgenome_diag_code_req){
 		.obj = L->obj, .base = L->base, .size = L->size, .off = f->off, .n = f->len, .va = f->va,
-		.fn = collect, .user = L, .wk = L->wk });
+		.fn = collect, .user = L, .wk = L->wk }, L->fs, NULL);
 	return !L->halt;
 }
 

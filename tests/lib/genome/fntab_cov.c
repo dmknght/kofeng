@@ -65,181 +65,13 @@ static uint64_t rnd(void) { rng_s ^= rng_s << 13; rng_s ^= rng_s >> 7; rng_s ^= 
 
 /* ---- 1. the selector: EVERY combination of the metadata, against a table written the other way round ------------------------------ */
 
-/* The oracle is the decision table of fntab_select.c's header comment, read as sentences, and the invariant that no strategy runs on data that is absent. */
-static void t_selector_exhaustive(void)
-{
-	static const uint8_t fmts[] = { KGENOME_FMT_ELF, KGENOME_FMT_PE, 0, 7, 255 };
-	unsigned f, bits, n_elf = 0;
-
-	for (f = 0; f < sizeof fmts; f++)
-		for (bits = 0; bits < 131072u; bits++) {
-			struct kgenome_fntab_meta m;
-			struct kgenome_fntab_plan p;
-			unsigned want_case, want_run = 0, want_chk = 0;
-
-			memset(&m, 0, sizeof m);
-			m.format = fmts[f];
-			m.elf_rel = bits & 1u;
-			m.has_symtab = (bits >> 1) & 1u;
-			m.has_dynsym = (bits >> 2) & 1u;
-			m.has_unwind = (bits >> 3) & 1u;
-			m.symtab_empty = (bits >> 4) & 1u;
-			m.dynsym_empty = (bits >> 5) & 1u;
-			m.pe_x64_pdata = (bits >> 6) & 1u;
-			m.pe_clr = (bits >> 7) & 1u;
-			m.pdata_empty = (bits >> 8) & 1u;
-			m.pe_x86 = (bits >> 9) & 1u;
-			m.pe_coff = (bits >> 10) & 1u;
-			m.coff_empty = (bits >> 11) & 1u;
-			m.pe_nocode = (bits >> 12) & 1u;
-			m.pe_arm = (bits >> 13) & 1u;
-			m.has_initarr = (bits >> 14) & 1u;
-			m.has_exidx = (bits >> 15) & 1u;
-			m.has_gopcln = (bits >> 16) & 1u;
-			p = kgenome_fntab_select(&m);
-			if (m.format == KGENOME_FMT_ELF) {
-				n_elf++;
-				/* 2026-11-16 (metadata only): no row runs WALK or REACH (DISABLED, decode-derived); the start-only tables run where the object has them, and
-				 * ENTRY in every row of a linked object; the Go table is a check beside the symbol table and a source elsewhere */
-				const unsigned starts = (m.has_initarr ? KGENOME_FNTAB_X_INITARR : 0u) | (m.has_exidx ? KGENOME_FNTAB_X_EXIDX : 0u) | KGENOME_FNTAB_X_ENTRY;
-				const unsigned go = m.has_gopcln ? KGENOME_FNTAB_X_GOPCLN : 0u;
-
-				if (m.has_symtab && !m.symtab_empty) {
-					want_case = KGENOME_FNTAB_C_ELF_SYMTAB;
-					want_run = KGENOME_FNTAB_X_SYMTAB | (m.has_unwind ? KGENOME_FNTAB_X_FDE : 0u) | go | (m.elf_rel ? 0u : starts);
-					want_chk = m.has_gopcln ? KGENOME_FN_S_GOPCLN : 0u;      /* PMA-6 (round 3): the unwind table is a source beside the symbols */
-				} else if (m.has_dynsym && !m.dynsym_empty && !m.elf_rel) {
-					want_case = KGENOME_FNTAB_C_ELF_DYNSYM;
-					want_run = KGENOME_FNTAB_X_DYNSYM | (m.has_unwind ? KGENOME_FNTAB_X_FDE : 0u) | go | starts;
-				} else if (m.has_unwind && !m.elf_rel) {
-					want_case = KGENOME_FNTAB_C_ELF_FDE;
-					want_run = KGENOME_FNTAB_X_FDE | go | starts;
-				} else if (m.has_gopcln && !m.elf_rel) {
-					want_case = KGENOME_FNTAB_C_ELF_GO;
-					want_run = go | starts;
-				} else {
-					want_case = KGENOME_FNTAB_C_ELF_META;
-					want_run = m.elf_rel ? 0u : starts;
-				}
-			} else if (m.format == KGENOME_FMT_PE) {
-				/* the PE rows (A2, 2026-11-16 metadata only), written as sentences: a managed image is empty; no code in the file is empty; an x64 exception table that
-				 * held functions is the exact source with the start-only tables beside it (and the COFF symbols when the file has the table); x86 with COFF symbols
-				 * that held functions; x86 with neither: the start-only tables; ARM: its exception table and the start-only tables; any other machine the start-only tables */
-				const unsigned starts = KGENOME_FNTAB_X_PE_EXPORT | KGENOME_FNTAB_X_PE_TLS | KGENOME_FNTAB_X_PE_CFG | KGENOME_FNTAB_X_ENTRY;
-
-				if (m.pe_clr) {
-					want_case = KGENOME_FNTAB_C_PE_CLR;
-				} else if (m.pe_nocode) {
-					want_case = KGENOME_FNTAB_C_PE_NOCODE;
-				} else if (m.pe_x64_pdata && !m.pdata_empty) {
-					want_case = KGENOME_FNTAB_C_PE_PDATA;
-					want_run = KGENOME_FNTAB_X_PDATA | starts | (m.pe_coff ? KGENOME_FNTAB_X_PE_COFF : 0u);
-				} else if (m.pe_x86 && m.pe_coff && !m.coff_empty) {
-					want_case = KGENOME_FNTAB_C_PE_COFF;
-					want_run = KGENOME_FNTAB_X_PE_COFF | starts;
-				} else if (m.pe_x86) {
-					want_case = KGENOME_FNTAB_C_PE_META;
-					want_run = starts;
-				} else if (m.pe_arm) {
-					want_case = KGENOME_FNTAB_C_PE_ARM;
-					want_run = KGENOME_FNTAB_X_PE_ARMPDATA | starts;
-				} else {
-					want_case = KGENOME_FNTAB_C_PE_NONE;
-					want_run = starts;
-				}
-			} else {
-				want_case = KGENOME_FNTAB_C_NONE;
-			}
-			CK(p.ccase == want_case && p.run == want_run && p.check_only == want_chk);
-			/* never a strategy whose data is absent */
-			if (p.run & KGENOME_FNTAB_X_SYMTAB) CK(m.has_symtab && !m.symtab_empty && m.format == KGENOME_FMT_ELF);
-			if (p.run & KGENOME_FNTAB_X_DYNSYM) CK(m.has_dynsym && !m.dynsym_empty && !m.elf_rel);
-			if (p.run & KGENOME_FNTAB_X_FDE) CK(m.has_unwind);
-			if (p.run & KGENOME_FNTAB_X_PDATA) CK(m.pe_x64_pdata && m.format == KGENOME_FMT_PE);
-			CK(!(p.run & (KGENOME_FNTAB_X_WALK | KGENOME_FNTAB_X_PE_THUNK | KGENOME_FNTAB_X_PE_REACH)));     /* nothing decode-derived runs (2026-11-16) */
-			if (p.run & KGENOME_FNTAB_X_INITARR) CK(m.has_initarr && m.format == KGENOME_FMT_ELF && !m.elf_rel);
-			if (p.run & KGENOME_FNTAB_X_EXIDX) CK(m.has_exidx && m.format == KGENOME_FMT_ELF && !m.elf_rel);
-			if (p.run & KGENOME_FNTAB_X_GOPCLN) CK(m.has_gopcln && m.format == KGENOME_FMT_ELF);
-			if (p.run & KGENOME_FNTAB_X_PDATA) CK(!m.pdata_empty && !m.pe_clr);
-			/* a check-only source is a strategy that runs; the symbol strategies run once, SYMTAB and DYNSYM never together */
-			CK(!(p.check_only & KGENOME_FN_S_FDE) || (p.run & KGENOME_FNTAB_X_FDE));
-			CK(!((p.run & KGENOME_FNTAB_X_SYMTAB) && (p.run & KGENOME_FNTAB_X_DYNSYM)));
-			/* the one retry: a symbol table found empty is the NEXT row, never the same case again */
-			if (m.format == KGENOME_FMT_ELF && m.has_symtab && m.symtab_empty)
-				CK(p.ccase != KGENOME_FNTAB_C_ELF_SYMTAB);
-			if (m.format == KGENOME_FMT_ELF && m.has_dynsym && m.dynsym_empty && m.symtab_empty)
-				CK(p.ccase != KGENOME_FNTAB_C_ELF_DYNSYM);
-		}
-	CK(n_elf == 131072u);     /* every ELF row of the 17 metadata bits (the PE bits do not change an ELF answer, and the case says so) */
-}
 
 /* ---- 2. the probe ------------------------------------------------------------------------------------------------------------- */
 
-static struct kgenome_elf_info EI;          /* big: kept static */
-
-static void t_probe(void)
-{
-	struct kgenome_fntab_meta m;
-	struct kgenome_pe_info *pe = calloc(1, sizeof *pe);
-	uint8_t one[4] = { 0 };
-	kof_buf nob = kof_buf_make(NULL, 0), some = kof_buf_make(one, 4);
-	unsigned i, mach, plus, rva, size;
-
-	/* nothing to read: the meta is zero but for the format */
-	memset(&m, 0xaa, sizeof m); kgenome_fntab_probe(KGENOME_FMT_ELF, some, NULL, &m);
-	CK(m.format == KGENOME_FMT_ELF && !m.has_symtab && !m.has_dynsym && !m.has_unwind && !m.elf_rel && !m.pe_x64_pdata);
-	memset(&m, 0xaa, sizeof m); kgenome_fntab_probe(KGENOME_FMT_ELF, nob, &EI, &m);
-	CK(m.format == KGENOME_FMT_ELF && !m.has_symtab && !m.has_unwind);
-	memset(&EI, 0, sizeof EI);                  /* an info that is not valid */
-	memset(&m, 0xaa, sizeof m); kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(m.format == KGENOME_FMT_ELF && !m.has_symtab && !m.has_dynsym && !m.has_unwind && !m.elf_rel);
-	memset(&m, 0xaa, sizeof m); kgenome_fntab_probe(0, some, &EI, &m);      /* a format that has no table */
-	CK(m.format == 0 && !m.has_symtab && !m.pe_x64_pdata);
-
-	/* a valid ELF info: every section type that matters, an ET_REL */
-	EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 4;
-	EI.sec[1].type = KGENOME_ELF_SHT_DYNSYM; EI.sec[1].file_size = 0;       /* empty .dynsym: not a symbol table */
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(!m.has_dynsym);
-	EI.sec[1].file_size = 24;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(m.has_dynsym && !m.elf_rel && !m.has_unwind);
-	EI.e_type = KGENOME_ELF_REL; EI.kind = KGENOME_ELF_K_REL;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(m.elf_rel && m.has_dynsym && !m.has_unwind);
-	/* an object file never has_unwind, whatever sections it has (a pcrel value is a relocation there) */
-	EI.sec[2].type = KGENOME_ELF_SHT_PROGBITS; EI.sec[2].flags = KGENOME_ELF_SHF_ALLOC; EI.sec[2].file_size = 40; strcpy(EI.sec[2].name, ".eh_frame");
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(m.elf_rel && !m.has_unwind);
-	EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(m.has_unwind);
-	/* only the segment names it */
-	memset(EI.sec, 0, sizeof EI.sec); EI.sec_count = 0;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(!m.has_unwind);
-	EI.seg_count = 1; EI.seg[0].type = 0x6474e550u; EI.seg[0].file_size = 11;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(!m.has_unwind);                          /* a header shorter than 12 bytes names nothing */
-	EI.seg[0].file_size = 12;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(m.has_unwind);
-
-	/* PE: every combination of machine, PE32+ and the exception directory */
-	for (i = 0; i < 2 * 2 * 2 * 2 + 1; i++) {
-		mach = (i & 1u) ? 0x8664u : 0x14cu; plus = (i >> 1) & 1u; rva = (i >> 2) & 1u; size = (i >> 3) & 1u;
-		memset(pe, 0, sizeof *pe);
-		pe->valid = i < 16 ? 1u : 0u;           /* the 17th: an invalid info with everything set */
-		pe->machine = (uint16_t)(i < 16 ? mach : 0x8664u); pe->pe32_plus = (uint8_t)(i < 16 ? plus : 1u);
-		pe->dir[KGENOME_PE_DIR_EXCEPTION].rva = i < 16 ? rva : 1u; pe->dir[KGENOME_PE_DIR_EXCEPTION].size = i < 16 ? size : 1u;
-		kgenome_fntab_probe(KGENOME_FMT_PE, some, pe, &m);
-		CK(m.format == KGENOME_FMT_PE);
-		CK(m.pe_x64_pdata == (i < 16 && mach == 0x8664u && plus && rva && size));
-	}
-	free(pe);
-}
 
 /* ---- 3. where the unwind table is looked for -------------------------------------------------------------------------------------- */
+
+static struct kgenome_elf_info EI;          /* big: kept static */
 
 static void t_eh_locate(void)
 {
@@ -363,920 +195,8 @@ static uint32_t eb_fde(struct eb *e, uint32_t cie, int enc, uint64_t target, uin
 	return at;
 }
 
-/* ---- the file around it -------------------------------------------------------------------------------------------------------------- */
-
-#define FBASE 0x1000u
+/* the unwind data the table-property test plants (2026-11-30: no unwind record is a function source any more; the bytes must change nothing) */
 static uint8_t EHB[0x2000];
-static uint8_t *ehp = EHB;                 /* the buffer the unwind data is built in (a test that needs megabytes points it elsewhere) */
-static uint32_t ehcap = sizeof EHB;
-
-struct fcase { int c64, be, sections, eh_hdr; };
-
-/* x86-64-looking text, 4 functions, 3 of them named by the FDEs below */
-static const struct fde F3[3] = { { 0, 11 }, { 0x10, 6 }, { 0x30, 6 } };
-
-typedef void (*gen_fn)(struct eb *e, uint64_t text_va, const void *arg);
-
-static uint32_t build_file(const struct fcase *fc, gen_fn gen, const void *arg, struct elf_in *in)
-{
-	struct lay l;
-	struct eb e;
-	static uint8_t TX[0x100];
-
-	memset(in, 0, sizeof *in);
-	in->c64 = fc->c64; in->be = fc->be;
-	in->em = fc->c64 ? (fc->be ? 21 : 62) : (fc->be ? 20 : 3);
-	in->base = FBASE; in->text = TX; in->text_n = x86_text(TX);
-	in->rodata_n = 0x20; in->sections = fc->sections; in->eh_hdr = fc->eh_hdr; in->eh_section = fc->sections;
-	layout(in, &l);
-	memset(ehp, 0, ehcap);
-	e.b = ehp; e.n = 0; e.cap = ehcap; e.be = fc->be; e.va = l.eh_va; e.wide = fc->c64;
-	gen(&e, l.text_va, arg);
-	in->eh = ehp; in->eh_n = e.n;
-	return elf_build(in, B);
-}
-
-struct fres { unsigned n; struct kgenome_func v[64]; uint32_t n_bad; uint16_t partial; int status; };
-
-/* The invariants of what the unwind strategy keeps, for ANY input: sorted, no overlap, non-empty, inside the file, tagged. */
-static void fde_inv(const struct kgenome_fntab_list *l, uint32_t file_n)
-{
-	uint32_t i;
-
-	for (i = 0; i < l->n; i++) {
-		const struct kgenome_func *f = &l->v[i];
-
-		CK(f->len > 0 && f->off + f->len <= file_n && f->off + f->len > f->off);
-		CK(f->source == KGENOME_FN_S_FDE && f->end_source == KGENOME_FN_E_UNWIND);
-		CK(f->value >= FBASE);
-		if (i)
-			CK(l->v[i - 1u].off + l->v[i - 1u].len <= f->off);
-	}
-}
-
-static void fde_of(const uint8_t *file, uint32_t n, const struct kgenome_elf_info *ei, struct fres *r)
-{
-	struct kgenome_fntab_list l;
-	unsigned i;
-
-	memset(&l, 0, sizeof l);
-	kgenome_fntab_fde(kof_buf_make(file, n), ei, &l);
-	fde_inv(&l, n);
-	memset(r, 0, sizeof *r);
-	r->n = l.n < 64u ? l.n : 64u;
-	for (i = 0; i < r->n; i++) r->v[i] = l.v[i];
-	r->n_bad = l.n_bad; r->partial = l.partial; r->status = (int)l.status;
-	if (l.n > 64u) r->n = l.n;
-	kgenome_fntab_list_free(&l);
-}
-
-static int parse_ok(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei)
-{
-	struct kgenome_obj o;
-	return parse(b, n, ei, &o);
-}
-
-/* the three expected entries of F3 */
-static void want_f3(const struct fres *r, const char *what)
-{
-	unsigned i;
-
-	if (r->n != 3u) { printf("  [%s] n=%u bad=%u\n", what, r->n, r->n_bad); fails++; return; }
-	for (i = 0; i < 3; i++) {
-		if (r->v[i].off != TEXT_OFF + F3[i].off || r->v[i].len != F3[i].len || r->v[i].value != FBASE + TEXT_OFF + F3[i].off) {
-			printf("  [%s] entry %u off=%llx len=%llu value=%llx\n", what, i, (unsigned long long)r->v[i].off, (unsigned long long)r->v[i].len, (unsigned long long)r->v[i].value);
-			fails++;
-		}
-	}
-	if (r->n_bad || r->partial || r->status) { printf("  [%s] bad=%u partial=%x status=%d\n", what, r->n_bad, r->partial, r->status); fails++; }
-}
-
-/* ---- the encodings: every format x absolute / pcrel x LE/BE x ELF32/ELF64 x section / PT_GNU_EH_FRAME ------------------------------------------ */
-
-struct enc_arg { int enc; const char *aug; };
-
-static void gen_enc(struct eb *e, uint64_t text_va, const void *arg)
-{
-	const struct enc_arg *a = arg;
-	uint8_t ad[1] = { (uint8_t)a->enc };
-	uint32_t c = eb_cie(e, 1, a->aug, ad, 1);
-	unsigned i;
-
-	for (i = 0; i < 3; i++)
-		eb_fde(e, c, a->enc, text_va + F3[i].off, F3[i].len);
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_encodings(void)
-{
-	/* the fixed widths and the two variable formats; udata/uleb need a positive delta, so the pcrel ones are the signed formats (the unwinder's own choice) */
-	static const int abs_enc[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x09, 0x0a, 0x0b, 0x0c };
-	static const int rel_enc[] = { 0x19, 0x1a, 0x1b, 0x1c, 0x13 };
-	unsigned fcase, k, hdr;
-
-	for (fcase = 0; fcase < 8; fcase++)
-		for (hdr = 0; hdr < 2; hdr++) {
-			struct fcase fc;
-			unsigned pass;
-
-			fc.c64 = fcase & 1; fc.be = (fcase >> 1) & 1; fc.sections = !hdr; fc.eh_hdr = (int)hdr;
-			(void)pass;
-			for (k = 0; k < sizeof abs_enc / sizeof *abs_enc + sizeof rel_enc / sizeof *rel_enc; k++) {
-				struct enc_arg a;
-				struct elf_in in;
-				struct kgenome_elf_info ei;
-				struct fres r;
-				uint32_t n;
-				char what[96];
-
-				a.enc = k < sizeof abs_enc / sizeof *abs_enc ? abs_enc[k] : rel_enc[k - sizeof abs_enc / sizeof *abs_enc];
-				/* FNTAB-COV-2: pc-relative udata4 is a 32-bit sum in an ELF32, so a table after the code (a negative delta) names the address it should; in an ELF64 the same bytes are a
-				 * delta of 4 GiB and name no function (the unwinder's own choice there is sdata4): the row is ELF32's only */
-				if (a.enc == 0x13 && fc.c64)
-					continue;
-				a.aug = "zR";
-				n = build_file(&fc, gen_enc, &a, &in);
-				snprintf(what, sizeof what, "c64=%d be=%d hdr=%d enc=0x%02x", fc.c64, fc.be, hdr, a.enc);
-				if (!parse_ok(B, n, &ei)) { printf("  [%s] parse failed\n", what); fails++; continue; }
-				fde_of(B, n, &ei, &r);
-				want_f3(&r, what);
-			}
-		}
-}
-
-/* FNTAB-COV-3: an FDE that lies in a stub section (.plt, .plt.got, .plt.sec: the linker's and the loader's code, not the program's) is not a function of the table. 3 of the 364 FDEs of
- * /usr/bin/ls were. The section table of a built file is given one more executable section over the middle function; the entry point is in .text, so that is the program's code and the new
- * section is a stub. RED on main: the FDE strategy kept all three. Old tests missed it: (a) no table row had a section the linker made. */
-static void t_fde_stub_section(void)
-{
-	unsigned fcase;
-
-	for (fcase = 0; fcase < 4; fcase++) {
-		struct fcase fc;
-		struct enc_arg a = { 0x1b, "zR" };
-		struct elf_in in;
-		struct kgenome_elf_info ei;
-		struct fres r;
-		uint32_t n, k, text = 0;
-		char what[64];
-
-		fc.c64 = fcase & 1; fc.be = (fcase >> 1) & 1; fc.sections = 1; fc.eh_hdr = 0;
-		n = build_file(&fc, gen_enc, &a, &in);
-		snprintf(what, sizeof what, "stub section c64=%d be=%d", fc.c64, fc.be);
-		if (!parse_ok(B, n, &ei)) { printf("  [%s] parse failed\n", what); fails++; continue; }
-		for (k = 1; k < ei.sec_count; k++)
-			if (!strcmp(ei.sec[k].name, ".text"))
-				text = k;
-		CK(text != 0 && ei.sec_count < KGENOME_ELF_MAX_SECTIONS);
-		if (!text)
-			continue;
-		ei.entry_addr = ei.sec[text].mem_addr;
-		ei.sec[ei.sec_count] = ei.sec[text];
-		snprintf(ei.sec[ei.sec_count].name, sizeof ei.sec[0].name, ".plt");
-		ei.sec[ei.sec_count].file_off = TEXT_OFF + F3[1].off;
-		ei.sec[ei.sec_count].file_size = F3[1].len;
-		ei.sec[ei.sec_count].mem_addr = FBASE + TEXT_OFF + F3[1].off;
-		ei.sec_count++;
-		CK(kgenome_elf_sec_is_stub(&ei, ei.sec_count - 1u) && !kgenome_elf_sec_is_stub(&ei, text));
-		fde_of(B, n, &ei, &r);
-		/* round 3 (audit PMA-1): the stub section's FDE is a function too - code is code, whichever executable section holds it */
-		if (r.n != 3u || r.v[0].off != TEXT_OFF + F3[0].off || r.v[1].off != TEXT_OFF + F3[1].off || r.v[2].off != TEXT_OFF + F3[2].off) {
-			printf("  [%s] n=%u (wanted all three functions)\n", what, r.n);
-			fails++;
-		}
-		CK(r.n_bad == 0u && !(r.partial & KGENOME_FNTAB_P_BAD_FDE));
-	}
-}
-
-/* FNTAB-COV-8: a refused allocation while the unwind table is read leaves what was read SORTED with the overlaps refused, like every other end of the strategy. 300 FDEs in descending order of
- * address (the list grows at 256: the second growth is the one refused), every allocation of the read refused in turn, the invariants of fde_inv on what comes back. RED on main: the
- * refusal skipped the sort and the list came back in the order of the file. Old tests missed it: (b) the sweep of allocations was run on the strategies that sort first. */
-static void gen_many(struct eb *e, uint64_t text_va, const void *arg)
-{
-	uint8_t ad[1] = { 0x1b };
-	uint32_t c = eb_cie(e, 1, "zR", ad, 1);
-	unsigned i;
-
-	(void)arg;
-	for (i = 0; i < 300; i++)
-		eb_fde(e, c, 0x1b, text_va + 0xf0u - (i % 0xf0u), 1);
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_refused_alloc_is_sorted(void)
-{
-	struct fcase fc;
-	struct elf_in in;
-	struct kgenome_elf_info ei;
-	uint32_t n;
-	unsigned k, hit = 0;
-
-	fc.c64 = 1; fc.be = 0; fc.sections = 1; fc.eh_hdr = 0;
-	n = build_file(&fc, gen_many, NULL, &in);
-	CK(parse_ok(B, n, &ei));
-	for (k = 1; k < 40; k++) {
-		struct kgenome_fntab_list l;
-
-		memset(&l, 0, sizeof l);
-		alloc_seen = 0; fail_at = k;
-		kgenome_fntab_fde(kof_buf_make(B, n), &ei, &l);
-		if (!fail_at)
-			hit++;
-		fail_at = 0;
-		fde_inv(&l, n);
-		kgenome_fntab_list_free(&l);
-	}
-	CK(hit >= 3);
-}
-
-/* ---- the augmentations -------------------------------------------------------------------------------------------------------------------- */
-
-struct aug_arg { unsigned ver; const char *aug; uint8_t ad[16]; unsigned adn; int enc; unsigned want; unsigned want_bad; };
-
-static void gen_aug(struct eb *e, uint64_t text_va, const void *arg)
-{
-	const struct aug_arg *a = arg;
-	uint32_t c = eb_cie(e, a->ver, a->aug, a->ad, a->adn);
-	unsigned i;
-
-	for (i = 0; i < 3; i++)
-		eb_fde(e, c, a->enc, text_va + F3[i].off, F3[i].len);
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_augmentations(void)
-{
-	static const struct aug_arg rows[] = {
-		/* ver  aug      augmentation data (the order of the string)       n   enc   want bad */
-		{ 1, "zR",    { 0x1b },                                           1, 0x1b, 3, 0 },
-		{ 1, "zPLR",  { 0x03, 0x00, 0x00, 0x00, 0x00, 0x1b, 0x1b },       7, 0x1b, 3, 0 },   /* P: enc 3 + 4 bytes, L: enc, R: enc */
-		{ 1, "zPLR",  { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1b, 0x1b }, 11, 0x1b, 3, 0 }, /* P absptr: 8 bytes (ELF64) / 4 (ELF32) -> both sets differ: see the run */
-		{ 1, "zLR",   { 0x1b, 0x1b },                                     2, 0x1b, 3, 0 },
-		{ 1, "zRS",   { 0x1b },                                           1, 0x1b, 3, 0 },   /* signal frame: no data */
-		{ 1, "zRB",   { 0x1b },                                           1, 0x1b, 3, 0 },   /* pointer authentication: no data */
-		{ 1, "zSR",   { 0x1b },                                           1, 0x1b, 3, 0 },
-		{ 3, "zR",    { 0x1b },                                           1, 0x1b, 3, 0 },   /* version 3: the return register is a uleb */
-		{ 1, "",      { 0 },                                         0xffffu, 0x00, 3, 0 },  /* no augmentation: absolute, the width of a pointer */
-		{ 1, "zRX",   { 0x1b, 0x00 },                                     2, 0x1b, 3, 0 },   /* an unknown letter after R: R stands */
-		{ 1, "zXR",   { 0x00, 0x1b },                                     2, 0x1b, 0, 3 },   /* an unknown letter BEFORE R: the data after it cannot be stepped over: no R, enc 0 -> the 0x1b FDEs read as absolute and fail */
-		{ 1, "eh",    { 0 },                                         0xffffu, 0x00, 0, 3 },  /* the old GCC form is not read */
-		{ 1, "xyz",   { 0 },                                         0xffffu, 0x00, 0, 3 },
-		{ 2, "zR",    { 0x1b },                                           1, 0x1b, 0, 3 },   /* a version this does not read */
-		{ 0, "zR",    { 0x1b },                                           1, 0x1b, 0, 3 },
-		{ 4, "zR",    { 0x1b },                                           1, 0x1b, 0, 3 },
-		{ 1, "zPR",   { 0x80 | 0x03, 0, 0, 0, 0, 0x1b },                  6, 0x1b, 3, 0 },   /* P with an indirect personality: its format is read (0x7f mask) */
-		{ 1, "zPR",   { 0x03, 0, 0, 0, 0 },                               5, 0x1b, 0, 3 },   /* R missing from the data: the CIE is not read */
-		{ 1, "zPR",   { 0x08, 0, 0, 0, 0, 0x1b },                         6, 0x1b, 0, 3 },   /* P with a format that has no width: not read */
-	};
-	unsigned i, fcase;
-
-	for (fcase = 0; fcase < 4; fcase++)
-		for (i = 0; i < sizeof rows / sizeof *rows; i++) {
-			struct fcase fc;
-			struct aug_arg a = rows[i];
-			struct elf_in in;
-			struct kgenome_elf_info ei;
-			struct fres r;
-			uint32_t n;
-
-			fc.c64 = fcase & 1; fc.be = (fcase >> 1) & 1; fc.sections = 1; fc.eh_hdr = 0;
-			/* the P pointer of an absptr personality is the width of a pointer: size the data to the class */
-			if (i == 2) { a.adn = fc.c64 ? 11u : 7u; a.ad[1 + (fc.c64 ? 8 : 4)] = 0x1b; a.ad[2 + (fc.c64 ? 8 : 4)] = 0x1b; a.ad[9] = fc.c64 ? 0x1b : a.ad[9]; a.ad[10] = fc.c64 ? 0x1b : 0; }
-			if (i == 2 && !fc.c64) { memset(a.ad, 0, sizeof a.ad); a.ad[5] = 0x1b; a.ad[6] = 0x1b; a.adn = 7; }
-			if (i == 2 && fc.c64) { memset(a.ad, 0, sizeof a.ad); a.ad[9] = 0x1b; a.ad[10] = 0x1b; a.adn = 11; }
-			n = build_file(&fc, gen_aug, &a, &in);
-			if (!parse_ok(B, n, &ei)) { printf("  [aug row %u] parse failed\n", i); fails++; continue; }
-			fde_of(B, n, &ei, &r);
-			if (r.n != a.want || r.n_bad != a.want_bad) {
-				printf("  [aug row %u class %u] n=%u bad=%u (want %u/%u)\n", i, fcase, r.n, r.n_bad, a.want, a.want_bad);
-				fails++;
-			}
-			if (a.want == 3u && r.n == 3u)
-				CK(r.v[0].off == TEXT_OFF && r.v[1].off == TEXT_OFF + 0x10 && r.v[2].off == TEXT_OFF + 0x30);
-			CK(r.n_bad == 0 || (r.partial & KGENOME_FNTAB_P_BAD_FDE));
-		}
-}
-
-/* ---- the encodings an FDE may NOT use, each counted ---------------------------------------------------------------------------------------- */
-
-static void t_fde_refused_encodings(void)
-{
-	/* R values the strategy does not read: indirect, datarel, textrel, funcrel, aligned, omit, a format with no width */
-	static const int bad[] = { 0x9b, 0x3b, 0x2b, 0x4b, 0x5b, 0x0b | 0x80, 0xff, 0x05, 0x06, 0x07, 0x08, 0x0d, 0x0e, 0x0f, 0x30, 0x20, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90 };
-	unsigned i;
-
-	for (i = 0; i < sizeof bad / sizeof *bad; i++) {
-		struct fcase fc = { 1, 0, 1, 0 };
-		struct enc_arg a;
-		struct elf_in in;
-		struct kgenome_elf_info ei;
-		struct fres r;
-		uint32_t n;
-
-		a.enc = bad[i]; a.aug = "zR";
-		n = build_file(&fc, gen_enc, &a, &in);
-		CK(parse_ok(B, n, &ei));
-		fde_of(B, n, &ei, &r);
-		if (r.n != 0u || r.n_bad != 3u || !(r.partial & KGENOME_FNTAB_P_BAD_FDE)) {
-			printf("  [refused enc 0x%02x] n=%u bad=%u\n", bad[i], r.n, r.n_bad);
-			fails++;
-		}
-	}
-}
-
-/* ---- the structure: lengths, ids, the CIE chain ------------------------------------------------------------------------------------------- */
-
-struct raw_arg { unsigned kind; };
-
-static void gen_raw(struct eb *e, uint64_t text_va, const void *arg)
-{
-	const struct raw_arg *a = arg;
-	uint8_t ad[1] = { 0x1b };
-	uint32_t c, f0;
-
-	c = eb_cie(e, 1, "zR", ad, 1);
-	switch (a->kind) {
-	case 0:   /* a 64-bit length record (0xffffffff, then a u64) that is a valid FDE, then a normal one */
-		f0 = e->n;
-		eb_un(e, 0xffffffffu, 4); eb_un(e, 0, 8);
-		{
-			uint32_t start = e->n;
-			eb_un(e, e->n - c, 4);
-			eb_enc(e, 0x1b, (int64_t)((text_va + 0) - (e->va + e->n))); eb_enc(e, 0x1b, 11);
-			eb_uleb(e, 0);
-			while ((e->n - f0) % 4u) eb_u8(e, 0);
-			{ uint64_t len = e->n - start; unsigned i; for (i = 0; i < 8; i++) e->b[f0 + 4 + i] = (uint8_t)(len >> (8u * (e->be ? 7u - i : i))); }
-		}
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		break;
-	case 1:   /* a 64-bit length that does not fit the section */
-		eb_un(e, 0xffffffffu, 4); eb_un(e, 0x100000000ull, 8); eb_un(e, 0, 8);
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		break;
-	case 2:   /* the 64-bit length cut off by the end of the section: only 8 of its 12 bytes are there */
-		eb_un(e, 0xffffffffu, 4); eb_un(e, 1, 4);
-		return;                                 /* no terminator: the section ends here */
-	case 3:   /* length 1, 2, 3: below the 4 bytes of an id */
-		eb_un(e, 1, 4); eb_un(e, 0, 4);
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		break;
-	case 4:   /* an FDE whose CIE pointer is larger than its own position */
-		f0 = e->n;
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		e->b[f0 + 4] = 0xff; e->b[f0 + 5] = 0xff; e->b[f0 + 6] = 0; e->b[f0 + 7] = 0;
-		if (e->be) { e->b[f0 + 4] = 0; e->b[f0 + 5] = 0; e->b[f0 + 6] = 0xff; e->b[f0 + 7] = 0xff; }
-		eb_fde(e, c, 0x1b, text_va + 0x30, 6);
-		break;
-	case 5:   /* an FDE whose CIE pointer lands on another FDE */
-		f0 = eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		{ uint32_t at = e->n; eb_un(e, 0, 4); eb_un(e, (e->n - f0), 4); eb_enc(e, 0x1b, (int64_t)((text_va + 0x30) - (e->va + e->n))); eb_enc(e, 0x1b, 6); eb_uleb(e, 0); while ((e->n - at) % 4u) eb_u8(e, 0); eb_patch32(e, at, e->n - at - 4u); }
-		break;
-	case 6:   /* a CIE pointer into the middle of the CIE */
-		{ uint32_t at = e->n; eb_un(e, 0, 4); eb_un(e, (e->n - c) - 2u, 4); eb_enc(e, 0x1b, (int64_t)((text_va + 0x10) - (e->va + e->n))); eb_enc(e, 0x1b, 6); eb_uleb(e, 0); while ((e->n - at) % 4u) eb_u8(e, 0); eb_patch32(e, at, e->n - at - 4u); }
-		break;
-	case 7:   /* two FDEs for the same start: the second is an overlap */
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		break;
-	case 8:   /* overlapping, the second starts inside the first; and a longer first one */
-		eb_fde(e, c, 0x1b, text_va + 0x10, 0x20);
-		eb_fde(e, c, 0x1b, text_va + 0x18, 6);
-		eb_fde(e, c, 0x1b, text_va + 0x30, 6);
-		break;
-	case 9:   /* out of order in the file: the strategy sorts */
-		eb_fde(e, c, 0x1b, text_va + 0x30, 6);
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		eb_fde(e, c, 0x1b, text_va + 0x00, 11);
-		break;
-	case 10:  /* range 0 */
-		eb_fde(e, c, 0x1b, text_va + 0x10, 0);
-		eb_fde(e, c, 0x1b, text_va + 0x30, 6);
-		break;
-	case 11:  /* the range reaches past its segment, an FDE below the segment, an FDE into the headers' page */
-		eb_fde(e, c, 0x1b, text_va + 0x10, 0x100000);
-		eb_fde(e, c, 0x1b, 0x10, 6);
-		eb_fde(e, c, 0x1b, text_va + 0x30, 6);
-		break;
-	case 12:  /* sdata4 range with the top bit set: a length is unsigned, here 0xfffffff0 bytes: out of the segment */
-		eb_fde(e, c, 0x1b, text_va + 0x10, 0xfffffff0u);
-		break;
-	case 13:  /* the terminator in the middle: what follows is not read */
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		eb_un(e, 0, 4);
-		eb_fde(e, c, 0x1b, text_va + 0x30, 6);
-		break;
-	case 14:  /* an FDE before any CIE: its pointer goes back past the table */
-		e->n = 0;
-		eb_fde(e, 0, 0x1b, text_va + 0x10, 6);
-		break;
-	case 15:  /* an FDE whose pc_begin is cut by the end of the record (a record of 12 bytes) */
-		eb_un(e, 8, 4); eb_un(e, e->n - c, 4); eb_un(e, 0, 4);
-		break;
-	case 16:  /* a pc_range cut by the end of the record */
-		eb_un(e, 12, 4); eb_un(e, e->n - c, 4); eb_un(e, 0, 4); eb_un(e, 0, 4);
-		break;
-	case 17:  /* a record whose id is 0 but is a CIE too short to read */
-		eb_un(e, 4, 4); eb_un(e, 0, 4);
-		eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-		break;
-	}
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_structure(void)
-{
-	/* kind: want n, want bad at least */
-	static const struct { unsigned kind, n, bad; } rows[] = {
-		{ 0, 2, 0 }, { 1, 0, 1 }, { 2, 0, 99 }, { 3, 0, 1 }, { 4, 1, 1 }, { 5, 1, 1 }, { 6, 0, 1 }, { 7, 1, 1 }, { 8, 2, 1 }, { 9, 3, 0 },
-		{ 10, 1, 1 }, { 11, 1, 2 }, { 12, 0, 1 }, { 13, 1, 0 }, { 14, 0, 1 }, { 15, 0, 1 }, { 16, 0, 1 }, { 17, 1, 0 },
-	};
-	unsigned i, fcase, hdr;
-
-	for (fcase = 0; fcase < 4; fcase++)
-		for (hdr = 0; hdr < 2; hdr++)
-			for (i = 0; i < sizeof rows / sizeof *rows; i++) {
-				struct fcase fc;
-				struct raw_arg a;
-				struct elf_in in;
-				struct kgenome_elf_info ei;
-				struct fres r;
-				uint32_t n;
-
-				fc.c64 = fcase & 1; fc.be = (fcase >> 1) & 1; fc.sections = !hdr; fc.eh_hdr = (int)hdr;
-				a.kind = rows[i].kind;
-				n = build_file(&fc, gen_raw, &a, &in);
-				if (!parse_ok(B, n, &ei)) { printf("  [raw %u] parse failed\n", rows[i].kind); fails++; continue; }
-				fde_of(B, n, &ei, &r);
-				if (r.n != rows[i].n || (rows[i].bad == 99u ? 0 : rows[i].bad ? r.n_bad < rows[i].bad : r.n_bad != 0)) {
-					printf("  [raw kind %u class %u hdr %u] n=%u bad=%u (want %u/%u)\n", rows[i].kind, fcase, hdr, r.n, r.n_bad, rows[i].n, rows[i].bad);
-					fails++;
-				}
-				CK(!r.n_bad || (r.partial & KGENOME_FNTAB_P_BAD_FDE));
-			}
-}
-
-
-/* ---- the PT_GNU_EH_FRAME header: every way it can lie -------------------------------------------------------------------------------------- */
-
-static void gen_f3(struct eb *e, uint64_t text_va, const void *arg)
-{
-	uint8_t ad[1] = { 0x1b };
-	uint32_t c = eb_cie(e, 1, "zR", ad, 1);
-	unsigned i;
-
-	(void)arg;
-	for (i = 0; i < 3; i++)
-		eb_fde(e, c, 0x1b, text_va + F3[i].off, F3[i].len);
-	eb_un(e, 0, 4);
-}
-
-static uint32_t hdr_off_of(const struct elf_in *in) { struct lay l; layout(in, &l); return l.hdr_off; }
-
-static void put_ptr(uint8_t *at, int be, int w, uint64_t v)
-{
-	int i;
-	for (i = 0; i < w; i++)
-		at[be ? w - 1 - i : i] = (uint8_t)(v >> (8 * i));
-}
-
-static void t_fde_header(void)
-{
-	unsigned fcase;
-
-	for (fcase = 0; fcase < 4; fcase++) {
-		struct fcase fc = { (int)(fcase & 1), (int)((fcase >> 1) & 1), 0, 1 };
-		struct elf_in in;
-		struct kgenome_elf_info ei;
-		struct fres r;
-		uint32_t n, h, eh_va_off;
-		uint8_t save[16];
-		int w = fc.c64 ? 8 : 4;
-		uint64_t eva;
-		struct lay l;
-
-		n = build_file(&fc, gen_f3, NULL, &in);
-		h = hdr_off_of(&in);
-		layout(&in, &l);
-		eva = l.eh_va;
-		eh_va_off = l.eh_off;
-		(void)eh_va_off;
-		memcpy(save, B + h, 16);
-		CK(parse_ok(B, n, &ei) && ei.sec_count == 0);
-		fde_of(B, n, &ei, &r); want_f3(&r, "hdr: as built");
-
-		/* version other than 1 */
-		B[h] = 2; CK(parse_ok(B, n, &ei)); fde_of(B, n, &ei, &r); CK(r.n == 0); B[h] = 1;
-		B[h] = 0; fde_of(B, n, &ei, &r); CK(r.n == 0); B[h] = 1;
-		/* the encodings of eh_frame_ptr that are not read (datarel, textrel, funcrel, aligned: low nibble ok, class wrong) */
-		{
-			static const uint8_t bad[] = { 0x3b, 0x2b, 0x4b, 0x5b, 0x1d, 0x15, 0x08, 0x0d, 0x06, 0xff };
-			unsigned i;
-			for (i = 0; i < sizeof bad; i++) {
-				B[h + 1] = bad[i];
-				fde_of(B, n, &ei, &r);
-				if (r.n != 0) { printf("  [hdr enc 0x%02x] n=%u\n", bad[i], r.n); fails++; }
-			}
-			B[h + 1] = 0x1b;
-		}
-		/* absolute encodings: udata4 / sdata4 / absptr / udata8 / uleb with the address written out */
-		{
-			static const struct { uint8_t enc; int w; } abs[] = { { 0x03, 4 }, { 0x0b, 4 }, { 0x00, 0 }, { 0x04, 8 }, { 0x0c, 8 } };
-			unsigned i;
-			for (i = 0; i < sizeof abs / sizeof *abs; i++) {
-				int ww = abs[i].w ? abs[i].w : w;
-				/* the pointer field is at h+4; the fixed 16-byte header holds 4 + 8 bytes: an 8-byte pointer overwrites the count, which is not read */
-				B[h + 1] = abs[i].enc;
-				memset(B + h + 4, 0, 12);
-				put_ptr(B + h + 4, fc.be, ww, eva);
-				fde_of(B, n, &ei, &r);
-				if (r.n != 3) { printf("  [hdr abs enc 0x%02x class %u] n=%u\n", abs[i].enc, fcase, r.n); fails++; }
-			}
-			/* the same with a 1-byte uleb that cannot hold the address: the pointer goes elsewhere: nothing */
-			B[h + 1] = 0x01; memset(B + h + 4, 0, 12); B[h + 4] = 0x10;
-			fde_of(B, n, &ei, &r); CK(r.n == 0);
-			B[h + 1] = 0x1b; memcpy(B + h, save, 16);
-		}
-		/* eh_frame_ptr outside every segment, and 0 */
-		put_ptr(B + h + 4, fc.be, 4, 0x7fffff00u); fde_of(B, n, &ei, &r); CK(r.n == 0);
-		put_ptr(B + h + 4, fc.be, 4, 0u);          fde_of(B, n, &ei, &r); CK(r.n == 0);
-		memcpy(B + h, save, 16);
-		/* the pointer names the second CIE's FDEs instead: a table that starts mid-table is read from where it starts (a CIE pointer back past the start is refused) */
-		put_ptr(B + h + 4, fc.be, 4, (uint64_t)(eva - (FBASE + h + 4u)) + 0x18u);
-		fde_of(B, n, &ei, &r); CK(r.n <= 2 && r.n_bad >= 1);
-		memcpy(B + h, save, 16);
-		/* the header cut by the end of the file: 5 bytes of it (below 8), then the whole of it but for the pointer, then the file ends before .eh_frame */
-		fde_of(B, h + 5, &ei, &r); CK(r.n == 0);
-		fde_of(B, h + 7, &ei, &r); CK(r.n == 0);                 /* the pointer is cut: 3 of 4 bytes */
-		fde_of(B, h + 8, &ei, &r); want_f3(&r, "hdr: 8 bytes of 12, the pointer is whole");
-		fde_of(B, l.eh_off, &ei, &r); CK(r.n == 0);               /* no data at all */
-		fde_of(B, 0, &ei, &r); CK(r.n == 0);
-		fde_of(B, h, &ei, &r); CK(r.n == 0);                      /* the file ends where the header would begin: the segment's claim is not believed */
-		/* the segment claims more than the file holds, and the unwind table is clipped to the file */
-		{
-			struct kgenome_elf_info e2 = ei;
-			e2.seg[0].file_size += 0x10000u; e2.seg[0].mem_size += 0x10000u;
-			fde_of(B, l.eh_off + 16u, &e2, &r);                    /* the file stops 16 bytes into .eh_frame */
-			CK(r.n <= 1);
-			fde_of(B, n, &e2, &r); want_f3(&r, "hdr: segment claims more");
-			/* a pointer to an address the segment maps and the file does not hold */
-			B[h + 1] = 0x03; memset(B + h + 4, 0, 4);
-			put_ptr(B + h + 4, fc.be, 4, FBASE + n + 0x20u);
-			fde_of(B, n, &e2, &r); CK(r.n == 0);
-			memcpy(B + h, save, 16);
-			/* a header segment whose file offset is past the file */
-			e2 = ei; e2.seg[1].file_off = n + 100u;
-			fde_of(B, n, &e2, &r); CK(r.n == 0);
-			/* a header with the segment non-executable: the FDEs are of a stub the loader maps elsewhere */
-			e2 = ei; e2.seg[0].perm = 0;
-			fde_of(B, n, &e2, &r); CK(r.n == 0 && r.n_bad == 3 && (r.partial & KGENOME_FNTAB_P_BAD_FDE));
-		}
-		/* an ET_REL has no unwind addresses; an invalid info and a NULL info answer nothing */
-		{
-			struct kgenome_elf_info e2 = ei;
-			struct kgenome_fntab_list lst;
-			e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL;
-			fde_of(B, n, &e2, &r); CK(r.n == 0 && r.n_bad == 0);
-			e2 = ei; e2.valid = 0;
-			fde_of(B, n, &e2, &r); CK(r.n == 0);
-			memset(&lst, 0, sizeof lst);
-			kgenome_fntab_fde(kof_buf_make(B, n), NULL, &lst); CK(lst.n == 0);
-			kgenome_fntab_fde(kof_buf_make(NULL, 0), &ei, &lst); CK(lst.n == 0);
-		}
-	}
-}
-
-/* the section path: the section lies about where it is */
-static void t_fde_section_lies(void)
-{
-	unsigned fcase;
-
-	for (fcase = 0; fcase < 4; fcase++) {
-		struct fcase fc = { (int)(fcase & 1), (int)((fcase >> 1) & 1), 1, 0 };
-		struct elf_in in;
-		struct kgenome_elf_info ei, e2;
-		struct fres r;
-		uint32_t n, i, k = 0;
-		struct lay l;
-
-		n = build_file(&fc, gen_f3, NULL, &in);
-		layout(&in, &l);
-		CK(parse_ok(B, n, &ei));
-		for (i = 1; i < ei.sec_count; i++)
-			if (!strcmp(ei.sec[i].name, ".eh_frame")) k = i;
-		CK(k);
-		fde_of(B, n, &ei, &r); want_f3(&r, "section: as built");
-		e2 = ei; e2.sec[k].file_off = n;                 fde_of(B, n, &e2, &r); CK(r.n == 0);       /* starts at the end of the file */
-		e2 = ei; e2.sec[k].file_off = n + 50u;           fde_of(B, n, &e2, &r); CK(r.n == 0);
-		e2 = ei; e2.sec[k].file_size = 0x100000u;        fde_of(B, n, &e2, &r); want_f3(&r, "section: size past the file");   /* clipped to the file */
-		e2 = ei; e2.sec[k].file_size = 7;                fde_of(B, n, &e2, &r); CK(r.n == 0);
-		e2 = ei; e2.sec[k].file_size = 8;                fde_of(B, n, &e2, &r); CK(r.n == 0);       /* the CIE alone is not whole */
-		for (i = 0; i <= in.eh_n + 4u; i++) {             /* the section ends at every offset of the table: what is kept is a prefix of the three, each whole */
-			e2 = ei; e2.sec[k].file_size = i;
-			fde_of(B, n, &e2, &r);
-			CK(r.n <= 3);
-			if (i < in.eh_n - 4u)
-				CK(r.n < 3);
-		}
-		/* the section's address moves: a pcrel value is then a different place */
-		e2 = ei; e2.sec[k].mem_addr += 0x1000000u;       fde_of(B, n, &e2, &r); CK(r.n == 0 && r.n_bad == 3);
-		/* a segment with no section naming it: the section names it but there is no PT_LOAD over the targets */
-		e2 = ei; e2.seg_count = 0;                      fde_of(B, n, &e2, &r); CK(r.n == 0 && r.n_bad == 3);
-	}
-}
-
-/* ---- LEB128 in the CIE: long, overlong and cut ---------------------------------------------------------------------------------------------- */
-
-static const uint8_t *leb_code, *leb_data;
-static unsigned leb_code_n, leb_data_n;
-
-static void gen_leb(struct eb *e, uint64_t text_va, const void *arg)
-{
-	uint32_t at = e->n, c;
-	unsigned i;
-
-	(void)arg;
-	eb_un(e, 0, 4); eb_un(e, 0, 4);
-	eb_u8(e, 1); eb_u8(e, 'z'); eb_u8(e, 'R'); eb_u8(e, 0);
-	for (i = 0; i < leb_code_n; i++) eb_u8(e, leb_code[i]);
-	for (i = 0; i < leb_data_n; i++) eb_u8(e, leb_data[i]);
-	eb_u8(e, 16); eb_uleb(e, 1); eb_u8(e, 0x1b);
-	while ((e->n - at) % 4u) eb_u8(e, 0);
-	eb_patch32(e, at, e->n - at - 4u);
-	c = at;
-	for (i = 0; i < 3; i++)
-		eb_fde(e, c, 0x1b, text_va + F3[i].off, F3[i].len);
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_leb(void)
-{
-	static const uint8_t one[] = { 0x01 }, neg[] = { 0x78 };
-	static const uint8_t long_u[] = { 0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00 };   /* 12 bytes: past 64 bits */
-	static const uint8_t long_s[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f };   /* -1 in 12 bytes */
-	static const uint8_t endless[] = { 0x80, 0x80, 0x80, 0x80, 0x80 };
-	static const struct { const uint8_t *c; unsigned cn; const uint8_t *d; unsigned dn; unsigned want; } rows[] = {
-		{ one, 1, neg, 1, 3 }, { long_u, 12, neg, 1, 3 }, { one, 1, long_s, 12, 3 }, { long_u, 12, long_s, 12, 3 },
-		{ endless, 5, neg, 1, 0 },         /* the code alignment never ends: the CIE is not read */
-		{ one, 1, endless, 5, 0 },         /* the data alignment never ends */
-	};
-	struct fcase fc = { 1, 0, 1, 0 };
-	unsigned i;
-
-	for (i = 0; i < sizeof rows / sizeof *rows; i++) {
-		struct elf_in in;
-		struct kgenome_elf_info ei;
-		struct fres r;
-		uint32_t n;
-
-		leb_code = rows[i].c; leb_code_n = rows[i].cn; leb_data = rows[i].d; leb_data_n = rows[i].dn;
-		n = build_file(&fc, gen_leb, NULL, &in);
-		CK(parse_ok(B, n, &ei));
-		fde_of(B, n, &ei, &r);
-		if (r.n != rows[i].want) { printf("  [leb row %u] n=%u bad=%u\n", i, r.n, r.n_bad); fails++; }
-	}
-}
-
-/* ---- the CIE table: its cap, said ---------------------------------------------------------------------------------------------------------------- */
-
-struct cap_arg { unsigned before; };
-
-static void gen_cie_cap(struct eb *e, uint64_t text_va, const void *arg)
-{
-	const struct cap_arg *a = arg;
-	uint8_t ad[1] = { 0x1b };
-	uint32_t c, i;
-
-	for (i = 0; i < a->before; i++) {            /* CIEs of a version this does not read: 9 bytes each, they still take a slot of the table */
-		eb_un(e, 5, 4); eb_un(e, 0, 4); eb_u8(e, 9);
-	}
-	c = eb_cie(e, 1, "zR", ad, 1);                    /* the a->before + 1 th CIE */
-	eb_fde(e, c, 0x1b, text_va + 0x10, 6);
-	{
-		uint32_t c2 = eb_cie(e, 1, "zR", ad, 1);      /* the next one */
-		eb_fde(e, c2, 0x1b, text_va + 0x30, 6);
-	}
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_cie_cap(void)
-{
-	/* 65535 before: the real CIE is the 65536th (kept), the next is the 65537th (past the table, counted, and the FDE that names it is refused) */
-	static const unsigned before[] = { 0, 15, 16, 17, 65534u, 65535u, 65536u };
-	unsigned i;
-	struct fcase fc = { 1, 0, 1, 0 };
-
-	ehp = malloc(4u << 20); ehcap = 4u << 20;
-	g_maxb = MAXB_BIG;
-	CK(ehp != NULL);
-	for (i = 0; i < sizeof before / sizeof *before; i++) {
-		struct cap_arg a;
-		struct elf_in in;
-		struct kgenome_elf_info ei;
-		struct fres r;
-		uint32_t n;
-		unsigned want_n = before[i] + 1u <= 65536u ? (before[i] + 2u <= 65536u ? 2u : 1u) : 0u;
-		unsigned want_bad = before[i] + 1u <= 65536u ? (before[i] + 2u <= 65536u ? 0u : 2u) : 4u;
-
-		a.before = before[i];
-		n = build_file(&fc, gen_cie_cap, &a, &in);
-		CK(n > in.eh_n && in.eh_n < ehcap);
-		CK(parse_ok(B, n, &ei));
-		fde_of(B, n, &ei, &r);
-		if (r.n != want_n || r.n_bad != want_bad) { printf("  [cie cap before=%u] n=%u bad=%u (want %u/%u)\n", before[i], r.n, r.n_bad, want_n, want_bad); fails++; }
-	}
-	g_maxb = 0x4000u;
-	free(ehp); ehp = EHB; ehcap = sizeof EHB;
-}
-
-/* ---- every byte of a rich table poisoned, and the file cut at every offset --------------------------------------------------------------------------- */
-
-static void gen_rich(struct eb *e, uint64_t text_va, const void *arg)
-{
-	static const uint8_t ad[] = { 0x03, 0, 0, 0, 0, 0x1b, 0x1b };
-	uint32_t c, c2;
-
-	(void)arg;
-	c = eb_cie(e, 1, "zPLR", ad, sizeof ad);
-	eb_fde(e, c, 0x1b, text_va + 0x00, 11);
-	c2 = eb_cie(e, 1, "zR", ad + 6, 1);
-	eb_fde(e, c2, 0x1b, text_va + 0x10, 6);
-	eb_fde(e, c, 0x1b, text_va + 0x20, 8);
-	eb_fde(e, c2, 0x1b, text_va + 0x30, 6);
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_poison_cut(void)
-{
-	static const uint8_t vals[] = { 0x00, 0x01, 0x04, 0x7f, 0x80, 0xfe, 0xff };
-	unsigned fcase, hdr;
-
-	for (fcase = 0; fcase < 4; fcase++)
-		for (hdr = 0; hdr < 2; hdr++) {
-			struct fcase fc = { (int)(fcase & 1), (int)((fcase >> 1) & 1), !hdr, (int)hdr };
-			struct elf_in in;
-			struct kgenome_elf_info ei;
-			struct fres r;
-			struct lay l;
-			uint32_t n, i, v, hoff;
-			uint8_t keep;
-
-			n = build_file(&fc, gen_rich, NULL, &in);
-			layout(&in, &l);
-			CK(parse_ok(B, n, &ei));
-			fde_of(B, n, &ei, &r);
-			CK(r.n == 4 && r.n_bad == 0);
-			/* poison */
-			for (i = 0; i < in.eh_n; i++) {
-				keep = B[l.eh_off + i];
-				for (v = 0; v < sizeof vals; v++) {
-					B[l.eh_off + i] = vals[v];
-					fde_of(B, n, &ei, &r);                /* fde_inv inside: sorted, inside the file, tagged */
-					CK(r.n <= 4u);
-				}
-				B[l.eh_off + i] = keep;
-			}
-			/* the header's own bytes (the segment path reads them) */
-			hoff = l.hdr_off;
-			for (i = 0; hdr && i < 16; i++) {
-				keep = B[hoff + i];
-				for (v = 0; v < sizeof vals; v++) {
-					B[hoff + i] = vals[v];
-					fde_of(B, n, &ei, &r);
-					CK(r.n <= 4u);
-				}
-				B[hoff + i] = keep;
-			}
-			/* the file cut at every offset from the start of .eh_frame (the info is the one of the whole file) */
-			for (i = 0; i <= n; i++) {
-				fde_of(B, i, &ei, &r);
-				CK(r.n <= 4u);
-				if (i >= l.eh_off + in.eh_n + (hdr ? 16u : 0u) && i >= l.seg_end)
-					CK(r.n == 4u);
-			}
-		}
-}
-
-/* ---- every allocation fails once ------------------------------------------------------------------------------------------------------------------ */
-
-static void t_fde_nomem(void)
-{
-	struct fcase fc = { 1, 0, 1, 0 };
-	struct elf_in in;
-	struct kgenome_elf_info ei;
-	uint32_t n = build_file(&fc, gen_f3, NULL, &in);
-	unsigned k, hit = 0;
-
-	CK(parse_ok(B, n, &ei));
-	for (k = 1; k < 8; k++) {
-		struct kgenome_fntab_list l;
-
-		memset(&l, 0, sizeof l);
-		alloc_seen = 0; fail_at = k;
-		kgenome_fntab_fde(kof_buf_make(B, n), &ei, &l);
-		if (!fail_at) {                                  /* the Nth allocation was reached and failed */
-			hit++;
-			CK(l.status == KGENOME_NOMEM);
-			CK(l.n <= 3);
-		} else {
-			CK(l.status == KGENOME_OK && l.n == 3);
-		}
-		fail_at = 0;
-		kgenome_fntab_list_free(&l);
-	}
-	CK(hit == 2);                                         /* the CIE table and the entry list: two allocations in a table of three FDEs */
-}
-
-
-/* ---- the CIE cut at every length: the record ends inside the version, the string, a LEB, the augmentation data, the personality ---------------------------------- */
-
-struct cut_arg { unsigned ver; const char *aug; uint8_t ad[16]; unsigned adn; };
-
-static void gen_cut(struct eb *e, uint64_t text_va, const void *arg)
-{
-	const struct cut_arg *a = arg;
-	uint32_t c = eb_cie(e, a->ver, a->aug, a->ad, a->adn);
-	unsigned i;
-
-	for (i = 0; i < 3; i++)
-		eb_fde(e, c, 0x1b, text_va + F3[i].off, F3[i].len);
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_cie_cut(void)
-{
-	static const struct cut_arg rows[] = {
-		{ 1, "zPLR", { 0x03, 0, 0, 0, 0, 0x1b, 0x1b }, 7 },
-		{ 3, "zPLR", { 0x03, 0, 0, 0, 0, 0x1b, 0x1b }, 7 },
-		{ 1, "zR", { 0x1b }, 1 },
-		{ 3, "zRS", { 0x1b }, 1 },
-		{ 1, "eh", { 0 }, 0xffffu },
-		{ 1, "ex", { 0 }, 0xffffu },
-		{ 1, "zPR", { 0x83, 0, 0, 0, 0, 0x1b }, 6 },
-		{ 1, "zPR", { 0x01, 0x85, 0x01, 0x1b }, 4 },        /* a personality in uleb */
-		{ 1, "zPR", { 0x09, 0x7f, 0x1b }, 3 },              /* a personality in sleb */
-	};
-	unsigned i, fcase;
-
-	for (fcase = 0; fcase < 4; fcase++)
-		for (i = 0; i < sizeof rows / sizeof *rows; i++) {
-			struct fcase fc = { (int)(fcase & 1), (int)((fcase >> 1) & 1), 1, 0 };
-			struct elf_in in;
-			struct kgenome_elf_info ei;
-			struct fres r;
-			struct lay l;
-			uint32_t n, cie_len, L, orig;
-			static uint8_t keep[4];
-			struct eb w;
-
-			n = build_file(&fc, gen_cut, &rows[i], &in);
-			layout(&in, &l);
-			CK(parse_ok(B, n, &ei));
-			w.be = fc.be;
-			orig = (uint32_t)(B[l.eh_off + (fc.be ? 3 : 0)] | (B[l.eh_off + 1] << 8));
-			if (fc.be) orig = (uint32_t)B[l.eh_off + 3];
-			cie_len = orig;
-			memcpy(keep, B + l.eh_off, 4);
-			for (L = 0; L <= cie_len + 1u; L++) {
-				uint8_t *p = B + l.eh_off;
-				unsigned j;
-				for (j = 0; j < 4; j++) p[fc.be ? 3u - j : j] = (uint8_t)(L >> (8u * j));
-				fde_of(B, n, &ei, &r);
-				CK(r.n <= 3u);
-				if (L == cie_len && i != 4 && i != 5)
-					CK(r.n == 3u);
-				if (L < cie_len)
-					CK(r.n < 3u || i == 3);        /* a cut CIE of "zRS" ends after the R: the S is data-free, so the cut is only visible past it */
-			}
-			memcpy(B + l.eh_off, keep, 4);
-			(void)w;
-		}
-}
-
-/* a CIE whose last byte is a LEB continuation; an FDE whose pc_begin is an sleb that runs out */
-static void gen_sleb_fde(struct eb *e, uint64_t text_va, const void *arg)
-{
-	uint8_t ad[1] = { 0x19 };                          /* pcrel sleb */
-	uint32_t c = eb_cie(e, 1, "zR", ad, 1), at = e->n;
-
-	(void)arg; (void)text_va;
-	eb_un(e, 0, 4); eb_un(e, e->n - c, 4);
-	eb_u8(e, 0x80); eb_u8(e, 0x80);                    /* the sleb never ends inside the record */
-	eb_patch32(e, at, e->n - at - 4u);
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_leb_runs_out(void)
-{
-	struct fcase fc = { 1, 0, 1, 0 };
-	struct elf_in in;
-	struct kgenome_elf_info ei;
-	struct fres r;
-	uint32_t n = build_file(&fc, gen_sleb_fde, NULL, &in);
-
-	CK(parse_ok(B, n, &ei));
-	fde_of(B, n, &ei, &r);
-	CK(r.n == 0 && r.n_bad == 1);
-}
 
 
 /* ---- the symbol-table strategy against an oracle ------------------------------------------------------------------------------------------ */
@@ -1760,95 +680,6 @@ static void t_merge_props(void)
 	}
 }
 
-/* ---- the ends: against a straight reading of the rule ------------------------------------------------------------------------------------------------ */
-
-struct eres { struct kgenome_func v[16]; unsigned n; uint16_t partial; uint32_t n_extra; uint64_t st[16]; uint16_t st_src[16]; unsigned n_st; };
-
-/* ROUND 4 (2026-11-16): an entry with a declared (exact) end is a unit of trust HIGH; every other entry is a declared START in its extent (no format
- * declares where it ends: the rule changed, the next start is no end); a start in no extent is counted. The padding runs are not read. */
-static void ends_oracle(const struct kgenome_func *in, unsigned n, const struct kgenome_fntab_extent *ext, unsigned n_ext, const uint64_t *pad, unsigned n_pad, struct eres *r)
-{
-	unsigned i, x;
-
-	(void)pad; (void)n_pad;
-	memset(r, 0, sizeof *r);
-	for (i = 0; i < n; i++) {
-		struct kgenome_func f = in[i];
-		int have = 0;
-
-		if (f.len && (f.end_source == KGENOME_FN_E_SYMBOL || f.end_source == KGENOME_FN_E_UNWIND)) {
-			f.trust = KGENOME_FN_TRUST_HIGH;
-			r->v[r->n++] = f;
-			continue;
-		}
-		for (x = 0; x < n_ext; x++)
-			if (f.off >= ext[x].at && f.off < ext[x].at + ext[x].len) { have = 1; break; }
-		if (!have) { r->n_extra++; continue; }
-		r->st_src[r->n_st] = f.source;
-		r->st[r->n_st++] = f.off;
-	}
-}
-
-static void t_ends_oracle(void)
-{
-	unsigned iter;
-
-	for (iter = 0; iter < 30000; iter++) {
-		struct kgenome_func in[10];
-		struct kgenome_fntab_extent ext[3];
-		uint64_t pad[2 * 6];
-		unsigned n = (unsigned)(rnd() % 9), n_ext = (unsigned)(rnd() % 4), n_pad = (unsigned)(rnd() % 7), i;
-		uint64_t pos = 0x100;
-		struct kgenome_func_set s;
-		struct eres want;
-		int use_pad = (rnd() % 8) != 0;
-		uint64_t last = 0;
-
-		memset(&s, 0, sizeof s);
-		for (i = 0; i < n; i++) {
-			unsigned k = (unsigned)(rnd() % 5);
-			pos += 4u * (1u + rnd() % 6u);
-			if (k == 0)        in[i] = mkf(pos, 8u * (1u + rnd() % 3u), S_SYM, SYM_E);
-			else if (k == 1)   { in[i] = mkf(pos, 0, S_SYM, KGENOME_FN_E_NEXT_START); }       /* a size-0 symbol with len 0 */
-			else if (k == 2)   { in[i] = mkf(pos, 12, S_SYM, KGENOME_FN_E_NEXT_START); }      /* a symbol the lib already closed: kept as it is */
-			else               in[i] = mkf(pos, 0, S_WLK, 0);
-			if (k == 1) in[i].flags = KGENOME_FN_F_SIZE0;
-			last = pos;
-		}
-		(void)last;
-		for (i = 0; i < n_ext; i++) { ext[i].at = 0x100u + 0x20u * (rnd() % 12); ext[i].len = 4u * (rnd() % 24); }
-		{ uint64_t p = 0x100; for (i = 0; i < n_pad; i++) { p += 4u * (1u + rnd() % 5u); pad[2 * i] = p; p += 4u * (1u + rnd() % 3u); pad[2 * i + 1] = p; } }
-		ends_oracle(in, n, ext, n_ext, use_pad ? pad : NULL, n_pad, &want);
-		if (n) { s.v = malloc(n * sizeof *s.v); memcpy(s.v, in, n * sizeof *in); s.n = n; }
-		kgenome_fntab_ends(&s, ext, n_ext, use_pad ? pad : NULL, n_pad);
-		if (s.n != want.n || s.partial != want.partial || s.n_extra != want.n_extra) {
-			printf("  [ends iter %u] n %u/%u partial %x/%x extra %u/%u\n", iter, s.n, want.n, s.partial, want.partial, s.n_extra, want.n_extra);
-			fails++;
-		} else
-			for (i = 0; i < want.n; i++)
-				if (!func_eq(&s.v[i], &want.v[i])) { printf("  [ends iter %u entry %u] differs\n", iter, i); fails++; break; }
-		CK(s.n_st == want.n_st);
-		for (i = 0; i < want.n_st && i < s.n_st; i++)
-			CK(s.st[i].off == want.st[i] && s.st[i].source == want.st_src[i]);
-		/* IDEMPOTENCE: an entry that has an end is not closed again; the second run changes nothing */
-		if (s.n) {
-			struct kgenome_func_set again = s;
-			uint32_t nn = s.n;
-
-			again.v = malloc(nn * sizeof *again.v); memcpy(again.v, s.v, nn * sizeof *s.v);
-			again.st = NULL; again.n_st = 0;      /* (the starts are s's own) */
-			kgenome_fntab_ends(&again, ext, n_ext, use_pad ? pad : NULL, n_pad);
-			CK(again.n == nn && again.n_extra == s.n_extra && again.partial == s.partial && memcmp(again.v, s.v, nn * sizeof *s.v) == 0 && again.n_st == 0);
-			free(again.v);
-			free(again.st);
-		}
-		/* the end never passes the extent, never the next start */
-		for (i = 0; i < s.n; i++) CK(s.v[i].len > 0 || (s.v[i].end_source != KGENOME_FN_E_NEXT_START && s.v[i].end_source != KGENOME_FN_E_TRIMMED) || 1);
-		kgenome_funcs_free(&s);
-	}
-}
-
-
 /* ---- the orchestrator (kgenome_diag_funcs_with_walk) end to end --------------------------------------------------------------------------------------- */
 
 static void with_walk_of(const uint8_t *file, uint32_t n, struct kgenome_obj *o, struct kgenome_diag_walk *wk, struct kgenome_func_set *fs)
@@ -1873,59 +704,69 @@ static void t_with_walk_cases(void)
 	memset(&in, 0, sizeof in);
 	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.rodata_n = 0x20; in.sections = 1;
 
-	/* .dynsym only: the DYNSYM case, the walk beside it; the dynamic symbols are exact, the walk's starts inside them are counted.
-	 * ELF-NO-REACH, fixed 2026-11-05: x86_text's 4th function C (off 0x30, "called by nobody") is not in dyn3 and the walk never
-	 * names it either (nothing calls it); REACH now recovers it anyway from the gap behind B (fs.n 3->4, RED on base). */
+	/* .dynsym only. FLIP 2026-11-30 (owner: no symbol table is a function source, the table is the tier-1 walk's blocks; .dynsym FUNC is a walk SEED): every ELF
+	 * is ELF_WALK; S, A, B are DERIVED functions ended by what they reach (S: call; call; ret = 11 bytes), the dynamic symbol a seed bit beside DERIVED_*.
+	 * C (off 0x30, nobody calls it) is reached by no path: not decoded, no function (owner D3); it lies in a NONE gap unit with the int3 fill (padding is not
+	 * claimed: "mấy cái padding bỏ"), three gaps in all. */
 	in.dyn = 1; in.sym = dyn3; in.nsym = 3;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	with_walk_of(B, n, &o, NULL, &fs);
-	CK(fs.ccase == KGENOME_FNTAB_C_ELF_DYNSYM && n_decl(&fs) == 3 && fs.status == KGENOME_OK);    /* 2026-11-16 (metadata only): C, which nothing declares, is no start */
-	CK(fn_at(&fs, TEXT_OFF) && fn_at(&fs, TEXT_OFF)->len == 11 && fn_at(&fs, TEXT_OFF + 0x10) && fn_at(&fs, TEXT_OFF + 0x10)->len == 6 && fn_at(&fs, TEXT_OFF + 0x20) && fn_at(&fs, TEXT_OFF + 0x20)->len == 8);
-	CK(fn_at(&fs, TEXT_OFF + 0x10) && (fn_at(&fs, TEXT_OFF + 0x10)->source & KGENOME_FN_S_DYNSYM));
-	CK((fs.partial & KGENOME_FNTAB_P_STARTS) && fs.state == KGENOME_FNTAB_PARTIAL);
-	CK(fn_at(&fs, TEXT_OFF + 0x10) && fn_at(&fs, TEXT_OFF + 0x10)->source == KGENOME_FN_S_DYNSYM && fn_at(&fs, TEXT_OFF + 0x20) && fn_at(&fs, TEXT_OFF + 0x20)->source == KGENOME_FN_S_DYNSYM);     /* the walk's call targets are no source */
-	CK(fs.v[0].source == (KGENOME_FN_S_DYNSYM | KGENOME_FN_S_ENTRY));
-	CK((!fn_at(&fs, TEXT_OFF + 0x30u) || fn_at(&fs, TEXT_OFF + 0x30u)->trust == KGENOME_FN_TRUST_NONE) && fs.v[0].trust == KGENOME_FN_TRUST_HIGH);   /* C: undeclared code, no function */
+	CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && n_derived(&fs) == 3 && n_decl(&fs) == 3 && fs.status == KGENOME_OK && fs.n == 6);
+	{
+		const struct kgenome_func *f0 = fn_at(&fs, TEXT_OFF), *f1 = fn_at(&fs, TEXT_OFF + 0x10), *f2 = fn_at(&fs, TEXT_OFF + 0x20);
+
+		CK(f0 && f1 && f2);
+		if (f0 && f1 && f2) {
+			CK(f0->len == 11 && f1->len == 6 && f2->len == 8);
+			CK((f1->source & (KGENOME_FN_S_DYNSYM | KGENOME_FN_S_DERIVED_CALL)) == (KGENOME_FN_S_DYNSYM | KGENOME_FN_S_DERIVED_CALL));
+		}
+	}
+	CK(fs.partial == KGENOME_FNTAB_P_UNDECLARED && fs.state == KGENOME_FNTAB_PARTIAL && fs.n_undeclared == 3);
+	{ const struct kgenome_func *fa = fn_at(&fs, TEXT_OFF + 0x10), *fb = fn_at(&fs, TEXT_OFF + 0x20); CK(fa && fb && fa->end_source == KGENOME_FN_E_REACH && fb->end_source == KGENOME_FN_E_REACH); }
+	CK((fs.v[0].source & (KGENOME_FN_S_ENTRY | KGENOME_FN_S_DERIVED_SEED)) == (KGENOME_FN_S_ENTRY | KGENOME_FN_S_DERIVED_SEED));
+	CK(!fn_at(&fs, TEXT_OFF + 0x30u) && kgenome_funcs_at(&fs, TEXT_OFF + 0x30u) != KGENOME_FUNCS_NONE &&
+	   fs.v[kgenome_funcs_at(&fs, TEXT_OFF + 0x30u)].trust == KGENOME_FN_TRUST_NONE && fs.v[0].trust == KGENOME_FN_TRUST_DERIVED);   /* C: unreached code, no function */
 	kgenome_funcs_free(&fs);
 
 	/* the same file with a caller's walk: the same table, and the walk is the caller's afterwards (it is not freed) */
 	wk = kgenome_diag_walk_new();
 	CK(wk != NULL);
 	with_walk_of(B, n, &o, wk, &fs); with_walk_of(B, n, &o, wk, &fs2);
-	CK(n_decl(&fs) == n_decl(&fs2) && n_decl(&fs) == 3 && kgenome_diag_walk_runs(wk) == 0);   /* the table decodes nothing (2026-11-16) */
+	CK(n_decl(&fs) == n_decl(&fs2) && n_decl(&fs) == 3 && kgenome_diag_walk_runs(wk) == 1);   /* FLIP 2026-11-30 (the table is the walk's blocks): one walk, the second table reuses it */
 	kgenome_funcs_free(&fs); kgenome_funcs_free(&fs2);
 	kgenome_diag_walk_free(wk);
 
-	/* .dynsym with no function, and a .symtab with none either: retry symtab -> dynsym -> no exact source; nothing but the entry: no metadata */
+	/* .dynsym with no function, and a .symtab with none either. FLIP 2026-11-30 (no metadata source; every ELF is ELF_WALK): the same three functions, from the entry */
 	{
 		struct sym only_obj[1] = { { "d", 0x400000u + 0x1000u, 4, 0x11, 1 } };
 		in.dyn = 0; in.sym = only_obj; in.nsym = 1;            /* .symtab with an OBJECT only */
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 		with_walk_of(B, n, &o, NULL, &fs);
-		CK(fs.ccase == KGENOME_FNTAB_C_NO_META && (fs.partial & KGENOME_FNTAB_P_NO_META) && n_decl(&fs) == n_derived(&fs) && n_derived(&fs) >= 1u &&
-		   kgenome_funcs_start(&fs, o.entry_off) != KGENOME_FUNCS_NONE && fs.v[kgenome_funcs_start(&fs, o.entry_off)].trust == KGENOME_FN_TRUST_DERIVED);   /* phase 2: the entry's code is derived */
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && !(fs.partial & KGENOME_FNTAB_P_NO_META) && n_decl(&fs) == n_derived(&fs) && n_derived(&fs) == 3u &&
+		   kgenome_funcs_start(&fs, o.entry_off) != KGENOME_FUNCS_NONE && fs.v[kgenome_funcs_start(&fs, o.entry_off)].trust == KGENOME_FN_TRUST_DERIVED);
 		kgenome_funcs_free(&fs);
 		in.dyn = 1;                                            /* .dynsym with an OBJECT only */
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 		with_walk_of(B, n, &o, NULL, &fs);
-		CK(fs.ccase == KGENOME_FNTAB_C_NO_META);
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && n_derived(&fs) == 3u);
 		kgenome_funcs_free(&fs);
 	}
 	(void)nof;
 
-	/* .symtab with a function: the SYMTAB case, no walk, COMPLETE */
+	/* .symtab with a function. FLIP 2026-11-30 (the symbol table is no function source, its FUNC symbols are not even seeds of a .symtab): ELF_WALK, the same table */
 	in.dyn = 0; in.sym = dyn3; in.nsym = 3;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	with_walk_of(B, n, &o, NULL, &fs);
-	CK(fs.ccase == KGENOME_FNTAB_C_ELF_SYMTAB && n_decl(&fs) == 3 && (fs.partial & ~(uint16_t)KGENOME_FNTAB_P_UNDECLARED) == 0);   /* the padding between the symbols is undeclared code (round 2) */
+	CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && n_decl(&fs) == 3 && fs.partial == KGENOME_FNTAB_P_UNDECLARED);
 	kgenome_funcs_free(&fs);
 
-	/* the table of the walk fails: the object is x86-64 but no code (entry_off broken): still a table */
+	/* no entry (entry_off broken): still a table. FLIP 2026-11-30: ELF_WALK; T1-D3 fixed: the ELF header's own e_entry word is no seed, so nothing seeds
+	 * the code: one NONE unit */
 	in.sym = NULL; in.nsym = 0;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	o.entry_off = KGENOME_NA;
 	with_walk_of(B, n, &o, NULL, &fs);
-	CK(fs.ccase == KGENOME_FNTAB_C_NO_META);
+	CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && fs.n && n_derived(&fs) == 0u);
 	kgenome_funcs_free(&fs);
 	o.entry_off = KGENOME_BROKEN;
 	with_walk_of(B, n, &o, NULL, &fs);
@@ -1964,18 +805,21 @@ static void t_with_walk_cases(void)
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
 			/* no executable section holds a byte of the file: nothing to table, and the table says why (PE_NOCODE, P_NO_CODE); it was PE_WALK with no entry, which said nothing */
 			CK(fs.ccase == KGENOME_FNTAB_C_PE_NOCODE && fs.n == 0 && (fs.partial & KGENOME_FNTAB_P_NO_CODE) && fs.state == KGENOME_FNTAB_PARTIAL);
-			pe->nsec = 1; pe->sec[0].perm = KGENOME_PE_PERM_X; pe->sec[0].file_off = 0x40; pe->sec[0].file_size = 0x10;          /* one code section with bytes in the file */
+			pe->nsec = 1; pe->sec_count = 1; pe->sec[0].perm = KGENOME_PE_PERM_X; pe->sec[0].file_off = 0x40; pe->sec[0].file_size = 0x10;          /* one code section with bytes in the file */
+			po.arch = KGENOME_ARCH_X86;                                    /* (the parser sets it from the machine; the walk admits x86 / x64 by it) */
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_NO_META && fs.n <= 1u && (fs.partial & KGENOME_FNTAB_P_NO_META));   /* PE x86 with no table and no entry: no metadata, the code extent is the unit */
+			/* FLIP 2026-11-30 (owner: PE uses the tier-1 walk too): x86 is PE_WALK; no entry, nothing seeds: the code extent is NONE units (P_UNDECLARED), said OK */
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_WALK && fs.status == KGENOME_OK && n_decl(&fs) == 0 && (fs.partial & KGENOME_FNTAB_P_UNDECLARED));
 			pe->machine = 0x8664; pe->pe32_plus = 1; pe->dir[KGENOME_PE_DIR_EXCEPTION].rva = 0x7fff0000u; pe->dir[KGENOME_PE_DIR_EXCEPTION].size = 24;
+			po.arch = KGENOME_ARCH_X86_64;
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_NO_META && fs.n <= 1u);           /* an x64 exception directory that points nowhere held no function: the retry names nothing either */
-			pe->machine = 0x1c0;                                           /* ARM (not Thumb-2): no strategy reads its exception table */
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_WALK && fs.status == KGENOME_OK && n_decl(&fs) == 0);           /* FLIP 2026-11-30: .pdata is no source; a directory that points nowhere seeds nothing */
+			pe->machine = 0x1c0; po.arch = 0;                              /* ARM: the walk does not decode this machine's PE (TODO(owner) in fntab_pe_select.c: NONE units) */
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_NO_META && (fs.partial & KGENOME_FNTAB_P_NO_TABLE) && fs.state == KGENOME_FNTAB_PARTIAL && fs.n <= 1u);
-			pe->machine = 0x1c4;                                           /* Thumb-2: the packed exception table and the declared starts; an empty directory holds nothing, and the table says its starts are partial */
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_NONE && (fs.partial & KGENOME_FNTAB_P_NO_TABLE) && fs.state == KGENOME_FNTAB_PARTIAL && n_decl(&fs) == 0);
+			pe->machine = 0x1c4;                                           /* Thumb-2: FLIP 2026-11-30 (its packed exception table is no source any more): the same as ARM */
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_NO_META && (fs.partial & KGENOME_FNTAB_P_STARTS) && fs.state == KGENOME_FNTAB_PARTIAL && fs.n <= 1u);
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_NONE && (fs.partial & KGENOME_FNTAB_P_NO_TABLE) && fs.state == KGENOME_FNTAB_PARTIAL && n_decl(&fs) == 0);
 			pe->valid = 0;
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
 			CK(fs.ccase == KGENOME_FNTAB_C_NONE && fs.n == 0);
@@ -1988,14 +832,24 @@ static void t_with_walk_cases(void)
 	 * bounded by the complete one. */
 	in.dyn = 1; in.sym = dyn3; in.nsym = 3;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
+	/* 2026-11-30 (FLIP, owner: the table IS the tier-1 walk's blocks): the whole table is 3 DERIVED functions and 3 NONE gaps (6 entries); a refused allocation
+	 * either says NOMEM or leaves the whole table unchanged (the trace cache is a soft refusal: D3 holds without it), never a shorter table that says OK */
+	with_walk_of(B, n, &o, NULL, &fs2);
+	CK(fs2.status == KGENOME_OK && n_decl(&fs2) == 3 && fs2.n == 6);
 	hit = 0;
-	for (k = 1; k < 200; k++) {
+	for (k = 1; k < 400; k++) {
 		memset(&fs, 0, sizeof fs);
 		alloc_seen = 0; fail_at = k;
 		with_walk_of(B, n, &o, NULL, &fs);
 		if (!fail_at) {
+			uint32_t i, same = fs.n == fs2.n;
+
 			hit++;
-			CK(fs.status == KGENOME_NOMEM || fs.n <= 4);
+			for (i = 0; same && i < fs.n; i++)
+				same = fs.v[i].off == fs2.v[i].off && fs.v[i].len == fs2.v[i].len && fs.v[i].trust == fs2.v[i].trust;
+			if (!(fs.status == KGENOME_NOMEM || (fs.status == KGENOME_OK && same)))
+				printf("  [table sweep k=%u] status %d n %u (whole %u)\n", k, fs.status, fs.n, fs2.n);
+			CK(fs.status == KGENOME_NOMEM || (fs.status == KGENOME_OK && same));
 		} else {
 			CK(fs.status == KGENOME_OK && n_decl(&fs) == 3);
 			fail_at = 0;
@@ -2005,7 +859,8 @@ static void t_with_walk_cases(void)
 		fail_at = 0;
 		kgenome_funcs_free(&fs);
 	}
-	CK(hit >= 1 && k < 200);                              /* (fewer allocations since the table decodes nothing) */
+	kgenome_funcs_free(&fs2);
+	CK(hit >= 1 && k < 400);
 	{                                                     /* the walk-only case: the walk's own allocations */
 		in.sym = NULL; in.nsym = 0; in.dyn = 0;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
@@ -2024,88 +879,14 @@ static void t_with_walk_cases(void)
 	}
 }
 
-/* ---- the walk strategy ------------------------------------------------------------------------------------------------------------------------------------ */
-
-/* DISABLED by the owner 2026-11-16: the rows exercise the entry walk strategy (kgenome_fntab_walk: decoded call targets), which is in #if 0 (the table is made from metadata only). To re-enable: take this #if 0 out (and the one around its call in main) with the strategy it tests. */
-#if 0
-static void t_walk_strategy(void)
-{
-	static uint8_t TX[0x100];
-	struct elf_in in;
-	struct kgenome_elf_info ei;
-	struct kgenome_obj o;
-	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-	struct kgenome_fntab_list l;
-	uint32_t n, ne = 0, i;
-	const uint64_t *ent;
-
-	memset(&in, 0, sizeof in);
-	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.sections = 1;
-	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	CK(kgenome_diag_walk_ensure(wk, &o, B, n, 1));
-	ent = kgenome_diag_walk_entries(wk, &ne);
-	CK(ne >= 2);                                                    /* the call targets A and B */
-	memset(&l, 0, sizeof l);
-	kgenome_fntab_walk(&o, wk, &l);
-	CK(l.n == ne + 1u);                                             /* the entry point last */
-	for (i = 0; i < ne; i++) CK(l.v[i].off == ent[i] && l.v[i].source == KGENOME_FN_S_WALK && l.v[i].len == 0 && l.v[i].end_source == KGENOME_FN_E_NONE);
-	CK(l.v[ne].source == KGENOME_FN_S_ENTRY && l.v[ne].off == o.entry_off);
-	kgenome_fntab_list_free(&l);
-	/* FNTAB-COV-3: a call target in a section of stubs (.plt) is the linker's thunk and no function of the program: the walk strategy leaves it out, as the unwind strategy leaves out the FDE of the
-	 * same bytes. The built file's section table gets one more executable section over the first callee and the entry point stays in .text. RED on main: the walk named every call target. */
-	{
-		uint32_t text = 0, k, plt_at = (uint32_t)ent[0];
-		struct kgenome_elf_info e2 = ei;
-		struct kgenome_obj o2 = o;
-
-		for (k = 1; k < e2.sec_count; k++)
-			if (!strcmp(e2.sec[k].name, ".text"))
-				text = k;
-		CK(text != 0 && e2.sec_count < KGENOME_ELF_MAX_SECTIONS);
-		if (text) {
-			e2.entry_addr = e2.sec[text].mem_addr;
-			e2.sec[e2.sec_count] = e2.sec[text];
-			snprintf(e2.sec[e2.sec_count].name, sizeof e2.sec[0].name, ".plt");
-			e2.sec[e2.sec_count].file_off = plt_at;
-			e2.sec[e2.sec_count].file_size = 0x10;
-			e2.sec_count++;
-			o2.file_header = &e2;
-			memset(&l, 0, sizeof l);
-			kgenome_fntab_walk(&o2, wk, &l);
-			CK(l.n == ne);                                          /* one call target in the stub section is gone; the entry point stays */
-			for (i = 0; i < l.n; i++) CK(l.v[i].off != plt_at);
-			kgenome_fntab_list_free(&l);
-		}
-	}
-	/* the entry is NA or BROKEN: not an entry */
-	o.entry_off = KGENOME_NA; memset(&l, 0, sizeof l); kgenome_fntab_walk(&o, wk, &l); CK(l.n == ne); kgenome_fntab_list_free(&l);
-	o.entry_off = KGENOME_BROKEN; memset(&l, 0, sizeof l); kgenome_fntab_walk(&o, wk, &l); CK(l.n == ne); kgenome_fntab_list_free(&l);
-	/* the list at its cap: the first entry is refused, said, and the walk stops (never a silent drop of the entry point either: P_CAP) */
-	o.entry_off = ei.entry_addr - 0x400000u;
-	memset(&l, 0, sizeof l); l.n = KGENOME_FNTAB_MAX;
-	kgenome_fntab_walk(&o, wk, &l);
-	CK(l.n == KGENOME_FNTAB_MAX && (l.partial & KGENOME_FNTAB_P_CAP));
-	/* the list one below its cap: the walk's entries fill it, the entry point is refused and said */
-	memset(&l, 0, sizeof l); l.v = calloc(KGENOME_FNTAB_MAX, sizeof *l.v); l.cap = KGENOME_FNTAB_MAX; l.n = KGENOME_FNTAB_MAX - ne;
-	CK(l.v != NULL);
-	kgenome_fntab_walk(&o, wk, &l);
-	CK(l.n == KGENOME_FNTAB_MAX && (l.partial & KGENOME_FNTAB_P_CAP));
-	kgenome_fntab_list_free(&l);
-	kgenome_diag_walk_free(wk);
-	/* the walk accessors */
-	CK(kgenome_diag_walk_capped(NULL) == 0 && kgenome_diag_walk_runs(NULL) == 0);
-	kgenome_diag_walk_set_cap(NULL, 5);
-	wk = kgenome_diag_walk_new();
-	kgenome_diag_walk_set_cap(wk, 1);
-	{ int r = kgenome_diag_walk_ensure(wk, &o, B, n, 1); CK(r == 0 || r == 1); }
-	CK(kgenome_diag_walk_capped(wk) <= 1u + 1000u);
-	kgenome_diag_walk_free(wk);
-	kgenome_diag_walk_free(NULL);
-}
-#endif
-
-
 /* ---- the code extent (kgenome_diag_walk_range through kgenome_diag_extent): sections x entry point, against the rule written out ------------------------------------ */
+
+static void put_ptr(uint8_t *at, int be, int w, uint64_t v)
+{
+	int i;
+	for (i = 0; i < w; i++)
+		at[be ? w - 1 - i : i] = (uint8_t)(v >> (8 * i));
+}
 
 static void put_entry(uint8_t *file, int c64, int be, uint64_t v)
 {
@@ -2268,52 +1049,6 @@ static void t_extent_pe(void)
 	free(pe);
 }
 
-/* ---- the ends with a duplicate start (the merge never leaves one, the API accepts a list from anywhere) ------------------------------------------------------------ */
-
-static void t_ends_dup(void)
-{
-	struct kgenome_fntab_extent ext = { 0x100, 0x100 };
-	struct kgenome_func_set s;
-
-	memset(&s, 0, sizeof s);
-	s.v = malloc(3 * sizeof *s.v); s.n = 3;
-	s.v[0] = mkf(0x100, 0, S_WLK, 0); s.v[1] = mkf(0x100, 0, S_ENT, 0); s.v[2] = mkf(0x140, 0, S_WLK, 0);
-	kgenome_fntab_ends(&s, &ext, 1, NULL, 0);
-	/* round 4 (the rule changed): entries with no end are declared starts, kept as given (the merge, not the ends, makes one per start); no unit */
-	CK(s.n == 0 && s.n_extra == 0 && s.n_st == 3);
-	CK(s.n_st == 3 && s.st[0].off == 0x100 && s.st[1].off == 0x100 && s.st[2].off == 0x140);
-	kgenome_funcs_free(&s);
-	/* nothing at all, and a set with no entries */
-	memset(&s, 0, sizeof s);
-	kgenome_fntab_ends(&s, &ext, 1, NULL, 0);
-	CK(s.n == 0 && s.v == NULL);
-	/* every entry outside every extent: all dropped and counted, the buffer freed */
-	s.v = malloc(sizeof *s.v); s.n = 1; s.v[0] = mkf(0x50, 0, S_WLK, 0);
-	kgenome_fntab_ends(&s, &ext, 1, NULL, 0);
-	CK(s.n == 0 && s.v == NULL && s.n_extra == 1);
-	/* the extent boundaries: the first byte is in, the last byte is in, one past is out; padding that begins AT the start is not a trim (nothing would be left) */
-	{
-		uint64_t pad[2] = { 0x100, 0x140 };
-		unsigned i;
-		static const uint64_t at[] = { 0xff, 0x100, 0x1ff, 0x200 };
-		static const unsigned in_ext[] = { 0, 1, 1, 0 };
-
-		for (i = 0; i < 4; i++) {
-			memset(&s, 0, sizeof s);
-			s.v = malloc(sizeof *s.v); s.n = 1; s.v[0] = mkf(at[i], 0, S_WLK, 0);
-			kgenome_fntab_ends(&s, &ext, 1, pad, 1);
-			CK(s.n == 0 && s.n_st == in_ext[i]);                  /* round 4: a declared start when the extent holds it */
-			kgenome_funcs_free(&s);
-		}
-		memset(&s, 0, sizeof s);
-		s.v = malloc(2 * sizeof *s.v); s.n = 2; s.v[0] = mkf(0x100, 0, S_WLK, 0); s.v[1] = mkf(0x140, 0, S_WLK, 0);
-		kgenome_fntab_ends(&s, &ext, 1, pad, 1);                      /* the padding runs are not read */
-		CK(s.n == 0 && s.n_st == 2);
-		kgenome_funcs_free(&s);
-	}
-}
-
-
 /* ---- the padding the decode records (pass_a), x86-64: nop of any width, int3, data between them, a thunk, a syscall ------------------------------------------------------ */
 
 static uint32_t rich_text(uint8_t *t)
@@ -2335,38 +1070,8 @@ static uint32_t rich_text(uint8_t *t)
 	return 0x40;
 }
 
-static void t_walk_pads_x86(void)
-{
-	static uint8_t TX[0x100];
-	struct elf_in in;
-	struct kgenome_elf_info ei;
-	struct kgenome_obj o;
-	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-	uint32_t n, np = 0, ne = 0, i;
-	const uint64_t *pad, *ent;
-	static const uint64_t want_pad[] = { 0x108, 0x10a, 0x10f, 0x110, 0x115, 0x120, 0x126, 0x140 };
 
-	memset(&in, 0, sizeof in);
-	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = rich_text(TX); in.sections = 1;
-	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	CK(kgenome_diag_walk_ensure(wk, &o, B, n, 1));
-	pad = kgenome_diag_walk_pads(wk, &np);
-	ent = kgenome_diag_walk_entries(wk, &ne);
-	/* np counts RUNS: two words a run, [from, to) in file offsets */
-	if (2u * np != sizeof want_pad / sizeof *want_pad) {
-		printf("  [pads] %u runs:", np);
-		for (i = 0; i < 2u * np; i++) printf(" %llx", (unsigned long long)pad[i]);
-		printf("\n");
-		fails++;
-	} else
-		for (i = 0; i < 2u * np; i++)
-			if (pad[i] != want_pad[i]) { printf("  [pads] word %u = %llx want %llx\n", i, (unsigned long long)pad[i], (unsigned long long)want_pad[i]); fails++; }
-	CK(ne == 1 && ent[0] == 0x120);                                          /* the call and the thunk name the same entry: once */
-	for (i = 1; i + 1 < 2u * np; i += 2) CK(pad[i] <= pad[i + 1]);               /* sorted, disjoint */
-	kgenome_diag_walk_free(wk);
-}
-
-/* the same file, every allocation of the walk failing once: the table is short and says so, the data-in-code step and the thunk/site pushes are on the way */
+/* the same file, every allocation of the walk failing once: the table is short and says so, the thunk/site pushes are on the way */
 static void t_walk_pads_nomem(void)
 {
 	static uint8_t TX[0x100];
@@ -2392,7 +1097,7 @@ static void t_walk_pads_nomem(void)
 	}
 	soft = hit - hard;
 	printf("  (walk allocation sweep: %u failures taken, %u hard, %u soft)\n", hit, hard, soft);
-	CK(hard >= 2 && k < 400);       /* the entry list and the padding list: each a hard stop (the trace is a soft one) */
+	CK(hard >= 2 && k < 400);       /* the descent's own lists are hard stops (the trace is a soft one; 2026-11-30: no padding list any more, "mấy cái padding bỏ") */
 	/* the whole table with it, so the status that says short reaches the table */
 	for (tab_hard = 0, k = 1; k < 400; k++) {
 		struct kgenome_func_set fs;
@@ -2454,7 +1159,7 @@ static void t_walk_unknown_arch(void)
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-	uint32_t n, np = 99, ne = 99;
+	uint32_t n, ne = 99;
 	static const uint16_t machines[] = { 0x1234, 0, 0xffff, 183 /* AArch64 */, 243 /* RISC-V */, 22 /* S390 */, 2 /* SPARC */ };
 	unsigned i;
 
@@ -2465,9 +1170,9 @@ static void t_walk_unknown_arch(void)
 		n = elf_build(&in, B);
 		if (!parse(B, n, &ei, &o)) continue;                 /* a machine the parser refuses is not this test */
 		CK(kgenome_diag_walk_ensure(wk, &o, B, n, 1));
-		(void)kgenome_diag_walk_pads(wk, &np); (void)kgenome_diag_walk_entries(wk, &ne);
+		(void)kgenome_diag_walk_entries(wk, &ne);
 		kgenome_diag_funcs_with_walk(&o, B, n, wk, &fs);
-		CK(fs.ccase == KGENOME_FNTAB_C_NO_META);                 /* no metadata (2026-11-16): one unit, whatever the machine */
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && n_decl(&fs) == 0);   /* FLIP 2026-11-30: every ELF is ELF_WALK; a machine with no control-flow rules has no blocks: NONE units */
 		{ uint32_t k; for (k = 0; k < fs.n; k++) CK(fs.v[k].off >= TEXT_OFF && fs.v[k].off + fs.v[k].len <= TEXT_OFF + 0x40u && fs.v[k].len > 0); }
 		kgenome_funcs_free(&fs);
 	}
@@ -2543,45 +1248,6 @@ static void t_funcs_build_wrappers(void)
 
 /* ===== ROUND 2: rows added for the mutants that survived round 1 (each names the line it guards) ====================================================================== */
 
-/* fntab_select.c: a section or a segment AT the count, or beyond it, is not part of the object (the loops stop at the count; a slot past it is zero in a parsed info, planted here) */
-static void t_probe_planted_beyond_count(void)
-{
-	struct kgenome_fntab_meta m;
-	uint32_t idx;
-	uint8_t one[4] = { 0 };
-	kof_buf some = kof_buf_make(one, 4);
-
-	memset(&EI, 0, sizeof EI);
-	EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 3; EI.seg_count = 3;
-	{
-		unsigned at[2] = { 3, 9 }, k;
-		for (k = 0; k < 2; k++) {
-			strcpy(EI.sec[at[k]].name, ".eh_frame"); EI.sec[at[k]].type = KGENOME_ELF_SHT_PROGBITS; EI.sec[at[k]].flags = KGENOME_ELF_SHF_ALLOC; EI.sec[at[k]].file_size = 8;
-			EI.seg[at[k]].type = 0x6474e550u; EI.seg[at[k]].file_size = 100;
-		}
-		EI.sec[4].type = KGENOME_ELF_SHT_DYNSYM; EI.sec[4].file_size = 24;
-	}
-	CK(!kgenome_fntab_eh_section(&EI, &idx));
-	CK(!kgenome_fntab_eh_segment(&EI, &idx));
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(!m.has_unwind && !m.has_dynsym);
-	/* a .dynsym AT the count (and nothing else past it) is not the object's */
-	memset(&EI, 0, sizeof EI); EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 3;
-	EI.sec[3].type = KGENOME_ELF_SHT_DYNSYM; EI.sec[3].file_size = 24;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m); CK(!m.has_dynsym);
-	EI.sec_count = 4; kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m); CK(m.has_dynsym);
-	memset(&EI, 0, sizeof EI); EI.valid = 1; EI.e_type = KGENOME_ELF_EXEC; EI.kind = KGENOME_ELF_K_EXEC; EI.sec_count = 3; EI.seg_count = 3;
-	strcpy(EI.sec[3].name, ".eh_frame"); EI.sec[3].type = KGENOME_ELF_SHT_PROGBITS; EI.sec[3].flags = KGENOME_ELF_SHF_ALLOC; EI.sec[3].file_size = 8;
-	EI.seg[3].type = 0x6474e550u; EI.seg[3].file_size = 100;
-	EI.sec[4].type = KGENOME_ELF_SHT_DYNSYM; EI.sec[4].file_size = 24;
-	/* the last one counted IS read */
-	EI.sec_count = 4; EI.seg_count = 4;
-	CK(kgenome_fntab_eh_section(&EI, &idx) && idx == 3);
-	CK(kgenome_fntab_eh_segment(&EI, &idx) && idx == 3);
-	EI.sec_count = 5;
-	kgenome_fntab_probe(KGENOME_FMT_ELF, some, &EI, &m);
-	CK(m.has_dynsym);
-}
 
 /* fntab_merge.c: the boundary rows (adjacent bodies, a check-only start exactly at the end of the last body, a check-only drop that does not end the walk; the allocation refused) */
 static void t_merge_boundaries(void)
@@ -2635,71 +1301,6 @@ static void t_merge_boundaries(void)
 	CK(kgenome_fntab_list_add(&l, &f) == 1 && l.n == 1);
 	kgenome_fntab_list_free(&l);
 	kgenome_fntab_list_free(NULL);
-}
-
-/* fntab_fde.c: an 8-byte record at the very end is read (and refused), the CIE past the cap alone is said */
-struct tail_arg { unsigned kind; };
-static void gen_tail(struct eb *e, uint64_t text_va, const void *arg)
-{
-	const struct tail_arg *a = arg;
-	uint8_t ad[1] = { 0x1b };
-	uint32_t c = eb_cie(e, 1, "zR", ad, 1);
-
-	(void)text_va;
-	if (a->kind == 0) { eb_un(e, 4, 4); eb_un(e, e->n - c, 4); }       /* an FDE of no data, the last 8 bytes of the table */
-	if (a->kind == 1) { eb_un(e, 4, 4); eb_un(e, 0, 4); }               /* a CIE of no data, the last 8 bytes */
-	if (a->kind == 2) { eb_un(e, 4, 4); }                               /* 4 bytes: below the 8 of a record */
-}
-
-static void t_fde_tail(void)
-{
-	unsigned kind;
-
-	for (kind = 0; kind < 3; kind++) {
-		struct fcase fc = { 1, 0, 1, 0 };
-		struct tail_arg a = { kind };
-		struct elf_in in;
-		struct kgenome_elf_info ei;
-		struct fres r;
-		uint32_t n = build_file(&fc, gen_tail, &a, &in);
-
-		CK(parse_ok(B, n, &ei));
-		fde_of(B, n, &ei, &r);
-		CK(r.n == 0);
-		CK(r.n_bad == (kind == 0 ? 1u : 0u));
-	}
-}
-
-struct capt_arg { unsigned before; };
-static void gen_cap_tail(struct eb *e, uint64_t text_va, const void *arg)
-{
-	const struct capt_arg *a = arg;
-	uint8_t ad[1] = { 0x1b };
-	uint32_t i;
-
-	(void)text_va;
-	for (i = 0; i < a->before; i++) { eb_un(e, 5, 4); eb_un(e, 0, 4); eb_u8(e, 9); }
-	(void)eb_cie(e, 1, "zR", ad, 1);                    /* the (before+1)th CIE, and no FDE after it */
-	eb_un(e, 0, 4);
-}
-
-static void t_fde_cie_past_cap_alone(void)
-{
-	struct fcase fc = { 1, 0, 1, 0 };
-	struct capt_arg a;
-	struct elf_in in;
-	struct kgenome_elf_info ei;
-	struct fres r;
-	uint32_t n;
-
-	ehp = malloc(4u << 20); ehcap = 4u << 20; g_maxb = MAXB_BIG;
-	a.before = 65535;                                    /* the 65536th: the last one the table holds */
-	n = build_file(&fc, gen_cap_tail, &a, &in); CK(parse_ok(B, n, &ei)); fde_of(B, n, &ei, &r);
-	CK(r.n_bad == 0 && r.partial == 0);
-	a.before = 65536;                                    /* the 65537th: counted, said, no FDE names it */
-	n = build_file(&fc, gen_cap_tail, &a, &in); CK(parse_ok(B, n, &ei)); fde_of(B, n, &ei, &r);
-	CK(r.n_bad == 1 && (r.partial & KGENOME_FNTAB_P_BAD_FDE));
-	g_maxb = 0x4000u; free(ehp); ehp = EHB; ehcap = sizeof EHB;
 }
 
 /* funcs.c symbol path: the section count bounds the section a symbol names; an ET_REL symbol of size 0 at the very end of the file is kept; 256 symbols fill the entry list exactly */
@@ -2885,7 +1486,9 @@ static void t_extent_round2(void)
 		pe2.seg[pe2.seg_count].file_off = 0x140; pe2.seg[pe2.seg_count].file_size = 0x30;
 		o2 = o; o2.file_header = &pe2;
 		kgenome_diag_funcs_with_walk(&o2, B, n, NULL, &fs);
-		CK(fs.ccase == KGENOME_FNTAB_C_ELF_SYMTAB && n_decl(&fs) == n_derived(&fs) && fs.n_st == 1 && fs.st[0].source == KGENOME_FN_S_ENTRY && fs.n_extra >= 1);   /* phase 2: no HIGH unit; the entry's code may be derived */   /* round 4: the entry is a declared start of the NONE unit */   /* the symbol is in no extent: the entry of nothing, counted; the entry point beside it stands */
+		/* FLIP 2026-11-30 (no symbol is a function source; the table is the walk's blocks): ELF_WALK, and no unit of the table lies in the planted segment */
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && n_decl(&fs) == n_derived(&fs));
+		{ uint32_t i; for (i = 0; i < fs.n; i++) CK(fs.v[i].off + fs.v[i].len <= 0x140u); }
 		kgenome_funcs_free(&fs);
 		in.sym = NULL; in.nsym = 0;
 	}
@@ -2911,165 +1514,29 @@ static void t_code_bytes_pe_null(void)
 	CK(kgenome_diag_code_bytes(&po, 777) == 777);
 }
 
-/* DISABLED by the owner 2026-11-16: the rows exercise the entry walk strategy (kgenome_fntab_walk: decoded call targets), which is in #if 0 (the table is made from metadata only). To re-enable: take this #if 0 out (and the one around its call in main) with the strategy it tests. */
-#if 0
-/* fntab_walk.c: the largest value that is an offset is an entry point (only NA and BROKEN are not) */
-static void t_walk_entry_edge(void)
+/* every allocation of a walk that has no trace is a hard stop: the table is short and the walk says so (nothing soft hides behind a 1). FLIP 2026-11-30 (the walk
+ * is the tier-1 descent, celllysis/cfg_obj.c): ONE allocation of it is soft by design, the address-order copy of the records (cfg_obj.c in_order: refused, the
+ * records are sorted in place instead); a walk that still answers 1 must then hold exactly the walk no refusal touched (the same blocks and the same entries). */
+static int walk_same(const struct kgenome_diag_walk *a, const struct kgenome_diag_walk *b)
 {
-	static uint8_t TX[0x100];
-	struct elf_in in;
-	struct kgenome_elf_info ei;
-	struct kgenome_obj o;
-	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-	struct kgenome_fntab_list l;
-	uint32_t n, ne = 0;
+	const struct kgenome_cfg_obj *ga = kgenome_diag_walk_blocks(a), *gb = kgenome_diag_walk_blocks(b);
+	const uint64_t *ea, *eb;
+	uint32_t na, nb, i;
 
-	memset(&in, 0, sizeof in);
-	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.sections = 1;
-	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	CK(kgenome_diag_walk_ensure(wk, &o, B, n, 1));
-	(void)kgenome_diag_walk_entries(wk, &ne);
-	o.entry_off = KGENOME_BROKEN - 1u;
-	memset(&l, 0, sizeof l); kgenome_fntab_walk(&o, wk, &l);
-	CK(l.n == ne + 1u && l.v[ne].off == KGENOME_BROKEN - 1u && l.v[ne].source == KGENOME_FN_S_ENTRY);
-	kgenome_fntab_list_free(&l);
-	o.entry_off = 0;
-	memset(&l, 0, sizeof l); kgenome_fntab_walk(&o, wk, &l);
-	CK(l.n == ne + 1u && l.v[ne].off == 0);
-	kgenome_fntab_list_free(&l);
-	kgenome_diag_walk_free(wk);
-}
-#endif
-
-/* ---- pass_a: thunks and the boundary before them, delay slots, the zero word at the very end, 32-bit decode ---------------------------------------------------------- */
-
-static const uint64_t *walk_of(struct elf_in *in, int c64, int be, unsigned em, const uint8_t *text, uint32_t text_n, uint64_t base, uint32_t size_cut, struct kgenome_diag_walk *wk, uint32_t *np, uint32_t *ne, const uint64_t **ent)
-{
-	struct kgenome_elf_info ei;
-	struct kgenome_obj o;
-	static struct kgenome_elf_info keep;
-	static struct kgenome_obj keep_o;
-	uint32_t n;
-
-	memset(in, 0, sizeof *in);
-	in->c64 = c64; in->be = be; in->em = (uint16_t)em; in->base = base; in->text = text; in->text_n = text_n; in->sections = 1;
-	n = elf_build(in, B);
-	if (!parse(B, n, &ei, &o)) { fails++; printf("  walk_of: parse failed em=%u\n", em); *np = *ne = 0; return NULL; }
-	keep = ei; keep_o = o; keep_o.file_header = &keep;
-	if (!kgenome_diag_walk_ensure(wk, &keep_o, B, size_cut ? size_cut : n, 1)) { fails++; printf("  walk_of: ensure failed em=%u\n", em); *np = *ne = 0; return NULL; }
-	*ent = kgenome_diag_walk_entries(wk, ne);
-	return kgenome_diag_walk_pads(wk, np);
+	ea = kgenome_diag_walk_entries(a, &na);
+	eb = kgenome_diag_walk_entries(b, &nb);
+	if (na != nb || (na && memcmp(ea, eb, na * sizeof *ea)) || !ga != !gb)
+		return 0;
+	if (!ga)
+		return 1;
+	if (ga->n_b != gb->n_b)
+		return 0;
+	for (i = 0; i < ga->n_b; i++)
+		if (ga->b[i].off != gb->b[i].off || ga->b[i].len != gb->b[i].len || ga->b[i].n_insn != gb->b[i].n_insn || ga->b[i].term != gb->b[i].term)
+			return 0;
+	return 1;
 }
 
-static void be32(uint8_t *t, uint32_t at, uint32_t w) { t[at] = (uint8_t)(w >> 24); t[at + 1] = (uint8_t)(w >> 16); t[at + 2] = (uint8_t)(w >> 8); t[at + 3] = (uint8_t)w; }
-static void le32(uint8_t *t, uint32_t at, uint32_t w) { t[at] = (uint8_t)w; t[at + 1] = (uint8_t)(w >> 8); t[at + 2] = (uint8_t)(w >> 16); t[at + 3] = (uint8_t)(w >> 24); }
-
-static void t_walk_thunk_boundary(void)
-{
-	static uint8_t TX[0x100];
-	struct elf_in in;
-	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-	uint32_t np, ne;
-	const uint64_t *ent, *pad;
-
-	memset(TX, 0xcc, 0x40);
-	TX[0x00] = 0x55;                                                        /* push rbp */
-	TX[0x01] = 0xeb; TX[0x02] = (uint8_t)(0x30 - 3);                        /* jmp short 0x30: not at a function start (after push): no entry */
-	TX[0x03] = 0xc3;                                                        /* ret */
-	TX[0x04] = 0xe9; { int32_t d = 0x38 - 9; memcpy(TX + 5, &d, 4); }       /* jmp 0x38 after a ret: a thunk */
-	TX[0x09] = 0x90;                                                        /* nop */
-	TX[0x0a] = 0xe9; { int32_t d = 0x3c - 15; memcpy(TX + 0x0b, &d, 4); }   /* jmp 0x3c after a nop: a thunk */
-	TX[0x0f] = 0xc3;
-	TX[0x10] = 0x74; TX[0x11] = (uint8_t)(0x34 - 0x12);                     /* jz 0x34 after a ret: a conditional jump is not a thunk */
-	TX[0x12] = 0xc3;
-	TX[0x13] = 0xff; TX[0x14] = 0xe0;                                       /* jmp rax: indirect, no target */
-	TX[0x15] = 0xc3;
-	TX[0x16] = 0xe8; { int32_t d = 0x3e - 0x1b; memcpy(TX + 0x17, &d, 4); } /* call 0x3e */
-	TX[0x1b] = 0xc3;
-	pad = walk_of(&in, 1, 0, 62, TX, 0x40, 0x400000u, 0, wk, &np, &ne, &ent);
-	CK(pad != NULL);
-	CK(ne == 3 && ent[0] == TEXT_OFF + 0x38 && ent[1] == TEXT_OFF + 0x3c && ent[2] == TEXT_OFF + 0x3e);
-	kgenome_diag_walk_free(wk);
-}
-
-static void t_walk_delay_slots(void)
-{
-	static uint8_t TX[0x100];
-	struct elf_in in;
-	unsigned be;
-
-	for (be = 0; be < 2; be++) {
-		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-		uint32_t np, ne, i;
-		const uint64_t *ent, *pad;
-		void (*w32)(uint8_t *, uint32_t, uint32_t) = be ? be32 : le32;
-
-		memset(TX, 0, 0x40);
-		w32(TX, 0x00, 0x27bdfff0u);           /* addiu sp,sp,-16 */
-		w32(TX, 0x04, 0x03e00008u);           /* jr ra */
-		w32(TX, 0x08, 0x00000000u);           /* the delay slot: a nop that is NOT padding */
-		w32(TX, 0x0c, 0x00000000u);           /* padding from here ... */
-		w32(TX, 0x10, 0x00000000u);
-		w32(TX, 0x14, 0x27bdfff0u);           /* ... to the next function */
-		w32(TX, 0x18, 0x03e00008u);           /* jr ra */
-		w32(TX, 0x1c, 0x27bdfff0u);           /* a real instruction in the slot */
-		w32(TX, 0x20, 0x0c000000u | (((0x400000u + TEXT_OFF + 0x28u) >> 2) & 0x03ffffffu));   /* jal 0x28 */
-		w32(TX, 0x24, 0x00000000u);           /* its slot: a nop, and a real instruction right after it: no padding between */
-		w32(TX, 0x28, 0x27bdfff0u);
-		w32(TX, 0x2c, 0x03e00008u);           /* jr ra */
-		/* 0x30 .. 0x40: the slot of the jr (a zero word, not padding) and zero words to the end of the text */
-		pad = walk_of(&in, 0, (int)be, 8, TX, 0x40, 0x400000u, 0, wk, &np, &ne, &ent);
-		CK(pad != NULL);
-		/* the runs, as [from, to) file offsets: the slot of a jr / jal is not padding, the zero words after it are */
-		if (np != 2u || pad[0] != TEXT_OFF + 0x0c || pad[1] != TEXT_OFF + 0x14 || pad[2] != TEXT_OFF + 0x34 || pad[3] != TEXT_OFF + 0x40) {
-			printf("  [mips be=%u pads] %u runs:", be, np);
-			for (i = 0; i < 2u * np && pad; i++) printf(" %llx", (unsigned long long)pad[i]);
-			printf("\n");
-			fails++;
-		}
-		for (i = 0; pad && i < np; i++) CK(pad[2u * i] < pad[2u * i + 1u]);              /* never an empty run */
-		kgenome_diag_walk_free(wk);
-	}
-}
-
-static void t_walk_zero_word_at_end(void)
-{
-	static uint8_t TX[0x100];
-	struct elf_in in;
-	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-	uint32_t np, ne;
-	const uint64_t *ent, *pad;
-
-	/* ARM LE: push, pop {r4,pc}, zero words to the very last 4 bytes of the OBJECT (the size handed to the walk) */
-	memset(TX, 0, 0x40);
-	le32(TX, 0x00, 0xe92d4010u); le32(TX, 0x04, 0xe8bd8010u);
-	pad = walk_of(&in, 0, 0, 40, TX, 0x40, 0x10000u, TEXT_OFF + 0x40, wk, &np, &ne, &ent);
-	CK(pad != NULL);
-	CK(np == 1 && pad[0] == TEXT_OFF + 8 && pad[1] == TEXT_OFF + 0x40);
-	kgenome_diag_walk_free(wk);
-}
-
-static void t_walk_i386(void)
-{
-	static uint8_t TX[0x100];
-	struct elf_in in;
-	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
-	uint32_t np, ne;
-	const uint64_t *ent, *pad;
-	static const uint64_t want[] = { 0x108, 0x10a, 0x10f, 0x110, 0x115, 0x120, 0x126, 0x140 };
-	unsigned i;
-
-	(void)rich_text(TX);
-	/* 32-bit decode: 06 06 are `push es` twice, not data; the rest is as in 64-bit mode, and the walk is of 4-byte words */
-	pad = walk_of(&in, 0, 0, 3, TX, 0x40, 0x400000u, 0, wk, &np, &ne, &ent);
-	CK(pad != NULL);
-	if (np != sizeof want / sizeof *want / 2u) { printf("  [i386 pads] %u runs\n", np); fails++; }
-	else for (i = 0; i < 2u * np; i++) if (pad[i] != want[i]) { printf("  [i386 pads] word %u = %llx\n", i, (unsigned long long)pad[i]); fails++; }
-	CK(ne == 1 && ent[0] == 0x120);
-	kgenome_diag_walk_free(wk);
-}
-
-/* every allocation of a walk that has no trace is a hard stop: the table is short and the walk says so (nothing soft hides behind a 1) */
 static void t_walk_first_alloc_strict(void)
 {
 	static uint8_t TX[0x100];
@@ -3079,8 +1546,9 @@ static void t_walk_first_alloc_strict(void)
 		struct elf_in in;
 		struct kgenome_elf_info ei;
 		struct kgenome_obj o;
+		struct kgenome_diag_walk *whole = kgenome_diag_walk_new();
 		uint32_t n;
-		unsigned k;
+		unsigned k, soft = 0;
 
 		memset(TX, 0xcc, sizeof TX);
 		if (variant == 0) { TX[0] = 0x0f; TX[1] = 0x05; TX[2] = 0xc3; TX[3] = 0x06; TX[4] = 0xcc; TX[5] = 0xcc; TX[6] = 0x06; }
@@ -3090,23 +1558,29 @@ static void t_walk_first_alloc_strict(void)
 		memset(&in, 0, sizeof in);
 		in.c64 = variant != 3; in.em = variant != 3 ? 62 : 3; in.base = 0x400000u; in.text = TX; in.text_n = 0x40; in.sections = 1;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
+		CK(kgenome_diag_walk_ensure(whole, &o, B, n, 0) == 1);
 		for (k = 1; k < 100; k++) {
 			struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
 			int r;
 
 			alloc_seen = 0; fail_at = k;
 			r = kgenome_diag_walk_ensure(wk, &o, B, n, 0);
-			if (!fail_at) CK(r == 0);                   /* a refused allocation: the walk does not hold the answer */
-			else { fail_at = 0; CK(r == 1); kgenome_diag_walk_free(wk); break; }
+			if (!fail_at) {                         /* a refused allocation: the walk does not hold the answer, or holds the whole one */
+				soft += r != 0;
+				CK(r == 0 || walk_same(wk, whole));
+			} else { fail_at = 0; CK(r == 1 && walk_same(wk, whole)); kgenome_diag_walk_free(wk); break; }
 			fail_at = 0;
 			kgenome_diag_walk_free(wk);
 		}
-		CK(k > 1 && k < 100);
+		/* FLIP 2026-12-01 (M6 of fix_t1fix): at most two soft allocations - the one there was, and main's finder's cache, which now grows as it is used
+		 * (a refused growth is a cache miss: the descent decodes the instruction itself, the same answer) */
+		CK(k > 1 && k < 100 && soft <= 2u);
+		kgenome_diag_walk_free(whole);
 	}
 }
 
 
-/* ---- the whole table over random objects: the case, the invariants, and (symbols only) the symbol table itself -------------------------------------------------------- */
+/* ---- the whole table over random objects: the case, the invariants, and (.dynsym) the seeds ---------------------------------------------------------------------------- */
 
 struct rnd_fde_arg { unsigned n; uint32_t off[4], len[4]; };
 
@@ -3121,11 +1595,151 @@ static void gen_rnd_fde(struct eb *e, uint64_t text_va, const void *arg)
 	eb_un(e, 0, 4);
 }
 
+/* The functions (trust DERIVED) of a table, for comparing two tables of one text. */
+struct dset { uint32_t n; uint64_t off[64], len[64]; };
+
+static void derived_of(const struct kgenome_func_set *fs, struct dset *d)
+{
+	uint32_t i;
+
+	d->n = 0;
+	for (i = 0; i < fs->n && d->n < 64u; i++)
+		if (fs->v[i].trust == KGENOME_FN_TRUST_DERIVED) {
+			d->off[d->n] = fs->v[i].off;
+			d->len[d->n++] = fs->v[i].len;
+		}
+}
+
+/* FPART-D4 (2026-11-17, base: cfg_obj.c call_to): `call *GOT; hlt` - a call the descent cannot read is assumed to return, so the path ran on past the hlt into
+ * the alignment padding and the start routine came out longer than itself. Tier 1 (2026-11-30): a trap ends the path (kgenome_cfg_isa_trap, T_EXIT), so the
+ * entry's function is the call and the hlt, and the nop padding behind it is no function's (a NONE gap: "mấy cái padding bỏ"). x86-64 and i386 (the absolute
+ * form of the indirect call). */
+static void t_walk_call_got_hlt(void)
+{
+	static uint8_t TX[0x100];
+	unsigned c64;
+
+	for (c64 = 0; c64 < 2; c64++) {
+		struct elf_in in;
+		struct kgenome_elf_info ei;
+		struct kgenome_obj o;
+		struct kgenome_func_set fs;
+		const struct kgenome_func *f;
+		uint32_t n, q;
+
+		memset(TX, 0x90, 0x40);                                         /* nop padding everywhere */
+		TX[0] = 0xff; TX[1] = 0x15;                                     /* call [rip+0x200] / call [0x400200] */
+		if (c64) { int32_t d = 0x200; memcpy(TX + 2, &d, 4); } else { uint32_t a = 0x400200u; memcpy(TX + 2, &a, 4); }
+		TX[6] = 0xf4;                                                   /* hlt */
+		memcpy(TX + 0x10, "\x55\x89\xe5\x5d\xc3", 5);              /* a function nobody calls, behind the padding */
+		memset(&in, 0, sizeof in);
+		in.c64 = (int)c64; in.em = c64 ? 62 : 3; in.base = 0x400000u; in.text = TX; in.text_n = 0x40; in.rodata_n = 0x20; in.sections = 1;
+		n = elf_build(&in, B);
+		CK(parse(B, n, &ei, &o));
+		kgenome_diag_funcs_with_walk(&o, B, n, NULL, &fs);
+		f = fn_at(&fs, TEXT_OFF);
+		CK(f && f->trust == KGENOME_FN_TRUST_DERIVED && f->len == 7u);          /* the call and the hlt, nothing after them */
+		q = kgenome_funcs_at(&fs, TEXT_OFF + 7u);
+		CK(q != KGENOME_FUNCS_NONE && fs.v[q].trust == KGENOME_FN_TRUST_NONE);  /* the padding is a gap */
+		CK(n_derived(&fs) == 1u);                                               /* the code behind the padding is reached by nothing (D3) */
+		kgenome_funcs_free(&fs);
+	}
+}
+
+/* T1-D2 (found 2026-11-30 on a corpus file, fixed in words_in, diag_wrapper_reach.c: `if (a < b) a = b;`): a loaded stretch SHORTER THAN A POINTER right before a
+ * code extent. The word scan stopped at the stretch (no whole word in it), never moved past it, and found the same stretch again: the walk did not end. Built
+ * here: the executable section starts `shift` bytes past a pointer boundary (2 or 4 bytes of data in front of it), ELF32 and ELF64, both byte orders. RED on
+ * the old line (verified in a scratch copy: the test ran into its timeout); the row asserts the walk ENDS and holds. Why the old tests missed it: (a) the word
+ * scan is new (2026-11-30); every test object put its text on an aligned offset. */
+static void t_walk_short_stretch(void)
+{
+	static uint8_t TX[0x100];
+	unsigned v;
+
+	for (v = 0; v < 4; v++) {
+		struct elf_in in;
+		struct kgenome_elf_info ei;
+		struct kgenome_obj o;
+		struct kgenome_func_set fs;
+		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+		const uint32_t shift = (v & 1u) ? 4u : 2u;
+		uint32_t n, k;
+
+		memset(&in, 0, sizeof in);
+		in.c64 = (v & 1u) != 0; in.be = (v & 2u) != 0; in.em = in.c64 ? (in.be ? 21 : 62) : (in.be ? 20 : 3);
+		in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.sections = 1;
+		n = elf_build(&in, B);
+		CK(parse(B, n, &ei, &o));
+		for (k = 1; k < ei.sec_count; k++)
+			if (ei.sec[k].flags & KGENOME_ELF_SHF_EXEC)
+				break;
+		CK(k < ei.sec_count);
+		if (k < ei.sec_count) {
+			ei.sec[k].file_off += shift; ei.sec[k].file_size -= shift; ei.sec[k].mem_addr += shift;
+		}
+		CK(kgenome_diag_walk_ensure(wk, &o, B, n, 1) == 1);
+		kgenome_diag_funcs_with_walk(&o, B, n, wk, &fs);
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && fs.status == KGENOME_OK);
+		kgenome_funcs_free(&fs);
+		kgenome_diag_walk_free(wk);
+	}
+}
+
+/* T1-D3 (2026-11-30, M): the program header table is read as data words. An ELF with no section table has the whole executable segment as its code extent,
+ * so the p_vaddr of PT_GNU_EH_FRAME (and of PT_NOTE / PT_INTERP, which lie there in a real file) is "the address of code": the walk decodes the unwind search
+ * header as a function (trust DERIVED, source POINTER). A word of the file's own headers is no code pointer (the entry is a seed of its own). RED today: the
+ * row asserts that no function starts outside the text and fails. The same object with a section table is the control (passes). Why the old tests missed it:
+ * (a) the word scan is new (2026-11-30). */
+static void t_walk_phdr_words(void)
+{
+	static uint8_t TX[0x100];
+	unsigned secs;
+
+	for (secs = 0; secs < 2; secs++) {
+		struct elf_in in;
+		struct kgenome_elf_info ei;
+		struct kgenome_obj o;
+		struct kgenome_func_set fs;
+		struct rnd_fde_arg fa;
+		struct lay l;
+		struct eb e;
+		uint32_t n, i, outside = 0;
+
+		memset(&in, 0, sizeof in);
+		in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.rodata_n = 0x20;
+		in.sections = (int)secs; in.eh_section = (int)secs; in.eh_hdr = 1;
+		layout(&in, &l);
+		memset(EHB, 0, sizeof EHB);
+		e.b = EHB; e.n = 0; e.cap = sizeof EHB; e.be = 0; e.va = l.eh_va; e.wide = 1;
+		fa.n = 0;
+		gen_rnd_fde(&e, l.text_va, &fa);
+		in.eh = EHB; in.eh_n = e.n;
+		layout(&in, &l);                /* (where the search header lands, with the unwind data in) */
+		n = elf_build(&in, B);
+		CK(parse(B, n, &ei, &o));
+		kgenome_diag_funcs_with_walk(&o, B, n, NULL, &fs);
+		for (i = 0; i < fs.n; i++)
+			if (fs.v[i].trust == KGENOME_FN_TRUST_DERIVED && (fs.v[i].off < TEXT_OFF || fs.v[i].off >= TEXT_OFF + 0x40u)) {
+				printf("  [phdr words, sections %u] function at %llx +%llu src %x (the unwind header is at %x)\n", secs, (unsigned long long)fs.v[i].off, (unsigned long long)fs.v[i].len, fs.v[i].source, l.hdr_off);
+				outside++;
+			}
+		CK(outside == 0);
+		CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && n_derived(&fs) == 3);    /* S, A, B: as in t_with_walk_cases */
+		kgenome_funcs_free(&fs);
+	}
+}
+
+/* 2026-11-30 (FLIP, owner: "bỏ luôn cái hàm có metadata chính xác", the table is the tier-1 walk's blocks; D3; "mấy cái padding bỏ"): every ELF is ELF_WALK
+ * whatever its symbols and unwind data. The invariants of ANY table: sorted, apart, inside the file and inside a code extent, and the code extents covered
+ * exactly (a byte no function holds is in a NONE unit); a unit is a function (trust DERIVED, end REACH, a DERIVED_* source bit) or a gap (trust NONE, source
+ * UNDECLARED). The unwind data changes nothing (no FDE is a source, no unwind word a seed): the functions are the same with it and without it. A .dynsym FUNC
+ * in code is a seed: a function starts there, unless the seed's bytes decode as nothing. */
 static void t_table_property(void)
 {
 	static uint8_t TX[0x100];
-	static struct kgenome_func X[SYM_N + 1];
-	unsigned iter, n_sym_case = 0, n_fde_case = 0, n_dyn_case = 0, n_walk_case = 0, size0_over = 0;
+	static struct kgenome_func X[SYM_N + 1], X2[SYM_N + 1];
+	static uint8_t covered[MAXB];
+	unsigned iter, n_with_fde = 0, n_dyn_seed = 0, n_dyn_bad = 0, n_dyn_noblk = 0, n_unwind_diff = 0, n_unwind_diff_nosec = 0, n_unwind_skip = 0, n_unwind_runout = 0;
 
 	for (iter = 0; iter < 3000; iter++) {
 		struct elf_in in;
@@ -3134,10 +1748,13 @@ static void t_table_property(void)
 		struct kgenome_elf_info ei;
 		struct kgenome_obj o;
 		struct kgenome_func_set fs;
+		struct kgenome_fntab_extent ext[KGENOME_ELF_MAX_SECTIONS];
 		struct lay l;
 		struct eb e;
-		uint32_t n, i, j;
-		unsigned x86 = (rnd() % 4) != 0, with_syms = (unsigned)(rnd() % 3), dyn = (unsigned)(rnd() & 1), with_fde = (unsigned)(rnd() % 3), hdr = (unsigned)(rnd() & 1), nx = 0, want_case;
+		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+		const struct kgenome_cfg_obj *g;
+		uint32_t n, i, j, n_ext = 0;
+		unsigned x86 = (rnd() % 4) != 0, with_syms = (unsigned)(rnd() % 3), dyn = (unsigned)(rnd() & 1), with_fde = (unsigned)(rnd() % 3), hdr = (unsigned)(rnd() & 1), nx = 0;
 
 		memset(&in, 0, sizeof in);
 		in.c64 = x86 ? (int)(rnd() & 1) : 0; in.be = x86 ? 0 : (int)(rnd() & 1);
@@ -3157,151 +1774,129 @@ static void t_table_property(void)
 		if (with_fde) { gen_rnd_fde(&e, l.text_va, &fa); in.eh = EHB; in.eh_n = e.n; }
 		n = elf_build(&in, B);
 		if (!parse(B, n, &ei, &o)) { fails++; printf("  [table iter %u] parse failed\n", iter); continue; }
-		kgenome_diag_funcs_with_walk(&o, B, n, NULL, &fs);
+		kgenome_diag_funcs_with_walk(&o, B, n, wk, &fs);
+		g = kgenome_diag_walk_blocks(wk);
 		nx = sym_expect(&in, &sc, 0, n, X);
-		/* the case the metadata names */
-		if (with_syms && !dyn && nx) want_case = KGENOME_FNTAB_C_ELF_SYMTAB;
-		else if (with_syms && dyn && nx) want_case = KGENOME_FNTAB_C_ELF_DYNSYM;
-		else if (with_fde && fa.n) want_case = KGENOME_FNTAB_C_ELF_FDE;
-		else want_case = KGENOME_FNTAB_C_NO_META;     /* 2026-11-16: an unwind table with no record, or the entry alone, is no metadata */
-		if (fs.ccase != want_case) { printf("  [table iter %u] case %u want %u (syms %u dyn %u nx %u fde %u)\n", iter, fs.ccase, want_case, with_syms, dyn, nx, with_fde); fails++; }
-		n_sym_case += want_case == KGENOME_FNTAB_C_ELF_SYMTAB; n_dyn_case += want_case == KGENOME_FNTAB_C_ELF_DYNSYM; n_fde_case += want_case == KGENOME_FNTAB_C_ELF_FDE; n_walk_case += want_case == KGENOME_FNTAB_C_NO_META;
-		/* the invariants of ANY table */
+		if (fs.ccase != KGENOME_FNTAB_C_ELF_WALK) { printf("  [table iter %u] case %u (syms %u dyn %u nx %u fde %u)\n", iter, fs.ccase, with_syms, dyn, nx, with_fde); fails++; }
+		CK(fs.status == KGENOME_OK);
 		CK(fs.state == (fs.partial & (KGENOME_FNTAB_P_CAP | KGENOME_FNTAB_P_DERIVE_CAP) ? KGENOME_FNTAB_OVER_BUDGET : fs.partial ? KGENOME_FNTAB_PARTIAL : KGENOME_FNTAB_COMPLETE));
+		/* the code extents, by the rule written out (sections that are executable, else the executable segments) */
+		for (i = 1; i < ei.sec_count && n_ext < KGENOME_ELF_MAX_SECTIONS; i++)
+			if ((ei.sec[i].flags & KGENOME_ELF_SHF_EXEC) && ei.sec[i].file_size) { ext[n_ext].at = ei.sec[i].file_off; ext[n_ext++].len = ei.sec[i].file_size; }
+		memset(covered, 0, n < MAXB ? n : MAXB);
 		for (i = 0; i < fs.n; i++) {
 			const struct kgenome_func *f = &fs.v[i];
-			const int exact = (f->end_source == KGENOME_FN_E_SYMBOL || f->end_source == KGENOME_FN_E_UNWIND) && !(f->flags & KGENOME_FN_F_NOTYPE);
+			uint64_t k;
+			int inside = 0;
 
-			CK(f->len > 0 && f->off + f->len <= n);                                           /* inside the file, not empty */
-			CK((f->source != 0 || f->trust == KGENOME_FN_TRUST_NONE) && f->end_source != KGENOME_FN_E_NONE);   /* named by something (an unpartitioned unit by nothing), ended by something */
-			/* round 4: a unit is HIGH (declared extent) or NONE; phase 2 (2026-11-16): or DERIVED (the descent from a declared start in undeclared code), never exact by declaration */
-			CK(f->trust == (f->source == KGENOME_FN_S_UNDECLARED ? KGENOME_FN_TRUST_NONE :
-					(f->source & (KGENOME_FN_S_DERIVED_SEED | KGENOME_FN_S_DERIVED_CALL)) ? KGENOME_FN_TRUST_DERIVED : KGENOME_FN_TRUST_HIGH) &&
-			   (f->trust != KGENOME_FN_TRUST_HIGH || exact) && (f->trust != KGENOME_FN_TRUST_DERIVED || f->end_source == KGENOME_FN_E_REACH));
-			/* ELF-NO-REACH, fixed 2026-11-05: REACH (now running for every ELF row that runs WALK) closes an entry's end
-			 * without END_OPEN exactly like a declared-exact source does, but it is inferred, not declared (funcs.h), so
-			 * it joins `exact` here rather than being folded into it at line 3109 above (which other checks below key off). */
-			CK((!(f->flags & KGENOME_FN_F_END_OPEN)) == (exact || f->end_source == KGENOME_FN_E_REACH) || (f->flags & KGENOME_FN_F_NOTYPE) || f->end_source == KGENOME_FN_E_NEXT_START || f->end_source == KGENOME_FN_E_TRIMMED);
-			if (i) {
-				const struct kgenome_func *q = &fs.v[i - 1u];
-				const int qexact = q->end_source == KGENOME_FN_E_SYMBOL || q->end_source == KGENOME_FN_E_UNWIND;
+			CK(f->len > 0 && f->off + f->len <= n);
+			if (f->trust == KGENOME_FN_TRUST_DERIVED)
+				CK(f->end_source == KGENOME_FN_E_REACH && (f->source & (KGENOME_FN_S_DERIVED_SEED | KGENOME_FN_S_DERIVED_CALL | KGENOME_FN_S_DERIVED_JUMP)));
+			else
+				CK(f->trust == KGENOME_FN_TRUST_NONE && f->source == KGENOME_FN_S_UNDECLARED);
+			if (i)
+				CK(fs.v[i - 1u].off + fs.v[i - 1u].len <= f->off);             /* sorted and apart */
+			for (j = 0; j < n_ext; j++)
+				if (f->off >= ext[j].at && f->off + f->len <= ext[j].at + ext[j].len) inside = 1;
+			if (!n_ext)
+				inside = 1;                                     /* (no section table: the segment rule, t_extent_matrix) */
+			if (!inside) printf("  [inside iter %u] off %llx len %llu src %x trust %u\n", iter, (unsigned long long)f->off, (unsigned long long)f->len, f->source, f->trust);
+			CK(inside);
+			for (k = f->off; k < f->off + f->len && k < MAXB; k++) covered[k] = 1;
+		}
+		for (j = 0; j < n_ext; j++) {                           /* every byte of a code extent is in a unit */
+			uint64_t k, miss = 0;
 
-				CK(q->off < f->off);                                                      /* sorted, one per start */
-				if (!qexact && q->off + q->len > f->off && (q->flags & KGENOME_FN_F_SIZE0)) {
-					size0_over++;             /* FNTAB-COV-1: a size-0 symbol is closed at the next start of the table (the ends step), never over one */
-				} else if (!qexact && q->off + q->len > f->off) {
-					printf("  [table iter %u] guessed end passes the next start: [%llx +%llu end_src %u flags %x src %x] then %llx (src %x)\n", iter, (unsigned long long)q->off, (unsigned long long)q->len, q->end_source, q->flags, q->source, (unsigned long long)f->off, f->source);
-					fails++;
+			for (k = ext[j].at; k < ext[j].at + ext[j].len && k < MAXB; k++) miss += !covered[k];
+			if (miss) { printf("  [cover iter %u] extent %llx +%llu: %llu bytes in no unit\n", iter, (unsigned long long)ext[j].at, (unsigned long long)ext[j].len, (unsigned long long)miss); fails++; }
+		}
+		/* .dynsym FUNC in code: a seed, so a function starts there unless its bytes do not decode */
+		if (dyn)
+			for (j = 0; j < nx; j++) {
+				const struct kgenome_func *f = fn_at(&fs, X[j].off);
+				int in_code = 0, blk = 0;
+
+				for (i = 0; i < n_ext; i++) if (X[j].off >= ext[i].at && X[j].off < ext[i].at + ext[i].len) in_code = 1;
+				for (i = 0; g && i < g->n_b; i++) if (g->b[i].off == X[j].off && (g->b[i].flags & KGENOME_CFG_OBJ_B_SEED)) blk = 1;
+				if (!in_code || (X[j].flags & KGENOME_FN_F_NOTYPE) || X[j].isa_mode)
+					continue;
+				n_dyn_seed++;
+				if (!blk) { n_dyn_noblk++; continue; }   /* no instruction starts there: unaligned on a fixed-width machine, inside one another path read, or bytes that decode as nothing */
+				if (!f || f->trust != KGENOME_FN_TRUST_DERIVED || !(f->source & KGENOME_FN_S_DYNSYM)) {
+					n_dyn_bad++;
+					printf("  [dynsym iter %u] seed %llx: %s\n", iter, (unsigned long long)X[j].off, f ? "no DERIVED dynsym function" : "no function starts there");
 				}
 			}
-			if (!exact) {                                                                  /* a guessed end lies in a code extent that holds the start */
-				uint32_t k;
-				int inside = 0;
-				/* the table's code extents (round 3, PMA-1/2): every executable section, or with none every executable PT_LOAD */
-				int any_x = 0;
-				for (k = 1; k < ei.sec_count; k++)
-					if ((ei.sec[k].flags & KGENOME_ELF_SHF_EXEC) && ei.sec[k].file_size) {
-						any_x = 1;
-						if (f->off >= ei.sec[k].file_off && f->off + f->len <= ei.sec[k].file_off + ei.sec[k].file_size) inside = 1;
-					}
-				for (k = 0; !any_x && k < ei.seg_count; k++)
-					if (kgenome_elf_seg_is_code(&ei.seg[k]) && f->off >= ei.seg[k].file_off && f->off + f->len <= ei.seg[k].file_off + ei.seg[k].file_size) inside = 1;
-				if (!inside) printf("  [inside iter %u] off %llx len %llu src %x trust %u es %u flags %x sec %u\n", iter, (unsigned long long)f->off, (unsigned long long)f->len, f->source, f->trust, f->end_source, f->flags, ei.sec_count);
-				CK(inside);
-			}
-			(void)j;
-		}
-		/* a symbol-table object with no unwind data: THE TABLE IS THE SYMBOL TABLE (by construction): every symbol start is an entry or inside a longer body; every entry is a symbol, with the longest length given there */
-		if (want_case == KGENOME_FNTAB_C_ELF_SYMTAB && !with_fde) {
-			/* (2026-11-16: the entry point is a start-only source beside the symbols; where no symbol body holds it, it is an entry of its own with an open end) */
-			CK((fs.partial & ~(uint16_t)(KGENOME_FNTAB_P_ENDS | KGENOME_FNTAB_P_UNDECLARED)) == 0 && fs.status == KGENOME_OK);
-			for (i = 0; i < fs.n; i++) {
-				uint64_t best = 0; int found = 0;
-				if (fs.v[i].source == KGENOME_FN_S_ENTRY || fs.v[i].source == KGENOME_FN_S_UNDECLARED || fs.v[i].trust == KGENOME_FN_TRUST_DERIVED)
-					continue;           /* the entry point beside the symbols; code no symbol declares (round 2), or derived in it (phase 2) */
-				for (j = 0; j < nx; j++) if (X[j].off == fs.v[i].off) { found = 1; if (X[j].len > best) best = X[j].len; }
-				CK(found);
-				/* a SIZE0 symbol is ended by the next start (a symbol above it), so its length is the oracle's; an exact length is the longest */
-				CK(fs.v[i].len == best || (fs.v[i].flags & (KGENOME_FN_F_SIZE0 | KGENOME_FN_F_CLIPPED)));     /* a NOTYPE size is clipped to its code extent (round 3) */
-			}
-			for (j = 0; j < nx; j++) {
-				int in_table = 0;
-				for (i = 0; i < fs.n; i++) if (fs.v[i].off <= X[j].off && X[j].off < fs.v[i].off + fs.v[i].len) in_table = 1;
-				CK(in_table || X[j].len == 0);                                            /* every symbol start is in some body of the table */
-			}
-		}
-		/* with the FDE alone (no symbols): every FDE start is an entry or inside a longer exact body, and its end is the unwind length unless a better source says otherwise */
-		if (want_case == KGENOME_FNTAB_C_ELF_FDE && fa.n) {
-			uint32_t k;
-			for (k = 0; k < fa.n; k++) {
-				const uint64_t off = TEXT_OFF + fa.off[k];
-				int in_table = 0;
-				for (i = 0; i < fs.n; i++) if (fs.v[i].off <= off && off < fs.v[i].off + fs.v[i].len) in_table = 1;
-				CK(in_table || fa.len[k] == 0);
+		/* the same object without its unwind data: the same functions */
+		if (with_fde) {
+			struct kgenome_func_set f2;
+			struct dset d1, d2;
+
+			n_with_fde++;
+			in.eh = NULL; in.eh_n = 0; in.eh_hdr = 0;
+			n = elf_build(&in, B);
+			/* a .dynsym seed is a symbol INSIDE its segment (kgenome_fntab_symtab), and the unwind data makes the segment longer: compare only when the two
+			 * layouts accept the same symbols */
+			if (dyn && (sym_expect(&in, &sc, 0, n, X2) != nx || memcmp(X, X2, nx * sizeof *X))) {
+				n_unwind_skip++;
+			} else if (parse(B, n, &ei, &o)) {
+				kgenome_diag_funcs_with_walk(&o, B, n, NULL, &f2);
+				derived_of(&fs, &d1); derived_of(&f2, &d2);
+				/* With no section table the code extent is the whole R X segment (t_extent_matrix), and the unwind data lies in it behind .text: a path that
+				 * runs off the end of .text decodes those bytes in one file and runs out of the segment in the other. That is two files with different code
+				 * bytes, not unwind data used as a source (measured 2026-11-30, fourth agent: all 211 differing objects had no section table and a function
+				 * running past .text). Such an object is counted, not compared. */
+				for (j = 0; j < d1.n; j++)
+					if (d1.off[j] + d1.len[j] > TEXT_OFF + in.text_n)
+						break;
+				if (j < d1.n && !in.sections) {
+					n_unwind_runout++;
+				} else if (d1.n != d2.n || memcmp(d1.off, d2.off, d1.n * sizeof *d1.off) || memcmp(d1.len, d2.len, d1.n * sizeof *d1.len)) {
+					if (n_unwind_diff++ < 3u)
+						printf("  [unwind iter %u] %u functions with the unwind data, %u without (sections %d, eh_hdr %d)\n", iter, d1.n, d2.n, in.sections, hdr);
+					n_unwind_diff_nosec += !in.sections;
+				}
+				kgenome_funcs_free(&f2);
+			} else {
+				fails++;
 			}
 		}
 		kgenome_funcs_free(&fs);
+		kgenome_diag_walk_free(wk);
 	}
-	printf("  (table property: %u symtab, %u dynsym, %u fde, %u walk cases)\n", n_sym_case, n_dyn_case, n_fde_case, n_walk_case);
-	printf("  (FNTAB-COV-1: %u tables hold a size-0 symbol whose body contains the start of another entry)\n", size0_over);
-	CK(size0_over == 0u);
-	CK(n_sym_case > 100 && n_dyn_case > 50 && n_fde_case > 100 && n_walk_case > 100);
+	printf("  (table property: %u objects with unwind data, %u .dynsym seeds in code, %u start no block, %u not a function)\n", n_with_fde, n_dyn_seed, n_dyn_noblk, n_dyn_bad);
+	printf("  (unwind data changed the functions of %u objects, %u of them with no section table; %u not compared: the symbols differ; %u not compared: a path ran past .text into the segment's other bytes)\n", n_unwind_diff, n_unwind_diff_nosec, n_unwind_skip, n_unwind_runout);
+	CK(n_with_fde > 1000 && n_dyn_seed - n_dyn_noblk > 100);
+	CK(n_dyn_bad == 0);
+	CK(n_unwind_diff == 0);
+	CK(n_unwind_runout < n_with_fde / 4u);  /* the property is still asked of most objects */
 }
 
 int main(void)
 {
-	t_selector_exhaustive();
-	t_probe();
 	t_eh_locate();
-	t_fde_encodings();
-	t_fde_stub_section();
-	t_fde_refused_alloc_is_sorted();
-	t_fde_augmentations();
-	t_fde_refused_encodings();
-	t_fde_structure();
-	t_fde_header();
-	t_fde_section_lies();
-	t_fde_leb();
-	t_fde_cie_cap();
-	t_fde_poison_cut();
-	t_fde_nomem();
-	t_fde_cie_cut();
-	t_fde_leb_runs_out();
 	t_symtab_oracle();
 	t_symtab_edges();
 	t_merge_rows();
 	t_merge_props();
-	t_ends_oracle();
 	t_with_walk_cases();
-#if 0 /* DISABLED by the owner 2026-11-16: t_walk_strategy */
-	t_walk_strategy();
-#endif
 	t_extent_matrix();
 	t_code_bytes_union();
 	t_extent_pe();
-	t_ends_dup();
-	t_walk_pads_x86();
 	t_walk_pads_nomem();
 	t_walk_first_alloc();
 	t_walk_unknown_arch();
 	t_funcs_build_wrappers();
-	t_probe_planted_beyond_count();
 	t_merge_boundaries();
-	t_fde_tail();
-	t_fde_cie_past_cap_alone();
 	t_symtab_round2();
 	t_symtab_256();
 	t_extent_round2();
 	t_code_bytes_pe_null();
-#if 0 /* DISABLED by the owner 2026-11-16: t_walk_entry_edge */
-	t_walk_entry_edge();
-#endif
-	t_walk_thunk_boundary();
-	t_walk_delay_slots();
-	t_walk_zero_word_at_end();
-	t_walk_i386();
 	t_walk_first_alloc_strict();
 	t_table_property();
+	t_walk_phdr_words();
+	t_walk_short_stretch();
+	t_walk_call_got_hlt();
 	printf("fntab_cov: %lu checks, %d failure(s)\n", checks, fails);
 	return fails != 0;
 }

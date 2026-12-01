@@ -252,7 +252,7 @@ static void p1(void)
 
 /* ---- P2 ------------------------------------------------------------------------------------------------------------------------- */
 
-/* four independent functions, each ending in ret; the entry is the first function laid out */
+/* four independent functions, each ending in ret; the entry calls each of them (2026-11-30: D3) */
 static void fn_body(struct ds_code *c, unsigned which)
 {
 	switch (which) {
@@ -310,9 +310,24 @@ static void p2(void)
 
 		permute(idx, p);
 		code.n = 0;
-		for (k = 0; k < 4u; k++) {
-			fn_body(&code, p[k]);
+		/* FLIP 2026-11-30 (owner D3: code no path reaches is not decoded by any reader): the entry calls the four functions, in the order of the
+		 * functions (0 1 2 3) whatever the layout, then exits - four functions laid out with nothing calling three of them were one function and
+		 * three unreached bodies, so the layout changed what was code. The property is the same: the graph does not follow the layout. */
+		{
+			unsigned at[4], call0, m;
+
+			call0 = code.n;
+			for (k = 0; k < 4u; k++)
+				ds_call_to(&code, 0);           /* patched below */
+			ds_exit_sys(&code);
 			ds_pad(&code, 16);
+			for (k = 0; k < 4u; k++) {
+				at[p[k]] = code.n;
+				fn_body(&code, p[k]);
+				ds_pad(&code, 16);
+			}
+			for (m = 0; m < 4u; m++)
+				ds_p32(code.b, call0 + 5u * m + 1u, (uint32_t)(at[m] - (call0 + 5u * m + 5u)));
 		}
 		n = ds_elf64(img, &code, 0x3e);
 		memset(&o, 0, sizeof o);

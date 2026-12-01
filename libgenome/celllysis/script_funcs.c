@@ -17,7 +17,7 @@
  * object, same convention as `value`/`shndx`). Zero length is an anonymous function where the
  * language allows one (PHP's `function (...) {...}`, a bare perl `sub {...}`, a JS function
  * expression) and kof_func_name names it `block_<line>` instead (2026-11-06) - never the binary's
- * own fcn_<offset>, which no script word implies.
+ * own block_<offset>, which no script word implies.
  *
  * A keyword's HEADER is matched forward from it: each run of it bounded (FN_LOOKAHEAD), each
  * parenthesised list looked up in the text's one paren table (built once, SP-13). Its BODY is not

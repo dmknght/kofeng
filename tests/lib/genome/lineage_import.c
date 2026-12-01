@@ -46,7 +46,7 @@ static void t_generated(void)
 			if (!sc.s)
 				continue;
 			cnt = kgenome_diag_scan_count(sc.s);
-			CK(cnt == (uint32_t)p.nsite);
+			CK(cnt == lg_reached_sites(&p));
 			for (s = 0; s < p.nsite; s++) {
 				int found = 0;
 
@@ -61,7 +61,7 @@ static void t_generated(void)
 					CK((h->bits & KGENOME_DIAG_H_SYMREF) && h->symref < g.n &&
 					   !strcmp((const char *)g.b + h->symref, lg_import_name(target, p.site_api[s])));
 				}
-				CK(found == 1);
+				CK(found == lg_site_reached(&p, s));     /* FLIP 2026-11-30 (D3): a call in the dead region is not decoded, no node */
 			}
 			nodes += cnt;
 			kgenome_diag_scan_free(sc.s);
@@ -69,7 +69,11 @@ static void t_generated(void)
 	printf("lineage_import: %ld nodes of generated programs checked\n", nodes);
 }
 
-/* The programs the generator does not make: a tail jump to a stub and one through a slot, written here. */
+/*
+ * The programs the generator does not make: a tail jump to a stub and one through a slot, written here. FLIP 2026-11-30 (D3: code no path reaches is
+ * not decoded by any reader): the two jumps were appended after the program's last `ret`, where nothing reaches them, and were found by a reader of
+ * the whole text; they are now reached from the entry point (`test; jz <slot jump>; jmp <stub>`), the shape of a function that ends in either.
+ */
 static void t_tails(void)
 {
 	static struct lg_img g;
@@ -80,7 +84,8 @@ static void t_tails(void)
 	for (target = LG_T_ELF64; target <= LG_T_ELF32; target++) {
 		struct lg_rng r = { 0x1234567u + (uint64_t)target };
 		struct lg_scan sc;
-		uint32_t at_stub, at_slot, i, cnt;
+		uint32_t at_entry, at_stub, at_slot, i, cnt;
+		int to_slot;
 
 		memset(&p, 0, sizeof p);
 		p.nf = 1;
@@ -88,12 +93,19 @@ static void t_tails(void)
 		p.fn[0].dead = -1;
 		CK(lg_codegen(&c, &p, &r, target));
 		la_align(&c.a, 16);
+		at_entry = c.a.n;
+		to_slot = la_label(&c.a);
+		la_test(&c.a, LA_AX);
+		la_jcc_label(&c.a, 4u, to_slot);
 		at_stub = c.a.n;
 		la_jmp_sym(&c.a, LG_SYM_STUB(1));       /* a tail jump to the stub of socket */
 		la_align(&c.a, 16);
+		la_bind(&c.a, to_slot);
 		at_slot = c.a.n;
 		la_jmp_slot(&c.a, LG_SYM_SLOT(2));      /* and one through the slot of accept itself */
 		CK(la_resolve_labels(&c.a));
+		c.fn_off[0] = at_entry;                 /* the entry point: the code above */
+		c.fn_end[0] = c.a.n;
 		CK(lg_build(&g, &c, &r, 0));
 		CK(lg_scan(&sc, &g, target, 0));
 		cnt = kgenome_diag_scan_count(sc.s);

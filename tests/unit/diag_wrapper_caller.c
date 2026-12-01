@@ -47,6 +47,11 @@ static void put16(uint8_t *b, unsigned at, uint16_t v)
 }
 
 /* A 32-bit ELF whose one executable segment holds `code`, entry at +0x54. */
+/* The entry, an offset in `code` (0 unless a case sets it). FLIP 2026-11-30 (owner D3: code no path reaches is not decoded by any reader): a case whose
+ * helper comes first and whose caller comes after it names the CALLER as the entry - an entry at the helper reached the helper alone (it returns), and
+ * the caller, which is the case, was no code. */
+static uint32_t g_entry;
+
 static uint64_t elf32(uint8_t *b, uint64_t cap, const uint8_t *code, uint64_t n)
 {
 	memset(b, 0, (size_t)cap);
@@ -54,7 +59,7 @@ static uint64_t elf32(uint8_t *b, uint64_t cap, const uint8_t *code, uint64_t n)
 	put16(b, 16, 2);
 	put16(b, 18, 3);                /* EM_386  */
 	put32(b, 20, 1);
-	put32(b, 24, 0x8048054u);
+	put32(b, 24, 0x8048054u + g_entry);
 	put32(b, 28, 52);
 	put16(b, 40, 52);
 	put16(b, 42, 32);
@@ -276,7 +281,9 @@ int main(void)
 		callrel(code, 36, 29);                              /* call the stub */
 		code[41] = 0x83; code[42] = 0xc4; code[43] = 0x04;
 		code[44] = 0xc3;
+		g_entry = 34u;
 		n = elf32(b, sizeof b, code, 45);
+		g_entry = 0;
 		s = scan(b, n, &ctx, "jump stub");
 		for (i = 0; s && i < count(s); i++) {
 			const struct kgenome_diag_hit *h = kgenome_diag_scan_at(s, i);
@@ -384,7 +391,9 @@ int main(void)
 		code[13] = 0xba; put32(code, 14, 3);                /* mov edx,3    */
 		callrel(code, 18, 0);
 		code[23] = 0xc3;
+		g_entry = 8u;
 		n = elf32(b, sizeof b, code, 24);
+		g_entry = 0;
 		s = scan(b, n, &ctx, "arguments in registers");
 		for (i = 0; s && i < count(s); i++) {
 			const struct kgenome_diag_hit *h = kgenome_diag_scan_at(s, i);
@@ -424,7 +433,9 @@ int main(void)
 		callrel(code, 24, 0);
 		code[29] = 0x83; code[30] = 0xc4; code[31] = 0x08;
 		code[32] = 0xc3;
+		g_entry = 20u;
 		n = elf32(b, sizeof b, code, 33);
+		g_entry = 0;
 		s = scan(b, n, &ctx, "two paths");
 		for (i = 0; s && i < count(s); i++) {
 			const struct kgenome_diag_hit *h = kgenome_diag_scan_at(s, i);

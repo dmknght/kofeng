@@ -291,8 +291,9 @@ struct refg {
 	uint32_t (*succ)[2];
 	uint8_t  *reach;
 	uint32_t n_blk, n_edge;
+	uint32_t *ncall;        /* nb or NULL (none): the calls of each block that are no system call - nodes of the signed shape (cfg_sign.c, THE SHAPE GRAPH) */
 };
-static CK_UNUSED void refg_free(struct refg *r) { free(r->first_op); free(r->term); free(r->succ); free(r->reach); memset(r, 0, sizeof *r); }
+static CK_UNUSED void refg_free(struct refg *r) { free(r->first_op); free(r->term); free(r->succ); free(r->reach); free(r->ncall); memset(r, 0, sizeof *r); }
 
 static CK_UNUSED int op_is_term(const struct isa_t *isa, const struct op *o)
 {
@@ -455,55 +456,86 @@ static CK_UNUSED int rcmp32(const void *a, const void *b)
 struct refsig {
 	uint64_t canon;                 /* the survey's sorted fold */
 	uint32_t n_key, key[KGENOME_CFG_KEYS];
-	uint32_t n_el;                  /* elements before the sketch (= reachable blocks) */
+	uint32_t n_el;                  /* elements before the sketch (= nodes of the shape) */
 	uint32_t *el;                   /* all n_el elements, sorted, with repeats of equal u32 kept */
 };
 
-/* The survey harness' algorithm on the reference graph: degrees over reachable edges, label = (in, out, term), `rounds` WL rounds, sort the
- * labels, fold, pair each label with its occurrence index, take the 32 smallest distinct high words. */
+/*
+ * The survey harness' algorithm on the reference graph, over the SHAPE written out from the owner's words (2026-11-30, "cfg bao gồm cả callee"): a
+ * reachable block with c calls is a chain of 1 + c nodes (head term FALL, a call term 7, the last node term 7 when the block falls, else the block's term + 8;
+ * a block with no call is one node of its own term), the chain's last node holding the block's successors. Then: degrees over the nodes' edges, label = (in,
+ * out, term), `rounds` WL rounds, sort the labels, fold with (nodes, edges), pair each label with its occurrence index, the 32 smallest distinct high words.
+ * Spelled independently of cfg_sign.c (node table first, then the edges by a second pass over the blocks, a sort instead of a hash table).
+ */
 static CK_UNUSED void ref_sign(const struct refg *g, unsigned rounds, struct refsig *s)
 {
-	uint32_t b, i, *indeg = calloc(g->nb, sizeof *indeg), nr = 0, run = 0, m = 0;
-	uint64_t *cur = calloc(g->nb, sizeof *cur), *nxt = calloc(g->nb, sizeof *nxt), *sp = calloc(g->nb, sizeof *sp), *ss = calloc(g->nb, sizeof *ss);
-	uint64_t *lab, h;
+	uint32_t b, i, k, nn = 0, ne = 0, nr = 0, run = 0, m = 0, *first = calloc(g->nb + 1u, sizeof *first);
+	uint32_t *indeg, (*succ)[2];
+	uint8_t *term;
+	uint64_t *cur, *nxt, *sp, *ss, *lab, h;
 
 	memset(s, 0, sizeof *s);
 	for (b = 0; b < g->nb; b++)
-		if (g->reach[b])
-			for (i = 0; i < 2; i++)
-				if (g->succ[b][i] != KGENOME_CFG_NONE)
-					indeg[g->succ[b][i]]++;
+		if (g->reach[b]) {
+			first[b] = nn;
+			nn += 1u + (g->ncall ? g->ncall[b] : 0u);
+		}
+	indeg = calloc(nn + 1u, sizeof *indeg);
+	succ = calloc(nn + 1u, sizeof *succ);
+	term = calloc(nn + 1u, 1);
+	cur = calloc(nn + 1u, sizeof *cur); nxt = calloc(nn + 1u, sizeof *nxt); sp = calloc(nn + 1u, sizeof *sp); ss = calloc(nn + 1u, sizeof *ss);
 	for (b = 0; b < g->nb; b++) {
-		unsigned od = (g->succ[b][0] != KGENOME_CFG_NONE) + (g->succ[b][1] != KGENOME_CFG_NONE);
+		const uint32_t c = g->ncall ? g->ncall[b] : 0u;
 
 		if (!g->reach[b])
 			continue;
-		cur[b] = rmix(rmix(rmix(7u, indeg[b]), od), g->term[b]);
+		for (k = 0; k <= c; k++) {
+			const uint32_t v = first[b] + k;
+
+			succ[v][0] = succ[v][1] = KGENOME_CFG_NONE;
+			if (k < c) {
+				succ[v][1] = v + 1u;
+				term[v] = k ? 7u : KGENOME_CFG_T_FALL;
+			} else {
+				term[v] = !c ? g->term[b] : g->term[b] == KGENOME_CFG_T_FALL ? 7u : (uint8_t)(g->term[b] + 8u);
+				for (i = 0; i < 2; i++)
+					if (g->succ[b][i] != KGENOME_CFG_NONE)
+						succ[v][i] = first[g->succ[b][i]];
+			}
+		}
+	}
+	for (k = 0; k < nn; k++)
+		for (i = 0; i < 2; i++)
+			if (succ[k][i] != KGENOME_CFG_NONE) {
+				indeg[succ[k][i]]++;
+				ne++;
+			}
+	for (k = 0; k < nn; k++) {
+		const unsigned od = (unsigned)(succ[k][0] != KGENOME_CFG_NONE) + (unsigned)(succ[k][1] != KGENOME_CFG_NONE);
+
+		cur[k] = rmix(rmix(rmix(7u, indeg[k]), od), term[k]);
 	}
 	while (rounds--) {
-		memset(sp, 0, g->nb * sizeof *sp);
-		memset(ss, 0, g->nb * sizeof *ss);
-		for (b = 0; b < g->nb; b++)
-			if (g->reach[b])
-				for (i = 0; i < 2; i++) {
-					const uint32_t t = g->succ[b][i];
+		memset(sp, 0, (nn + 1u) * sizeof *sp);
+		memset(ss, 0, (nn + 1u) * sizeof *ss);
+		for (k = 0; k < nn; k++)
+			for (i = 0; i < 2; i++) {
+				const uint32_t t = succ[k][i];
 
-					if (t == KGENOME_CFG_NONE)
-						continue;
-					ss[b] += rmix(cur[t], 2u);
-					sp[t] += rmix(cur[b], 1u);
-				}
-		for (b = 0; b < g->nb; b++)
-			if (g->reach[b])
-				nxt[b] = rmix(rmix(cur[b], sp[b]), ss[b]);
-		memcpy(cur, nxt, g->nb * sizeof *cur);
+				if (t == KGENOME_CFG_NONE)
+					continue;
+				ss[k] += rmix(cur[t], 2u);
+				sp[t] += rmix(cur[k], 1u);
+			}
+		for (k = 0; k < nn; k++)
+			nxt[k] = rmix(rmix(cur[k], sp[k]), ss[k]);
+		memcpy(cur, nxt, nn * sizeof *cur);
 	}
-	lab = malloc((size_t)(g->n_blk ? g->n_blk : 1u) * sizeof *lab);
-	for (b = 0; b < g->nb; b++)
-		if (g->reach[b])
-			lab[nr++] = cur[b];
+	lab = malloc((size_t)(nn ? nn : 1u) * sizeof *lab);
+	for (k = 0; k < nn; k++)
+		lab[nr++] = cur[k];
 	qsort(lab, nr, sizeof *lab, rcmp64);
-	h = rmix(rmix(0x5151u, g->n_blk), g->n_edge);
+	h = rmix(rmix(0x5151u, nn), ne);
 	for (i = 0; i < nr; i++)
 		h = rmix(h, lab[i]);
 	s->canon = h;
@@ -518,7 +550,7 @@ static CK_UNUSED void ref_sign(const struct refg *g, unsigned rounds, struct ref
 		if (!i || s->el[i] != s->el[i - 1u])
 			s->key[m++] = s->el[i];
 	s->n_key = m;
-	free(indeg); free(cur); free(nxt); free(sp); free(ss); free(lab);
+	free(first); free(indeg); free(succ); free(term); free(cur); free(nxt); free(sp); free(ss); free(lab);
 }
 static CK_UNUSED void refsig_free(struct refsig *s) { free(s->el); memset(s, 0, sizeof *s); }
 
@@ -628,7 +660,8 @@ static CK_UNUSED void prog_random(const struct isa_t *isa, struct crng *r, uint3
 enum { G_EXIT, G_FALL, G_JUMP, G_COND };
 struct gspec { uint32_t nb; uint8_t kind[64]; uint32_t t[64]; uint8_t pad[64]; uint8_t calls[64]; };
 
-/* `pad` extra nops and `calls` calls go in front of the terminator: they change addresses and sizes, never the shape. */
+/* `pad` extra nops and `calls` calls go in front of the terminator: the nops change addresses and sizes, never the shape; each call is a node of the
+ * signed shape (cfg_sign.c, THE SHAPE GRAPH), so the number of calls is part of it and the calls' targets are not. */
 static CK_UNUSED void gspec_prog(const struct gspec *g, struct prog *p, uint32_t *first_op)
 {
 	uint32_t b, i, at = 0, *start = malloc((size_t)(g->nb + 1u) * sizeof *start);
@@ -706,8 +739,11 @@ static CK_UNUSED void gspec_ref(const struct gspec *g, struct refg *r)
 	r->term = calloc(g->nb, 1);
 	r->succ = calloc(g->nb, sizeof *r->succ);
 	r->reach = calloc(g->nb, 1);
+	r->ncall = calloc(g->nb, sizeof *r->ncall);
 	for (b = 0; b < g->nb; b++) {
 		const uint32_t next = b + 1u < g->nb ? b + 1u : KGENOME_CFG_NONE;
+
+		r->ncall[b] = g->calls[b];
 
 		r->succ[b][0] = r->succ[b][1] = KGENOME_CFG_NONE;
 		switch (g->kind[b]) {

@@ -72,10 +72,12 @@ static void one(int clr)
 
 	printf("PMA-5 PE x86 DLL %s\n", clr ? "with a mixed-mode CLR header (ILONLY clear)" : "without a CLR header (control)");
 	CK(ak_table(img, n, &fs));
-	/* round 4 (rule changed): the export and the entry are declared starts of the native code, not units */
-	(void)i;
-	CK((ak_start_src(&fs, 0x210, NULL) & KGENOME_FN_S_EXPORT) != 0);    /* the export */
-	CK((ak_start_src(&fs, 0x200, NULL) & KGENOME_FN_S_ENTRY) != 0);     /* the entry */
+	/* FLIP 2026-11-30 (owner: no export or loader table is a function source; they are SEEDS of the tier-1 walk, and the table is its blocks): the export and
+	 * the entry are DERIVED functions of the native code, the seed's kind kept as a source bit */
+	i = kgenome_funcs_start(&fs, 0x210);
+	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_DERIVED && (fs.v[i].source & KGENOME_FN_S_EXPORT) != 0);    /* the export */
+	i = kgenome_funcs_start(&fs, 0x200);
+	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_DERIVED && (fs.v[i].source & KGENOME_FN_S_ENTRY) != 0);     /* the entry */
 	CK(ak_uncovered(&fs, 0x200, 0x220) == 0);
 	kgenome_funcs_free(&fs);
 }

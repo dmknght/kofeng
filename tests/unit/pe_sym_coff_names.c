@@ -7,7 +7,7 @@
  * merge 136): fntab_pe_coff.c already set a COFF-sourced kgenome_func's value/shndx
  * correctly (merge 133), but kof_pe_syms_with built the KSYM block from the import and
  * export directories only, so kof_sym_name_at found no matching record and
- * kof_func_name fell back to fcn_<off> for both t_names_resolve's functions - cut == 0
+ * kof_func_name fell back to block_<off> for both t_names_resolve's functions - cut == 0
  * for cut comparisons is unaffected, this is a return-value/fallback difference.
  * GREEN here: kof_pe_syms_with also walks the file's own COFF table
  * (kgenome_pe_coff_syms, pe_coff_sym.c) and both functions resolve to their real name.
@@ -121,7 +121,7 @@ static void t_names_resolve(void)
 	CK(n >= KOF_SYM_HDRLEN);
 
 	/* GREEN here; on base/ (pre-patch) both calls return 0 and `out` reads
-	 * "fcn_00000010" / "fcn_00000180" - the exact symptom PE-SYM-NAME-GAP names. */
+	 * "block_00000010" / "block_00000180" - the exact symptom PE-SYM-NAME-GAP names. */
 	CK(kof_func_name(&l.v[0], blk, n, NULL, 0, out, sizeof out) == 1);
 	CK(!strcmp(out, "calc"));
 	CK(kof_func_name(&l.v[1], blk, n, NULL, 0, out, sizeof out) == 1);

@@ -492,7 +492,9 @@ static void t_fanin(void)
 		static const uint32_t starts[4] = { 0, 64, 128, 192 };
 		static struct kgenome_obj o;
 
-		expect_scan("W1b sweep + lineage", scan_img(elf64_fns(img, &c, starts, 4), SWEEP | KGENOME_DIAG_RUN_LINEAGE, NULL, 0, &o), 3, 0);
+		/* FLIP 2026-11-30 (owner: no symbol is a function source; D3): only the entry's function is reached (nothing calls the ones at 64 and 128, whose
+		 * symbols seed nothing), so one call of the writer is solved: one PROVEN link (it was three, one per declared function) */
+		expect_scan("W1b sweep + lineage", scan_img(elf64_fns(img, &c, starts, 4), SWEEP | KGENOME_DIAG_RUN_LINEAGE, NULL, 0, &o), 1, 0);
 	}
 	{
 		static const uint32_t starts[4] = { 0, 64, 128, 192 };
@@ -1161,7 +1163,7 @@ static void t_budget_sweep(void)
 	unsigned steps, allocs;
 	enum kgenome_status st;
 	struct kgenome_budget bud;
-	unsigned cut = 0, whole = 0;
+	unsigned cut = 0, whole = 0, edge = 0;
 
 	for (steps = 20; steps <= 2000; steps += 20) {
 		memset(&bud, 0, sizeof bud);
@@ -1171,7 +1173,10 @@ static void t_budget_sweep(void)
 			printf("  FAIL allowance %u steps: no node and status %s\n", steps, kgenome_status_name(st));
 			hk_fails++;
 		}
-		if (allocs == 1u && st != KGENOME_OK) {
+		/* 2026-11-30 (Inference, owner Q1: a path goes on after a call, so the step that makes the node is no longer the scan's last): at the one
+		 * allowance that covers the chain and not the work after it, the node is there AND the cut is said; never more than that one step */
+		edge += allocs == 1u && st == KGENOME_OVER_BUDGET;
+		if (allocs == 1u && st != KGENOME_OK && st != KGENOME_OVER_BUDGET) {
 			printf("  FAIL allowance %u steps: the node and status %s\n", steps, kgenome_status_name(st));
 			hk_fails++;
 		}
@@ -1179,6 +1184,7 @@ static void t_budget_sweep(void)
 		whole += allocs == 1u;
 	}
 	CK(cut > 0 && whole > 0);                       /* the sweep crossed the boundary both ways */
+	CK(edge <= 1u);
 }
 
 /* U1: the lineage over programs with branches and no stack slot at all. */
@@ -1254,6 +1260,29 @@ int __wrap_kgenome_cell_next(struct kgenome_cell_cur *k, const struct kgenome_ce
 {
 	cell_next_calls++;
 	return __real_kgenome_cell_next(k, sp, out);
+}
+
+/* The cursor steps the object's tier-1 walk makes by itself (its main finder reads the start routine through the cursor). FLIP 2026-11-30 (owner: the walk is
+ * the pipeline's one decode and always runs, so a scan holds one): the counter below is the sweep's work PLUS these, and the bounds are the sweep's. */
+static unsigned walk_cell_calls(const struct cb *c)
+{
+	static struct kgenome_obj o;
+	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+	uint64_t n = elf64(img, c, 0);
+	unsigned before = cell_next_calls, got;
+
+	memset(&ei, 0, sizeof ei);
+	memset(&o, 0, sizeof o);
+	if (!wk || !kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &o)) {
+		kgenome_diag_walk_free(wk);
+		return 0;
+	}
+	o.file_header = &ei;
+	(void)kgenome_diag_walk_ensure(wk, &o, img, n, 1);
+	got = cell_next_calls - before;
+	cell_next_calls = before;
+	kgenome_diag_walk_free(wk);
+	return got;
 }
 
 static unsigned funcs_calls;            /* the function table asked for (the sweep asks only where a symbol table names functions) */
@@ -1901,13 +1930,16 @@ static void t_x3_loops(void)
 	/* control: a loop that carries nothing is read once - no origin, no second pass (3 instructions and the exit's 2) */
 	c.n = 0;
 	loop = c.n; E(&c, 0x48, 0xff, 0xc9); jnz_back(&c, loop); exit_sys(&c);
-	cell_next_calls = 0;
 	{
-		struct kgenome_diag_scan *s0 = scan_cb(&c, SWEEP);
+		const unsigned w0 = walk_cell_calls(&c);
+		struct kgenome_diag_scan *s0;
 
+		cell_next_calls = 0;
+		s0 = scan_cb(&c, SWEEP);
 		CK(s0 != NULL);
 		if (s0)
 			kgenome_diag_scan_free(s0);
+		cell_next_calls -= cell_next_calls >= w0 ? w0 : cell_next_calls;     /* the walk's own steps (FLIP 2026-11-30, walk_cell_calls) */
 		if (cell_next_calls != 4u) {
 			printf("  FAIL X3 control, a loop that carries nothing: %u instructions decoded, wanted 4\n", cell_next_calls);
 			hk_fails++;
@@ -1926,8 +1958,13 @@ static void t_x3_loops(void)
 			loop = c.n; write_sys(&c); E(&c, 0x48, 0xff, 0xc9); jnz_back(&c, loop);
 		}
 		exit_sys(&c);
-		cell_next_calls = 0;
-		s = scan_cb(&c, SWEEP);
+		{
+			const unsigned w0 = walk_cell_calls(&c);
+
+			cell_next_calls = 0;
+			s = scan_cb(&c, SWEEP);
+			cell_next_calls -= cell_next_calls >= w0 ? w0 : cell_next_calls;     /* the walk's own steps (FLIP 2026-11-30, walk_cell_calls) */
+		}
 		CK(s != NULL);
 		if (!s)
 			continue;
@@ -2330,6 +2367,8 @@ static void t_x3_tail(void)
 	len[0] = c.n;
 	off[1] = c.n; write_sys(&c); ret(&c); len[1] = c.n - off[1];             /* C */
 	off[2] = c.n; here(&c, h); E(&c, 0x31, 0xc0); ret(&c); len[2] = c.n - off[2];   /* B */
+	/* (T1-D5, fixed 2026-11-30: the sweep held a walk that no reader had made yet and decoded C, which no path reaches; it makes the walk now and
+	 * steps over what no path reaches, diag_sweep.c sweep_region / sweep_window) */
 	expect_funcs("X3 tail jmp into another function", &c, off, len, 3, 0, 0);
 
 	/* control: the same bytes with the jump inside ONE function: a jmp/call/pop idiom, the code after it is reached
@@ -2359,7 +2398,9 @@ static void t_x3_tail(void)
 	here(&c, h);
 	E(&c, 0x31, 0xc0); ret(&c);
 	funcs_calls = 0;
-	expect("X3 control, stripped: code after a jmp", &c, SWEEP, 0, 1);
+	/* FLIP 2026-11-30 (owner D3: code no path reaches is not decoded by any reader): nothing jumps or calls to the write after the jmp, so it is no
+	 * node and no link (it was MAY when the sweep read the bytes linearly) */
+	expect("X3 control, stripped: code after a jmp", &c, SWEEP, 0, 0);
 	if (funcs_calls != 0u) {
 		printf("  FAIL X3 stripped: the function table was asked for %u time(s)\n", funcs_calls);
 		hk_fails++;

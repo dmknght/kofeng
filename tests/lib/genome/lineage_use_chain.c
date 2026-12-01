@@ -14,6 +14,8 @@
  *
  * LG-DIAM-2 / LGC-1 (lgfix1): the nodes are at their instructions' first bytes and the tail call is chained from the last store (rows below).
  *
+ * FLIP 2026-11-30 (owner D12 default): a relocatable object's .symtab seeds no function, so this object has none and nothing is chained (see one()).
+ *
  * LG-DIAM-1 (2026-11-26, M on diamorphine.ko give_root): the last store had its direct link flagged undrawn and NO link from the store before it, so
  * it had no drawn edge at all. The pair decision "not chained" (last store -> commit_creds on another block) was kept by zeroing the EARLIER entry's
  * class, which is also the later entry of the pair before it; the second pass then saw two classes and skipped that pair. Every N >= 2 hit it; N = 1
@@ -182,7 +184,7 @@ static void one(unsigned nstore, int reg, int shape)
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
-	int prep, st[16], com, i, f;
+	int prep, st[16], com, i, f, chained;
 	char tag[64];
 
 	snprintf(tag, sizeof tag, "N=%u via %s %s", nstore, rn[reg], shape == S_TAIL ? "tail-jmp" : "join-call");
@@ -207,13 +209,25 @@ static void one(unsigned nstore, int reg, int shape)
 		st[i] = node_in(s, KGENOME_NUCLEO_ACTION_WRITE, k.store_end[i] - 8u, k.store_end[i]);
 #define EXP(c, ...) do { if (!(c)) { printf("  FAIL %s: ", tag); printf(__VA_ARGS__); printf("\n"); hk_fails++; } } while (0)
 	EXP(prep >= 0 && com >= 0, "nodes prepare %d commit %d", prep, com);
+	/* FLIP 2026-11-30 (owner D12 default, TODO(owner) at the .dynsym seed loop of diag_wrapper_reach.c; and "no symbol is a function source"): a
+	 * relocatable object's .symtab FUNC seeds nothing, so the tier-1 walk reads no code of this one and its function table is one NONE unit. The
+	 * use chain needs the function's graph (use_dominates): nothing is chained, every use keeps its direct link drawn - nothing is deleted. The
+	 * first row pins the decision: when D12 is answered the other way it fails here, and the chain rows below are the ones to restore. */
+	{
+		const struct kgenome_func_set *fs = kgenome_diag_funcs(s, &obj);
+		const uint32_t fi = fs ? kgenome_funcs_at(fs, k.store_end[0] - 8u) : KGENOME_FUNCS_NONE;
+
+		chained = fi != KGENOME_FUNCS_NONE && fs->v[fi].trust != KGENOME_FN_TRUST_NONE;
+		EXP(!chained, "D12: no function holds the stores of an ET_REL");
+	}
 	for (i = 0; i < (int)nstore; i++) {
 		EXP(st[i] >= 0, "store %d is a node", i + 1);
 		/* every store's direct link from the producer is there (drawn or not): nothing is deleted */
 		f = in_flags(s, st[i], prep, KGENOME_DIAG_KIND_PRODUCED);
 		EXP(f >= 0x100, "store %d <- prepare PRODUCED PROVEN (%d)", i + 1, f);
-		if (i == 0) {
-			EXP(f >= 0x100 && !(f & (int)KGENOME_DIAG_IN_UNDRAWN), "store 1 is drawn from the producer (%d)", f);
+		if (i == 0 || !chained) {
+			EXP(f >= 0x100 && !(f & (int)KGENOME_DIAG_IN_UNDRAWN), "store %d is drawn from the producer (%d)", i + 1, f);
+			EXP(i == 0 || in_flags(s, st[i], st[i - 1], KGENOME_DIAG_KIND_SHARED) < 0, "store %d: no chain from store %d (D12)", i + 1, i);
 		} else {
 			EXP(f >= 0x100 && (f & (int)KGENOME_DIAG_IN_UNDRAWN), "store %d's producer link is left to the chain (%d)", i + 1, f);
 			f = in_flags(s, st[i], st[i - 1], KGENOME_DIAG_KIND_SHARED);
@@ -250,7 +264,11 @@ static void one(unsigned nstore, int reg, int shape)
 	    "commit is at its instruction's first byte, of its kind");
 	for (i = 0; i < (int)nstore; i++)
 		EXP(st[i] >= 0 && kgenome_diag_scan_at(s, (uint32_t)st[i])->at == k.store_end[i] - 8u, "store %d is at its first byte", i + 1);
-	if (shape == S_TAIL && nstore) {
+	if (shape == S_TAIL && nstore && !chained) {
+		EXP(f >= 0x100 && !(f & (int)KGENOME_DIAG_IN_UNDRAWN), "tail (D12): commit drawn from the producer (%d)", f);
+		EXP(in_flags(s, com, st[nstore - 1u], KGENOME_DIAG_KIND_SHARED) < 0, "tail (D12): no chain from the last store");
+	}
+	if (shape == S_TAIL && nstore && chained) {
 		/* the last store dominates the tail call: commit is drawn from it, its producer link a fact */
 		EXP(f >= 0x100 && (f & (int)KGENOME_DIAG_IN_UNDRAWN), "tail: commit's producer link is left to the chain (%d)", f);
 		EXP(in_flags(s, com, st[nstore - 1u], KGENOME_DIAG_KIND_SHARED) >= 0x100, "tail: commit <- last store SHARED");

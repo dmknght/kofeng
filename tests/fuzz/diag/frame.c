@@ -11,12 +11,14 @@
  *   CACHE     every function of the table asked twice: one build each, the second ask the same pointer; the extent of an entry is the cache's, a shifted extent is made
  *             and given back; the bytes the cache holds are what it reports
  *   AT        kgenome_funcs_at and kgenome_funcs_start against a linear scan of the table, at every function's start, end and one byte on each side
+ *   COUNT     the early count (kgenome_frame_count) answers nothing for an object with no walk, and nothing for a NULL source or result
  *   RANGES    the further ranges of a function (kgenome_funcs_set_ranges / _n_ranges / _range): each part answered by its function, in offset order, by kgenome_funcs_at too
  */
 #include "diag_seed.h"
 
 #include <phenotype/frame.h>
 #include <genotype/image/funcs.h>
+#include <genotype/image/offmap.h>
 
 static void seeds(struct fz_corpus *c)
 {
@@ -51,6 +53,13 @@ static int frame_ok(struct fz_ctx *c, const struct kgenome_frame *f, uint64_t le
 	}
 	FZ_CHECK(c, sum == f->n_insn, "the blocks hold another number of instructions than the frame counts");
 	return 1;
+}
+
+/* An observer that counts what the shared reader serves (a NULL is a byte that decoded as nothing). */
+static void count_insn(void *user, const struct kgenome_cell_insn *in)
+{
+	(void)in;
+	(*(uint64_t *)user)++;
 }
 
 static uint32_t def_at(const struct kgenome_func_set *fs, uint64_t off)
@@ -160,6 +169,15 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 		kgenome_frame_release(&f1, NULL);
 	}
 	{
+		/* THE EARLY COUNT with no walk (this object has none: tests/lib/genome/cfg_shape.c holds it against a real one): it never answers counts, whatever the extent */
+		struct kgenome_frame_count fc;
+		const uint64_t o = in[1] % (len + 2u), l = in[2] % (len + 2u);
+
+		fc.n_blk = fc.n_call = 7u;
+		FZ_CHECK(c, !kgenome_frame_count(&s, o, l, &fc) && !fc.n_blk && !fc.n_call, "an early count with no walk");
+		FZ_CHECK(c, !kgenome_frame_count(NULL, o, l, &fc) && !kgenome_frame_count(&s, o, l, NULL), "an early count of nothing");
+	}
+	{
 		void *blk = kgenome_cfg_alloc(NULL, 24u);
 
 		kgenome_cfg_release(NULL, blk, 24u);              /* the one allocation through the caller's allocator (NULL: malloc and free) */
@@ -227,6 +245,65 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 				FZ_CHECK(c, kgenome_funcs_range(&fs, i, nr).fn == KGENOME_FUNCS_NONE, "a range past the last exists");
 			}
 			FZ_CHECK(c, tot == fs.n + np, "the ranges do not add up to the table and its parts");
+			/* THE FUNCTIONS THROUGH A BOUNDARY TABLE (kgenome_funcs_remap_offmap): a table whose marks are every function's and part's ends and whose answers
+			 * shrink a gap the bytes pick (a monotone collapse, as the normaliser's): every function kept is at its two answers, in order, none of length 0,
+			 * and every part kept is its function's at its two answers */
+			{
+				uint64_t mk[2u * 40u + 16u], to[2u * 40u + 16u], drop = 0;
+				uint32_t nm = 0, a2, b2;
+				struct kgenome_offmap om;
+				struct kgenome_func_set vo;
+
+				for (i = 0; i < fs.n && nm + 2u <= 80u; i++) {
+					mk[nm++] = v[i].off;
+					mk[nm++] = v[i].off + v[i].len;
+				}
+				for (k = 0; k < fs.n_rng && nm + 2u <= sizeof mk / sizeof mk[0]; k++) {
+					mk[nm++] = fs.rng[k].off;
+					mk[nm++] = fs.rng[k].off + fs.rng[k].len;
+				}
+				for (a2 = 1; a2 < nm; a2++)             /* sorted, unique */
+					for (b2 = a2; b2 && mk[b2 - 1u] > mk[b2]; b2--) {
+						const uint64_t t = mk[b2]; mk[b2] = mk[b2 - 1u]; mk[b2 - 1u] = t;
+					}
+				for (a2 = b2 = 0; a2 < nm; a2++)
+					if (!b2 || mk[a2] != mk[b2 - 1u])
+						mk[b2++] = mk[a2];
+				nm = b2;
+				for (a2 = 0; a2 < nm; a2++) {           /* the gap before each mark loses up to what the bytes say */
+					const uint64_t gap = a2 ? mk[a2] - mk[a2 - 1u] : mk[0];
+
+					drop += gap ? in[(a2 + 5u) % n] % (gap + 1u) : 0u;
+					to[a2] = mk[a2] - drop;
+				}
+				om = (struct kgenome_offmap){ .from = mk, .to = to, .n = nm, .from_end = nm ? mk[nm - 1u] : 0u, .to_end = nm ? to[nm - 1u] : 0u };
+				kgenome_funcs_remap_offmap(&fs, &om, &vo);
+				FZ_CHECK(c, vo.n <= fs.n && (vo.status == KGENOME_OK || vo.status == KGENOME_NOMEM), "the remap made functions or said a status of its own");
+				for (i = 0, a2 = 0; vo.status == KGENOME_OK && i < fs.n; i++) {        /* (a refused allocation, the driver's k-th: NOMEM, nothing to compare) each function kept is the next of the parent's whose answers are apart, at them */
+					const uint64_t o0 = kgenome_offmap_at(&om, v[i].off), o1 = kgenome_offmap_at(&om, v[i].off + v[i].len);
+
+					if (o1 <= o0)
+						continue;
+					FZ_CHECK(c, a2 < vo.n && vo.v[a2].off == o0 && vo.v[a2].len == o1 - o0, "a function is not at its two answers");
+					a2++;
+				}
+				FZ_CHECK(c, vo.status != KGENOME_OK || (a2 == vo.n && vo.n_rng <= fs.n_rng), "the remap kept a function no answer gives, or more parts than the parent has");
+				for (k = 0; k < vo.n_rng; k++)
+					FZ_CHECK(c, vo.rng[k].fn < vo.n && vo.rng[k].len > 0u, "a remapped part is no function's or empty");
+				kgenome_funcs_free(&vo);
+			}
+			/* THE INSTRUCTIONS OF A FUNCTION over its ranges (kgenome_frame_code_run): every part here is past the object, so none is read - one range,
+			 * the hull the entry's own extent, and what is served is what the one extent serves without a table */
+			for (i = 0; i < fs.n; i++) {
+				uint64_t a = 0, b = 0, hull;
+				uint32_t nr = 0;
+
+				hull = kgenome_frame_code_run(&(const struct kgenome_diag_code_req){ .obj = &obj, .base = code, .size = len, .off = v[i].off, .n = v[i].len,
+					.va = v[i].off, .fn = count_insn, .user = &a }, &fs, &nr);
+				(void)kgenome_frame_code_run(&(const struct kgenome_diag_code_req){ .obj = &obj, .base = code, .size = len, .off = v[i].off, .n = v[i].len,
+					.va = v[i].off, .fn = count_insn, .user = &b }, NULL, NULL);
+				FZ_CHECK(c, nr == 1u && hull == v[i].len && a == b, "a range outside the object was read, or the one extent is not what a table entry serves");
+			}
 		}
 		(void)kgenome_funcs_set_ranges(&fs, NULL, 0);   /* frees the parts; v[] is the stack's */
 		/* STARTS: declared starts at every function's start and middle (sorted): each function holds exactly its own, the total is every start */
@@ -260,6 +337,6 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 FZ_ADAPTER(frame, .name = "kgenome/diag_frame",
 	   .covers = "kgenome_frame_make kgenome_frame_release kgenome_frame_state_name kgenome_frame_cache_new kgenome_frame_get kgenome_frame_of_extent "
 		     "kgenome_frame_facts kgenome_frame_facts_of kgenome_frame_returns kgenome_cfg_alloc kgenome_cfg_release kgenome_frame_cache_built kgenome_frame_cache_hits kgenome_frame_cache_refused kgenome_frame_cache_bytes kgenome_frame_cache_free kgenome_funcs_at kgenome_funcs_start "
-		     "kgenome_funcs_n_ranges kgenome_funcs_range kgenome_funcs_set_ranges kgenome_fn_trust_name kgenome_funcs_starts_in",
+		     "kgenome_funcs_n_ranges kgenome_funcs_range kgenome_funcs_set_ranges kgenome_fn_trust_name kgenome_funcs_starts_in kgenome_frame_code_run kgenome_frame_count kgenome_funcs_remap_offmap",
 	   .flags = 0, .backstop_s = 300, .steps_base = 100000u, .steps_per_byte = 64,
 	   .shape = FZ_REQ, .seeds = seeds, .run = run);

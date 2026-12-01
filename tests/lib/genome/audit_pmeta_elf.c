@@ -65,8 +65,8 @@ static void pma2b(int with_sections)
 
 	printf("PMA-2b no metadata at all, %s\n", with_sections ? "with a section table (control)" : "no section table");
 	CK(ak_table(img, n, &fs));
-	if (!with_sections)     /* the control's section table still names .init_array: it has metadata */
-		CK((fs.partial & KGENOME_FNTAB_P_NO_META) != 0);
+	/* FLIP 2026-11-30 (owner: no metadata is a function source; every ELF is ELF_WALK): no NO_META case any more; the code is still covered */
+	CK(fs.ccase == KGENOME_FNTAB_C_ELF_WALK && !(fs.partial & KGENOME_FNTAB_P_NO_META));
 	CK(ak_uncovered(&fs, 0x100, 0x200) == 0);
 	kgenome_funcs_free(&fs);
 }
@@ -79,10 +79,15 @@ static void pma2(int with_sections)
 
 	printf("PMA-2 init_array start below the entry, %s\n", with_sections ? "with a section table (control)" : "no section table");
 	CK(ak_table(img, n, &fs));
-	/* round 4 (rule changed): the two init_array pointers are declared starts, not units */
-	(void)i;
-	CK((ak_start_src(&fs, 0x120, NULL) & KGENOME_FN_S_INITARR) != 0);
-	CK((ak_start_src(&fs, 0x1c0, NULL) & KGENOME_FN_S_INITARR) != 0);
+	/* FLIP 2026-11-30 (owner: the init_array is no function source; its words are loaded words that name code, so they SEED the tier-1 walk): with a section
+	 * table the two pointers are DERIVED functions (source POINTER). Without one, the code extent is the whole R-X segment and the array lies inside it: a word
+	 * of the code extent is not read as a pointer (the walk's rule), so 0x120 and 0x1c0 are reached by nothing and are no functions (D3). In both, the
+	 * dynamic table at 0x220 is data: no function starts there (T1-D3: today the walk reads PT_DYNAMIC's p_vaddr as a code pointer and decodes the table). */
+	i = kgenome_funcs_start(&fs, 0x120);
+	CK(with_sections ? (i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_DERIVED && (fs.v[i].source & KGENOME_FN_S_POINTER)) : i == KGENOME_FUNCS_NONE);
+	i = kgenome_funcs_start(&fs, 0x1c0);
+	CK(with_sections ? (i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_DERIVED && (fs.v[i].source & KGENOME_FN_S_POINTER)) : i == KGENOME_FUNCS_NONE);
+	CK(kgenome_funcs_start(&fs, 0x220) == KGENOME_FUNCS_NONE);    /* T1-D3 */
 	CK(ak_uncovered(&fs, 0x100, 0x200) == 0);      /* the code before the entry is in a unit too */
 	kgenome_funcs_free(&fs);
 }
@@ -93,7 +98,7 @@ static void pma2(int with_sections)
  * Control: _start and after are HIGH with their sizes. */
 static void pma3(void)
 {
-	struct ak_elf e = { 1, 62, 2, 0, VB64, VB64 + 0x100, 0, 0, { { 0 } }, 0 };
+	struct ak_elf e = { 1, 62, 2, 0, VB64, VB64 + 0x100, 0, 0, { { 0 } }, 0, 0 };
 	struct kgenome_func_set fs;
 	static const char str[] = "\0table\0after\0_start";
 	size_t n;
@@ -116,12 +121,15 @@ static void pma3(void)
 	memcpy(img + 0x280, str, sizeof str);
 	n = ak_elf_finish(img, sizeof img, &e, 0x2c0, 0x300);
 	CK(n != 0 && ak_table(img, n, &fs));
+	/* FLIP 2026-11-30 (owner: no symbol is a function source; the table is the tier-1 walk's blocks): no entry is HIGH. _start is what the entry reaches
+	 * (15 nops and the ret: 16 bytes, DERIVED). (This kit's PT_LOAD maps the whole file, .symtab included, so the symbols' values are loaded words and seed
+	 * `table` and `after` as code pointers: an artefact of the fixture, a real .symtab is not loaded.) */
 	i = kgenome_funcs_start(&fs, 0x110);
 	CK(i == KGENOME_FUNCS_NONE || fs.v[i].trust != KGENOME_FN_TRUST_HIGH);
 	i = kgenome_funcs_start(&fs, 0x100);
-	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_HIGH && fs.v[i].len == 16);
-	i = kgenome_funcs_start(&fs, 0x120);
-	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_HIGH && fs.v[i].len == 1);
+	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_DERIVED && fs.v[i].len == 16 && (fs.v[i].source & KGENOME_FN_S_ENTRY));
+	for (i = 0; i < fs.n; i++)
+		CK(fs.v[i].trust != KGENOME_FN_TRUST_HIGH && !(fs.v[i].source & KGENOME_FN_S_SYMTAB));
 	kgenome_funcs_free(&fs);
 }
 
@@ -132,7 +140,7 @@ static void pma3(void)
  * COMPLETE. Control: f1 and f2 are HIGH. */
 static void pma4(void)
 {
-	struct ak_elf e = { 1, 62, 1, 0, 0, 0, 0, 0, { { 0 } }, 0 };
+	struct ak_elf e = { 1, 62, 1, 0, 0, 0, 0, 0, { { 0 } }, 0, 0 };
 	struct kgenome_func_set fs;
 	static const char str[] = "\0f1\0f2";
 	static const uint8_t f1[4] = { 0x8d, 0x47, 0x01, 0xc3 };
@@ -157,10 +165,11 @@ static void pma4(void)
 	memcpy(img + 0xc0, str, sizeof str);
 	n = ak_elf_finish(img, sizeof img, &e, 0xd0, 0x100);
 	CK(n != 0 && ak_table(img, n, &fs));
+	/* FLIP 2026-11-30 (owner: no symbol is a function source): a relocatable object has no entry, no loaded word and no .dynsym, so nothing seeds the walk
+	 * and f1 / f2 are no functions; every code byte is still in a unit (NONE). (Reported to the owner as T1-Q1: ET_REL - .o, .ko - has no seed at all.) */
 	i = kgenome_funcs_start(&fs, 0x40);
-	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_HIGH && fs.v[i].len == 4);
-	i = kgenome_funcs_start(&fs, 0x60);
-	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_HIGH && fs.v[i].len == 8);
+	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_NONE);
+	CK(kgenome_funcs_start(&fs, 0x60) == KGENOME_FUNCS_NONE);
 	CK(ak_uncovered(&fs, 0x40, 0x68) == 0);
 	CK(ak_uncovered(&fs, 0x68, 0x6e) == 0);
 	CK(fs.state != KGENOME_FNTAB_COMPLETE || ak_uncovered(&fs, 0x40, 0x6e) == 0);   /* never COMPLETE with code in no unit */
@@ -175,7 +184,7 @@ static void pma4(void)
  * go to a MEDIUM entry at 0x101 instead. Control (mode 0): the same object with no .symtab: the FDE is a HIGH entry. */
 static void pma6(int mode)
 {
-	struct ak_elf e = { 1, 62, 2, 0, VB64, VB64 + 0x110, 0, 0, { { 0 } }, 0 };
+	struct ak_elf e = { 1, 62, 2, 0, VB64, VB64 + 0x110, 0, 0, { { 0 } }, 0, 0 };
 	struct kgenome_func_set fs;
 	static const char str[] = "\0__restore_rt\0_start";
 	static const uint8_t cie[24] = { 0x14, 0, 0, 0, 0, 0, 0, 0, 1, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1b,
@@ -209,13 +218,11 @@ static void pma6(int mode)
 	memcpy(img + 0x200, str, sizeof str);
 	n = ak_elf_finish(img, sizeof img, &e, 0x240, 0x280);
 	CK(n != 0 && ak_table(img, n, &fs));
-	i = kgenome_funcs_start(&fs, 0x100);
-	CK(i != KGENOME_FUNCS_NONE);
-	if (i != KGENOME_FUNCS_NONE) {
-		CK(fs.v[i].trust == KGENOME_FN_TRUST_HIGH);
-		CK((fs.v[i].source & KGENOME_FN_S_FDE) != 0);
-		CK(fs.v[i].len == 10);
-	}
+	/* FLIP 2026-11-30 (owner: no FDE is a function source): no entry carries the FDE bit, and the code is covered (what the walk reaches of 0x100..0x10a
+	 * is DERIVED and ends at the int3: a trap ends the path) */
+	for (i = 0; i < fs.n; i++)
+		CK(!(fs.v[i].source & KGENOME_FN_S_FDE) && fs.v[i].trust != KGENOME_FN_TRUST_HIGH);
+	CK(ak_uncovered(&fs, 0x100, 0x120) == 0);
 	kgenome_funcs_free(&fs);
 }
 
@@ -225,7 +232,7 @@ static void pma6(int mode)
  * at the ODD offset 0x101 (inside the exidx function at 0x100), isa DEFAULT. Control (`arm_entry`): e_entry 0x10100. */
 static void pma7(int arm_entry)
 {
-	struct ak_elf e = { 0, 40, 2, 0x05000000u, VB32, VB32 + 0x100 + (arm_entry ? 0 : 1), 0, 0, { { 0 } }, 0 };
+	struct ak_elf e = { 0, 40, 2, 0x05000000u, VB32, VB32 + 0x100 + (arm_entry ? 0 : 1), 0, 0, { { 0 } }, 0, 0 };
 	struct kgenome_func_set fs;
 	size_t n;
 	uint32_t i;
@@ -248,15 +255,16 @@ static void pma7(int arm_entry)
 	n = ak_elf_finish(img, sizeof img, &e, 0x140, 0x180);
 	CK(n != 0 && ak_table(img, n, &fs));
 	CK(kgenome_funcs_start(&fs, 0x101) == KGENOME_FUNCS_NONE);
-	{
-		/* round 4 (rule changed): the entry is a declared start (with the exidx row), not a unit */
-		unsigned isa = 0;
-
-		(void)i;
-		CK((ak_start_src(&fs, 0x100, &isa) & KGENOME_FN_S_ENTRY) != 0);
-		if (!arm_entry)
-			CK(isa == KGENOME_FN_ISA_THUMB);
-	}
+	/* 2026-11-30, T1-D4 fixed: a Thumb place (an odd address) is no seed of the walk, which reads one instruction set per space (A32 here; a named limit of
+	 * tier 1): no function at 0x101 decoded as A32 (above), and the Thumb entry is no function - its code is a NONE unit (FLIP from the entry strategy
+	 * of the metadata table, removed by the owner 2026-11-30). An A32 entry (even) is the walk's seed as before. The rest of T1-D4 (RED until
+	 * 2026-11-30, fourth agent): the fixture's PT_LOAD maps the section header table and .text's sh_addr was read as a data word naming 0x100 (a POINTER
+	 * function); seeds_words leaves the section table out like the file and program headers (T1-D3). */
+	i = kgenome_funcs_start(&fs, 0x100);
+	if (arm_entry)
+		CK(i != KGENOME_FUNCS_NONE && (fs.v[i].source & KGENOME_FN_S_ENTRY) != 0);
+	else
+		CK(i == KGENOME_FUNCS_NONE || fs.v[i].trust == KGENOME_FN_TRUST_NONE);
 	kgenome_funcs_free(&fs);
 }
 

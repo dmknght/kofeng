@@ -278,14 +278,12 @@ struct kgenome_diag_walk {
 	uint32_t n_tgt, cap_tgt;
 	uint64_t *site;                 /* kernel-entry instruction offsets */
 	uint32_t n_site, cap_site;
-	uint64_t *pad;                  /* the runs of padding instructions (nop, int3), [from, to) pairs in the order met: the function table's ends read them */
-	uint32_t n_pad, cap_pad;        /* u64 elements, two a run */
 	uint8_t *tr;                    /* the record stream */
 	uint32_t n_tr, cap_tr;
 	struct kgenome_diag_wrapper_index *ix;                /* every W_TRACE_EVERY-th record */
 	uint32_t n_ix, cap_ix;
 	struct kgenome_diag_wrapper_seg tseg[KGENOME_DIAG_WALK_SEGS];
-	struct kgenome_diag_stub *thk;  /* PE: the import stubs the decode met (`jmp [slot]` at a function start, the slot in the IAT), sorted by offset: the function table kinds them and the lineage reads the slot */
+	struct kgenome_diag_stub *thk;  /* PE: every `jmp [slot]` through a fixed slot the walk reached (diag_wrapper_reach.c pe_stub), sorted by offset: the PE route and the lineage read the slot */
 	uint32_t n_thk, cap_thk;
 	uint64_t pk_end, pk_delta;      /* the packer's: where the last record ended */
 	int      tr_on;                 /* offsets fit the record */
@@ -297,6 +295,13 @@ struct kgenome_diag_walk {
 	 */
 	struct kgenome_ledger *lg;
 	uint64_t lg_charged;            /* what of the trace `lg` holds charged */
+	/*
+	 * WHAT THE WALK HOLDS through its allocator (kgenome_diag_wrapper_walk_alloc: the descent's scratch while it runs, its blocks `g` after, the `starts`
+	 * bitmap, main's finder's cache while the walk is made), and what of it
+	 * `lg` holds charged (T1-D1, fixed 2026-11-30: the descent was plain malloc under a constant allowance, charged to nothing). Moved with the trace's
+	 * charge when the walk changes hands (kgenome_diag_walk_bind).
+	 */
+	uint64_t g_bytes, g_charged;
 	/*
 	 * THE MOST THE RECORD STREAM MAY GROW TO, set by the caller from its own
 	 * allowance (0 = W_TRACE_BYTES), and whether the stream was ever refused
@@ -315,7 +320,37 @@ struct kgenome_diag_walk {
 	const uint8_t *h_p, *h_end;     /* the next record, and the end of its segment's records */
 	uint64_t h_at, h_delta;         /* where that record is, and its address - offset */
 	uint64_t h_asked, h_served;
+	/*
+	 * (2026-11-30, tier 1) AN ELF'S WALK IS THE DESCENT FROM WHAT RUNS (diag_wrapper_reach.c). `reach`: the trace holds every instruction that was reached
+	 * and nothing else, so an offset it does not hold is not code (kgenome_diag_walk_hold answers it so, kgenome_diag_code_run steps over it); 0 when a
+	 * segment was cut at the cap (then such an offset may be code). `g`: the descent's blocks, which the function table reads (owned, freed with the walk).
+	 * `main_off`, `start_off`: main and the start routine, file offsets or KGENOME_BROKEN.
+	 */
+	int reach;
+	struct kgenome_cfg_obj *g;
+	uint64_t main_off, start_off;
+	uint8_t *starts;                /* reach: a bit per byte of the code span [starts_lo, starts_lo + 8 starts_n), set where a reached instruction starts (the trace is a
+					 * cache and may be cut; this is not). Of the code span, not the object (M6, 2026-12-01: it was size / 8 bytes; nothing outside the
+					 * extents is read, so a place outside the span holds no instruction) */
+	uint64_t starts_lo, starts_n;
 };
+
+/* THE WALK'S ALLOCATOR (diag_wrapper_walk.c), the kgenome_cfg_mem of its descent and of the blocks it keeps: every byte is charged to the ledger that holds the walk
+ * (`lg`; none: nothing to charge) and counted in g_bytes / g_charged. A refused charge is a refused allocation (NULL); the descent's own allowance is sized from the
+ * ledger's room before it starts (diag_wrapper_reach.c), so it is cut OVER_BUDGET before its allocator would refuse. `user` is the walk. */
+void *kgenome_diag_wrapper_walk_alloc(void *user, size_t n);
+void kgenome_diag_wrapper_walk_release(void *user, void *p, size_t n);
+
+/* The tier-1 walk knows `off` is no instruction: no path reached it (reach; owner decision D3). */
+static inline int kgenome_diag_walk_not_code(const struct kgenome_diag_walk *wk, uint64_t off)
+{
+	if (!wk->reach || !wk->starts || off >= wk->size)
+		return 0;
+	if (off < wk->starts_lo || (off - wk->starts_lo) >> 3 >= wk->starts_n)
+		return 1;
+	off -= wk->starts_lo;
+	return !(wk->starts[off >> 3] & (1u << (off & 7u)));
+}
 
 struct kgenome_diag_wrapper_ctx {
 	struct kgenome_diag_scan *s;
@@ -326,6 +361,9 @@ struct kgenome_diag_wrapper_ctx {
 	int wide;                       /* x86-64 */
 	int w;                          /* the machine word, 4 or 8 */
 	struct kgenome_diag_walk *wk;       /* the object's walk, see above */
+	uint64_t tr_need;               /* the bytes the trace will hold, when the caller knows them before the first record (the tier-1 walk stores
+					 * every record at once): its first growth, 0 for 64 KiB. A fixed 64 KiB took the whole of a 64 KiB scan
+					 * allowance for a 12-instruction object (diag_graph_bin t_small_allowance, 2026-11-30) */
 	uint32_t *fret;                 /* per call target: the node + 1 its AX holds at ret */
 	uint8_t  *fmiss;                /* per call target: a call asked before it was set */
 	uint64_t *open;                 /* sites whose NUMBER the sweep could not read */
@@ -418,8 +456,8 @@ static inline int kgenome_diag_wrapper_entry_test(const struct kgenome_diag_wrap
 	return kgenome_diag_kernel_entry(c->obj, op, vec80, c->base + at);
 }
 
-/* An instruction decoded and put in the form the readers use. pass_a does not come through here:
- * it packs the cell instruction itself (trace_put). */
+/* An instruction decoded and put in the form the readers use. The walk does not come through here:
+ * it packs the cell instruction itself (kgenome_diag_wrapper_trace_pack). */
 static inline int kgenome_diag_wrapper_decode(const struct kgenome_diag_wrapper_ctx *c, struct kgenome_cell_cur *k, struct kgenome_diag_wrapper_insn *w)
 {
 	struct kgenome_cell_insn ci;
@@ -443,6 +481,8 @@ static inline int kgenome_diag_wrapper_decode(const struct kgenome_diag_wrapper_
  * displacement of a memory operand, the immediate of an immediate or a relative offset, else 0); when a field the kind does not name is not zero (OP_BOTH on the kind
  * byte) two varints follow, the displacement and the immediate. `fc` is the flags in the low nibble and the condition (or special register) in the high one.
  */
+/* A stored record says its offset and delta at least every this many records of a segment (the index stride, diag_wrapper_walk.c W_TRACE_EVERY). */
+#define KGENOME_DIAG_WRAPPER_TRACE_EVERY 16u
 #define KGENOME_DIAG_WRAPPER_TRACE_HAS_AT    0x01u
 
 #define KGENOME_DIAG_WRAPPER_TRACE_HAS_DELTA 0x02u
@@ -551,22 +591,13 @@ int kgenome_diag_wrapper_site_made(struct kgenome_diag_wrapper_ctx *c, uint64_t 
 int kgenome_diag_wrapper_tgt_index(const struct kgenome_diag_wrapper_ctx *c, uint64_t at);
 void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, unsigned seg, uint64_t off,
 		uint64_t n);
+/* The trace's packer (diag_wrapper_walk.c): one record standalone or after another, and one record put into a segment in address order. */
+unsigned kgenome_diag_wrapper_trace_pack(uint8_t *rec, const struct kgenome_cell_insn *w, int first, uint64_t pk_end, uint64_t pk_delta);
+void kgenome_diag_wrapper_trace_store(struct kgenome_diag_wrapper_ctx *c, unsigned seg, const uint8_t *rec, uint64_t at, unsigned len, uint64_t delta);
+/* The walk of an ELF or a PE: the tier-1 descent (diag_wrapper_reach.c). 1 when it holds the answer. */
+int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c);
 void kgenome_diag_wrapper_tgt_unique(struct kgenome_diag_wrapper_ctx *c);
 void kgenome_diag_wrapper_walk_drop_trace(struct kgenome_diag_walk *wk);
 
-
-/* THE PE OBSERVER of the walk's decode (diag_wrapper_pe.c): the state of the PE rules of one extent and the questions pass_a asks it. `pe` is NULL for every other format. */
-struct kgenome_diag_wrapper_pe {
-	const struct kgenome_pe_info *pe;
-	uint64_t zero_from;             /* the `00 00` run in progress */
-	int tboundary;                  /* the instruction before ended a function or was padding: an import stub may start here */
-};
-void kgenome_diag_wrapper_pe_start(struct kgenome_diag_wrapper_pe *o, const struct kgenome_obj *obj);
-uint64_t kgenome_diag_wrapper_pe_pad_from(const struct kgenome_cell_insn *in, int prev_call, uint64_t from);
-void kgenome_diag_wrapper_pe_zero(struct kgenome_diag_wrapper_pe *o, const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_cell_insn *in);
-void kgenome_diag_wrapper_pe_data(struct kgenome_diag_wrapper_pe *o, const struct kgenome_diag_wrapper_ctx *c, uint64_t at);
-int kgenome_diag_wrapper_pe_stub(const struct kgenome_diag_wrapper_pe *o, struct kgenome_diag_wrapper_ctx *c, const struct kgenome_cell_insn *in);
-void kgenome_diag_wrapper_pe_boundary(struct kgenome_diag_wrapper_pe *o, const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_cell_insn *in, int boundary);
-int kgenome_diag_wrapper_pe_close(const struct kgenome_diag_wrapper_pe *o, struct kgenome_diag_wrapper_ctx *c, uint64_t at, uint64_t end);
 
 #endif /* KGENOME_DIAG_WRAPPER_PRIVATE_H */

@@ -596,6 +596,9 @@ static void t_clobber_and_status(void)
  * LG-8 (formerly the comment D8): a function the loader enters - the entry point - is also called directly by one function of the program
  * with a socket in its first argument; the parameter reaches connect. Its direct callers are not all its callers, so the link is MAY.
  * Control: the same callee when it is NOT the entry keeps the link MUST.
+ * FLIP 2026-11-30 (D3: code no path reaches is not decoded by any reader; the symbol table is no function source): the caller was named by the symbol
+ * table only, and when the callee is the entry nothing reached it; a word of .data now holds the caller's address (a function pointer, a walk seed) on
+ * both sides.
  */
 static void t_outside_caller(int callee_is_entry)
 {
@@ -637,6 +640,20 @@ static void t_outside_caller(int callee_is_entry)
 	}
 	CK(la_resolve_labels(&c.a));
 	CK(lg_build(&g, &c, &rng, 1));
+	{
+		/* the caller's address in global 0 (.data): a function pointer the program keeps */
+		struct kgenome_elf_info ei;
+		struct kgenome_obj o;
+		uint64_t at = KGENOME_BROKEN;
+
+		if (kgenome_elf_image_parse(kof_buf_make(g.b, g.n), &ei, &o)) {
+			o.file_header = &ei;
+			at = kgenome_image_addr_to_off(&o, g.sym[LG_SYM_G(0)]);
+		}
+		CK(at != KGENOME_BROKEN && at + 8u <= g.n);
+		if (at != KGENOME_BROKEN && at + 8u <= g.n)
+			lg_p64(g.b, (uint32_t)at, g.code_va + c.fn_off[1u - f_callee]);
+	}
 	CK(lg_scan(&sc, &g, LG_T_ELF64, KGENOME_LINEAGE_S_FLOW | KGENOME_LINEAGE_S_SUMM));
 	if (!sc.s)
 		return;

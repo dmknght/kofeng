@@ -1115,7 +1115,8 @@ static const uint8_t g_sop_acc[4] = {
 	0, KGENOME_X86_SF_READ, KGENOME_X86_SF_WRITE, KGENOME_X86_SF_READ | KGENOME_X86_SF_WRITE
 };
 
-enum kgenome_status kgenome_x86_sweep(struct kgenome_x86_sweep *x, const uint8_t *p, size_t n, int mode)
+static inline __attribute__((always_inline))
+enum kgenome_status sweep(struct kgenome_x86_sweep *x, struct kgenome_x86_sop *ops, const uint8_t *p, size_t n, int mode)
 {
 	struct kgenome_x86_insn I, S;
 	const struct kgenome_x86_leaf *L;
@@ -1143,10 +1144,10 @@ enum kgenome_status kgenome_x86_sweep(struct kgenome_x86_sweep *x, const uint8_t
 	/* All three absent, then each kept one fills in what it has. Building a whole
 	 * operand per kept one and copying it in cost 5.14 G executed instructions against 4.89 G
 	 * over 30 blobs (callgrind), so this is the cheaper of the two. */
-	memcpy(x->op, g_sop_none, sizeof x->op);
+	memcpy(ops, g_sop_none, sizeof g_sop_none);
 	for (i = 0; i < nexp; i++) {
 		struct kgenome_x86_op o = { 0 };
-		struct kgenome_x86_sop *v = &x->op[k];
+		struct kgenome_x86_sop *v = &ops[k];
 
 		build_op(&c, i, field, &o, 1);
 		field += takes_field(&c.t[i]);
@@ -1198,4 +1199,14 @@ enum kgenome_status kgenome_x86_sweep(struct kgenome_x86_sweep *x, const uint8_t
 	x->wmask = wmask;
 	x->n = (uint8_t)k;
 	return KGENOME_OK;
+}
+
+enum kgenome_status kgenome_x86_sweep(struct kgenome_x86_sweep *x, const uint8_t *p, size_t n, int mode)
+{
+	return sweep(x, x->op, p, n, mode);
+}
+
+enum kgenome_status kgenome_x86_sweep_ops(struct kgenome_x86_sweep *x, struct kgenome_x86_sop *ops, const uint8_t *p, size_t n, int mode)
+{
+	return sweep(x, ops, p, n, mode);
 }

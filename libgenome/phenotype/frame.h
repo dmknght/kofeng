@@ -7,7 +7,8 @@
  * code - it needs the node table, the other functions and the state the solve builds.
  *
  * WHAT A FRAME HOLDS, with one meaning each (coordinates: FILE OFFSETS unless a field says address):
- *   off, len     the function's extent in the file, as the caller asked (a table entry's, from the function table: its end_source says how firm it is)
+ *   off, len     the function's extent in the file, as the caller asked (a table entry's, from the function table: its end_source says how firm it is); for a
+ *                table entry with further ranges `len` spans every range read (`ranges`), and the bytes between them are not its (no instruction of `in`)
  *   va           the address of the entry (an object with no address map: the offset, as every branch of it is relative to it); `mapped` says the map was used
  *   fn           the index of the function in the table the frame was made for, KGENOME_FUNCS_NONE for an extent that is not a table entry
  *   n_insn       instructions decoded in [off, off + len); n_skip bytes that decoded as nothing; `cut` 1 when any did (the graph is then a cut one: status TRUNCATED)
@@ -46,6 +47,7 @@
 #include "../celllysis/cfg.h"
 
 struct kgenome_diag_walk;
+struct kgenome_diag_code_req;
 
 enum kgenome_frame_state {
 	KGENOME_FRAME_OK = 0,
@@ -75,6 +77,7 @@ struct kgenome_frame {
 	uint32_t n_insn;
 	uint8_t  state;                 /* enum kgenome_frame_state */
 	uint8_t  be, mapped, framed, cut;
+	uint8_t  ranges;                /* the ranges of the function read (kgenome_frame_code_run): 1 one extent; more (255: that many or more): `len` spans them all, the bytes between are not its */
 	enum kgenome_status status;
 	struct kgenome_cfg cfg;
 	uint16_t *bits;                 /* cfg.n_all entries; NULL until kgenome_frame_facts */
@@ -127,7 +130,33 @@ struct kgenome_frame_src {
  */
 enum kgenome_frame_state kgenome_frame_make(const struct kgenome_frame_src *s, uint64_t off, uint64_t len, unsigned flags,
 					    struct kgenome_frame *out);
+/*
+ * THE INSTRUCTIONS OF A FUNCTION, every range of it from its entry on (kgenome_funcs_range: an epilogue a jump reaches across bytes nothing read, a cold
+ * part): `rq` names the entry's range [off, off + n) at `va`; when `fs` holds a function that starts there with that length and has further ranges, each
+ * range at or above the entry is run through kgenome_diag_code_run too, in address order, the same observer, at va + (its offset - off). Answers the hull's
+ * length (from `off` to the end of the last range read) and `*ranges` the ranges read. Every reader of a function's instructions asks here (the frame, the
+ * lineage's own decode), so the arrays they compare are one. LIMIT: a range below the entry is not read (a graph's entry is its first instruction; next: an
+ * entry index in kgenome_cfg_req).
+ */
+uint64_t kgenome_frame_code_run(const struct kgenome_diag_code_req *rq, const struct kgenome_func_set *fs, uint32_t *ranges);
 void kgenome_frame_release(struct kgenome_frame *f, const struct kgenome_cfg_mem *mem);
+
+/*
+ * THE EARLY COUNT (owner, 2026-11-30: "phương pháp đếm rẻ hơn. ví dụ đếm lượng block và lượng call ngay khi phân tích. expect là early decision thay vì làm toàn
+ * bộ tính edge rồi băm"): what the object's walk (s->wk, the tier-1 descent) already holds about the function [off, off + len), before any frame is made - its
+ * blocks that start inside the function's ranges (the ranges kgenome_frame_code_run reads, from s->fs) and their calls. No decode, no graph, no edge. Answers 1
+ * with the counts, or 0 when the walk does not cover the function (no walk, a walk of other bytes, a walk with no blocks, or no block of it starts at the entry):
+ * the caller then makes the frame. The counts are at least the graph's on the corpus that chose this (exp_t1perf/cfgx: walk blocks >= reachable blocks and walk calls >= calls of
+ * reachable blocks for every one of 1,183,188 functions, agent-measured): the walk splits blocks at every leader any path names and counts every call of a block
+ * it read, unreachable ones included. LIMIT: that is a measurement, not a construction - the frame decodes the function's bytes in a line and the walk follows the
+ * flow, so code the line reaches and the flow does not (bytes after an instruction the descent read as another stream) would be in the graph and not counted
+ * here; tests/unit/cfgsign_wk.c (t_early_property) keeps the decision equal to the full build's on random functions (the property, CFGCALL-P1).
+ */
+struct kgenome_frame_count {
+	uint32_t n_blk;                 /* the walk's blocks that start inside the function's ranges */
+	uint32_t n_call;                /* their calls (kgenome_cfg_obj_block.n_call: a system call is not one) */
+};
+int kgenome_frame_count(const struct kgenome_frame_src *s, uint64_t off, uint64_t len, struct kgenome_frame_count *out);
 
 /*
  * THE FACTS OF THE BLOCKS (`bits`, `framed`), filled once, on the first ask, from the instructions the caller read for this function (the same array the graph indexes: n_insn of them).

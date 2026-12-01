@@ -5,7 +5,7 @@
  * The images are the lib test's (tests/lib/genome/callnames_img.h), so the expected table is known from the layout. What it pins: `name@plt` for a stub and `name@got` for
  * an instruction through its slot, and never the other way (a TARGET lookup of a SLOT entry and a SITE lookup of a stub are no answer); the PE's own spelling `dll!name`
  * and `dll!#ordinal`; a destination of any size (every capacity from 0 to 40 ends in a NUL and never writes past it); a name with no terminator is bounded by the
- * object; offset 0 and UINT64_MAX are no entry; the notes say `-> rand@plt` with the table and `-> fcn_00000310` without it.
+ * object; offset 0 and UINT64_MAX are no entry; the notes say `-> rand@plt` with the table and `-> block_00000310` without it.
  *
  * With an argument, it is the ORACLE'S DUMP instead: `callnames <file>` prints one line `<address> <spelling>` for every STUB entry of the file, which
  * tests/callnames_oracle.py compares with objdump's `<name@plt>` labels.
@@ -99,7 +99,7 @@ static void t_elf(void)
 			CK(memchr(dst, 0, cap) != NULL);
 		CK(cap >= 10 ? r == 1 && !strcmp(dst, "rand@plt") : r == 0 || (r == 1 && cap >= 6));
 	}
-	/* the notes: with the table the stub has its name and a call to it says so; without it, `fcn_<offset>` (kof_func_name) */
+	/* the notes: with the table the stub has its name and a call to it says so; without it, `block_<offset>` (kof_func_name) */
 	memset(&none, 0, sizeof none);
 	CK(kof_codenotes_build(&ctx, d, &none, NULL, 0, 0, &t, &n) == 1);
 	CK(note(&n, 0x500, KOF_NOTE_COMMENT) && !strcmp(note(&n, 0x500, KOF_NOTE_COMMENT), "-> rand@plt"));
@@ -108,7 +108,7 @@ static void t_elf(void)
 	CK(note(&n, 0x310, KOF_NOTE_FUNC) && !strncmp(note(&n, 0x310, KOF_NOTE_FUNC), "rand@plt:", 9));
 	kof_codenotes_free(&n);
 	CK(kof_codenotes_build(&ctx, d, &none, NULL, 0, 0, NULL, &n) == 1);
-	CK(note(&n, 0x500, KOF_NOTE_COMMENT) && !strcmp(note(&n, 0x500, KOF_NOTE_COMMENT), "-> fcn_00000310"));
+	CK(note(&n, 0x500, KOF_NOTE_COMMENT) && !strcmp(note(&n, 0x500, KOF_NOTE_COMMENT), "-> block_00000310"));
 	CK(!note(&n, 0x505, KOF_NOTE_COMMENT));
 	kof_codenotes_free(&n);
 	kgenome_callnames_free(&t, NULL);

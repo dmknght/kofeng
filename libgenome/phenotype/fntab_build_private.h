@@ -2,8 +2,8 @@
 #define KGENOME_FNTAB_BUILD_PRIVATE_H
 
 /*
- * fntab_build_private.h - what the three parts of the function table's builder share (fntab_build.c: the run and what every format ends with; fntab_build_elf.c and
- * fntab_build_pe.c: the strategies a case of that format runs). One run of the builder is one `struct kgenome_fntab_run`.
+ * fntab_build_private.h - what the parts of the function table's builder share (fntab_build.c: the run, the dispatch and what every format ends with;
+ * fntab_build_walk.c: the table of the walk's blocks; fntab_derive.c: the functions of the blocks). One run of the builder is one `struct kgenome_fntab_run`.
  */
 #include "diag_scan_private.h"
 #include <genotype/image/fntab.h>
@@ -17,24 +17,10 @@ struct kgenome_fntab_run {
 	struct kgenome_diag_walk *own;
 	struct kgenome_fntab_meta meta;
 	struct kgenome_fntab_plan plan;
-	struct kgenome_fntab_list l;            /* the entries every strategy appended */
-	const uint64_t *pad;                    /* the walk's runs of padding instructions, once the walk ran */
-	uint32_t n_pad;
-	int walked;
-	uint16_t add_partial;                   /* what the CASE says about the table that the merge cannot know (KGENOME_FNTAB_P_*) */
-	/* fntab_reach.c's own prologue recogniser for this object's architecture, resolved ONCE (kgenome_fntab_reach,
-	 * from `obj->arch`) and read by graph_of() on every candidate - never re-derived from instruction bytes
-	 * inside that hot per-candidate loop (kofeng/CLAUDE.md: a bound of work is sized once, from the object, not
-	 * per use). NULL until kgenome_fntab_reach runs (nothing else in this struct's lifetime calls it). */
-	int (*entry_insn)(const struct kgenome_cell_insn *);
-	/* (2026-11-17) the outermost frames the FDE check refused (KGENOME_FN_F_NO_CALLER), sorted: their bytes stay NONE, the derivation takes no seed in them */
-	struct kgenome_fntab_extent *outer;
-	uint32_t n_outer;
 };
 
-/* THE PARTS OF FUNCTIONS: an extent that belongs to the function starting at `root` but is not its first range - a chained .pdata part that does not continue
- * its root's body, a derived function's block run that is not contiguous with its entry's. One list for both: they cover code, and they become ranges of their
- * root (kgenome_funcs_set_ranges) once the table's indices are final. */
+/* THE PARTS OF FUNCTIONS: an extent that belongs to the function starting at `root` but is not its first range - a derived function's block run that is not
+ * contiguous with its entry's. They cover code, and they become ranges of their root (kgenome_funcs_set_ranges) once the table's indices are final. */
 struct kgenome_fntab_parts {
 	struct kgenome_fntab_extent *at;
 	uint64_t *root;
@@ -49,28 +35,22 @@ int kgenome_fntab_parts_add(struct kgenome_fntab_parts *p, uint64_t at, uint64_t
 struct kgenome_fntab_derived {
 	struct kgenome_fntab_list fn;
 	struct kgenome_fntab_parts *parts;
-	uint32_t n_into_high;           /* kgenome_func_set.n_derive_into_high */
-	uint32_t n_skipped;             /* kgenome_func_set.n_derive_skipped */
-	int over;                       /* KGENOME_FNTAB_DERIVE_BYTES or the promotion passes' bound fired (KGENOME_FNTAB_P_DERIVE_CAP) */
+	int over;                       /* a bound fired (KGENOME_FNTAB_P_DERIVE_CAP): the promotion passes', or the ledger refused the working arrays (status OVER_BUDGET) */
 	enum kgenome_status status;
+	struct kgenome_ledger *lg;      /* the ledger of the walk the blocks are (NULL: none): the derivation's working arrays are charged to it while they live */
 };
 
-/* Derive the functions of the undeclared code of `s` (its NONE units) from the declared starts in it (fntab_derive.c). `s` is read, not changed. */
-void kgenome_fntab_derive(struct kgenome_fntab_run *r, const struct kgenome_func_set *s, struct kgenome_fntab_derived *out);
+/* The functions of the walk's blocks (fntab_derive.c). Nothing is decoded. */
+void kgenome_fntab_blocks_derive(const struct kgenome_cfg_obj *g, struct kgenome_fntab_derived *d);
 
-/* Check every FDE no symbol confirms by the table's one descent; one whose code leaves it or that holds two entries gives no unit (fntab_derive.c, owner
- * decision 2026-11-17). Run after the ends, before the undeclared fill; the units of `s` are dropped in place. */
-void kgenome_fntab_fde_check(struct kgenome_fntab_run *r, struct kgenome_func_set *s);
-
-/* The strategies of an ELF case (fntab_build_elf.c) and of a PE case (fntab_build_pe.c): the selector's row, run. */
-void kgenome_fntab_collect_elf(struct kgenome_fntab_run *r);
-void kgenome_fntab_collect_pe(struct kgenome_fntab_run *r);
-/* The entry walk (the one decode, with the trace), asked by a case that names it: the walk's entries are appended, and the padding runs are kept for the ends. 1 when it ran. */
-int kgenome_fntab_run_walk(struct kgenome_fntab_run *r);
-
-/* The REACH step (fntab_reach.c; PE x86/x64, after the merge, before the ends): ends from what the entries reach, starts from the gaps behind them. `cover` are ranges the merge left out of the table
- * that are bodies all the same (the chained fragments of an unwind table); the function sorts them. */
-void kgenome_fntab_reach(struct kgenome_func_set *s, struct kgenome_fntab_run *r, const struct kgenome_fntab_extent *ext, uint32_t n_ext,
-			 struct kgenome_fntab_extent *cover, uint32_t n_cover);
+/* THE TABLE OF THE WALK (fntab_build_walk.c): the tier-1 walk's blocks; every ELF and every x86 / x64 PE, one row each (owner 2026-11-30). */
+void kgenome_fntab_build_walk(struct kgenome_fntab_run *r, struct kgenome_func_set *out);
+/* What every format ends with (fntab_build.c): the code extents of the table (metadata only), the code no function holds as NONE units, the parts as ranges. */
+uint32_t kgenome_fntab_code_extents(const struct kgenome_obj *obj, uint64_t size, struct kgenome_fntab_extent *ext, uint32_t cap);
+uint32_t kgenome_fntab_undeclared_fill(struct kgenome_func_set *out, const struct kgenome_fntab_extent *ext, uint32_t n_ext, const struct kgenome_fntab_parts *pt);
+void kgenome_fntab_parts_attach(struct kgenome_func_set *out, const struct kgenome_fntab_parts *pt);
+/* The bound of the table's extents: an ELF's sections or segments, a PE's sections. */
+#define KGENOME_FNTAB_EXT_MAX (KGENOME_ELF_MAX_SECTIONS > KGENOME_ELF_MAX_SEGMENTS ? (KGENOME_ELF_MAX_SECTIONS > KGENOME_PE_MAX_SECTIONS ? KGENOME_ELF_MAX_SECTIONS : KGENOME_PE_MAX_SECTIONS) : \
+			       (KGENOME_ELF_MAX_SEGMENTS > KGENOME_PE_MAX_SECTIONS ? KGENOME_ELF_MAX_SEGMENTS : KGENOME_PE_MAX_SECTIONS))
 
 #endif /* KGENOME_FNTAB_BUILD_PRIVATE_H */

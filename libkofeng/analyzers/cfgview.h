@@ -14,7 +14,7 @@
  * groups several small functions is drawn by the one the signature would be about). An extent that is not an entry of `funcs`, or that
  * leaves the object, is BAD_INPUT: this unit does not look for boundaries.
  *
- * NAMES ARE NOT EVIDENCE. A callee's name here is what the object's own tables say (a symbol, `rand@plt`, `fcn_<offset>` for a function
+ * NAMES ARE NOT EVIDENCE. A callee's name here is what the object's own tables say (a symbol, `rand@plt`, `block_<offset>` for a function
  * nothing names, kof_func_name); a stripped or re-linked build changes every one of them, which is why the structural signature reads none. The text says so.
  *
  * STATUS, as the lib's own values, the worst of the decode, the graph, the signature, the view and the text: TRUNCATED (the decode stopped
@@ -78,7 +78,7 @@ struct kof_cfgview {
 	/* what the graph holds of calls: counts are exact, the table has every one, names are filled for the first KOF_CFGVIEW_CALL_LINES * 2 */
 	struct kof_cfgview_call *call;
 	uint32_t n_call;
-	char     name[KOF_CFGVIEW_NAME];        /* the function's name: its symbol, or `fcn_<offset>` (kof_func_name) */
+	char     name[KOF_CFGVIEW_NAME];        /* the function's name: its symbol, or `block_<offset>` (kof_func_name) */
 	/* THE GRAPH the viewer draws (nodes, edges, the calls as notes and as the extra lines of the boxes, the head); the places are the viewer's */
 	struct kgenome_gv gv;
 	/* THE FACTS the dialog lists: the head (the function's own lines, the counts, the hashes, the anchor), the calls, the unreachable blocks, one line each,

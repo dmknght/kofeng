@@ -632,7 +632,7 @@ int draw_decl_blocks(struct out *o, struct view *v, int r)
 			out_fmt(o, A_DIM "%-*.*s" A_OFF, (int)MTN_SYM_COL, (int)MTN_SYM_COL, b->sym);
 			if (fn_row && nlen)
 			/* KNOWN DEFECT FNC-1 (2026-11-29, M) [sev M]: a code piece named after its holding function has no press target.
-			 * Trigger: FIS filedata_1: 1124 of 2116 named rows are pieces (first NULL) named fcn_<holder> by kof_unit_name (MTN-NAME-1),
+			 * Trigger: FIS filedata_1: 1124 of 2116 named rows are pieces (first NULL) named block_<holder> by kof_unit_name (MTN-NAME-1),
 			 * and the hit is added only when fn_len != 0. Effect: pressing the name does nothing. Reproducer: /mnt/games/normtest/fix_unpbug/w/fnc.c.
 			 * Fix: give a named piece its holder's extent (kgenome_funcs_at) as fn_off/fn_len, or draw the name in another style (owner). */
 				hit_add(v, y, c0, c0 + nlen - 1, hit_plg_cfg, i);

@@ -293,6 +293,11 @@ void kof_exe_dec_note_run(struct dec_out *o, const uint8_t *p, uint64_t n,
 	if (!o || !o->want)
 		return;
 	kof_exe_dec_note(o, off, out_n);
+	/* KNOWN DEFECT S5-4 (2026-11-30, M) [sev M]: kof_exe_dec_note_run notes the tail to the next blank or NUL for EVERY write, and the
+	 * notes of one round are never merged. Trigger: N writes on one long line (a script view squeezes its blanks: Array("..","..")).
+	 * Effect: round two walks N tails of the rest of the line; a 52 KB VBS of Bazaar.2026.08 (Script.Generic-53ae8086) spends the 8x
+	 * work budget, drops 785 stretches undecoded and is "Limit reached". Reproducer: tests/unit/s5_scan_findings.c t_s5_4 (green until
+	 * fixed). Fix: end the tail at the next write's start, or merge a note into the previous one when they overlap (notes come in order). */
 	while (e < n && p[e] != 0 && p[e] != ' ' && p[e] != '\t' &&
 	       p[e] != '\n' && p[e] != '\r')
 		e++;
@@ -804,8 +809,13 @@ uint64_t kof_exe_norm_masked(const struct kof_exe_norm_req *rq,
 		 * in the corpus to speed up the ones that have a drop map. The
 		 * object without one takes the loop it always took.
 		 */
+		/* THE RUN IS MEASURED TO THE NEXT MARK, NOT PAST IT (S5-3, fixed 2026-12-01: the whole 0xff run of the map was measured and then clipped to
+		 * next_mark, so a kept stretch holding K marks was walked K times - a 24 MB PE64 spent 11.3 s here; 98.75% of 489 G Ir on another sample, the
+		 * coordinator's callgrind). The clip was all that used the rest: the same bytes, the same marks. A mark behind `i` (none is) bounds nothing, as it
+		 * bounded nothing before. */
 		if (keep && (i & 7u) == 0u) {
-			uint64_t run = 0, left = n - i;
+			const uint64_t end = next_mark >= i && next_mark < n ? next_mark : n;
+			uint64_t run = 0, left = end - i;
 
 			if (!drop) {
 				while (run + 8u <= left &&
@@ -817,8 +827,6 @@ uint64_t kof_exe_norm_masked(const struct kof_exe_norm_req *rq,
 				       drop[(i + run) >> 3] == 0u)
 					run += 8u;
 			}
-			if (next_mark - i < run)
-				run = next_mark - i;
 			if (run) {
 				move_run(out + o, in + i, (size_t)run);
 				o += run;

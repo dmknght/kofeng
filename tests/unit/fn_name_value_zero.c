@@ -72,8 +72,8 @@ static void t_value_zero_is_unreachable(void)
 	CK(!strcmp(out, "func_at_value_0x40"));
 
 	/* RED: the same lookup, same block, a record that is genuinely there at
-	 * value 0 - kof_func_name falls back to fcn_<off> instead of finding it.
-	 * On the CURRENT code this fails (returns 0, out == "fcn_00001000"); the
+	 * value 0 - kof_func_name falls back to block_<off> instead of finding it.
+	 * On the CURRENT code this fails (returns 0, out == "block_00001000"); the
 	 * defect is the `if (!value) return;` sentinel in kof_sym_name_at treating
 	 * a real address-0 symbol the same as "no symbol was asked for". */
 	CK(kof_func_name(&f0, blk, n, NULL, 0, out, sizeof out) == 1);
@@ -157,7 +157,7 @@ static void t_no_symbol_is_not_an_import(void)
 	memset(&f, 0, sizeof f);
 	f.off = 0x74d0u;
 	CK(kof_func_name(&f, blk, n, NULL, 0, out, sizeof out) == 0);
-	CK(!strcmp(out, "fcn_000074d0"));
+	CK(!strcmp(out, "block_000074d0"));
 	f.shndx = 1u;
 	CK(kof_func_name(&f, blk, n, NULL, 0, out, sizeof out) == 1);
 	CK(!strcmp(out, "defined_at_zero"));

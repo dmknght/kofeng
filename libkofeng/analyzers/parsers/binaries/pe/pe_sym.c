@@ -277,7 +277,7 @@ uint32_t kof_pe_syms(kof_buf file, const struct kgenome_pe_info *p,
  *
  * fntab_pe_coff.c already reads this same table for a function's boundaries
  * (f.value, f.shndx); without a matching record here kof_sym_name_at found
- * nothing for it and kof_func_name fell back to fcn_<offset> on every
+ * nothing for it and kof_func_name fell back to block_<offset> on every
  * unstripped mingw/cygwin PE, even though the boundary itself was correct.
  * kgenome_pe_coff_syms (pe_coff_sym.c) is the one walk of the table - the
  * SAME walk fntab_pe_coff.c now calls too - so the record layout, the

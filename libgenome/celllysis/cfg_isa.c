@@ -81,7 +81,7 @@ const struct kgenome_cfg_isa *kgenome_cfg_isa_of(unsigned arch)
 static enum kgenome_cfg_x mips_branch_class(const struct kgenome_cell_insn *in)
 {
 	switch (in->cond) {
-	case 2: case 3:                                        /* bltzal/bgezal(l): a call that writes ra */
+	case 2: case 3:                                        /* bltzal/bgezal(l): a call that writes ra (kgenome_cfg_isa_call) */
 		return KGENOME_CFG_X_NONE;
 	case 1:                                                 /* bgez $0: always */
 		return in->o[1].reg == 0u ? KGENOME_CFG_X_BR_JUMP : KGENOME_CFG_X_BR_COND;
@@ -133,6 +133,17 @@ enum kgenome_cfg_x kgenome_cfg_isa_class(const struct kgenome_cfg_isa *isa, cons
 	}
 }
 
+/* T1T-5 (fixed 2026-11-30): MIPS `bltzal`/`bgezal` and their likely forms (`bal` is `bgezal $0`) link: they write ra and jump to `target`, the decoder gives them as
+ * JCC with cond 2 / 3 (mips_branch_class above). Every reader that asks "is this a call" asks here - the object's descent (cfg_obj.c run), the graph of one function
+ * (cfg_build.c, whose call records the shape counts, kgenome_cfg_shape_call) - so a call spelled as a branch is one in all of them. A conditional form (bltzal r) is a
+ * call that may not happen: the path goes on after it as after any call. */
+int kgenome_cfg_isa_call(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in)
+{
+	if (in->op == KGENOME_CELL_CALL)
+		return 1;
+	return in->op == KGENOME_CELL_JCC && (isa->arch == KGENOME_ARCH_MIPS || isa->arch == KGENOME_ARCH_MIPS64) && (in->cond == 2u || in->cond == 3u);
+}
+
 int kgenome_cfg_isa_linked(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *prev, const struct kgenome_cell_insn *in)
 {
 	/* ARM: `mov lr, pc` (the decoder gives MOV with the link register written and the program counter its source) right before a jump through a register;
@@ -171,4 +182,64 @@ int kgenome_cfg_isa_returns(const struct kgenome_cfg_isa *isa, const struct kgen
 		return 1;
 	return (isa->arch == KGENOME_ARCH_MIPS || isa->arch == KGENOME_ARCH_MIPS64) && in->op == KGENOME_CELL_JMP && (in->flags & KGENOME_CELL_F_INDIRECT) &&
 	       in->n_op == 1u && in->o[0].kind == KGENOME_CELL_O_REG && in->o[0].reg == 31u;
+}
+
+/* An immediate of the width of the operand it is added to, as a signed number (the decoder zero-extends `imm`). */
+static int64_t sp_imm(const struct kgenome_cell_operand *dst, const struct kgenome_cell_operand *src)
+{
+	const unsigned bits = dst->size >= 1u && dst->size < 8u ? dst->size * 8u : 64u;
+	uint64_t v = src->imm;
+
+	if (bits < 64u) {
+		v &= (1ull << bits) - 1u;
+		if (v >> (bits - 1u))
+			v |= ~((1ull << bits) - 1u);
+	}
+	return (int64_t)v;
+}
+
+/* See cfg_private.h. */
+enum kgenome_cfg_sp kgenome_cfg_isa_sp(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n)
+{
+	const struct kgenome_cell_operand *d = &in->o[0], *s = &in->o[1];
+	const int to_sp = in->n_op >= 1u && d->kind == KGENOME_CELL_O_REG && d->reg == KGENOME_CELL_REG_SP;
+
+	if (isa->arch != KGENOME_ARCH_X86 && isa->arch != KGENOME_ARCH_X86_64)
+		return KGENOME_CFG_SP_UNKNOWN;
+	switch (in->op) {
+	case KGENOME_CELL_CALL:
+	case KGENOME_CELL_RET:
+	case KGENOME_CELL_IRET:
+		return KGENOME_CFG_SP_NONE;
+	case KGENOME_CELL_PUSH:
+		return KGENOME_CFG_SP_LOWER;
+	case KGENOME_CELL_POP:
+		return to_sp ? KGENOME_CFG_SP_UNKNOWN : KGENOME_CFG_SP_RAISE;  /* `pop rsp` loads it */
+	default:
+		break;
+	}
+	if (!(in->wmask & (1ull << KGENOME_CELL_REG_SP)))
+		return KGENOME_CFG_SP_NONE;
+	if (in->op == KGENOME_CELL_OTHER && in->n_op == 0u && bytes && in->len && in->at < n && n - in->at >= in->len && bytes[in->at + in->len - 1u] == 0xc9u)
+		return KGENOME_CFG_SP_RAISE;                                    /* leave (c9, prefixes before it) */
+	if (!to_sp || in->n_op < 2u)
+		return KGENOME_CFG_SP_UNKNOWN;
+	if ((in->op == KGENOME_CELL_ADD || in->op == KGENOME_CELL_SUB) && s->kind == KGENOME_CELL_O_IMM) {
+		const int64_t v = sp_imm(d, s);
+
+		if (!v)
+			return KGENOME_CFG_SP_NONE;
+		return (v > 0) == (in->op == KGENOME_CELL_ADD) ? KGENOME_CFG_SP_RAISE : KGENOME_CFG_SP_LOWER;
+	}
+	if (in->op == KGENOME_CELL_AND && s->kind == KGENOME_CELL_O_IMM)
+		return KGENOME_CFG_SP_LOWER;
+	if (in->op == KGENOME_CELL_MOV && s->kind == KGENOME_CELL_O_REG && s->reg == KGENOME_CELL_REG_BP)
+		return KGENOME_CFG_SP_RAISE;                                    /* mov sp, bp: the frame pointer's frame is freed */
+	if (in->op == KGENOME_CELL_LEA && s->kind == KGENOME_CELL_O_MEM && s->index == KGENOME_CELL_REG_NONE) {
+		if (s->reg == KGENOME_CELL_REG_BP)
+			return KGENOME_CFG_SP_RAISE;                            /* lea sp, [bp+d]: restored from the frame pointer */
+		if (s->reg == KGENOME_CELL_REG_SP)
+			return s->disp > 0 ? KGENOME_CFG_SP_RAISE : s->disp < 0 ? KGENOME_CFG_SP_LOWER : KGENOME_CFG_SP_NONE;
+	}
+	return KGENOME_CFG_SP_UNKNOWN;
 }

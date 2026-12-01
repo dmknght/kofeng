@@ -6,14 +6,19 @@
  *
  * WHY. The similarity blocks built from raw 8-byte windows over function content were measured ineffective
  * (x86-64 5/60, other architectures 0): a recompile moves every byte. The SHAPE of a function survives it more
- * often, and the shape does not need a callee, a jump value, a name or a PLT order - all of which a stripped or
- * re-linked build changes. The label of a block is therefore (in-degree, out-degree, terminator class) and
- * nothing else. The choice of this label, of one Weisfeiler-Lehman round and of a bottom-32 sketch was made by
+ * often, and the shape does not need a callee's identity, a jump value, a name or a PLT order - all of which a
+ * stripped or re-linked build changes. The label of a node is therefore (in-degree, out-degree, terminator class)
+ * and nothing else. A CALL IS PART OF THE SHAPE (owner, 2026-11-30: "cfg bao gồm cả callee. Không cần ngữ nghĩa.
+ * cfg là signature hình dạng. Độ bền ở mức similarity nên thay đổi 1, 2 call không ảnh hưởng nhiều"): every call of
+ * a reachable block that is not a system call is a node of its own on the block's chain, with no identity of the
+ * callee (cfg_sign.c, THE SHAPE GRAPH). The graph itself (blocks, edges, `reach`) is unchanged: a call is still no
+ * block end and no edge here; the chain is the signature's reading of the block. The choice of this label, of one Weisfeiler-Lehman round and of a bottom-32 sketch was made by
  * measurement over two families and 56354 clean functions (/mnt/games/normtest/briefs/cfg_decision.md); its limits
  * are there too and are not repeated as claims here: same-name ground truth only, two families, no clean
  * ARM/i386/MIPS file, a changed -O defeats it. The anchor (a floor of 12 reachable blocks, chosen there) was
- * REMOVED (owner, 2026-11-01) and then RAISED to 5, measured (owner, 2026-11-07, anchor-floor-1): see
- * KGENOME_CFG_ANCHOR_MIN below for the numbers and cfg_anchor.c for the decision.
+ * REMOVED (owner, 2026-11-01), RAISED to 5, measured (owner, 2026-11-07, anchor-floor-1), and is now the mean of the
+ * reachable blocks and the calls, at least 4 (owner, 2026-11-30, measured): see KGENOME_CFG_ANCHOR_MIN below for the
+ * numbers and cfg_anchor.c for the decision.
  *
  * ONE BUILDER. The blocks of a function used to be made by the lineage solver only (diag_lineage_solve.c) and
  * stored as addresses that every graph walk re-resolved by binary search. Both now read this: successors are
@@ -61,9 +66,10 @@
 #define KGENOME_CFG_KEYS   32u          /* elements of a sketch: the bottom 32 */
 /* the build's first work area, per input instruction: two u32 (jump target, block of an instruction) and one class byte; refused as OVER_BUDGET before anything is allocated */
 #define KGENOME_CFG_BUILD_BYTES_PER_INSN (2u * sizeof(uint32_t) + 1u)
-#define KGENOME_CFG_ANCHOR_MIN 5u       /* reachable blocks a function needs to be hashed, see the comment below (anchor-floor-1, 2026-11-07) */
+#define KGENOME_CFG_ANCHOR_MIN 4u       /* (reachable blocks + calls) / 2 a function needs to be hashed, see the comment below (anchor-callmean-1, 2026-11-30) */
 #define KGENOME_CFG_ROUNDS_MAX 8u
 /*
+ * SUPERSEDED 2026-11-30 by ANCHOR-CALLMEAN-1 below (the shape gained its calls and the floor became a mean); kept as the measurement of the block-only shape.
  * THE FLOOR, ANCHOR-FLOOR-1 (owner, 2026-11-01 removed the old floor of 12: "dung wl1 de them hash cho cac ham nho"; owner, 2026-11-07
  * raised it to 5, measured). Floor 12 was chosen from a measured false-positive cliff between 10 and 12 blocks and then removed
  * entirely, on the view that a small function gets its hash anyway and the user's own match threshold handles the rest. It did not:
@@ -94,7 +100,26 @@
  * a hypothetical local-call identity would rescue nothing for them. Building a local-call identity (e.g. the callee's own recursive
  * signature) is a new algorithm, not plumbing, and is not measured - next, if this is revisited.
  */
-#define KGENOME_CFG_MIN_KEYS   KGENOME_CFG_ANCHOR_MIN
+/*
+ * ANCHOR-CALLMEAN-1 (owner, 2026-11-30: "trung bình cộng của cả đếm block và đếm hàm là 4 thì được không nhỉ? quan trọng là đảm bảo ngưỡng sàn vừa đủ mạnh để
+ * tránh fp thôi"). With the calls in the shape (WHY above) the floor counts what the shape is made of: a function is hashed when (reachable blocks + calls) / 2
+ * >= KGENOME_CFG_ANCHOR_MIN, i.e. blocks + calls >= 8 (a system call is not counted: it is no node), and never with no reachable block. MEASURED
+ * (exp_t1perf/cfgx, 985 files of the decode-cost corpus, 1,183,188 functions of the tier-1 table, agent-measured 2026-11-30): this floor signs 258,676
+ * functions (the 5-block floor of the old shape: 262,309) in 51,485 distinct shapes (34,565); the worst shape held by UNRELATED code (a different
+ * instruction skeleton) is in 22.9% of the files (the old shape at 5 blocks: 58.1%), so the floor is at least as strong against a false match as the one it
+ * replaces. Static against dynamic builds of the same named functions (gcc -O2; 83 of 663 admitted by the floor in both): 97.6% exact, 98.8% at pct >= 50. One or two calls added or removed
+ * (the owner's "thay đổi 1, 2 call"): median pct 73 / 55 removed, 72 / 54 added (87% / 57% of the functions keep pct >= 50).
+ * RECORDED LIMIT, not hidden: the floor admits straight call chains of 1-2 reachable blocks with 6 or more calls (11,376 functions, 194 shapes; the worst
+ * such shape is in 25.1% of the files, 22.1% with unrelated code). Next, measured in the same run and NOT adopted (the owner named the mean alone): the
+ * same floor AND at least 3 reachable blocks removes every one of them (247,300 signed, worst unrelated 20.8%). TODO(owner): whether to add it.
+ */
+/*
+ * The fewest keys a CFG block may carry in a pack (kgenome_mutation_block_min). It was KGENOME_CFG_ANCHOR_MIN while that counted blocks; it stays 5 when the
+ * floor became a mean (anchor-callmean-1): it is a validation of pack records, and a record of 5..7 keys that was valid stays valid. A function signed at the
+ * new floor holds at least 8 distinct elements (every node is one), so for a fresh signature it never binds. TODO(owner): raise it to 8 (packs made before
+ * the call shape could then hold CODE blocks the check refuses: count them first).
+ */
+#define KGENOME_CFG_MIN_KEYS   5u
 /*
  * DOMAIN SEPARATION. A CFG block is stored in a pack as a list of u32, the same record a window block is. The keys are therefore made
  * with a hash that is not the window hash (mutation_window.h: a rolling polynomial and 2654435761) and starts from this constant, which
@@ -292,14 +317,14 @@ struct kgenome_cfg_sign_req {
 	const struct kgenome_cfg *g;
 	unsigned policy;                        /* KGENOME_CFG_P_*; 0 = STRUCT */
 	uint8_t  rounds;                        /* Weisfeiler-Lehman rounds; 0 = 1 (the measured choice), at most KGENOME_CFG_ROUNDS_MAX */
-	uint64_t *label;                        /* optional, g->n_all entries: the final label of each reachable block (0 for the others) */
+	uint64_t *label;                        /* optional, g->n_all entries: the final label of each reachable block, its head node's (cfg_sign.c), 0 for the others */
 	struct kgenome_budget *budget;
 	struct kgenome_cfg_mem mem;
 };
 
 struct kgenome_cfg_sign {
-	uint64_t canon;                         /* 64-bit hash of (n_blk, n_edge, multiset of labels): isomorphic-looking graphs equal */
-	uint32_t n_blk;
+	uint64_t canon;                         /* 64-bit hash of (nodes, edges, multiset of labels) of the shape (cfg_sign.c: a block and its calls): isomorphic-looking shapes equal */
+	uint32_t n_blk;                         /* reachable blocks of the graph (not nodes of the shape) */
 	uint32_t n_key;                         /* distinct elements held, at most KGENOME_CFG_KEYS, ascending */
 	uint32_t key[KGENOME_CFG_KEYS];         /* the bottom-32 sketch of the multiset {(label, k-th occurrence)} */
 	/*
@@ -341,7 +366,7 @@ uint32_t kgenome_cfg_pct_callee(const struct kgenome_cfg_sign *a, const struct k
 #define KGENOME_CFG_ANCHOR_CALLEES 4u   /* also pass a function that calls EVERY identity of `need` (needs n_need > 0; 0 never matches) */
 
 struct kgenome_cfg_anchor_req {
-	uint32_t min_blk;                       /* reachable blocks; 0 = KGENOME_CFG_ANCHOR_MIN */
+	uint32_t min_blk;                       /* the floor on (reachable blocks + calls) / 2 (anchor-callmean-1: the name predates it, an ABI word); 0 = KGENOME_CFG_ANCHOR_MIN */
 	uint32_t or_flags;                      /* KGENOME_CFG_ANCHOR_* */
 	const uint64_t *need;                   /* identities a function must call, for KGENOME_CFG_ANCHOR_CALLEES */
 	uint32_t n_need;
@@ -349,6 +374,12 @@ struct kgenome_cfg_anchor_req {
 
 /* 1 when the function passes. A graph whose status is not OK is judged on what it holds: the caller reads the status. */
 int kgenome_cfg_anchor(const struct kgenome_cfg *g, const struct kgenome_cfg_anchor_req *req);
+/*
+ * THE FLOOR ON COUNTS ALONE, the one place the rule is written (kgenome_cfg_anchor asks it with the graph's counts): 1 when n_blk >= 1 and (n_blk + n_call) / 2 >=
+ * the request's floor. `n_call` counts calls that are no system call. The or-flags are not read (they need the graph). THE EARLY DECISION asks it before any
+ * graph is built, with counts that are at least the graph's (kgenome_frame_count): a refusal there is a refusal of the graph's counts too.
+ */
+int kgenome_cfg_anchor_counts(uint32_t n_blk, uint32_t n_call, const struct kgenome_cfg_anchor_req *req);
 
 /* ---- what a viewer draws (the viewer computes nothing) ---- */
 
@@ -429,31 +460,33 @@ enum kgenome_status kgenome_cfg_gv_make(const struct kgenome_cfg_gv_req *req, st
  * byte that decoded. Every offset is read once (a byte map); a block ends at a flow instruction (the one table, cfg_isa.c: delay slots, predicated
  * exits) or where another path's leader begins; successors are BLOCK INDICES resolved once (rule 5).
  *
- * WHAT IS NOT KNOWN IS SAID, never hidden: an indirect jump ends its block as T_INDIRECT (a switch table is not read here); an indirect call is
+ * WHAT IS NOT KNOWN IS SAID, never hidden: an indirect jump ends its block as T_INDIRECT (T_SWITCH when the caller wants jump tables read and the one
+ * reader found its table); an indirect call is
  * counted; a target outside every extent, inside an instruction another path decoded (overlapping code), or at bytes that decode as nothing is a
  * LOOSE entry with its reason; a seed that is not code keeps its entry with no block and the reason (the caller's anomaly: metadata pointing at
  * non-code).
  *
- * A CALL'S FALL-THROUGH WAITS FOR ITS CALLEE (2026-11-16, phase 2 of the metadata partition; it was "a call is assumed to return"). The bytes after a
- * direct call to a function the descent reads are read only once that callee is known to RETURN: some path of it reaches a return, a conditional exit,
- * an indirect jump or a stop for want of code (each of those may return), or a call whose callee returns and whose continuation does. A callee none of
- * whose paths can is proven NOT to return when every call it waits on is itself proven so (a fixed point over what was read, made when nothing else
- * can be read; no name list): its callers' blocks end T_NORET and the bytes after them are never decoded unless another path reaches them. A callee
- * whose answer depends on a recursion cycle (a call that waits, directly or through others, on the function it is in) is RESOLVED AS RETURNING, the
- * conservative choice that keeps code, and said: its entry block carries B_ASSUMED and `n_assumed` counts it. A call the descent cannot read the callee
- * of (indirect, outside the extents, inside another instruction, into the other instruction set) is assumed to return, as before. Each instruction is
- * still decoded once: a continuation is read when it is released, never twice.
+ * WHETHER A CALL RETURNS IS A LABEL, NOT A GATE (owner 2026-11-30, Q1 of the tier-1 walk; it was "the fall-through waits for its callee", 2026-11-16). The
+ * bytes after a call are read in the same path, at once, whatever the callee does: a function is decoded whole, so a callee that never returns cannot hide
+ * the rest of its caller and a loop of waiting cannot form. Whether the callee returns is still PROVEN: a call returns when its callee reaches a return (a
+ * return, a conditional exit, an indirect jump, a stop for want of code: each may return) AND its continuation does. A callee none of whose paths can is
+ * proven NOT to return when every call it depends on is itself proven so (a fixed point over what was read; no name list): its callers' calls carry
+ * C_NORET, their blocks end T_NORET after the call's delay slots and a trap right behind it, and the continuation, read already, starts a block nothing
+ * flows into (no successor: what reaches it otherwise is its own). A callee whose answer depends on a recursion cycle is RESOLVED AS RETURNING (B_ASSUMED,
+ * n_assumed). A call the descent cannot read the callee of (indirect, outside the extents, inside another instruction, into the other instruction set, at
+ * or above the anchor) is assumed to return. Each instruction is decoded once.
  *
- * NAMED LIMITS, with the next algorithm: a switch (T_INDIRECT; next: the jump-table reader on this layer), a code pointer stored in data (a
- * callback, a vtable: no seed until the API row table's code-pointer arguments or a relocation reader hands one in), overlapping instruction
+ * NAMED LIMITS, with the next algorithm: a switch the one reader (cfg_switch.c) does not resolve (T_INDIRECT; next: the emulator slice, a deeper analysis),
+ * a code pointer stored in data (the caller seeds the pointer-sized words of the data and the relocations it reads; a pointer built at run time is not
+ * seen: a deeper analysis), overlapping instruction
  * streams (one byte map: the second stream is LOOSE/OVERLAP; next: a map that keeps both), Thumb inside ARM (one ISA per space: an ARM `blx label`
  * is LOOSE/ISA), a callee that does not return only because what it calls through a register or outside the extents does not (assumed to return).
  *
  * MEMORY AND WORK: five bytes per extent byte (the map, and the instruction index of each place), 32 bytes per instruction read, 40 per block, 12 per
  * place another instruction names; all through `mem`, bounded by `budget->max_bytes`. The work bound `max_insn` comes from the caller (the root's
  * allowance); reaching it stops the descent with OVER_BUDGET and what was found kept. The proof that a callee does not return is one linear pass over
- * what was read each time the descent runs dry with calls still waiting; it runs at most KGENOME_CFG_OBJ_PROOF_ROUNDS times (a DoS bound of work), and
- * past it every waiting callee is resolved as returning (B_ASSUMED: code kept, the bound said by `n_round`) and no call waits any more (the rest is one pass).
+ * what was read when the descent has read everything with calls still unanswered; it runs at most KGENOME_CFG_OBJ_PROOF_ROUNDS times (a DoS bound of
+ * work), and past it every unanswered callee is resolved as returning (B_ASSUMED, the bound said by `n_round`). Neither changes what is decoded.
  */
 struct kgenome_cfg_obj_ext {
 	uint64_t off, len;                      /* file bytes [off, off + len) where an instruction may be */
@@ -474,11 +507,13 @@ enum kgenome_cfg_obj_term {
 	KGENOME_CFG_OBJ_T_INDIRECT,             /* a jump through a register or memory: not resolved here (counted in n_indirect_jmp) */
 	KGENOME_CFG_OBJ_T_EXIT,                 /* a trap, an undefined instruction, an interrupt return, a far jump */
 	KGENOME_CFG_OBJ_T_STOP,                 /* the flow stops for want of code: `stop` says why */
-	KGENOME_CFG_OBJ_T_NORET                 /* a direct call (and its delay slots) whose callee is proven not to return: no successor, the bytes after it are not this path's */
+	KGENOME_CFG_OBJ_T_NORET,                /* a direct call (and its delay slots; a trap right behind it) whose callee is proven not to return: a LABEL, no successor; the bytes after it
+						 * were read in the same path (owner 2026-11-30, Q1: the proof labels, it does not gate the decode) and start a block of their own */
+	KGENOME_CFG_OBJ_T_SWITCH                /* an indirect jump whose jump table was read (want KGENOME_CFG_OBJ_Q_SWITCH): its targets are kgenome_cfg_obj.sw[sw_first .. + n_sw) */
 };
 
-/* The proof rounds a build may make (see A CALL'S FALL-THROUGH WAITS FOR ITS CALLEE above): a DoS bound of work, not a size. An honest object needs one round,
- * and one more per recursion cycle whose resolution opens new code that waits again. Past it every waiting callee is resolved as returning (code kept, B_ASSUMED). */
+/* The proof rounds a build may make (see WHETHER A CALL RETURNS IS A LABEL above): a DoS bound of work, not a size. An honest object needs one round, and one
+ * more per recursion cycle whose resolution lets another answer follow. Past it every callee still unanswered is resolved as returning (B_ASSUMED). */
 #define KGENOME_CFG_OBJ_PROOF_ROUNDS 64u
 
 /* Why a path stops, or why a target or a seed has no block. */
@@ -497,8 +532,10 @@ enum kgenome_cfg_obj_why {
 #define KGENOME_CFG_OBJ_B_FRESH    0x08u        /* an instruction of it was decoded here: the trace did not hold its offset */
 #define KGENOME_CFG_OBJ_B_NORET    0x10u        /* no path from it reaches a return (for an entry: the function does not return; proven, see above) */
 #define KGENOME_CFG_OBJ_B_ASSUMED  0x20u        /* it starts a callee that was resolved as RETURNING by assumption (its answer depended on a recursion cycle) */
-#define KGENOME_CFG_OBJ_B_FALLEN   0x40u        /* the instruction right before it runs on into it and is no call (a plain instruction, or a conditional branch's not-taken way): its first byte is not where a function is entered */
-#define KGENOME_CFG_OBJ_B_RUNS_OUT 0x80u        /* its path ran on out of what may be read: its last instruction is no call and no trap (kgenome_cfg_isa_trap), and the place after it is outside every extent or inside a cut instruction */
+#define KGENOME_CFG_OBJ_B_POINTED  0x40u        /* a code pointer names it (want KGENOME_CFG_OBJ_Q_CODEPTR: an immediate or a `lea` address of a non-flow instruction) */
+#define KGENOME_CFG_OBJ_B_SWITCHED 0x80u        /* a jump table's entry names it (want KGENOME_CFG_OBJ_Q_SWITCH) */
+/* What its instructions do to the stack pointer (kgenome_cfg_isa_sp; x86 rows only, every other row leaves it 0). */
+#define KGENOME_CFG_OBJ_K_FREES    0x01u        /* the first of its instructions that moves the stack pointer raises it (leave, pop, add sp): it frees a frame it did not build */
 
 struct kgenome_cfg_obj_block {
 	uint64_t off;                           /* file offset of its first instruction */
@@ -507,9 +544,10 @@ struct kgenome_cfg_obj_block {
 	uint32_t succ[2];                       /* block indices or KGENOME_CFG_NONE: [0] the direct target, [1] the fall-through */
 	uint32_t call_first, n_call;            /* its calls: kgenome_cfg_obj.call[call_first .. + n_call) (a call does not end a block) */
 	uint8_t  term;                          /* enum kgenome_cfg_obj_term */
-	uint8_t  stop;                          /* enum kgenome_cfg_obj_why, for T_STOP */
+	uint8_t  stop;                          /* enum kgenome_cfg_obj_why: why the flow stops after it - T_STOP, or a T_COND / T_COND_EXIT whose fall-through stops (succ[1] NONE) */
 	uint8_t  flags;                         /* KGENOME_CFG_OBJ_B_* */
-	uint8_t  pad_;
+	uint8_t  stack;                         /* KGENOME_CFG_OBJ_K_* (was padding: the layout did not move) */
+	uint32_t sw_first, n_sw;                /* T_SWITCH: its targets, block indices in kgenome_cfg_obj.sw */
 };
 
 #define KGENOME_CFG_OBJ_C_INDIRECT 0x01u        /* through a register or memory: no target */
@@ -542,6 +580,31 @@ struct kgenome_cfg_obj_loose {
 	uint8_t  pad_[7];
 };
 
+/* What the descent reads beyond the direct flow (kgenome_cfg_obj_req.want). */
+#define KGENOME_CFG_OBJ_Q_CODEPTR 0x01u         /* an immediate or a `lea` address (rip-relative or absolute) of an instruction that is no branch and no call, at or above 0x1000, that
+						 * maps into an extent: a code pointer, entered (B_POINTED). A value that maps outside the extents or into another instruction is not code: ignored */
+#define KGENOME_CFG_OBJ_Q_SWITCH  0x02u         /* an indirect jump that is no import slot: its jump table (cfg_switch.c, the one reader) over the path's own instructions; read to the
+						 * bound the code states, else until an entry leaves the extents, at most KGENOME_CFG_SWITCH_MAX_CASES (n_sw_capped: a cost bound, said) */
+
+/*
+ * THE LIBRARY ANCHOR (A3, owner 2026-11-30: "cái phần libc mà cần phân tích sẽ cho vào deep analysis"). On a statically linked object the C library sits ABOVE the program;
+ * its code is a deeper analysis's, not this descent's. With `root` set (the start routine: the target of the entry's call that hands main over), the descent first
+ * reads the root's call closure to depth KGENOME_CFG_OBJ_ANCHOR_DEPTH (a callee past it is deferred, not dropped; a code pointer met there is deferred too), and the
+ * ANCHOR is the lowest call target of that closure above `floor` whose own path read more than two instructions or a call (a stub of two instructions is not the
+ * library). It is VALID only above `main`: then every target at or above it is not entered (n_beyond counts them) and the deferred ones below it are entered.
+ * A heuristic of the start routine's layout (measured on glibc, musl, uClibc builds by the experiment mw.c): an invalid anchor enters everything.
+ */
+#define KGENOME_CFG_OBJ_ANCHOR_DEPTH 3u
+struct kgenome_cfg_obj_anchor {
+	uint64_t root;                          /* the start routine, a file offset; KGENOME_BROKEN: no anchor (a dynamic object) */
+	uint64_t floor;                         /* the entry point: an anchor is above it */
+	uint64_t main;                          /* main, a file offset; KGENOME_BROKEN when not found (the anchor is then invalid) */
+};
+
+/* Every instruction the descent decodes, once, in the order it reads them (a path at a time; `path_start` 1 for the first instruction of a path). Answers the file offset
+ * of a CALL TARGET the caller resolved from what it saw (a MIPS `jalr $t9` through the GOT), entered like a direct call's target, or KGENOME_BROKEN. */
+typedef uint64_t (*kgenome_cfg_obj_insn_fn)(void *user, const struct kgenome_cell_insn *in, int path_start);
+
 struct kgenome_cfg_obj_req {
 	const struct kgenome_cell_space *sp;    /* the object's code; `held` (the walk's trace) is read when set */
 	const struct kgenome_cfg_obj_ext *ext;  /* where code may be; any order, no overlap */
@@ -551,6 +614,11 @@ struct kgenome_cfg_obj_req {
 	uint64_t max_insn;                      /* the work bound (instructions read); 0 = the extents' bytes, which an honest object never reaches */
 	struct kgenome_budget *budget;          /* optional; max_bytes bounds what the call holds */
 	struct kgenome_cfg_mem mem;
+	/* (appended 2026-11-30, tier 1) */
+	uint32_t want;                          /* KGENOME_CFG_OBJ_Q_* */
+	struct kgenome_cfg_obj_anchor anchor;   /* root KGENOME_BROKEN (or zeroed with root 0 never a start routine: set it): no anchor */
+	kgenome_cfg_obj_insn_fn on_insn;        /* optional */
+	void *on_insn_user;
 };
 
 struct kgenome_cfg_obj {
@@ -570,6 +638,15 @@ struct kgenome_cfg_obj {
 	/* (appended 2026-11-16) what the waiting calls came to: calls whose callee is proven not to return (C_NORET), callees resolved as returning by assumption
 	 * (B_ASSUMED), and the proof rounds made (more than KGENOME_CFG_OBJ_PROOF_ROUNDS: the bound fired and every callee still waiting then was assumed) */
 	uint32_t n_noret_call, n_assumed, n_round;
+	/* (appended 2026-11-30, tier 1) the switch targets of the T_SWITCH blocks (block indices), what the wants found, and the anchor */
+	uint32_t *sw;
+	uint32_t n_sw, cap_sw_;
+	uint32_t n_pointed;                     /* code pointers entered (Q_CODEPTR) */
+	uint32_t n_switch, n_sw_capped, n_sw_nobound;   /* jump tables read; read to the cost bound; read with no bound the code states */
+	uint64_t anchor;                        /* the library anchor (file offset), KGENOME_BROKEN: none or invalid */
+	uint32_t anchor_invalid;                /* an anchor was found at or below main (or main unknown): nothing skipped */
+	uint32_t n_beyond;                      /* targets at or above a valid anchor, not entered */
+	uint32_t n_deferred;                    /* anchor search: callees and pointers deferred past its depth (entered when below the anchor) */
 };
 
 /* Build the blocks. The result is zeroed first, so it is always safe to free. Returns out->status. */

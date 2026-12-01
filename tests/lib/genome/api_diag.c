@@ -208,8 +208,14 @@ static void t_funcs(void)
 
 		for (i = 0; i < a.n; i++)
 			decl += a.v[i].trust != KGENOME_FN_TRUST_NONE;
-		CK(a.status == KGENOME_OK && decl == 2);
-		CK(m != KGENOME_FUNCS_NONE && h != KGENOME_FUNCS_NONE && a.v[m].len == 6 && a.v[h].len == 6 && a.v[m].trust == KGENOME_FN_TRUST_HIGH);
+		/* FLIP 2026-11-30 (owner: no symbol table is a function source, the table is the tier-1 walk's blocks): main is what the entry reaches up to the call's
+		 * target (xor; call +0 = 7 bytes, DERIVED), the call's target (the ret at +7) is a function of its own, and helper is reached because this fixture's
+		 * PT_LOAD maps the whole file: its .symtab entry is a loaded word that is the address of code (a walk seed, KGENOME_FN_S_POINTER), not a symbol source */
+		const uint32_t t7 = kgenome_funcs_start(&a, E.text + 7u);
+
+		CK(a.status == KGENOME_OK && decl == 3);
+		CK(m != KGENOME_FUNCS_NONE && t7 != KGENOME_FUNCS_NONE && a.v[m].len == 7 && a.v[t7].len == 1 && a.v[m].trust == KGENOME_FN_TRUST_DERIVED);
+		CK(h != KGENOME_FUNCS_NONE && a.v[h].len == 6 && a.v[h].trust == KGENOME_FN_TRUST_DERIVED && (a.v[h].source & KGENOME_FN_S_POINTER) && !(a.v[h].source & KGENOME_FN_S_SYMTAB));
 	}
 	funcs_inside(&a, E.n, "funcs_of");
 	/* with a caller's walk and without one: the same answer, and the walk is reusable */

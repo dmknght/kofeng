@@ -39,7 +39,7 @@ static void fail(struct kof_cfgview *out, enum kgenome_status st, const char *wh
 	}
 }
 
-/* The name of the function that starts at file offset `off`: kof_func_name when the table has an entry there (its symbol, or `fcn_<offset>`), else the made-up
+/* The name of the function that starts at file offset `off`: kof_func_name when the table has an entry there (its symbol, or `block_<offset>`), else the made-up
  * name of the address alone. */
 static void func_name(const struct kof_cfgview_req *rq, uint64_t off, char *out, size_t cap)
 {
@@ -331,6 +331,9 @@ int kof_cfgview_build(const struct kof_cfgview_req *rq, struct kof_cfgview *out)
 	memset(&sr, 0, sizeof sr);
 	sr.ctx = rq->ctx;
 	sr.data = rq->data;
+	/* the object's table, when the caller has it: the frame is made over EVERY range of the function (a cold part, an epilogue a jump reaches across bytes nothing
+	 * read), as the scan's feed makes it (CFGX-D1, fixed 2026-11-30: with no table the dialog drew, signed and floored the first range only) */
+	sr.fs = rq->funcs;
 	sr.off = rq->func_off;
 	sr.len = rq->func_len;
 	sr.floor = out->anchor_min;

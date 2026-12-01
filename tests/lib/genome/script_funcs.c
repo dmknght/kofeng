@@ -104,7 +104,7 @@ static void by_reference_return_skips_the_ampersand(void)
 /* ANONYMOUS CLOSURE: "function (...) {...}" with no identifier is valid PHP (an expression, not a
  * declaration statement) - function_shape() finds a shape (params, body) but no name, so name_len
  * must be exactly 0: the same "no name" kof_func_name reads as block_<line> (sym_any.c,
- * 2026-11-06), never the binary's own fcn_<offset> fallback. */
+ * 2026-11-06), never the binary's own block_<offset> fallback. */
 static void anonymous_closure_has_no_name(void)
 {
 	static const char php[] = "<?php\n$f = function ($a) {\n  return $a + 1;\n};\n";

@@ -18,6 +18,7 @@
 #include <genotype/image/elf_types.h>
 #include <genotype/image/pe_types.h>
 #include "funcs.h"
+#include "offmap.h"
 #include "endian.h"
 #include "elf_image.h"
 #include "pe_image.h"
@@ -448,6 +449,66 @@ void kgenome_funcs_remap_endian(const uint8_t *par, uint64_t par_n,
 			    uint64_t view_n, struct kgenome_func_set *out)
 {
 	funcs_remap(par, par_n, pf, plan, view, view_n, out);
+}
+
+void kgenome_funcs_remap_offmap(const struct kgenome_func_set *pf, const struct kgenome_offmap *m, struct kgenome_func_set *out)
+{
+	struct kgenome_func_range *parts = NULL;
+	uint32_t *idx = NULL, i, n = 0, np = 0;
+
+	memset(out, 0, sizeof *out);
+	if (!pf || !m || !pf->n)
+		return;
+	out->ccase = pf->ccase;         /* the view's table is the parent's: it says what the parent's says */
+	out->state = pf->state;
+	out->partial = pf->partial;
+	out->v = malloc(pf->n * sizeof *out->v);
+	idx = malloc(pf->n * sizeof *idx);
+	if (pf->n_rng)
+		parts = malloc(pf->n_rng * sizeof *parts);
+	if (!out->v || !idx || (pf->n_rng && !parts)) {
+		free(out->v);
+		out->v = NULL;
+		out->status = KGENOME_NOMEM;
+		free(idx);
+		free(parts);
+		return;
+	}
+	for (i = 0; i < pf->n; i++) {
+		const struct kgenome_func *f = &pf->v[i];
+		const uint64_t o0 = kgenome_offmap_at(m, f->off), o1 = kgenome_offmap_at(m, f->off + f->len);
+
+		idx[i] = KGENOME_FUNCS_NONE;
+		if (o1 <= o0)
+			continue;               /* the transform took it away */
+		out->v[n] = *f;
+		out->v[n].off = o0;
+		out->v[n].len = o1 - o0;
+		idx[i] = n++;
+	}
+	for (i = 0; i < pf->n_rng; i++) {
+		const struct kgenome_func_range *r = &pf->rng[i];
+		uint64_t o0, o1;
+
+		if (r->fn >= pf->n || idx[r->fn] == KGENOME_FUNCS_NONE)
+			continue;
+		o0 = kgenome_offmap_at(m, r->off);
+		o1 = kgenome_offmap_at(m, r->off + r->len);
+		if (o1 <= o0)
+			continue;
+		parts[np].off = o0;
+		parts[np].len = o1 - o0;
+		parts[np++].fn = idx[r->fn];
+	}
+	free(idx);
+	out->n = n;
+	if (!n) {
+		free(out->v);
+		out->v = NULL;
+	} else if (np && !kgenome_funcs_set_ranges(out, parts, np)) {
+		out->status = KGENOME_NOMEM;    /* (set_ranges said it on the set too) */
+	}
+	free(parts);
 }
 
 

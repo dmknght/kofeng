@@ -79,11 +79,12 @@ static void t_image_addr(void)
 		CK(ok);
 	}
 
-	/* PE: image_base + rva; addr_to_off takes an address or a bare RVA */
+	/* PE: image_base + rva; addr_to_off takes an ADDRESS (FLIP 2026-11-30, T1-D8: a value below the image base was taken as an RVA, and the tier-1 walk
+	 * made a small immediate a code pointer; it is no address of the image) */
 	CK(kgenome_image_off_to_addr(&po, P.text_off) == 0x140000000ull + 0x1000);
 	CK(kgenome_image_off_to_addr(&po, P.idata_off + 5u) == 0x140000000ull + 0x2005);
 	CK(kgenome_image_addr_to_off(&po, 0x140000000ull + 0x1000) == P.text_off);
-	CK(kgenome_image_addr_to_off(&po, 0x1000) == P.text_off);
+	CK(kgenome_image_addr_to_off(&po, 0x1000) == KGENOME_BROKEN);
 	/* a header offset belongs to no section; a hole beyond the raw size neither */
 	CK(kgenome_image_off_to_addr(&po, 0x10) == KGENOME_BROKEN);
 	CK(kgenome_image_seg_at(&po, 0x10, &g) == 0);
@@ -765,86 +766,20 @@ static void t_clr(void)
 
 /* ---- funcs ------------------------------------------------------------------- */
 
-/* The entry-walk strategy's output goes through the merge and the ends step: the cut that kgenome_elf_funcs_from_entries made (to the next entry, the
- * code extent bounding the last) is now those two functions, tested on the same bytes. */
-static void put_entries(struct kgenome_fntab_list *l, const uint64_t *ent, uint32_t n)
-{
-	uint32_t i;
-
-	for (i = 0; i < n; i++) {
-		struct kgenome_func f;
-
-		memset(&f, 0, sizeof f);
-		f.off = ent[i];
-		f.source = KGENOME_FN_S_WALK;
-		CK(kgenome_fntab_list_add(l, &f));
-	}
-}
-
+/* The merge (kgenome_funcs_build's step) on an empty list. */
 static void t_funcs(void)
 {
 	struct kgenome_func_set fs;
 	struct kgenome_fntab_list l;
-	struct kgenome_fntab_extent ext;
-	uint64_t ent[3];
 
-	hk_elf(&E, 1, 0, 0);
-	ext.at = E.text;
-	ext.len = E.n - E.text;
-
-	/* entries with no end (round 4: the rule changed): each is a declared START, not a unit - no end is guessed */
+	/* the merge of nothing: an empty set (the ends step and its start rows went with the metadata partition, owner 2026-11-30) */
 	memset(&l, 0, sizeof l);
 	memset(&fs, 0, sizeof fs);
-	ent[0] = E.text; ent[1] = E.text + 10u; ent[2] = E.text + 14u;
-	put_entries(&l, ent, 3);
 	kgenome_fntab_merge(&l, 0, &fs);
-	kgenome_fntab_ends(&fs, &ext, 1, NULL, 0);
-	CK(fs.status == KGENOME_OK && fs.n == 0 && fs.n_st == 3);
-	CK(fs.n_st == 3 && fs.st[0].off == E.text && fs.st[1].off == E.text + 10u && fs.st[2].off == E.text + 14u);
-	CK(!(fs.partial & KGENOME_FNTAB_P_ENDS));
+	CK(fs.status == KGENOME_OK && fs.n == 0 && fs.v == NULL);
 	kgenome_funcs_free(&fs);
 	CK(fs.v == NULL && fs.n == 0);
 	kgenome_funcs_free(&fs);                /* idempotent */
-	kgenome_fntab_list_free(&l);
-
-	/* a start in no code extent is an entry of nothing, and counted */
-	memset(&l, 0, sizeof l);
-	ent[0] = E.text + 10u; ent[1] = E.n + 100u; ent[2] = 1u << 30;
-	put_entries(&l, ent, 3);
-	kgenome_fntab_merge(&l, 0, &fs);
-	kgenome_fntab_ends(&fs, &ext, 1, NULL, 0);
-	CK(fs.n == 0 && fs.n_st == 1 && fs.st[0].off == E.text + 10u);
-	CK(fs.n_extra == 2);
-	kgenome_funcs_free(&fs);
-	kgenome_fntab_list_free(&l);
-
-	/* degenerate requests: an empty list, no extent */
-	memset(&l, 0, sizeof l);
-	kgenome_fntab_merge(&l, 0, &fs);
-	CK(fs.n == 0 && fs.v == NULL);
-	kgenome_fntab_ends(&fs, NULL, 0, NULL, 0);
-	CK(fs.n == 0 && fs.v == NULL);
-	memset(&l, 0, sizeof l);
-	put_entries(&l, ent, 1);
-	kgenome_fntab_merge(&l, 0, &fs);
-	kgenome_fntab_ends(&fs, NULL, 0, NULL, 0);
-	CK(fs.n == 0 && fs.n_extra == 1);        /* no extent holds it: nothing stands */
-	kgenome_funcs_free(&fs);
-	kgenome_fntab_list_free(&l);
-	/* unsorted and duplicate entries: memory-safe, one function a start, every function stays in the file */
-	memset(&l, 0, sizeof l);
-	ent[0] = E.text + 14u; ent[1] = E.text; ent[2] = E.text;
-	put_entries(&l, ent, 3);
-	kgenome_fntab_merge(&l, 0, &fs);
-	kgenome_fntab_ends(&fs, &ext, 1, NULL, 0);
-	CK(fs.n == 0 && fs.n_st == 2 && fs.st[0].off == E.text && fs.st[1].off == E.text + 14u);
-	{
-		uint32_t i;
-		for (i = 0; i < fs.n; i++)
-			CK(fs.v[i].off + fs.v[i].len <= E.n);
-	}
-	kgenome_funcs_free(&fs);
-	kgenome_fntab_list_free(&l);
 }
 
 /* ---- the ledger's note --------------------------------------------------------- */

@@ -45,12 +45,12 @@ void kof_sym_name_at(const uint8_t *blk, uint32_t n, const uint64_t *value, int 
  * declared name (an anonymous closure, or a caller's own throwaway entry for a mutation cut's
  * "remainder" piece between real functions) is `block_<line>` - the 1-based source line its `off`
  * sits on (sym_any.c's kof_script_line_of) - because a script has no "function" word for a bare
- * file offset to imply; an ELF/PE entry (kind != KGENOME_FN_SCRIPT) nothing names is `fcn_<offset>` -
- * its own file offset as 8 hex digits (`fcn_000020ab`), a name MADE from where it is and never a
+ * file offset to imply; an ELF/PE entry (kind != KGENOME_FN_SCRIPT) nothing names is `block_<offset>` -
+ * its own file offset as 8 hex digits (`block_000020ab`), a name MADE from where it is and never a
  * guess at what it is. The blocks table's row, the CFG dialog's title and the callee names of the
  * CFG all say a function this way, so the same unnamed place reads the same word everywhere.
  * Returns 1 when a real name was found (a symbol or a script's own identifier), 0 when the name is
- * a made-up one (`block_<line>` or `fcn_<offset>`). `data`/`data_n` may be NULL/0 when the caller
+ * a made-up one (`block_<line>` or `block_<offset>`). `data`/`data_n` may be NULL/0 when the caller
  * has no script function to name (an ELF/PE function never reads them). `out` is always NUL-ended
  * (cap >= 1).
  */

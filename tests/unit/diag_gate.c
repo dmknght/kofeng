@@ -251,7 +251,8 @@ static void only_unread_is_answerable(const char *db)
 	rename_import(img, len, "prepare_creds", "prepare_credz");
 	p = scan(img, len, "x", 0);
 	CK(p.runs[KOF_PROD_DIAG] == 0u);        /* nothing read can be answered: nothing run */
-	CK(p.runs[KOF_PROD_WALK] == 0u);        /* (the function table is not asserted: this
+	/* FLIP 2026-11-30 (owner: the walk is the pipeline's one decode and always runs; the function table IS its blocks): one walk, even here */
+	CK(p.runs[KOF_PROD_WALK] == 1u);        /* (the function table is not asserted: this
 						 * database has block rules, which read it) */
 	CK(p.hit_commit == 0 && p.hit_root == 0);
 	/* the fixture's own pattern detector declares no disease, so it is evidence and not a
@@ -279,7 +280,7 @@ static void only_unread_is_answerable(const char *db)
 	rename_import(img, len, "prepare_creds", "prepare_credz");
 	rename_import(img, len, "commit_creds", "commit_credz");
 	r = scan(img, len, "driver.ko", 1);
-	CK(r.runs[KOF_PROD_DIAG] == 1u && r.runs[KOF_PROD_WALK] == 0u);
+	CK(r.runs[KOF_PROD_DIAG] == 1u && r.runs[KOF_PROD_WALK] == 1u);   /* FLIP 2026-11-30: the walk always runs (one, nothing to reach: ET_REL has no seed, T1-D12) */
 	CK(r.hit_root == 0 && r.hit_commit == 0);
 	CK(sc->st.emu_insn == 0u);
 	/* THE SAME POINT ON A FULL PROGRAM: a static ELF stager, a real entry point, no kernel-module
