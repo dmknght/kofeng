@@ -32,6 +32,25 @@
 int kof_elf_parse(kof_buf file, struct kgenome_elf_info *info,
 		  struct kof_obj_ctx *ctx);
 
+/*
+ * THE VIEW THE PARSER TABLE MAKES (2026-12-02: the section and segment tables are the caller's, sized to the file).
+ *
+ * kof_elf_parse fills the tables it is GIVEN (kgenome_elf_info_bind); a caller that parses directly binds storage first, and a view with none reads
+ * empty with the cut said. The row of the parser table is the other way in, and it owns its block as the zip and PDF views do: the view is this
+ * struct, whose first member is the lib's view (so ctx->file_header and kof_elf(ctx) are unchanged), the parse allocates exactly the entries the
+ * file can fill (kgenome_elf_tabs_need) inside the room the host set, `release` frees the block at the end of the object, and `mem` is the account
+ * (kof_view_ops, kofformat.h). Never copy this struct by assignment: the copy would share the block.
+ */
+#include <range.h>
+struct kof_elf_view {
+	struct kgenome_elf_info info;
+	struct kof_view_mem     mem;
+	void                   *tabs;
+	uint32_t                refused;        /* entries the ledger or the allocator would not hold (the object says Limit: view_charge) */
+};
+int kof_elf_view_parse(kof_buf file, struct kof_elf_view *v, struct kof_obj_ctx *ctx);
+void kof_elf_view_release(struct kof_elf_view *v);
+
 /* Names for the region and anomaly bits. See the note in pe_parse.h: a module
  * cannot print, so these are for tools and live on the internal side. */
 const char *kof_elf_region_name(uint32_t bit);

@@ -185,6 +185,7 @@ next:
  */
 int ksb_pe_image_read(const char *path, struct img_facts *out)
 {
+	struct kof_pe_view *view;       /* the engine's view: it owns the section table the parse fills (release below) */
 	struct kgenome_pe_info *info;
 	struct kof_obj_ctx ctx;
 	uint8_t *buf;
@@ -197,15 +198,16 @@ int ksb_pe_image_read(const char *path, struct img_facts *out)
 	buf = (uint8_t *)ksb_slurp(path, &len);
 	if (!buf)
 		return 0;
-	info = calloc(1, sizeof *info);
-	if (!info) {
+	view = calloc(1, sizeof *view);
+	if (!view) {
 		free(buf);
 		return 0;
 	}
+	info = &view->info;
 	b.p = buf;
 	b.n = len;
 	memset(&ctx, 0, sizeof ctx);
-	if (!kof_pe_parse(b, info, &ctx))
+	if (!kof_pe_view_parse(b, view, &ctx))
 		goto done;
 
 	/*
@@ -233,7 +235,8 @@ int ksb_pe_image_read(const char *path, struct img_facts *out)
 	}
 	ok = out->blob_len != 0;
 done:
-	free(info);
+	kof_pe_view_release(view);
+	free(view);
 	free(buf);
 	return ok;
 }
@@ -252,6 +255,7 @@ int ksb_img_read(const char *path, const char *want_blob,
 	static const char *const allowed[] = {
 		".blob", ".symtab", ".strtab", ".shstrtab", NULL
 	};
+	struct kof_elf_view *view;      /* the engine's view: it owns the section table the parse fills (release below) */
 	struct kgenome_elf_info *info;
 	/* Required, not optional: kof_elf_parse writes ctx->obj_size before it
 	 * looks at anything, so a null one faults. Nothing here reads it back -
@@ -267,15 +271,16 @@ int ksb_img_read(const char *path, const char *want_blob,
 	buf = (uint8_t *)ksb_slurp(path, &len);
 	if (!buf)
 		return 0;
-	info = calloc(1, sizeof *info);
-	if (!info) {
+	view = calloc(1, sizeof *view);
+	if (!view) {
 		free(buf);
 		return 0;
 	}
+	info = &view->info;
 	b.p = buf;
 	b.n = len;
 	memset(&ctx, 0, sizeof ctx);
-	if (!kof_elf_parse(b, info, &ctx))
+	if (!kof_elf_view_parse(b, view, &ctx))
 		goto done;
 	is64 = info->elf_class == KGENOME_ELFCLASS_64;
 
@@ -367,7 +372,8 @@ int ksb_img_read(const char *path, const char *want_blob,
 	}
 	ok = 1;
 done:
-	free(info);
+	kof_elf_view_release(view);
+	free(view);
 	free(buf);
 	return ok;
 }

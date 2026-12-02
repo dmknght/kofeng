@@ -29,6 +29,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_parse.h"
 #include <phenotype/emu_unpack.h>
 #include "../../libkofeng/kofeng.h"
+#include "../info_itab.h"
 
 #define BASE     0x0000000140000000ull
 #define KEY      0x5Au
@@ -160,13 +161,15 @@ static enum kgenome_emu_stop run(unsigned long dst, enum how how, unsigned plen,
 	size_t len = 0;
 	unsigned char *f = build(&len, dst, how, plen);
 	struct kgenome_pe_info *info = calloc(1, sizeof *info);
+	if (info)
+		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
 	enum kgenome_emu_stop st = KGENOME_EMU_STOP_DECODE;
 
 	detail[0] = 0;
-	if (!f || !info || !ctx || !kof_pe_parse(kof_buf_make(f, len), info, ctx) ||
+	if (!f || !info || !ctx || !kof_pe_parse(kof_buf_make(f, len), itab_pe(info), ctx) ||
 	    !info->valid) {
 		ck(0, "the fixture did not build or parse");
 		goto out;
@@ -216,11 +219,13 @@ static void resolves(void)
 	size_t len = 0;
 	unsigned char *f = build(&len, ORIG_RVA, JMP_REG, PAY_LEN);
 	struct kgenome_pe_info *info = calloc(1, sizeof *info);
+	if (info)
+		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e = NULL;
 
-	if (f && info && ctx && kof_pe_parse(kof_buf_make(f, len), info, ctx) &&
+	if (f && info && ctx && kof_pe_parse(kof_buf_make(f, len), itab_pe(info), ctx) &&
 	    info->valid)
 	{
 		struct kgenome_budget bud = { .max_insn = 1000 };

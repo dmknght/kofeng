@@ -36,6 +36,7 @@
 
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_parse.h"
 #include <genotype/image/pe_unmap.h>
+#include "../info_itab.h"
 
 #define DELTA 0x13370000ull
 
@@ -225,6 +226,7 @@ static int round_trip(const char *path, const unsigned char *file, size_t flen,
 static void one_file(const char *path)
 {
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kof_obj_ctx ctx;
 	struct kgenome_pe_unmap_info ui;
 	unsigned char *file, *img;
@@ -237,9 +239,9 @@ static void one_file(const char *path)
 	if (!file)
 		return;
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
-	if (!kof_pe_parse(kof_buf_make(file, flen), &info, &ctx) || !info.valid) {
+	if (!kof_pe_parse(kof_buf_make(file, flen), itab_pe(&info), &ctx) || !info.valid) {
 		free(file);
 		return;
 	}

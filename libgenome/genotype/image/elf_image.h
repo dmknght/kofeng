@@ -12,6 +12,7 @@
 #define KGENOME_IMAGE_ELF_IMAGE_H
 
 #include <genotype/image/elf_types.h>
+#include <genotype/image/image_tabs.h>   /* the tables a parse fills: kgenome_elf_info_bind, _tabs_need, _copy, _pack */
 #include <genotype/image/obj.h>
 #include <kofcore.h>
 #include "../../kgenome_status.h"

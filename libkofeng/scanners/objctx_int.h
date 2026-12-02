@@ -198,6 +198,8 @@ const struct kgenome_script_islands *oc_script_islands(const struct kof_obj_ctx 
 /* Make a script's function table (into sc->obj.sym.funcs) and its islands (sc->obj.sym.isl) from one lex: objctx_script_parts.c. */
 void oc_script_parts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 void oc_script_islands_drop(struct kof_scanner *sc);
+/* The metadata entropy cache of the object (objctx_diag_form.c): given back to the ledger and freed at the end of the object. */
+void oc_meta_drop(struct kof_scanner *sc);
 /* The object's frames (the cache, made on the first ask), and the allocator they are charged to: the scanner's ledger, refused when the object's share has no room. */
 struct kgenome_frame_cache *oc_frames(const struct kof_obj_ctx *ctx);
 void *oc_cfg_alloc(void *user, size_t n);
@@ -354,10 +356,10 @@ uint64_t oc_rebuild_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_
 int oc_rebuild_derive(const struct kof_obj_ctx *ctx);
 void oc_rebuild_want(const struct kof_obj_ctx *ctx, uint32_t want,
 			 uint32_t level);
-/* The next child's own image description (format, arch, subtype, entry, a copy of its
- * header struct) - see kof_src_declare_desc, sx_inherit_image. */
+/* The next child's own image description (format, arch, subtype, entry, its header as a malloc'd block the child TAKES (`*img` is NULL after) - see
+ * kof_src_declare_desc, sx_inherit_image. */
 void oc_rebuild_desc(const struct kof_obj_ctx *ctx, uint8_t fmt, uint8_t arch, uint8_t subtype,
-		   uint64_t entry_off, const void *img, uint32_t img_len);
+		   uint64_t entry_off, void **img, uint32_t img_len);
 int oc_rebuild_entry_point(const struct kof_obj_ctx *ctx, uint64_t rva);
 int oc_rebuild_dir(const struct kof_obj_ctx *ctx, uint32_t idx,
 		       uint64_t rva, uint64_t size);

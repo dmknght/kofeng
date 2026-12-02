@@ -47,6 +47,7 @@ const struct kof_parser *__wrap_kof_parser_list(uint32_t *n)
 	return rows;
 }
 
+/* a row's format picks the view ops kof_inspect_identify arms: PE and ELF own tables now, and these views are 16 fake bytes, so the refusing rows are formats without ops */
 static void row(struct kof_parser *p, uint8_t fmt, int (*parse)(kof_buf, void *, struct kof_obj_ctx *))
 {
 	memset(p, 0, sizeof *p);
@@ -67,7 +68,7 @@ int main(void)
 	const struct kof_parser *p;
 
 	/* [refusing row][accepting row]: the second is the answer, and nothing of the first is in ctx */
-	row(&rows[0], KOF_FMT_PE, parse_no);
+	row(&rows[0], KOF_FMT_SCRIPT, parse_no);
 	row(&rows[1], KOF_FMT_TEXT, parse_yes);
 	n_rows = 2;
 	p = kof_inspect_identify(kof_buf_make(b, sizeof b), &ctx, &view);
@@ -78,8 +79,8 @@ int main(void)
 	kof_inspect_free(p, view);
 
 	/* [refusing][refusing][accepting] */
-	row(&rows[0], KOF_FMT_PE, parse_no);
-	row(&rows[1], KOF_FMT_ELF, parse_no);
+	row(&rows[0], KOF_FMT_SCRIPT, parse_no);
+	row(&rows[1], KOF_FMT_SCRIPT, parse_no);
 	row(&rows[2], KOF_FMT_TEXT, parse_yes);
 	n_rows = 3;
 	view = NULL;
@@ -88,7 +89,7 @@ int main(void)
 	kof_inspect_free(p, view);
 
 	/* every row refuses: no format, no view, and ctx is clean */
-	row(&rows[0], KOF_FMT_PE, parse_no);
+	row(&rows[0], KOF_FMT_SCRIPT, parse_no);
 	n_rows = 1;
 	view = (void *)b;
 	p = kof_inspect_identify(kof_buf_make(b, sizeof b), &ctx, &view);

@@ -1,5 +1,5 @@
 /*
- * image_elf_attack - coverage-driven attack on kgenome_elf_image_parse (round 2, fix_engine2): the
+ * image_elf_attack - coverage-driven attack on kgenome_elf_image_parse (round 2, itab_elf(fix_engine2)): the
  * machine table past x86/ARM/MIPS (read for the class that names one machine for two widths), the program
  * and section tables cut by the end of the object in each class and order, and the link/info words a
  * section header cut short does not carry. The twin of image_pe_attack for the other format: every case is
@@ -11,6 +11,7 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 static void result(const char *id, const char *what, int before)
 {
@@ -22,9 +23,10 @@ static struct kgenome_obj obj;
 
 static int parse_n(const struct hk_elf *e, uint64_t n)
 {
-	memset(&info, 0, sizeof info);
+	itab_elf(&info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&obj, 0, sizeof obj);
-	return kgenome_elf_image_parse(kof_buf_make(e->b, n), &info, &obj);
+	return kgenome_elf_image_parse(kof_buf_make(e->b, n), itab_elf(&info), &obj);
 }
 
 /* e_machine, and what the object's architecture must be for each class and order */
@@ -68,6 +70,7 @@ static void t_machine(void)
 /* tables cut by the end of the object, in every class and order */
 static void t_cut_tables(void)
 {
+	itab_elf(&info);
 	static struct hk_elf e;
 	unsigned is64, be, cut;
 	int before = hk_fails;

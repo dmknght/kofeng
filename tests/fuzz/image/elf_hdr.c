@@ -12,6 +12,7 @@
 #include "../../lib/genome/hk.h"
 #include "../../lib/fuzz_drv.h"
 #include "infect_check.h"
+#include "../../info_itab.h"
 
 static struct fz_field fld[4][16];
 static struct fz_map map[4];
@@ -68,7 +69,7 @@ static void *parse(struct fz_ctx *c, const uint8_t *in, size_t n)
 	kof_buf f = kof_buf_make(in, n);
 
 	memset(&state, 0, sizeof state);
-	if (!kgenome_elf_image_parse(f, &state.info, &state.obj)) {
+	if (!kgenome_elf_image_parse(f, itab_elf_fz(&state.info), &state.obj)) {
 		fz_digest(c, 0xdead);
 		return NULL;
 	}

@@ -28,6 +28,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_sym.h"
 #include <genotype/image/pe_image.h>
 #include <genotype/image/obj.h>
+#include "../info_itab.h"
 
 #define PE_RAW 0x18000u
 #define PE_FILE (0x400u + PE_RAW)
@@ -119,12 +120,13 @@ static unsigned limit_objects(void)
 static unsigned header_byte(unsigned *count)
 {
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	static uint8_t *buf;
 	static uint32_t cap;
 	uint32_t n, passes = 0;
 
-	CK(kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), itab_pe(&info), &obj));
 	n = kof_syms_build_grow(KOF_FMT_PE, pe_a, sizeof pe_a, &info, NULL, &buf, &cap, &passes);
 	*count = kof_sym_count(buf, n);
 	if (n <= KOF_SYM_H_TRUNC)

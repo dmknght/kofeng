@@ -29,6 +29,7 @@
 #include <celllysis/trueline.h>
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_parse.h"
 #include "../../libkofeng/kofcore/kofmod/elf.h"
+#include "../info_itab.h"
 
 static int fails;
 
@@ -113,10 +114,11 @@ static void put_table(uint8_t *b, uint64_t at)
 static uint32_t spans_of(uint8_t *b, struct kgenome_true_result *out)
 {
 	static struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kof_obj_ctx ctx;
 	kof_buf f = kof_buf_make(b, FILE_N);
 
-	memset(&e, 0, sizeof e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	memset(&ctx, 0, sizeof ctx);
 	if (!kof_elf_parse(f, &e, &ctx))
 		return 0xffffffffu;

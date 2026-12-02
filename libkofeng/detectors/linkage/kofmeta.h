@@ -205,18 +205,35 @@ int         kof_meta_of_fact(uint16_t fact, uint16_t *attr, uint8_t *op);
 enum kof_meta_miss { KOF_MM_NONE = 0, KOF_MM_NO_OBJECT, KOF_MM_NO_FIELD, KOF_MM_DIV_ZERO, KOF_MM_OVERFLOW, KOF_MM_CUT };
 
 /*
- * THE ENTROPY OF EVERY OBJECT, ONCE PER SCANNED OBJECT (metaid: it was a histogram pass per leaf and per object asked). Slot k of a
- * group's objects: an ELF section or a PE section at k (an object is one format), an ELF segment at KOF_META_CACHE_SEC + k. The caller
- * owns it and wipes it with the object (the scanner's sc->obj); `passes` counts the histograms made (a test reads it). A table cut at its
- * kgenome bound has no more objects than this holds (KGENOME_ELF_MAX_SECTIONS, _SEGMENTS, KGENOME_PE_MAX_SECTIONS: asserted in kofmeta.c).
+ * THE ENTROPY OF EVERY OBJECT, ONCE PER SCANNED OBJECT (metaid: it was a histogram pass per leaf and per object asked), SIZED TO THE
+ * OBJECTS THE FILE HAS (2026-12-02, owner: "entropy nên cấp phát động ... theo số vùng engine phát hiện"): kof_meta_slots says how many
+ * (an ELF's sections, then its segments; a PE's sections), kof_meta_cache_make allocates exactly that, and a table that grows (METAENG-D2)
+ * grows it with no constant to move. Slot k of an ELF's sections is k, of its segments sec_count + k; a PE's is the section's index.
+ * The caller owns it and frees it with the object (kof_meta_cache_free; the engine charges kof_meta_cache_bytes to the tree's ledger);
+ * `passes` counts the histograms made (a test reads it). An object past `n` is computed for the call, not kept. With none (`n` 0) the
+ * query computes for the call, as a tool's does.
+ *
+ * `work` is the TREE'S allowance of histogram bytes (kof_scan_ledger.entropy_left), or NULL for none (a tool): a range the allowance
+ * does not hold is not counted, the value is absent (KOF_MM_CUT) and `cut` says so, for the caller to report once (`said`).
  */
-#define KOF_META_CACHE_SEC 128u
-#define KOF_META_CACHE_N   (KOF_META_CACHE_SEC + 64u)
 struct kof_meta_cache {
-	uint64_t have[(KOF_META_CACHE_N + 63u) / 64u];
-	uint64_t ent[KOF_META_CACHE_N];     /* the double's bits */
+	uint64_t *have;                     /* n bits */
+	uint64_t *ent;                      /* n doubles' bits: one allocation with `have` */
+	uint32_t n;
 	uint32_t passes;
+	uint64_t *work;
+	uint8_t  cut, said;
+	/* HOW MANY OBJECTS EACH GROUP HAS (kof_meta_count), asked once per object: [group * 2 + entries]; `counted` bit k says count[k] is made. An import or an export is
+	 * walked entry by entry (the names read) only to be counted, and a form with object IDs asked again for every ID of every diagnose (META-RECOUNT, 2026-12-02). */
+	uint32_t count[KOF_MG_COUNT * 2u];
+	uint32_t counted;
 };
+
+struct kof_meta_desc;
+uint32_t kof_meta_slots(const struct kof_meta_desc *d);
+uint64_t kof_meta_cache_bytes(uint32_t n);
+int      kof_meta_cache_make(struct kof_meta_cache *c, uint32_t n);
+void     kof_meta_cache_free(struct kof_meta_cache *c);
 
 struct kof_meta_query_req {
 	struct kof_meta_desc         desc;    /* the object in hand */
@@ -252,7 +269,7 @@ int         kof_meta_attr_takes_id(uint16_t attr);
  * import's and an export's entries for those groups), what bit j of kof_meta_query_req.bits is; `imports` as in the query (NULL: built
  * for the call). 0 for an attribute that takes no ID. What a panel's New ID is bounded by, and what the engine sizes bits[] with. */
 uint32_t    kof_meta_count(const struct kof_meta_desc *d, uint16_t attr,
-			   const struct kgenome_pe_imptab *(*imports)(const struct kof_obj_ctx *ctx));
+			   const struct kgenome_pe_imptab *(*imports)(const struct kof_obj_ctx *ctx), struct kof_meta_cache *cache);
 
 /* THE WORDS A SOURCE SPELLS A LEAF WITH (KOF_META, databases/diagsrc_form_meta.c): a group's word ("elf_section") and an attribute's
  * (its name in lower case, every run of other characters one '_': "holds_entry"), both ways. */

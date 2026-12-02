@@ -11,6 +11,7 @@
 #include "../../lib/genome/lineage_img.h"
 
 #include "diag_seed.h"
+#include "../../info_itab.h"
 
 static struct lg_img G;
 static struct lg_cg C;
@@ -106,11 +107,11 @@ static int gen_run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	}
 	memset(&st, 0, sizeof st);
 	if (target >= LG_T_PE64) {
-		if (!kgenome_pe_image_parse(kof_buf_make(G.b, G.n), &st.pi, &st.obj))
+		if (!kgenome_pe_image_parse(kof_buf_make(G.b, G.n), itab_pe_fz(&st.pi), &st.obj))
 			return 3;
 		st.obj.file_header = &st.pi;
 	} else {
-		if (!kgenome_elf_image_parse(kof_buf_make(G.b, G.n), &st.ei, &st.obj))
+		if (!kgenome_elf_image_parse(kof_buf_make(G.b, G.n), itab_elf_fz(&st.ei), &st.obj))
 			return 3;
 		st.obj.file_header = &st.ei;
 	}

@@ -51,6 +51,7 @@
 #include <kofmod/elf.h>
 
 #include "cfg_scene.h"
+#include "../info_itab.h"
 
 static int failures;
 static char root[300];
@@ -381,6 +382,7 @@ static struct kof_obj_ctx ctx_of(struct kgenome_elf_info *ei, const struct cs_ob
 static enum kof_cfgsign_state sign_fn(const struct cs_obj *o, uint32_t k, struct kof_cfgsign *cs)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kof_obj_ctx c = ctx_of(&ei, o);
 	struct kof_cfgsign_req rq;
 
@@ -406,6 +408,7 @@ static int units_cb(void *user, uint64_t off, uint64_t len, uint32_t side, const
 {
 	struct units_seen *u = user;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kof_obj_ctx c = ctx_of(&ei, u->o);
 	struct kof_cfgsign_req rq;
 	struct kof_cfgsign cs;
@@ -552,6 +555,7 @@ static void memory(void)
 {
 	struct cs_spec g;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kof_obj_ctx c;
 	uint32_t keep, at;
 

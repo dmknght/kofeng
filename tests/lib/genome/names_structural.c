@@ -27,6 +27,7 @@
 #include <celllysis/trueline.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 static struct hk_elf E;
 static struct kgenome_elf_info info;
@@ -53,17 +54,19 @@ static void on_call(void *u, uint64_t at, uint64_t target, const char *name)
 
 static struct kgenome_obj parse_E(void)
 {
+	itab_elf(&info);
 	struct kgenome_obj o;
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), &info, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), itab_elf(&info), &o));
 	o.file_header = &info;
 	return o;
 }
 
 static struct obs observe(void)
 {
+	itab_elf(&info);
 	struct obs o;
 	struct kgenome_elf_symtab t;
 	struct kgenome_elf_relocs rc;
@@ -101,6 +104,7 @@ static int rename_sec(const char *from, const char *to)
 
 static int sec_named(const char *name)
 {
+	itab_elf(&info);
 	uint32_t i;
 
 	for (i = 0; i < info.sec_count; i++)

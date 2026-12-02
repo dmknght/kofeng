@@ -6,7 +6,9 @@
  *        with nothing said: the view arrived without the parent's symbols, functions, fixed units or
  *        image description, and the object was reported complete (the class of N5-N7). The failure is
  *        injected at the one allocation of the exact size the code asks for, through oc_kid_push
- *        with the product pending, and the child must say so.
+ *        with the product pending, and the child must say so. Since 2026-12-02 the tables are taken, not
+ *        copied (nothing to refuse): the injected failure is the shrink to the declared length, and the
+ *        table must still arrive whole and nothing be said; the description, still copied, keeps the old rule.
  *
  *   E3   the import declaration a module makes while it builds a PE child (oc_rebuild_import, oc_rebuild_import_at,
  *        oc_rebuild_import_bytes, oc_rebuild_image, oc_rebuild_section, objctx_child_image.c), which no test ran. A module is
@@ -63,6 +65,7 @@
 #include <genotype/image/pe_rebuild.h>
 #include <genotype/image/funcs.h>
 #include "../lib/genome/image_kit.h"
+#include "../info_itab.h"
 
 static int fails;
 
@@ -237,6 +240,59 @@ static int said(const struct kof_scanner *sc, uint64_t hits0)
 	return sc->st.limit_hits > hits0 || sc->obj.open.cut || sc->obj.open.broken;
 }
 
+/* THE TABLES A CHILD OWNS ARE CHARGED WITH ITS RECORD and given back with it; a ledger that cannot hold them drops them, said, and the child arrives. */
+static void e2_tables_charged(void)
+{
+	enum { N = 4096 };
+	int tight;
+
+	for (tight = 0; tight < 2; tight++) {
+		struct kof_scanner *sc = push_scanner();
+		struct kof_objsrc *kid = kof_src_heap(calloc(1, 32), 32);
+		uint64_t base, rec;
+		uint32_t n = 0;
+
+		CK(sc != NULL && kid != NULL);
+		if (!sc || !kid)
+			return;
+		rec = oc_kid_cost();
+		base = sc->ledger.resident;
+		if (tight)
+			sc->ledger.resident_max = base + rec + N / 2;   /* the record fits, the table does not */
+		sc->pend.syms = malloc(N);
+		CK(sc->pend.syms != NULL);
+		if (!sc->pend.syms)
+			return;
+		memset(sc->pend.syms, 5, N);
+		sc->pend.syms_cap = N;
+		sc->pend.n_syms = N;
+		sc->pend.level = KOF_LEVEL_CONTAINER;
+		(void)oc_kid_push(sc, kid);
+		CK(sc->child.n == 1u);
+		if (sc->child.n != 1u)
+			return;
+		if (tight) {
+			CK(kof_src_syms_of(sc->child.list[0], &n) == NULL);                 /* dropped ... */
+			CK(sc->st.limit_hits > 0);                                           /* ... and said */
+			CK(sc->ledger.resident == base + rec);                               /* only the record is held */
+		} else {
+			CK(kof_src_syms_of(sc->child.list[0], &n) != NULL && n == N);
+			CK(sc->ledger.resident == base + rec + N);                           /* record and table */
+		}
+		kof_src_unref(sc->child.list[0]);
+		sc->child.n = 0;
+		CK(sc->ledger.resident == base);                                         /* all of it given back with the child */
+		printf("  tables %s: held %llu, back to %llu\n", tight ? "over the ledger" : "charged",
+		       (unsigned long long)(tight ? rec : rec + N), (unsigned long long)sc->ledger.resident);
+		{
+			struct kof_engine *eng = sc->eng;       /* push_scanner made it and the scanner does not free it */
+
+			kof_scan_free(sc);
+			free(eng);
+		}
+	}
+}
+
 static void e2_declare_refused(void)
 {
 #ifdef CAN_FAIL
@@ -291,21 +347,23 @@ static void e2_declare_refused(void)
 			default:
 				memset(&sc->pend.desc, 0, sizeof sc->pend.desc);
 				sc->pend.desc.fmt = KOF_FMT_ELF;
-				sc->pend.desc_buf = RAW_MALLOC(sizeof info);
-				memcpy(sc->pend.desc_buf, info, sizeof info);
-				sc->pend.desc.info = sc->pend.desc_buf;
+				sc->pend.desc.info = RAW_MALLOC(sizeof info);
+				memcpy(sc->pend.desc.info, info, sizeof info);
 				sc->pend.desc.info_len = sizeof info;
-				sc->pend.desc_cap = sizeof info;
 				sc->pend.desc_set = 1;
 				want = sizeof info;
 				break;
 			}
 			hits0 = sc->st.limit_hits;
 			sc->pend.level = KOF_LEVEL_CONTAINER;   /* declared, as a host producer does (oc_rebuild_host) */
+			/* the tables are TAKEN, not copied: the one allocation left in their declaration is the shrink to the declared length
+			 * (a realloc), and refusing it loses nothing; the description is still copied (a malloc) and refusing that is said */
 			if (!control)
-				arm(KM, want, 1);
+				arm(KR, want, 1);
 			(void)oc_kid_push(sc, kid);
 			disarm();
+			if (k != DESC)
+				CK(sc->pend.syms == NULL && sc->pend.fixed == NULL && sc->pend.funcs.v == NULL);   /* the child owns them, none stayed behind */
 			CK(sc->child.n == 1u);
 			if (sc->child.n != 1u) {
 				kof_scan_free(sc);
@@ -320,12 +378,13 @@ static void e2_declare_refused(void)
 			if (control) {
 				CK(product);                     /* the control: the declaration is kept */
 				CK(!said(sc, hits0));            /* and nothing is reported */
+			} else if (k == DESC) {
+				/* the description is TAKEN as the tables are, and is not shrunk: nothing in its declaration allocates, so nothing can be refused */
+				CK(inj.hit == 0u && product && !said(sc, hits0));
 			} else {
-				CK(inj.hit == 1u);               /* the allocation was reached */
-				CK(!product);                    /* so the child carries none ... */
-				printf("  %-5s refused: child carries it %d, said %d\n", what[k], product,
-				       said(sc, hits0));
-				CK(said(sc, hits0));             /* ... and that is reported, never silent */
+				CK(inj.hit == 1u);               /* the shrink was reached and refused ... */
+				CK(product);                     /* ... and the table is still the child's, whole */
+				CK(!said(sc, hits0));            /* nothing was lost, so nothing is said */
 			}
 			kof_scan_free(sc);
 		}
@@ -560,7 +619,7 @@ static int read_imports(const uint8_t *b, uint64_t n, struct imps *r, struct kge
 	memset(r, 0, sizeof *r);
 	memset(info, 0, sizeof *info);
 	memset(&obj, 0, sizeof obj);
-	if (!b || !kgenome_pe_image_parse(kof_buf_make(b, n), info, &obj) || !info->valid)
+	if (!b || !kgenome_pe_image_parse(kof_buf_make(b, n), itab_pe(info), &obj) || !info->valid)
 		return 0;
 	obj.file_header = info;
 	r->file = b;
@@ -824,7 +883,7 @@ static void e11_as(void)
 	if (ci >= 0) {
 		memset(&ei, 0, sizeof ei);
 		memset(&ob, 0, sizeof ob);
-		CK(kgenome_elf_image_parse(kof_buf_make(o.g.o[ci].bytes, o.g.o[ci].len), &ei, &ob));
+		CK(kgenome_elf_image_parse(kof_buf_make(o.g.o[ci].bytes, o.g.o[ci].len), itab_elf(&ei), &ob));
 		CK(ei.valid && ei.elf_class == KGENOME_ELFCLASS_64 && ei.e_machine == 62);
 		CK(ei.entry_addr == 0x400000u + 0x1010u && ei.load_count == 1u);
 		CK(ob.arch == KGENOME_ARCH_X86_64);
@@ -838,7 +897,7 @@ static void e11_as(void)
 	if (ci >= 0) {
 		memset(&ei, 0, sizeof ei);
 		memset(&ob, 0, sizeof ob);
-		CK(kgenome_elf_image_parse(kof_buf_make(o.g.o[ci].bytes, o.g.o[ci].len), &ei, &ob));
+		CK(kgenome_elf_image_parse(kof_buf_make(o.g.o[ci].bytes, o.g.o[ci].len), itab_elf(&ei), &ob));
 		CK(ei.elf_class == KGENOME_ELFCLASS_32 && ei.e_machine == 3 && ei.entry_addr == 0x08048000u + 0x1010u);
 	}
 	got_free(&o.g);
@@ -1005,6 +1064,7 @@ static void e13_edges(void)
 	struct run_out o;
 	struct imps r;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	unsigned plus;
 	int ci;
 
@@ -1236,6 +1296,7 @@ static void e3_good(int plus)
 	struct run_out o;
 	struct imps r;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	const uint64_t st = plus ? 8u : 4u, s0 = 0x1100u;
 	const struct imp_rec *e;
 	int ci;
@@ -1299,6 +1360,7 @@ static void e3_hostile(int plus)
 			struct run_out o;
 			struct imps r;
 			struct kgenome_pe_info info;
+			itab_pe(&info);
 			int ci;
 
 			g_hostile = hostile[h].v;
@@ -1341,6 +1403,7 @@ static void e3_boundary(int plus)
 	struct run_out o;
 	struct imps r;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	const uint64_t step = plus ? 8u : 4u;
 	uint64_t t = 0;
 	int ci;
@@ -1365,6 +1428,7 @@ static void e3_table_and_slots(int plus)
 	int bi, ci;
 	struct imps r;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 
 	g_plus = plus;
 	run_case(step_none, plus, &base);
@@ -1443,6 +1507,7 @@ static void e3_args(int plus)
 	struct run_out o;
 	struct imps r;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	int ci;
 	unsigned i;
 
@@ -1588,6 +1653,7 @@ static void e3_reset(void)
 {
 	struct run_out o;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct imps r;
 	int ci;
 
@@ -1613,6 +1679,7 @@ static void e3_alloc_child(unsigned which)
 	struct run_out o;
 	struct imps r;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	int ci;
 	const size_t a = 1024u * sizeof(struct kgenome_imp_decl), b = 65536u;
 
@@ -1712,6 +1779,7 @@ int main(void)
 
 	printf("E2 declarations the allocator refuses\n");
 	e2_declare_refused();
+	e2_tables_charged();
 	for (plus = 0; plus < 2u; plus++) {
 		printf("E3 imports a module declares, PE%s parent\n", plus ? "32+" : "32");
 		e3_good((int)plus);

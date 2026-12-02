@@ -39,6 +39,7 @@
 
 #include "hk.h"
 #include "image_kit.h"
+#include "../../info_itab.h"
 
 static void result(const char *id, const char *what, int fails_before)
 {
@@ -109,6 +110,7 @@ static void e1_dirs_past_optsz(void)
 {
 	static uint8_t img[IMG_N];
 	static struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	int before = hk_fails;
 	unsigned plus;
@@ -124,9 +126,9 @@ static void e1_dirs_past_optsz(void)
 			int ok;
 
 			build_pe(img, (int)plus, optsz, 16);
-			memset(&info, 0, sizeof info);
+			memset(&info, 0, sizeof info); itab_pe(&info);
 			memset(&obj, 0, sizeof obj);
-			ok = kgenome_pe_image_parse(kof_buf_make(img, IMG_N), &info, &obj);
+			ok = kgenome_pe_image_parse(kof_buf_make(img, IMG_N), itab_pe(&info), &obj);
 			CK(ok);
 			if (!ok)
 				continue;
@@ -152,9 +154,9 @@ static void e1_dirs_past_optsz(void)
 	}
 	/* a claim smaller than the room is kept as it is (the clamp is only for the header's end) */
 	build_pe(img, 0, 96u + 8u * 16u, 3);
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(img, IMG_N), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(img, IMG_N), itab_pe(&info), &obj));
 	CK(info.n_dirs == 3u && info.dir[2].rva == 0x1002u && info.dir[3].rva == 0u);
 	result("E1 ", "pe parse: directories against SizeOfOptionalHeader", before);
 }
@@ -168,13 +170,14 @@ static int parse_layout(const uint8_t *b, uint64_t n, uint32_t layout, struct kg
 	memset(i, 0, sizeof *i);
 	memset(&o, 0, sizeof o);
 	i->layout = layout;
-	return kgenome_pe_image_parse(kof_buf_make(b, n), i, &o);
+	return kgenome_pe_image_parse(kof_buf_make(b, n), itab_pe(i), &o);
 }
 
 static void e4_resource_clip(void)
 {
 	static uint8_t big[0x4000];
 	static struct kgenome_pe_info i;
+	itab_pe(&i);
 	struct ik_pe p;
 	unsigned k, mapped;
 	int before = hk_fails;
@@ -361,6 +364,7 @@ static void e4b_adjacent(void)
 {
 	static uint8_t big[0x4000];
 	static struct kgenome_pe_info i;
+	itab_pe(&i);
 	struct ik_pe p;
 	unsigned mapped;
 	int before = hk_fails;

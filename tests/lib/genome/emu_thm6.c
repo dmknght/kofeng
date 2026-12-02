@@ -40,6 +40,7 @@
 #include <string.h>
 #include <kgenome.h>
 #include <genotype/image/pe_rebuild.h>
+#include "../../info_itab.h"
 
 #define HDR     0x400u
 #define TXT     0x1000u
@@ -113,7 +114,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), pi, &o) || !pi->valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = F_LEN, .info = pi, .bud = &bud, .rep = &rep, .oep = prog, .n_oep = 2 });
@@ -122,6 +123,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 static uint64_t addr_of(unsigned bits, const char *name)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(bits, ".prot");
 	struct kgenome_emu *e;
 	uint64_t a = 0;
@@ -254,6 +256,7 @@ static uint8_t *comp_new(int how, int v2, const char *pname)
 static void comp_case(const char *name, int how, int want_patch)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = comp_new(how, 1, ".prot"), ij[2] = { 0 };
 	struct kgenome_emu *e;
 	char what[200];
@@ -307,6 +310,7 @@ static void handover_from(uint8_t *f, struct asm32 *a, int handler)
 static void oep_case(const char *name, int compressed, const char *pname, int handler, int moved)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t va = addr_of(32, "VirtualAlloc"), ch = addr_of(32, "CloseHandle");
 	uint8_t *f, *out = NULL;
 	struct kgenome_emu *e;
@@ -362,6 +366,7 @@ static void oep_case(const char *name, int compressed, const char *pname, int ha
 static void tls32(const char *name, unsigned reason, int skipped)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(32, ".prot"), *o;
 	struct kgenome_emu *e;
 	struct asm32 a;
@@ -396,6 +401,7 @@ static void tls32(const char *name, unsigned reason, int skipped)
 static void tls64(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(64, ".prot"), *o, *c;
 	struct kgenome_emu *e;
 	unsigned k = 0;
@@ -453,6 +459,7 @@ static int bound_at(const uint8_t *out, uint64_t olen, uint32_t slot, unsigned w
 static void go_case(unsigned bits)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const unsigned w = bits / 8u;
 	const uint64_t va = addr_of(bits, "VirtualAlloc"), vp = addr_of(bits, "VirtualProtect");
 	const uint64_t sl = addr_of(bits, "Sleep"), ex = addr_of(bits, "ExitProcess");
@@ -548,6 +555,7 @@ static int wstr_is(struct kgenome_emu *e, uint64_t va, const char *s)
 static struct kgenome_emu *api_run(uint8_t **fp, void (*fill)(uint8_t *f, struct asm32 *a))
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(32, ".prot");
 	struct asm32 a;
 	struct kgenome_emu *e;

@@ -26,6 +26,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/funcs.h"
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_parse.h"
 #include "../../libkofeng/kofcore/kofmod/elf.h"
+#include "../info_itab.h"
 
 static int fails;
 
@@ -266,6 +267,7 @@ static void the_symbol_half_agrees_with_the_byte_half(void)
 {
 	struct kof_obj_ctx ctx;
 	struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kgenome_true_all lib;
 	uint8_t *b;
 	uint64_t n;
@@ -274,7 +276,7 @@ static void the_symbol_half_agrees_with_the_byte_half(void)
 	if (!b)
 		return;
 	memset(&ctx, 0, sizeof ctx);
-	memset(&e, 0, sizeof e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	if (!kof_elf_parse(kof_buf_make(b, n), &e, &ctx)) {
 		free(b);
 		return;
@@ -319,6 +321,7 @@ int main(void)
 {
 	struct kof_obj_ctx ctx;
 	struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kgenome_true_result lib;
 	struct kgenome_true_all all;
 	uint8_t *b;
@@ -330,7 +333,7 @@ int main(void)
 		return 1;
 	}
 	memset(&ctx, 0, sizeof ctx);
-	memset(&e, 0, sizeof e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	if (!kof_elf_parse(kof_buf_make(b, n), &e, &ctx)) {
 		bad("the synthetic ELF did not parse");
 		free(b);
@@ -435,12 +438,13 @@ int main(void)
 
 		if (c) {
 			struct kgenome_elf_info e2;
+			itab_elf(&e2);
 			struct kof_obj_ctx c2;
 
 			memcpy(c, b, (size_t)n);
 			/* .symtab becomes a section of another type */
 			put32(c + SH_OFF + 64u * 2u + 4u, 1u);
-			memset(&e2, 0, sizeof e2);
+			memset(&e2, 0, sizeof e2); itab_elf(&e2);
 			memset(&c2, 0, sizeof c2);
 			if (kof_elf_parse(kof_buf_make(c, n), &e2, &c2)) {
 				kgenome_funcs_build(KOF_FMT_ELF, c, n, &e2, &fs);

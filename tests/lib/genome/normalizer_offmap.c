@@ -33,6 +33,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 static struct hk_rng rng = { 0x2545f4914f6cdd1dull };
 
@@ -201,6 +202,9 @@ struct seen {
 	unsigned n;
 	const uint8_t *base;
 };
+/* where a table lives relative to the view the visitor was asked about: the tables are the caller's block now, not members of the struct */
+#define TABOFF(v, m) ((size_t)((const uint8_t *)(v).m - (const uint8_t *)&(v)))
+
 
 static void collect(void *u, uint64_t *off, uint64_t *len)
 {
@@ -231,11 +235,13 @@ static int visited_any(const struct seen *s, size_t off)
 static void visitor_fields(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct seen s;
 	unsigned i;
 
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	memset(&s, 0, sizeof s);
 	s.base = (const uint8_t *)&pi;
 	pi.sec_count = 3;
@@ -251,16 +257,16 @@ static void visitor_fields(void)
 	CK(visited(&s, offsetof(struct kgenome_pe_info, dir) +
 		   KGENOME_PE_DIR_SECURITY * sizeof pi.dir[0], 1));
 	for (i = 0; i < 3u; i++) {
-		CK(visited(&s, offsetof(struct kgenome_pe_info, sec) + i * sizeof pi.sec[0] +
+		CK(visited(&s, TABOFF(pi, sec) + i * sizeof pi.sec[0] +
 			   offsetof(struct kgenome_pe_sec, file_off), 1));
-		CK(visited(&s, offsetof(struct kgenome_pe_info, sec) + i * sizeof pi.sec[0] +
+		CK(visited(&s, TABOFF(pi, sec) + i * sizeof pi.sec[0] +
 			   offsetof(struct kgenome_pe_sec, claim_off), 1));
 		/* an RVA and a virtual size are not places in the file */
-		CK(!visited_any(&s, offsetof(struct kgenome_pe_info, sec) + i * sizeof pi.sec[0] +
+		CK(!visited_any(&s, TABOFF(pi, sec) + i * sizeof pi.sec[0] +
 				offsetof(struct kgenome_pe_sec, mem_rva)));
 	}
 	/* a section beyond sec_count is not visited */
-	CK(!visited_any(&s, offsetof(struct kgenome_pe_info, sec) + 3u * sizeof pi.sec[0] +
+	CK(!visited_any(&s, TABOFF(pi, sec) + 3u * sizeof pi.sec[0] +
 			offsetof(struct kgenome_pe_sec, file_off)));
 	/* none of the loaded-image numbers */
 	CK(!visited_any(&s, offsetof(struct kgenome_pe_info, entry_rva)));
@@ -273,7 +279,7 @@ static void visitor_fields(void)
 	CK(!visited_any(&s, offsetof(struct kgenome_pe_info, stub_len)));
 	CK(!visited_any(&s, offsetof(struct kgenome_pe_info, dir) + sizeof pi.dir[0]));  /* export dir: an RVA */
 
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&s, 0, sizeof s);
 	s.base = (const uint8_t *)&ei;
 	ei.seg_count = 2;
@@ -284,19 +290,19 @@ static void visitor_fields(void)
 	CK(visited(&s, offsetof(struct kgenome_elf_info, hdr_claim_off), 1));
 	CK(visited(&s, offsetof(struct kgenome_elf_info, shtab_claim_off), 1));
 	for (i = 0; i < 2u; i++) {
-		CK(visited(&s, offsetof(struct kgenome_elf_info, seg) + i * sizeof ei.seg[0] +
+		CK(visited(&s, TABOFF(ei, seg) + i * sizeof ei.seg[0] +
 			   offsetof(struct kgenome_elf_seg, file_off), 1));
-		CK(visited(&s, offsetof(struct kgenome_elf_info, seg) + i * sizeof ei.seg[0] +
+		CK(visited(&s, TABOFF(ei, seg) + i * sizeof ei.seg[0] +
 			   offsetof(struct kgenome_elf_seg, claim_off), 1));
 	}
 	for (i = 0; i < 3u; i++) {
-		CK(visited(&s, offsetof(struct kgenome_elf_info, sec) + i * sizeof ei.sec[0] +
+		CK(visited(&s, TABOFF(ei, sec) + i * sizeof ei.sec[0] +
 			   offsetof(struct kgenome_elf_sec, file_off), 1));
-		CK(visited(&s, offsetof(struct kgenome_elf_info, sec) + i * sizeof ei.sec[0] +
+		CK(visited(&s, TABOFF(ei, sec) + i * sizeof ei.sec[0] +
 			   offsetof(struct kgenome_elf_sec, claim_off), 1));
 	}
 	CK(!visited_any(&s, offsetof(struct kgenome_elf_info, entry_addr)));
-	CK(!visited_any(&s, offsetof(struct kgenome_elf_info, seg) + offsetof(struct kgenome_elf_seg, mem_addr)));
+	CK(!visited_any(&s, TABOFF(ei, seg) + offsetof(struct kgenome_elf_seg, mem_addr)));
 	/* a count past the table is clamped by the visitor, not trusted */
 	memset(&s, 0, sizeof s);
 	s.base = (const uint8_t *)&ei;
@@ -318,18 +324,22 @@ static void remap_through_a_collapse(void)
 	static struct hk_pe P;
 	static struct hk_elf E;
 	static struct kgenome_pe_info pi, pi2;
+	itab_pe(&pi);
+	itab_pe(&pi2);
 	static struct kgenome_elf_info ei, ei2;
+	itab_elf(&ei);
+	itab_elf(&ei2);
 	struct kgenome_obj o;
 	unsigned round;
 
 	hk_pe(&P, 1);
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	hk_elf(&E, 1, 0, 0);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), &ei, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), itab_elf(&ei), &o));
 	for (round = 0; round < 300; round++) {
 		uint64_t f[8], t[8], a = 0, b = 0;
 		uint32_t n = 1 + hk_below(&rng, 8), i;
@@ -345,7 +355,7 @@ static void remap_through_a_collapse(void)
 		m.from_end = P.n; m.to_end = P.n > 0x40 ? P.n - hk_below(&rng, 0x40) : P.n;
 		if (m.to_end < t[n - 1u])
 			m.to_end = t[n - 1u];
-		pi2 = pi;
+		itab_pe_copy(&pi2, &pi);
 		kgenome_pe_info_remap(&pi2, &m);
 		CK(pi2.lfanew == kgenome_offmap_at(&m, pi.lfanew));
 		for (i = 0; i < pi.sec_count && i < KGENOME_PE_MAX_SECTIONS; i++) {
@@ -364,7 +374,7 @@ static void remap_through_a_collapse(void)
 		m.to_end = E.n > 0x40 ? E.n - hk_below(&rng, 0x40) : E.n;
 		if (m.to_end < t[n - 1u])
 			m.to_end = t[n - 1u];
-		ei2 = ei;
+		itab_elf_copy(&ei2, &ei);
 		kgenome_elf_info_remap(&ei2, &m);
 		CK(ei2.phoff == kgenome_offmap_at(&m, ei.phoff));
 		CK(ei2.shoff == kgenome_offmap_at(&m, ei.shoff));
@@ -379,12 +389,12 @@ static void remap_through_a_collapse(void)
 		uint64_t f[1] = { 0 }, t[1] = { 0 };
 		struct kgenome_offmap m = { f, t, 1, 0x1000, 0x800 };
 
-		ei2 = ei;
+		itab_elf_copy(&ei2, &ei);
 		ei2.hdr_claim_off = 0x10;
 		ei2.hdr_claim_len = UINT64_MAX - 5u;
 		kgenome_elf_info_remap(&ei2, &m);
 		CK(ei2.hdr_claim_off == 0x10 && ei2.hdr_claim_len == 0x800u - 0x10u);
-		ei2 = ei;
+		itab_elf_copy(&ei2, &ei);
 		ei2.hdr_claim_off = 0x2000;                 /* past the end: nothing left of it */
 		ei2.hdr_claim_len = 0x10;
 		kgenome_elf_info_remap(&ei2, &m);

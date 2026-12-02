@@ -29,6 +29,7 @@
  */
 
 #include "elf_image.h"
+#include "elf_private.h"
 #include <kofcmp.h>
 #include <kofdebug.h>
 #include <rangelist.h>
@@ -38,55 +39,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* e_ident indices */
-#define EI_MAG0		0
-#define EI_CLASS	4
-#define EI_DATA		5
-#define EI_VERSION	6
-#define EI_OSABI	7
-#define EI_ABIVERSION	8
-
-#define ELFCLASS32	1
-#define ELFCLASS64	2
-#define ELFDATA2LSB	1
-#define ELFDATA2MSB	2
-#define EV_CURRENT	1
-
-/* Header sizes per class. */
-#define EHDR32_SIZE	52
-#define EHDR64_SIZE	64
-#define PHDR32_SIZE	32
-#define PHDR64_SIZE	56
-#define SHDR32_SIZE	40
-#define SHDR64_SIZE	64
-
-/* e_machine values worth normalising. Anything else becomes KGENOME_ARCH_OTHER. */
-#define EM_386		3
-#define EM_MIPS		8
-#define EM_PPC		20
-#define EM_PPC64	21
-#define EM_ARM		40
-#define EM_ARC_COMPACT	93
-#define EM_ARC_COMPACT2	195
-#define EM_ARC		45
-#define EM_SPARC	2
-#define EM_68K		4
-#define EM_SPARC32PLUS	18
-#define EM_SH		42
-#define EM_SPARCV9	43
-#define EM_OPENRISC	92
-#define EM_XTENSA	94
-#define EM_CRIS		76      /* ELF gABI and glibc: 113 is Altera Nios II, which this called CRIS (image_elf_attack Q1) */
-#define EM_MICROBLAZE	189
-#define EM_X86_64	62
-#define EM_AARCH64	183
-#define EM_RISCV	243
-
-/*
- * e_phnum == PN_XNUM means the real count lives in the section table. Not
- * handled yet; flagged so the gap shows up in a corpus rather than silently.
- */
-#define PN_XNUM		0xffff
 
 /* See elf.h for which view is which, and why both exist. */
 int kgenome_elf_seg_is_code(const struct kgenome_elf_seg *g)
@@ -167,14 +119,14 @@ static uint32_t perm_from_pflags(uint32_t f)
 static uint8_t arch_from_machine(uint16_t m, int is64)
 {
 	switch (m) {
-	case EM_386:     return KGENOME_ARCH_X86;
-	case EM_X86_64:  return KGENOME_ARCH_X86_64;
-	case EM_ARM:     return KGENOME_ARCH_ARM;
-	case EM_AARCH64: return KGENOME_ARCH_ARM64;
-	case EM_RISCV:   return is64 ? KGENOME_ARCH_RISCV64 : KGENOME_ARCH_RISCV32;
-	case EM_MIPS:    return is64 ? KGENOME_ARCH_MIPS64  : KGENOME_ARCH_MIPS;
-	case EM_PPC:     return KGENOME_ARCH_PPC;
-	case EM_PPC64:   return KGENOME_ARCH_PPC64;
+	case KGENOME_ELFRAW_EM_386:     return KGENOME_ARCH_X86;
+	case KGENOME_ELFRAW_EM_X86_64:  return KGENOME_ARCH_X86_64;
+	case KGENOME_ELFRAW_EM_ARM:     return KGENOME_ARCH_ARM;
+	case KGENOME_ELFRAW_EM_AARCH64: return KGENOME_ARCH_ARM64;
+	case KGENOME_ELFRAW_EM_RISCV:   return is64 ? KGENOME_ARCH_RISCV64 : KGENOME_ARCH_RISCV32;
+	case KGENOME_ELFRAW_EM_MIPS:    return is64 ? KGENOME_ARCH_MIPS64  : KGENOME_ARCH_MIPS;
+	case KGENOME_ELFRAW_EM_PPC:     return KGENOME_ARCH_PPC;
+	case KGENOME_ELFRAW_EM_PPC64:   return KGENOME_ARCH_PPC64;
 	/*
 	 * ARC IS THREE MACHINE NUMBERS FOR ONE ARCHITECTURE. 45 is the
 	 * original, 93 is ARCompact and 195 is ARCv2; a toolchain picks one and
@@ -183,26 +135,26 @@ static uint8_t arch_from_machine(uint16_t m, int is64)
 	 * on architecture is about which instruction set the bytes are, and all
 	 * three are ARC.
 	 */
-	case EM_ARC:
-	case EM_ARC_COMPACT:
-	case EM_ARC_COMPACT2: return KGENOME_ARCH_ARC;
+	case KGENOME_ELFRAW_EM_ARC:
+	case KGENOME_ELFRAW_EM_ARC_COMPACT:
+	case KGENOME_ELFRAW_EM_ARC_COMPACT2: return KGENOME_ARCH_ARC;
 	/*
 	 * The rest of the cross-compile set a botnet makefile ships. See
 	 * KGENOME_ARCH_LIST for the counts these were chosen from and for the
 	 * three that were deliberately left reporting OTHER.
 	 */
-	case EM_SH:      return KGENOME_ARCH_SH;
-	case EM_68K:     return KGENOME_ARCH_M68K;
+	case KGENOME_ELFRAW_EM_SH:      return KGENOME_ARCH_SH;
+	case KGENOME_ELFRAW_EM_68K:     return KGENOME_ARCH_M68K;
 	/* v8plus is 32-bit SPARC with v9 instructions available; the object
 	 * is still a 32-bit one and every existing pair in this switch is
 	 * split by width. */
-	case EM_SPARC:
-	case EM_SPARC32PLUS: return KGENOME_ARCH_SPARC;
-	case EM_SPARCV9: return KGENOME_ARCH_SPARC64;
-	case EM_MICROBLAZE: return KGENOME_ARCH_MICROBLAZE;
-	case EM_XTENSA:  return KGENOME_ARCH_XTENSA;
-	case EM_CRIS:    return KGENOME_ARCH_CRIS;
-	case EM_OPENRISC: return KGENOME_ARCH_OR1K;
+	case KGENOME_ELFRAW_EM_SPARC:
+	case KGENOME_ELFRAW_EM_SPARC32PLUS: return KGENOME_ARCH_SPARC;
+	case KGENOME_ELFRAW_EM_SPARCV9: return KGENOME_ARCH_SPARC64;
+	case KGENOME_ELFRAW_EM_MICROBLAZE: return KGENOME_ARCH_MICROBLAZE;
+	case KGENOME_ELFRAW_EM_XTENSA:  return KGENOME_ARCH_XTENSA;
+	case KGENOME_ELFRAW_EM_CRIS:    return KGENOME_ARCH_CRIS;
+	case KGENOME_ELFRAW_EM_OPENRISC: return KGENOME_ARCH_OR1K;
 	default:         return KGENOME_ARCH_OTHER;
 	}
 }
@@ -327,7 +279,7 @@ static int vaddr_overlap(const struct kgenome_elf_seg *a, const struct kgenome_e
 static void parse_sections(kof_buf file, struct kgenome_elf_info *info,
 			   int is64, int be, uint64_t *anom)
 {
-	uint64_t shdr_size = is64 ? SHDR64_SIZE : SHDR32_SIZE;
+	uint64_t shdr_size = is64 ? KGENOME_ELFRAW_SHDR64_SIZE : KGENOME_ELFRAW_SHDR32_SIZE;
 	uint32_t name_idx[KGENOME_ELF_MAX_SECTIONS];
 	kof_buf strtab;
 	uint32_t i;
@@ -336,7 +288,6 @@ static void parse_sections(kof_buf file, struct kgenome_elf_info *info,
 		*anom |= KGENOME_ELF_ANOM_SHENTSIZE_ODD;
 
 	info->shnum = info->shnum_claimed;
-	/* KNOWN DEFECT METAENG-D2 (2026-11-29, M) [sev M]: the section table is cut at KGENOME_ELF_MAX_SECTIONS (128), so a section past it is in no lookup. Trigger: an ELF of more than 128 section headers. Effect: a metadata block about the 129th or a later section is false (kof_meta_eval says KOF_MM_CUT); counts read 128 (META2-D1). Reproducer: tests/unit/diag_metablock.c tables(). Fix: a section table that follows the file (allocated to shnum, charged to the caller's budget). */
 	if (info->shnum > KGENOME_ELF_MAX_SECTIONS) {
 		info->shnum = KGENOME_ELF_MAX_SECTIONS;
 		*anom |= KGENOME_ELF_ANOM_SHNUM_CLAMPED;
@@ -364,6 +315,12 @@ static void parse_sections(kof_buf file, struct kgenome_elf_info *info,
 
 		if (sh.n == 0) {
 			*anom |= KGENOME_ELF_ANOM_SEC_PAST_EOF;
+			break;
+		}
+		/* The caller's table is full and the file has more: cut, and said (the count past the bound was said above). Past the end of the
+		 * file came first, so a header that lies about its count still reads SEC_PAST_EOF, as it always did. */
+		if (info->sec_count >= info->sec_cap) {
+			*anom |= KGENOME_ELF_ANOM_SHNUM_CLAMPED;
 			break;
 		}
 		memset(s, 0, sizeof *s);
@@ -568,7 +525,7 @@ static void settle_claims(struct kgenome_elf_info *e, uint64_t obj_size)
  * those bytes belong to HEADERS. */
 static uint64_t front_end(const struct kgenome_elf_info *e)
 {
-	uint64_t h = (e->elf_class == KGENOME_ELFCLASS_64) ? EHDR64_SIZE : EHDR32_SIZE;
+	uint64_t h = (e->elf_class == KGENOME_ELFCLASS_64) ? KGENOME_ELFRAW_EHDR64_SIZE : KGENOME_ELFRAW_EHDR32_SIZE;
 
 	if (e->phnum && e->phentsize) {
 		uint64_t t = e->phoff + (uint64_t)e->phnum * e->phentsize;
@@ -578,6 +535,70 @@ static uint64_t front_end(const struct kgenome_elf_info *e)
 	return h;
 }
 
+
+/* The header fields the tables are found by, read once for the parse and for the question of how big they are (kgenome_elf_tabs_need): one
+ * set of offsets, not two. A field the file is too short to hold stays 0, as the parse always left it. */
+struct elf_hdr {
+	uint64_t entry, phoff, shoff;
+	uint32_t e_flags;
+	uint16_t phentsize, phnum, shentsize, shnum, shstrndx;
+};
+
+static void elf_hdr_read(kof_buf file, int is64, int be, struct elf_hdr *h)
+{
+	memset(h, 0, sizeof *h);
+	if (is64) {
+		kof_rd_u64(file, 24, be, &h->entry);
+		kof_rd_u64(file, 32, be, &h->phoff);
+		kof_rd_u64(file, 40, be, &h->shoff);
+		kof_rd_u16(file, 54, be, &h->phentsize);
+		kof_rd_u16(file, 56, be, &h->phnum);
+		kof_rd_u16(file, 58, be, &h->shentsize);
+		kof_rd_u16(file, 60, be, &h->shnum);
+		kof_rd_u16(file, 62, be, &h->shstrndx);
+		kof_rd_u32(file, 48, be, &h->e_flags);
+	} else {
+		uint32_t v;
+
+		if (kof_rd_u32(file, 24, be, &v)) h->entry = v;
+		if (kof_rd_u32(file, 28, be, &v)) h->phoff = v;
+		if (kof_rd_u32(file, 32, be, &v)) h->shoff = v;
+		kof_rd_u16(file, 42, be, &h->phentsize);
+		kof_rd_u16(file, 44, be, &h->phnum);
+		kof_rd_u16(file, 46, be, &h->shentsize);
+		kof_rd_u16(file, 48, be, &h->shnum);
+		kof_rd_u16(file, 50, be, &h->shstrndx);
+		kof_rd_u32(file, 36, be, &h->e_flags);
+	}
+}
+
+/* How many entries of a table the file lets a parse fill: what the header claims, at most `max`, and no more than fit between the table's
+ * offset and the end of the file at the class's own entry size (the stride the parse walks by, not the header's claim). */
+static uint32_t elf_tab_fit(kof_buf file, uint64_t off, uint64_t claimed, uint64_t stride, uint32_t max)
+{
+	uint64_t n = claimed < max ? claimed : max;
+
+	if (!n || off >= file.n)
+		return 0;
+	return (uint32_t)(n < (file.n - off) / stride ? n : (file.n - off) / stride);
+}
+
+void kgenome_elf_tabs_need(kof_buf file, uint32_t *n_seg, uint32_t *n_sec)
+{
+	struct elf_hdr h;
+	uint8_t cls = 0, data = 0;
+	int is64;
+
+	*n_seg = *n_sec = 0;
+	if (!kof_in_range(file, KGENOME_ELFRAW_EI_MAG0, 4) || memcmp(file.p + KGENOME_ELFRAW_EI_MAG0, kgenome_elf_magic, 4) != 0)
+		return;
+	kof_rd_u8(file, KGENOME_ELFRAW_EI_CLASS, &cls);
+	kof_rd_u8(file, KGENOME_ELFRAW_EI_DATA, &data);
+	is64 = cls == KGENOME_ELFRAW_ELFCLASS64;       /* any other class is read as 32 bit, as the parse does */
+	elf_hdr_read(file, is64, data == KGENOME_ELFRAW_ELFDATA2MSB, &h);
+	*n_seg = elf_tab_fit(file, h.phoff, h.phnum, is64 ? KGENOME_ELFRAW_PHDR64_SIZE : KGENOME_ELFRAW_PHDR32_SIZE, KGENOME_ELF_MAX_SEGMENTS);
+	*n_sec = elf_tab_fit(file, h.shoff, h.shnum, is64 ? KGENOME_ELFRAW_SHDR64_SIZE : KGENOME_ELFRAW_SHDR32_SIZE, KGENOME_ELF_MAX_SECTIONS);
+}
 
 /*
  * IMPROVE embed-excess-1 (owner, 2026-11-01; NOTE ONLY, nothing built): the analysis of the file must compute the part of the file that is left over compared with what the headers point to
@@ -601,6 +622,14 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	 * read, and zeroing 11KB for every file in a scan would be pure waste.
 	 */
 	memset(info, 0, offsetof(struct kgenome_elf_info, seg));
+	/* A view nobody bound to it, or a copy of one, has no tables: the pointers it holds are not read (kgenome_elf_info.tab_tag). */
+	if (info->tab_tag != kgenome_tab_tag(info)) {
+		info->seg = NULL;
+		info->sec = NULL;
+		info->sec_link = info->sec_info = NULL;
+		info->seg_cap = info->sec_cap = 0;
+		info->tab_tag = kgenome_tab_tag(info);
+	}
 	info->version = KGENOME_ELF_INFO_VERSION;
 	info->min_vaddr = KGENOME_NA;
 	info->kind = KGENOME_ELF_K_NONE;        /* appended past the arrays: assigned on every path */
@@ -616,8 +645,8 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	 * one, since the host answers that itself. */
 
 	/* Magic is the only thing that decides "is this ELF". */
-	if (!kof_in_range(file, EI_MAG0, 4) ||
-	    memcmp(file.p + EI_MAG0, kgenome_elf_magic, 4) != 0) {
+	if (!kof_in_range(file, KGENOME_ELFRAW_EI_MAG0, 4) ||
+	    memcmp(file.p + KGENOME_ELFRAW_EI_MAG0, kgenome_elf_magic, 4) != 0) {
 		info->anomalies = KGENOME_ELF_ANOM_BAD_MAGIC;
 		return 0;
 	}
@@ -625,18 +654,18 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	obj->format = KGENOME_FMT_ELF;
 	obj->file_header = info;
 
-	if (!kof_rd_u8(file, EI_CLASS, &cls))         cls = 0;
-	if (!kof_rd_u8(file, EI_DATA, &data))         data = 0;
-	if (!kof_rd_u8(file, EI_VERSION, &ver))       ver = 0;
-	if (!kof_rd_u8(file, EI_OSABI, &osabi))       osabi = 0;
-	if (!kof_rd_u8(file, EI_ABIVERSION, &abiver)) abiver = 0;
+	if (!kof_rd_u8(file, KGENOME_ELFRAW_EI_CLASS, &cls))         cls = 0;
+	if (!kof_rd_u8(file, KGENOME_ELFRAW_EI_DATA, &data))         data = 0;
+	if (!kof_rd_u8(file, KGENOME_ELFRAW_EI_VERSION, &ver))       ver = 0;
+	if (!kof_rd_u8(file, KGENOME_ELFRAW_EI_OSABI, &osabi))       osabi = 0;
+	if (!kof_rd_u8(file, KGENOME_ELFRAW_EI_ABIVERSION, &abiver)) abiver = 0;
 
 	info->os_abi      = osabi;
 	info->abi_version = abiver;
 
 	switch (cls) {
-	case ELFCLASS32: info->elf_class = KGENOME_ELFCLASS_32; is64 = 0; break;
-	case ELFCLASS64: info->elf_class = KGENOME_ELFCLASS_64; is64 = 1; break;
+	case KGENOME_ELFRAW_ELFCLASS32: info->elf_class = KGENOME_ELFCLASS_32; is64 = 0; break;
+	case KGENOME_ELFRAW_ELFCLASS64: info->elf_class = KGENOME_ELFCLASS_64; is64 = 1; break;
 	default:
 		info->elf_class = KGENOME_ELFCLASS_NONE;
 		anom |= KGENOME_ELF_ANOM_BAD_CLASS;
@@ -647,8 +676,8 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	}
 
 	switch (data) {
-	case ELFDATA2LSB: info->elf_data = KGENOME_ELFDATA_LE; be = 0; break;
-	case ELFDATA2MSB: info->elf_data = KGENOME_ELFDATA_BE; be = 1; break;
+	case KGENOME_ELFRAW_ELFDATA2LSB: info->elf_data = KGENOME_ELFDATA_LE; be = 0; break;
+	case KGENOME_ELFRAW_ELFDATA2MSB: info->elf_data = KGENOME_ELFDATA_BE; be = 1; break;
 	default:
 		info->elf_data = KGENOME_ELFDATA_NONE;
 		anom |= KGENOME_ELF_ANOM_BAD_ENDIAN;
@@ -656,11 +685,11 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 		break;
 	}
 
-	if (ver != EV_CURRENT)
+	if (ver != KGENOME_ELFRAW_EV_CURRENT)
 		anom |= KGENOME_ELF_ANOM_BAD_VERSION;
 
-	ehdr_size = is64 ? EHDR64_SIZE : EHDR32_SIZE;
-	phdr_size = is64 ? PHDR64_SIZE : PHDR32_SIZE;
+	ehdr_size = is64 ? KGENOME_ELFRAW_EHDR64_SIZE : KGENOME_ELFRAW_EHDR32_SIZE;
+	phdr_size = is64 ? KGENOME_ELFRAW_PHDR64_SIZE : KGENOME_ELFRAW_PHDR32_SIZE;
 
 	if (file.n < ehdr_size)
 		anom |= KGENOME_ELF_ANOM_TRUNCATED_HEADER;
@@ -680,35 +709,26 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	kof_rd_u16(file, 18, be, &info->e_machine);
 	kof_rd_u32(file, 20, be, &info->e_version);
 
-	info->e_flags = 0;
-	if (is64) {
-		kof_rd_u64(file, 24, be, &info->entry_addr);
-		kof_rd_u64(file, 32, be, &info->phoff);
-		kof_rd_u64(file, 40, be, &info->shoff);
-		kof_rd_u16(file, 54, be, &info->phentsize);
-		kof_rd_u16(file, 56, be, &info->phnum_claimed);
-		kof_rd_u16(file, 58, be, &info->shentsize);
-		kof_rd_u16(file, 60, be, &info->shnum_claimed);
-		kof_rd_u16(file, 62, be, &info->shstrndx);
-		kof_rd_u32(file, 48, be, &info->e_flags);
-	} else {
-		uint32_t v;
-		if (kof_rd_u32(file, 24, be, &v)) info->entry_addr = v;
-		if (kof_rd_u32(file, 28, be, &v)) info->phoff = v;
-		if (kof_rd_u32(file, 32, be, &v)) info->shoff = v;
-		kof_rd_u16(file, 42, be, &info->phentsize);
-		kof_rd_u16(file, 44, be, &info->phnum_claimed);
-		kof_rd_u16(file, 46, be, &info->shentsize);
-		kof_rd_u16(file, 48, be, &info->shnum_claimed);
-		kof_rd_u16(file, 50, be, &info->shstrndx);
-		kof_rd_u32(file, 36, be, &info->e_flags);
+	{
+		struct elf_hdr h;
+
+		elf_hdr_read(file, is64, be, &h);
+		info->entry_addr = h.entry;
+		info->phoff = h.phoff;
+		info->shoff = h.shoff;
+		info->phentsize = h.phentsize;
+		info->phnum_claimed = h.phnum;
+		info->shentsize = h.shentsize;
+		info->shnum_claimed = h.shnum;
+		info->shstrndx = h.shstrndx;
+		info->e_flags = h.e_flags;
 	}
 
 	obj->arch = arch_from_machine(info->e_machine, is64);
 
 	/* ---- program headers -------------------------------------------- */
 
-	if (info->phnum_claimed == PN_XNUM)
+	if (info->phnum_claimed == KGENOME_ELFRAW_PN_XNUM)
 		anom |= KGENOME_ELF_ANOM_PHNUM_CLAMPED; /* real count is in shdr[0] */
 
 	if (info->phentsize != 0 && info->phentsize != phdr_size)
@@ -732,6 +752,11 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 
 		if (ph.n == 0) {
 			anom |= KGENOME_ELF_ANOM_SEG_PAST_EOF;
+			break;
+		}
+		/* the caller's table is full and the file has more: cut, and said (end of file first, as for the sections) */
+		if (info->seg_count >= info->seg_cap) {
+			anom |= KGENOME_ELF_ANOM_PHNUM_CLAMPED;
 			break;
 		}
 		memset(s, 0, sizeof *s);
@@ -862,603 +887,3 @@ int kgenome_elf_sniff(kof_buf file)
 	return file.n >= 4 && memcmp(file.p, kgenome_elf_magic, 4) == 0;
 }
 
-/*
- * ---- THE TABLES, WALKED ON DEMAND -----------------------------------------
- *
- * See elf_parse.h for why these are here and what the line is between what
- * they answer and what a caller decides. Below this point nothing knows what
- * any name MEANS.
- */
-
-/* The string section a symbol table's sh_link names, or NULL when it names none (zero,
- * past the table, or a section that is not a string table). */
-static const struct kgenome_elf_sec *sec_strtab_of(const struct kgenome_elf_info *p, uint32_t i)
-{
-	uint32_t l = p->sec_link[i];
-
-	if (!l || l >= p->sec_count || l >= KGENOME_ELF_MAX_SECTIONS ||
-	    p->sec[l].type != KGENOME_ELF_SHT_STRTAB)
-		return NULL;
-	return &p->sec[l];
-}
-
-int kgenome_elf_symtab_of(kof_buf f, const struct kgenome_elf_info *p,
-		      enum kgenome_elf_symtab_want want,
-		      struct kgenome_elf_symtab *t)
-{
-	static const struct { uint32_t sht; uint8_t origin; }
-	tab[2] = {
-		{ KGENOME_ELF_SHT_SYMTAB, 1u },   /* KOF_SYM_ORIGIN_SYMTAB */
-		{ KGENOME_ELF_SHT_DYNSYM, 2u }    /* KOF_SYM_ORIGIN_DYNSYM */
-	};
-	uint32_t k, lo = want == KGENOME_ELF_SYMTAB_DYN ? 1u : 0u;
-	uint32_t hi = want == KGENOME_ELF_SYMTAB_FULL ? 0u : 1u;
-
-	if (!t)
-		return 0;
-	memset(t, 0, sizeof *t);
-	if (!f.p || !p || !p->valid)
-		return 0;
-	t->elf64 = p->elf_class == KGENOME_ELFCLASS_64;
-	t->be = p->elf_data == KGENOME_ELFDATA_BE;
-	t->mips64 = t->elf64 && p->e_machine == EM_MIPS;
-	t->recsize = t->elf64 ? 24u : 16u;
-
-	/*
-	 * .symtab first and .dynsym only when there is none - .symtab is the
-	 * whole table and .dynsym the part dynamic linking needs, so a
-	 * stripped file keeps the second and loses the first. A caller that
-	 * must have one or the other says so.
-	 *
-	 * A TABLE WITHOUT ITS STRINGS IS STILL A TABLE, and `strn` zero is
-	 * how that is said. The pairing is by sh_link, which is what the
-	 * format says a symbol table's strings are (info->sec_link), and NOT by
-	 * the section's name: ".strtab" and ".dynstr" are the linker's
-	 * spelling, a file that renames them runs the same, and a pairing by
-	 * name lost every symbol name of such a file (measured by the test
-	 * names_structural: the same object with its string sections renamed
-	 * gave strn 0). A file that dropped the string section, or whose
-	 * sh_link names something that is not one, still has addresses, sizes
-	 * and types, and a caller after function BOUNDARIES needs none of the
-	 * names.
-	 *
-	 * It is still the weaker find, so a nameless .symtab does not beat a
-	 * complete .dynsym: the loop remembers it and only falls back to it
-	 * once nothing better turns up. Refusing it outright is what this
-	 * did for one revision, and it cost the function boundaries of every
-	 * object whose string section was gone.
-	 */
-	for (k = lo; k <= hi; k++) {
-		uint32_t i;
-		const struct kgenome_elf_sec *sym = 0, *str = 0;
-
-		for (i = 0; i < p->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
-			if (p->sec[i].type == tab[k].sht) {
-				sym = &p->sec[i];
-				str = sec_strtab_of(p, i);
-				break;
-			}
-		}
-		if (!sym)
-			continue;
-		if (!str && k < hi && !t->off) {
-			/* Remembered, in case the other table is no better. */
-			t->off = sym->file_off;
-			t->n_decl = sym->file_size / t->recsize;
-			t->n = kof_clip_len(f.n, sym->file_off,
-					    sym->file_size) / t->recsize;
-			t->origin = tab[k].origin;
-			continue;
-		}
-		t->off = sym->file_off;
-		t->n_decl = sym->file_size / t->recsize;
-		t->n = kof_clip_len(f.n, sym->file_off, sym->file_size) /
-		       t->recsize;
-		t->str = str ? str->file_off : 0;
-		t->strn = str ? str->file_size : 0;
-		t->origin = tab[k].origin;
-		return 1;
-	}
-	return t->off != 0;
-}
-
-int kgenome_elf_symbol_at(kof_buf f, const struct kgenome_elf_symtab *t, uint64_t i,
-		      struct kgenome_elf_symbol *s)
-{
-	uint64_t at;
-
-	/* SYM-IDX-1 (fixed 2026-12-01): an r_sym past the records the table holds (n <= n_decl) is no symbol, not the bytes after it */
-	if (!t || !s || !t->off || i >= t->n)
-		return 0;
-	memset(s, 0, sizeof *s);
-	/* The record's offset is table + i*recsize and an index near 2^64 wraps it onto a
-	 * record of the table: refuse what does not fit in the address space. */
-	if (t->recsize && i > (UINT64_MAX - t->off) / t->recsize)
-		return 0;
-	at = t->off + i * t->recsize;
-	/*
-	 * TWO ORDERS, NOT TWO WIDTHS. Elf64_Sym is name,info,other,shndx,
-	 * value,size; Elf32_Sym is name,value,size,info,other,shndx. The
-	 * fields are the same and only their places move, which is why this
-	 * is one function and not two files.
-	 */
-	if (t->elf64) {
-		if (!kof_rd_u32(f, at + 0u,  t->be, &s->nameoff) ||
-		    !kof_rd_u8 (f, at + 4u,         &s->info)    ||
-		    !kof_rd_u8 (f, at + 5u,         &s->other)   ||
-		    !kof_rd_u16(f, at + 6u,  t->be, &s->shndx)   ||
-		    !kof_rd_u64(f, at + 8u,  t->be, &s->value)   ||
-		    !kof_rd_u64(f, at + 16u, t->be, &s->size))
-			return 0;
-	} else {
-		uint32_t v32 = 0, s32 = 0;
-
-		if (!kof_rd_u32(f, at + 0u,  t->be, &s->nameoff) ||
-		    !kof_rd_u32(f, at + 4u,  t->be, &v32)        ||
-		    !kof_rd_u32(f, at + 8u,  t->be, &s32)        ||
-		    !kof_rd_u8 (f, at + 12u,        &s->info)    ||
-		    !kof_rd_u8 (f, at + 13u,        &s->other)   ||
-		    !kof_rd_u16(f, at + 14u, t->be, &s->shndx))
-			return 0;
-		s->value = v32;
-		s->size  = s32;
-	}
-	return 1;
-}
-
-/* A NUL-terminated name out of a string table, into the caller's buffer.
- * Empty rather than absent on a read that is refused: a visitor is never
- * handed a pointer that has not been written. */
-static int str_read(kof_buf f, uint64_t at, char *dst, uint32_t dstn)
-{
-	uint32_t q;
-	int cut = 0;
-
-	for (q = 0; q + 1u < dstn; q++) {
-		uint8_t c8 = 0;
-
-		if (!kof_rd_u8(f, at + q, &c8) || !c8)
-			break;
-		dst[q] = (char)c8;
-	}
-	dst[q] = 0;
-	if (dstn && q + 1u == dstn) {           /* full, and the name goes on: cut */
-		uint8_t c8 = 0;
-
-		cut = kof_rd_u8(f, at + q, &c8) && c8;
-	}
-	return cut;
-}
-
-/*
- * One relocation, unpacked. r_info is the type in the low word and the symbol
- * in the high one on 64-bit, and a byte of type under three of symbol on
- * 32-bit - a different packing, not a narrower one.
- */
-static int rel_at(kof_buf f, const struct kgenome_elf_symtab *t, uint64_t base,
-		  uint64_t *roff, uint32_t *rty, uint32_t *si)
-{
-	if (t->mips64) {
-		/* The symbol is a word in the file's order; the type is the last byte, which
-		 * is the same byte in both orders. r_type2 and r_type3 compose further
-		 * relocations on the same site and are not read. */
-		uint8_t ty = 0;
-
-		if (!kof_rd_u64(f, base, t->be, roff) ||
-		    !kof_rd_u32(f, base + 8u, t->be, si) ||
-		    !kof_rd_u8(f, base + 15u, &ty))
-			return 0;
-		*rty = ty;
-	} else if (t->elf64) {
-		uint64_t info = 0;
-
-		if (!kof_rd_u64(f, base, t->be, roff) ||
-		    !kof_rd_u64(f, base + 8u, t->be, &info))
-			return 0;
-		*rty = (uint32_t)(info & 0xffffffffu);
-		*si = (uint32_t)(info >> 32);
-	} else {
-		uint32_t lo = 0, info = 0;
-
-		if (!kof_rd_u32(f, base, t->be, &lo) ||
-		    !kof_rd_u32(f, base + 4u, t->be, &info))
-			return 0;
-		*roff = lo;
-		*rty = info & 0xffu;
-		*si = info >> 8;
-	}
-	return 1;
-}
-
-#define REL_STEP(t, rela) ((rela) ? ((t)->elf64 ? 24u : 12u) \
-				  : ((t)->elf64 ? 16u : 8u))
-
-/*
- * WHICH SECTION A RELOCATION SECTION APPLIES TO is its sh_info (info->sec_info),
- * which is what the format says - and not its NAME. `.rela.text` relocating
- * `.text` was a convention of the linker, read off the spelling; renaming the
- * sections (which breaks nothing that runs) emptied the relocation table, and
- * with it every call to an import of a relocatable object (measured by the test
- * names_structural).
- *
- * Returns the target's FILE OFFSET and says whether it holds code, so a
- * caller picks its own reading - a call graph wants code only, an image that
- * must run wants the tables too. A target with no bytes in the file (.bss) is
- * refused: there is nothing to patch at a file offset that does not exist. A
- * section that names itself, or none (sh_info 0), or one past the table, has no
- * target.
- */
-static uint64_t rel_target(const struct kgenome_elf_info *p, uint32_t i, int *is_code)
-{
-	uint32_t j = p->sec_info[i];
-
-	if (!j || j == i || j >= p->sec_count || j >= KGENOME_ELF_MAX_SECTIONS)
-		return 0;
-	if (p->sec[j].type == KGENOME_ELF_SHT_NOBITS)
-		return 0;
-	*is_code = kgenome_elf_sec_is_code(&p->sec[j]);
-	return p->sec[j].file_off;
-}
-
-static int reloc_section(const struct kgenome_elf_info *p, uint32_t i,
-			 unsigned want, uint64_t *tgt_off, int *is_code)
-{
-	*is_code = 0;
-	if (p->sec[i].type != KGENOME_ELF_SHT_RELA)
-		return 0;               /* REL has no addend to report */
-	*tgt_off = rel_target(p, i, is_code);
-	if (!*tgt_off)
-		return 0;
-	return (want & (*is_code ? KGENOME_ELF_RELOC_CODE : KGENOME_ELF_RELOC_DATA)) != 0;
-}
-
-/*
- * IS THIS RELOCATION THE ONE A CALL COMPILES TO - decided once, when the table
- * is built, and kept in `call`.
- *
- * Only on the architectures whose displacement rule is written down in
- * kgenome_elf_reloc_call_at: the numbers are reused - type 2 is R_386_PC32 and also
- * R_PPC_ADDR32 - so a machine this does not know is a machine where every
- * match would be a coincidence. Only in a relocatable object, because only
- * there is `where` a file offset. The symbol must have a name (an undefined
- * one is known by nothing else), and a DEFINED one must be code: a call to a
- * data symbol, or to SHN_ABS or SHN_COMMON, is not a call graph edge.
- *
- * PC32 and PLT32 are 2 and 4 on both x86-64 and i386; the agreement is luck, so
- * it is written down rather than relied on silently. ARM's PLT32, CALL and
- * JUMP24 are 27, 28 and 29.
- *
- * MIPS WILL NEVER BE HERE. R_MIPS_26 leaves a 26-bit field of zero, so `jal 0`
- * resolves to the same address for every call site in the section - there is
- * no unique target to report, and the whole trick this rests on does not hold.
- */
-static int reloc_is_call(const struct kgenome_elf_info *p,
-			 const struct kgenome_elf_symtab *t, uint32_t rty,
-			 uint32_t si, const struct kgenome_elf_symbol *sy)
-{
-	if (!kgenome_elf_kind_relocatable(p->kind))
-		return 0;
-	if (p->e_machine == 40u) {
-		if (rty != 27u && rty != 28u && rty != 29u)
-			return 0;
-	} else if (p->e_machine == 3u || p->e_machine == 62u) {
-		if (rty != 2u && rty != 4u)
-			return 0;
-	} else {
-		return 0;
-	}
-	if (!si || si >= t->n)
-		return 0;
-	if (!sy->nameoff || sy->nameoff >= t->strn)
-		return 0;
-	if (sy->shndx) {
-		if (sy->shndx >= p->sec_count ||
-		    sy->shndx >= KGENOME_ELF_MAX_SECTIONS)
-			return 0;
-		if (!kgenome_elf_sec_is_code(&p->sec[sy->shndx]))
-			return 0;
-	}
-	return 1;
-}
-
-/* Ordered by `where`, which kof_cmp_u64 reads as the first member. */
-_Static_assert(offsetof(struct kgenome_elf_reloc, where) == 0,
-	       "kof_cmp_u64 reads the key from the start of the element");
-
-uint32_t kgenome_elf_reloc_table(kof_buf f, const struct kgenome_elf_info *p,
-			     unsigned want, struct kgenome_elf_relocs *out)
-{
-	return kgenome_elf_reloc_table_led(f, p, want, out, NULL);
-}
-
-uint32_t kgenome_elf_reloc_table_led(kof_buf f, const struct kgenome_elf_info *p, unsigned want, struct kgenome_elf_relocs *out,
-				     struct kgenome_ledger *led)
-{
-	struct kgenome_elf_symtab t;
-	uint32_t i, total = 0, n = 0;
-
-	*out = (struct kgenome_elf_relocs){ .led = led, .status = KGENOME_OK };
-	if (!p || !p->valid || !kgenome_elf_symtab_of(f, p, KGENOME_ELF_SYMTAB_FULL, &t))
-		return 0;
-
-	for (i = 0; i < p->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
-		uint64_t tgt_off;
-		int is_code;
-
-		if (!reloc_section(p, i, want, &tgt_off, &is_code))
-			continue;
-		total += (uint32_t)(kof_clip_len(f.n, p->sec[i].file_off,
-						 p->sec[i].file_size) /
-				    REL_STEP(&t, 1));
-	}
-	if (!total)
-		return 0;
-	out->held = led ? (uint64_t)total * sizeof *out->v : 0;
-	if (out->held && !kgenome_ledger_charge(led, out->held)) {
-		out->status = KGENOME_OVER_BUDGET;     /* the caller's ceiling refused the table: said, not an empty table */
-		out->held = 0;
-		return 0;
-	}
-	out->v = malloc((size_t)total * sizeof *out->v);
-	if (!out->v) {
-		/* "could not build" is not "no relocations": an ET_REL's every call to an import is in this table, and an empty one reads as a
-		 * program that calls nothing. */
-		kgenome_elf_reloc_table_free(out);
-		out->status = KGENOME_NOMEM;
-		KOF_TRACE("[cut] kgenome_elf_reloc_table: %u records not allocated\n", total);
-		return 0;
-	}
-
-	for (i = 0; i < p->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
-		uint64_t k, step, have, tgt_off;
-		int is_code;
-
-		if (!reloc_section(p, i, want, &tgt_off, &is_code))
-			continue;
-		step = REL_STEP(&t, 1);
-		have = kof_clip_len(f.n, p->sec[i].file_off,
-				    p->sec[i].file_size);
-		for (k = 0; k + step <= have && n < total; k += step) {
-			struct kgenome_elf_symbol sy;
-			struct kgenome_elf_reloc *r = &out->v[n];
-			uint64_t roff = 0, add = 0;
-			uint32_t rty = 0, si = 0;
-
-			if (!rel_at(f, &t, p->sec[i].file_off + k,
-				    &roff, &rty, &si))
-				break;
-			if (t.elf64) {
-				if (!kof_rd_u64(f, p->sec[i].file_off + k + 16u,
-						t.be, &add))
-					break;
-			}
-			/* A site is a place in the object. r_offset is the file's number: past the
-			 * end it names nothing, and the sum with the section's offset must not wrap. */
-			if (tgt_off >= f.n || roff >= f.n - tgt_off)
-				continue;
-			r->where = tgt_off + roff;
-			r->type = rty;
-			r->addend = (int64_t)add;
-			r->sym = 0;
-			r->nameoff = 0;
-			r->defined = 0;
-			r->call = 0;
-			r->code = (uint8_t)(is_code != 0);
-			if (kgenome_elf_symbol_at(f, &t, si, &sy)) {
-				if (sy.nameoff && sy.nameoff < t.strn)
-					r->nameoff = t.str + sy.nameoff;
-				if (sy.shndx &&
-				    sy.shndx < p->sec_count &&
-				    sy.shndx < KGENOME_ELF_MAX_SECTIONS) {
-					r->sym = p->sec[sy.shndx].file_off +
-						 sy.value;
-					r->defined = 1;
-				}
-				r->call = (uint8_t)(is_code &&
-					reloc_is_call(p, &t, rty, si, &sy));
-			}
-			n++;
-		}
-	}
-	out->n = n;
-	if (n > 1u)
-		qsort(out->v, n, sizeof *out->v, kof_cmp_u64);
-	return n;
-}
-
-void kgenome_elf_reloc_table_free(struct kgenome_elf_relocs *t)
-{
-	if (!t)
-		return;
-	free(t->v);
-	if (t->led && t->held)
-		kgenome_ledger_release(t->led, t->held);
-	t->held = 0;
-	t->v = NULL;
-	t->n = 0;
-}
-
-const struct kgenome_elf_reloc *kgenome_elf_reloc_in(const struct kgenome_elf_relocs *t,
-					     uint64_t at, uint8_t len)
-{
-	uint32_t lo = 0, hi;
-
-	if (!t || !t->n)
-		return NULL;
-	hi = t->n;
-	while (lo < hi) {                       /* first record with where >= at */
-		uint32_t mid = lo + (hi - lo) / 2u;
-
-		if (t->v[mid].where < at)
-			lo = mid + 1u;
-		else
-			hi = mid;
-	}
-	for (; lo < t->n && t->v[lo].where < at + (uint64_t)len; lo++)
-		if (t->v[lo].code && t->v[lo].nameoff)
-			return &t->v[lo];
-	return NULL;
-}
-
-/* KNOWN DEFECT SYM-ADDEND-1 (2026-11-12, R) [sev M]: assumes the compiler's standard addend (-4 x86/i386, -8 ARM), never reads the relocation's own addend; a non-standard addend computes a site matching no real instruction, so diag_sym.c's `by_at` lookup never finds it and the call's evidence drops with no status. Trigger: a .ko whose relocation addend differs from the toolchain default. Fix: read and apply the real addend instead of assuming -4/-8. */
-static uint64_t kgenome_elf_reloc_call_at(const struct kgenome_elf_info *p,
-			       const struct kgenome_elf_reloc *r)
-{
-	/*
-	 * WHERE THE DECODER WILL THINK THE CALL GOES.
-	 *
-	 * An unlinked `call` is `e8 00000000`, so its target reads as the next
-	 * instruction, and the relocation sits on the four displacement bytes -
-	 * r_offset + 4. ARM reads PC as the instruction plus eight and its
-	 * relocations sit on the `bl` itself, so there it is r_offset + 8.
-	 */
-	return r->where + (p->e_machine == 40u /* EM_ARM */ ? 8u : 4u);
-}
-
-uint32_t kgenome_elf_relcalls(kof_buf f, const struct kgenome_elf_info *p,
-			  const struct kgenome_elf_relocs *t,
-			  kgenome_elf_relcall_fn fn, void *user,
-			  enum kgenome_status *status)
-{
-	uint32_t i, n = 0;
-
-	if (status)
-		*status = KGENOME_OK;
-	if (!f.p || !p || !t || !fn)
-		return 0;
-	for (i = 0; i < t->n; i++) {
-		const struct kgenome_elf_reloc *r = &t->v[i];
-		char nm[KGENOME_SYMNAME_MAX];
-
-		if (!r->call)
-			continue;
-		if (str_read(f, r->nameoff, nm, sizeof nm) && status)
-			*status = kgenome_status_merge(*status, KGENOME_TRUNCATED);
-		/* `sym` is the symbol's section plus its value when this
-		 * object defines it - an ET_REL section declares address zero,
-		 * so the file offset is the address - and zero when it does
-		 * not. */
-		fn(user, kgenome_elf_reloc_call_at(p, r), r->sym, nm);
-		n++;
-	}
-	return n;
-}
-
-/*
- * THE IMPORTS OF A LINKED OBJECT: the dynamic relocations that fill a GOT slot with the address
- * of a named symbol - GLOB_DAT (6) and JUMP_SLOT (7), the same two numbers on x86-64 and on i386.
- * A relocation section is told by its sh_link naming the dynamic symbol table, not by its name
- * (.rela.plt, .rel.plt, .rela.dyn are the linker's spelling), and either form is read - RELA on
- * x86-64, REL on i386 - at either width through the same record reader the relocatable table uses.
- * `r_offset` of a linked object is the slot's ADDRESS, so it is reported as it is; mapping it to
- * a file offset is the caller's, because a caller wants the address (a call through the slot
- * computes it) and not the byte.
- */
-uint32_t kgenome_elf_imports(kof_buf f, const struct kgenome_elf_info *p,
-			 kgenome_elf_import_fn fn, void *user,
-			 enum kgenome_status *status)
-{
-	struct kgenome_elf_symtab t;
-	uint32_t i, n = 0;
-
-	if (status)
-		*status = KGENOME_OK;
-	if (!f.p || !p || !p->valid || !fn || kgenome_elf_kind_relocatable(p->kind) ||
-	    (p->e_machine != 3u && p->e_machine != 62u))
-		return 0;
-	if (!kgenome_elf_symtab_of(f, p, KGENOME_ELF_SYMTAB_DYN, &t) || !t.n || !t.strn)
-		return 0;
-	for (i = 0; i < p->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
-		const int rela = p->sec[i].type == KGENOME_ELF_SHT_RELA;
-		uint32_t lk = p->sec_link[i];
-		uint64_t k, step, have;
-
-		if (!rela && p->sec[i].type != KGENOME_ELF_SHT_REL)
-			continue;
-		if (lk >= p->sec_count || lk >= KGENOME_ELF_MAX_SECTIONS ||
-		    p->sec[lk].type != KGENOME_ELF_SHT_DYNSYM)
-			continue;
-		step = REL_STEP(&t, rela);
-		have = kof_clip_len(f.n, p->sec[i].file_off, p->sec[i].file_size);
-		for (k = 0; k + step <= have; k += step) {
-			struct kgenome_elf_symbol sy;
-			uint64_t roff = 0;
-			uint32_t rty = 0, si = 0;
-			char nm[KGENOME_SYMNAME_MAX];
-
-			if (!rel_at(f, &t, p->sec[i].file_off + k, &roff, &rty, &si))
-				break;
-			if ((rty != 6u && rty != 7u) || !si ||
-			    !kgenome_elf_symbol_at(f, &t, si, &sy) ||
-			    !sy.nameoff || sy.nameoff >= t.strn)
-				continue;
-			if (str_read(f, t.str + sy.nameoff, nm, sizeof nm) && status)
-				*status = kgenome_status_merge(*status, KGENOME_TRUNCATED);
-			fn(user, roff, t.str + sy.nameoff, rty, nm);
-			n++;
-		}
-	}
-	return n;
-}
-
-/*
- * One header record of the table at `base`, the way the parse located it: `i` times the
- * stride the class mandates, added without wrapping. 0 when the record is not wholly in
- * `f`. kof_slice answers an empty buffer for a range that is not inside, which also
- * covers a base so large that the sum would wrap (the saturated sum is past the end).
- */
-static kof_buf elf_hdr_rec(kof_buf f, uint64_t base, uint32_t i, uint64_t size)
-{
-	return kof_slice(f, kof_sat_add(base, (uint64_t)i * size), size);
-}
-
-int kgenome_elf_seg_align(kof_buf f, const struct kgenome_elf_info *e, uint32_t i,
-			  uint64_t *align)
-{
-	int is64, be;
-	kof_buf ph;
-
-	if (!e->valid || i >= e->seg_count || i >= KGENOME_ELF_MAX_SEGMENTS)
-		return 0;
-	is64 = e->elf_class == KGENOME_ELFCLASS_64;
-	be = e->elf_data == KGENOME_ELFDATA_BE;
-	ph = elf_hdr_rec(f, e->phoff, i, is64 ? PHDR64_SIZE : PHDR32_SIZE);
-	if (!ph.n)
-		return 0;
-	if (is64)
-		return kof_rd_u64(ph, 48, be, align);
-	{
-		uint32_t a;
-
-		if (!kof_rd_u32(ph, 28, be, &a))
-			return 0;
-		*align = a;
-		return 1;
-	}
-}
-
-int kgenome_elf_sec_layout(kof_buf f, const struct kgenome_elf_info *e, uint32_t i,
-			   uint64_t *addralign, uint64_t *entsize)
-{
-	int is64, be;
-	kof_buf sh;
-
-	if (!e->valid || i >= e->sec_count || i >= KGENOME_ELF_MAX_SECTIONS)
-		return 0;
-	is64 = e->elf_class == KGENOME_ELFCLASS_64;
-	be = e->elf_data == KGENOME_ELFDATA_BE;
-	sh = elf_hdr_rec(f, e->shoff, i, is64 ? SHDR64_SIZE : SHDR32_SIZE);
-	if (!sh.n)
-		return 0;
-	if (is64)
-		return kof_rd_u64(sh, 48, be, addralign) && kof_rd_u64(sh, 56, be, entsize);
-	{
-		uint32_t a, s;
-
-		if (!kof_rd_u32(sh, 32, be, &a) || !kof_rd_u32(sh, 36, be, &s))
-			return 0;
-		*addralign = a;
-		*entsize = s;
-		return 1;
-	}
-}

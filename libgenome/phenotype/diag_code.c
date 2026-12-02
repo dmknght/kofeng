@@ -58,7 +58,9 @@ uint64_t kgenome_diag_code_range(const struct kgenome_elf_info *e, uint32_t i,
 {
 	uint64_t have, hdr, pend, from = 0;
 
-	if (!e || i >= KGENOME_ELF_MAX_SEGMENTS)        /* the table has this many entries and no more */
+	/* THE COUNT, not the bound: the table holds seg_count entries (a block of exactly that many for a view the engine parsed), and what lies between the
+	 * count and the bound is not an entry - stale bytes of an earlier parse, or past the block. It was the bound alone. */
+	if (!e || i >= e->seg_count || i >= KGENOME_ELF_MAX_SEGMENTS)
 		return 0;
 	have = kgenome_diag_code_seg(e, i, size, &from);
 	if (!have)

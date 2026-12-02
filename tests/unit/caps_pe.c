@@ -29,6 +29,7 @@
  */
 
 #include "caps_fix.h"
+#include "view_rel.h"
 #include "known_miss.h"
 #include "caps_pe_fix.h"
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_parse.h"
@@ -101,6 +102,7 @@ static unsigned alloc_after(unsigned rounds, unsigned round_iters,
 
 			kof_genome_obj(&ctx, &gobj);
 			s = kgenome_diag_scan_with(&gobj, img, len, KGENOME_DIAG_RUN_APIHASH);
+			view_rel(&ctx, view);
 		}
 	c = cf_count_cap(s, KGENOME_NUCLEO_ALLOC_EXEC);
 	if (full)
@@ -287,6 +289,7 @@ static struct imp_walk walk_imports(uint64_t len, const char *want_dll,
 		if (pl[q].sniff && pl[q].sniff(buf) &&
 		    pl[q].parse && pl[q].parse(buf, view, &ctx)) {
 			(void)kgenome_pe_imports(buf, kof_pe(&ctx), on_import, &w, &w.st);
+			view_rel(&ctx, view);
 			break;
 		}
 	return w;

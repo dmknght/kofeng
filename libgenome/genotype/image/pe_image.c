@@ -259,20 +259,18 @@ static void read_sections(kof_buf file, struct kgenome_pe_info *p, uint64_t sect
 		uint8_t raw[8];
 		uint32_t k;
 
-		/* nsec is clamped before this runs, so this cannot trip today.
-		 * It is here because the clamp and this write are in different
-		 * functions: the day someone moves or relaxes one, the bound that
-		 * matters should be the one next to the store. */
-		if (p->sec_count >= KGENOME_PE_MAX_SECTIONS) {
-			p->anomalies |= KGENOME_PE_ANOM_NSEC_CLAMPED;
-			break;
-		}
-		s = &p->sec[p->sec_count];
-
 		if (!kof_in_range(file, base, SECHDR_SIZE)) {
 			p->anomalies |= KGENOME_PE_ANOM_SECTAB_PAST_EOF;
 			break;
 		}
+		/* The caller's table is full and the file has more: cut, and said. nsec is clamped to the bound before this runs, so this trips when
+		 * the caller bound LESS than the file holds; the end of the file came first, so a header that lies about its count still reads
+		 * SECTAB_PAST_EOF. The bound that matters is the one next to the store. */
+		if (p->sec_count >= p->sec_cap) {
+			p->anomalies |= KGENOME_PE_ANOM_NSEC_CLAMPED;
+			break;
+		}
+		s = &p->sec[p->sec_count];
 		memcpy(raw, file.p + base, 8);
 		kof_rd_u32(file, base + 8,  0, &vsize);
 		kof_rd_u32(file, base + 12, 0, &vaddr);
@@ -669,6 +667,34 @@ static uint64_t pe_rva_thunk(const void *user, uint64_t rva)
 	return kgenome_pe_rva_to_off((const struct kgenome_pe_info *)user, rva);
 }
 
+/* The two COFF fields the section table is found by (its count and the optional header's size), read for the parse and for the question of how
+ * many entries it can fill (kgenome_pe_tabs_need): one set of offsets, not two. */
+static void pe_coff_tab_fields(kof_buf file, uint64_t nt, uint16_t *nsec, uint16_t *opt_size)
+{
+	kof_rd_u16(file, nt + 4 + 2, 0, nsec);
+	kof_rd_u16(file, nt + 4 + 16, 0, opt_size);
+}
+
+void kgenome_pe_tabs_need(kof_buf file, uint32_t *n_sec)
+{
+	uint16_t mz = 0, nsec = 0, opt_size = 0;
+	uint32_t lfanew = 0;
+	uint64_t sectab, fit;
+
+	*n_sec = 0;
+	if (!kof_rd_u16(file, 0, 0, &mz) || mz != KGENOME_PE_DOS_MAGIC || !kof_rd_u32(file, DOS_LFANEW, 0, &lfanew) ||
+	    !kof_in_range(file, lfanew, 4 + COFF_SIZE) || memcmp(file.p + lfanew, "PE\0\0", 4) != 0)
+		return;
+	pe_coff_tab_fields(file, lfanew, &nsec, &opt_size);
+	sectab = kof_sat_add(kof_sat_add(lfanew, 4 + COFF_SIZE), opt_size);
+	if (!nsec || sectab >= file.n)
+		return;
+	fit = (file.n - sectab) / SECHDR_SIZE;
+	*n_sec = (uint32_t)(nsec < KGENOME_PE_MAX_SECTIONS ? nsec : KGENOME_PE_MAX_SECTIONS);
+	if (*n_sec > fit)
+		*n_sec = (uint32_t)fit;
+}
+
 int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 		       struct kgenome_obj *obj)
 {
@@ -686,6 +712,9 @@ int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 	 * its regions to the wrong bytes. Read it, wipe, put it back.
 	 */
 	uint32_t layout, origin;
+	/* AND THE TABLE THE CALLER BOUND (kgenome_pe_info_bind): the wipe would take the pointer and the capacity with it */
+	struct kgenome_pe_sec *tab = info && info->tab_tag == kgenome_tab_tag(info) ? info->sec : NULL;     /* a view nobody bound to it has none */
+	const uint32_t tab_cap = tab ? info->sec_cap : 0u;
 
 	/*
 	 * THE VIEW IS REQUIRED, AND SAYING SO IS THE POINT.
@@ -708,6 +737,9 @@ int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 	origin = info->mem_origin;
 
 	memset(info, 0, sizeof *info);
+	info->sec = tab;
+	info->sec_cap = tab_cap;
+	info->tab_tag = kgenome_tab_tag(info);
 	info->version = KGENOME_PE_INFO_VERSION;
 	info->layout  = layout == KGENOME_PE_LAYOUT_MAPPED ? KGENOME_PE_LAYOUT_MAPPED
 						       : KGENOME_PE_LAYOUT_FILE;
@@ -752,9 +784,8 @@ int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 
 	/* COFF header. */
 	kof_rd_u16(file, nt + 4 + 0,  0, &info->machine);
-	kof_rd_u16(file, nt + 4 + 2,  0, &info->nsec_claimed);
+	pe_coff_tab_fields(file, nt, &info->nsec_claimed, &info->opt_size);
 	kof_rd_u32(file, nt + 4 + 4,  0, &info->timestamp);
-	kof_rd_u16(file, nt + 4 + 16, 0, &info->opt_size);
 	kof_rd_u16(file, nt + 4 + 18, 0, &info->characteristics);
 
 	obj->format      = KGENOME_FMT_PE;

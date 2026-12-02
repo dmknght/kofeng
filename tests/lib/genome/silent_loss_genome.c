@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 static int fails;
 
@@ -62,7 +63,7 @@ static void p64(uint8_t *b, uint64_t at, uint64_t v)
  *  ELF parser: segment and section tables, section names                   *
  * ======================================================================== */
 
-static uint8_t elf_a[1u << 15];
+static uint8_t elf_a[1u << 16];
 
 /*
  * ELF64 LE with `nph` program headers and `nsh` section headers. Section 1 is
@@ -71,7 +72,7 @@ static uint8_t elf_a[1u << 15];
  */
 static uint64_t elf_tables(unsigned nph, unsigned nsh, const char *name)
 {
-	const uint64_t phoff = 64, stroff = 0x2000, shoff = 0x3000;
+	const uint64_t phoff = 64, stroff = 0x4000, shoff = 0x5000;   /* 256 program headers end at 0x3840 */
 	unsigned i;
 	uint64_t n = shoff + (uint64_t)nsh * 64u;
 
@@ -110,30 +111,31 @@ static uint64_t elf_tables(unsigned nph, unsigned nsh, const char *name)
 static void elf_limits(void)
 {
 	static struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj obj;
 	uint64_t n;
 	unsigned i;
 
-	/* KGENOME_ELF_MAX_SEGMENTS (64): a table of 70 is clamped, and the clamp is
+	/* KGENOME_ELF_MAX_SEGMENTS (256): a table of MAX + 6 is clamped, and the clamp is
 	 * an anomaly bit - never a table that is simply shorter. */
-	n = elf_tables(70, 4, ".text");
-	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), &info, &obj));
-	CK(info.phnum_claimed == 70u);
-	CK(info.seg_count == 64u || (info.anomalies & KGENOME_ELF_ANOM_PHNUM_CLAMPED));
-	CK(info.seg_count < 70u && (info.anomalies & KGENOME_ELF_ANOM_PHNUM_CLAMPED));
+	n = elf_tables(KGENOME_ELF_MAX_SEGMENTS + 6u, 4, ".text");
+	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), itab_elf(&info), &obj));
+	CK(info.phnum_claimed == KGENOME_ELF_MAX_SEGMENTS + 6u);
+	CK(info.seg_count == KGENOME_ELF_MAX_SEGMENTS || (info.anomalies & KGENOME_ELF_ANOM_PHNUM_CLAMPED));
+	CK(info.seg_count < KGENOME_ELF_MAX_SEGMENTS + 6u && (info.anomalies & KGENOME_ELF_ANOM_PHNUM_CLAMPED));
 	/* exactly at the limit nothing is flagged */
-	n = elf_tables(64, 4, ".text");
-	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), &info, &obj));
-	CK(info.seg_count == 64u && !(info.anomalies & KGENOME_ELF_ANOM_PHNUM_CLAMPED));
+	n = elf_tables(KGENOME_ELF_MAX_SEGMENTS, 4, ".text");
+	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), itab_elf(&info), &obj));
+	CK(info.seg_count == KGENOME_ELF_MAX_SEGMENTS && !(info.anomalies & KGENOME_ELF_ANOM_PHNUM_CLAMPED));
 
-	/* KGENOME_ELF_MAX_SECTIONS (128): same. */
-	n = elf_tables(1, 130, ".text");
-	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), &info, &obj));
-	CK(info.shnum_claimed == 130u);
-	CK(info.sec_count < 130u && (info.anomalies & KGENOME_ELF_ANOM_SHNUM_CLAMPED));
-	n = elf_tables(1, 128, ".text");
-	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), &info, &obj));
-	CK(info.sec_count == 128u && !(info.anomalies & KGENOME_ELF_ANOM_SHNUM_CLAMPED));
+	/* KGENOME_ELF_MAX_SECTIONS (256): same. */
+	n = elf_tables(1, KGENOME_ELF_MAX_SECTIONS + 2u, ".text");
+	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), itab_elf(&info), &obj));
+	CK(info.shnum_claimed == KGENOME_ELF_MAX_SECTIONS + 2u);
+	CK(info.sec_count < KGENOME_ELF_MAX_SECTIONS + 2u && (info.anomalies & KGENOME_ELF_ANOM_SHNUM_CLAMPED));
+	n = elf_tables(1, KGENOME_ELF_MAX_SECTIONS, ".text");
+	CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), itab_elf(&info), &obj));
+	CK(info.sec_count == KGENOME_ELF_MAX_SECTIONS && !(info.anomalies & KGENOME_ELF_ANOM_SHNUM_CLAMPED));
 
 	/* KGENOME_ELF_SECNAME_MAX (32) and _SCAN (256): a name longer than the stored
 	 * copy is cut AND said (SECNAME_TRUNC); the hash covers the whole name. */
@@ -144,20 +146,20 @@ static void elf_limits(void)
 		memset(longname, 'a', sizeof longname);
 		longname[40] = 0;
 		n = elf_tables(1, 4, longname);
-		CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), &info, &obj));
+		CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), itab_elf(&info), &obj));
 		CK(info.anomalies & KGENOME_ELF_ANOM_SECNAME_TRUNC);
 		CK(strlen(info.sec[2].name) == KGENOME_ELF_SECNAME_MAX - 1u);
 		h40 = info.sec[2].name_hash;
 		longname[40] = 'a';
 		longname[41] = 0;
 		n = elf_tables(1, 4, longname);
-		CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), &info, &obj));
+		CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), itab_elf(&info), &obj));
 		h41 = info.sec[2].name_hash;
 		CK(h40 != h41);          /* the comparison survives the cut */
 		/* and a name that never ends inside the scan bound is said too */
 		for (i = 0; i < 300u; i++)
 			elf_a[0x2000 + 1u + i] = 'b';
-		CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), &info, &obj));
+		CK(kgenome_elf_image_parse(kof_buf_make(elf_a, n), itab_elf(&info), &obj));
 		CK(info.anomalies & KGENOME_ELF_ANOM_SECNAME_TRUNC);
 	}
 }
@@ -243,6 +245,7 @@ static void rc_cb(void *user, uint64_t at, uint64_t target, const char *name)
 static void elf_reloc_names(void)
 {
 	static struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj obj;
 	struct kgenome_elf_relocs t;
 	struct rc_seen seen = { 0, 0 };
@@ -252,7 +255,7 @@ static void elf_reloc_names(void)
 	memset(name, 'k', 100);
 	name[100] = 0;
 	n = rel_object(name);
-	CK(kgenome_elf_image_parse(kof_buf_make(rel_a, n), &info, &obj));
+	CK(kgenome_elf_image_parse(kof_buf_make(rel_a, n), itab_elf(&info), &obj));
 	CK(info.sec_count == 6u);
 	CK(kgenome_elf_reloc_table(kof_buf_make(rel_a, n), &info, KGENOME_ELF_RELOC_CODE, &t) == NREL);
 	/* NOT CAPPED: every one of the 3000 relocations and call sites is kept */
@@ -283,7 +286,7 @@ static void elf_reloc_names(void)
 		memcpy(rel_a + str + 0x1000u, big, sizeof big);
 		p32(rel_a, sym + 24, 0x1000);                /* the symbol's name, far into .strtab */
 		p64(rel_a, sh + 64u * 4u + 32u, 0x6000);     /* ... which is made that long */
-		CK(kgenome_elf_image_parse(kof_buf_make(rel_a, n), &info, &obj));
+		CK(kgenome_elf_image_parse(kof_buf_make(rel_a, n), itab_elf(&info), &obj));
 		CK(kgenome_elf_reloc_table(kof_buf_make(rel_a, n), &info, KGENOME_ELF_RELOC_CODE, &t) == NREL);
 		seen.n = 0;
 		seen.first_len = 0;
@@ -343,9 +346,10 @@ static void pe_base(unsigned nsec, const uint32_t (*sec)[2])
 
 static int pe_parse(void)
 {
+	itab_pe(&pe_info);
 	struct kgenome_obj obj;
 
-	return kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), &pe_info, &obj);
+	return kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), itab_pe(&pe_info), &obj);
 }
 
 static unsigned ex_n;
@@ -376,6 +380,7 @@ static void im_cb(void *user, uint64_t slot, const char *dll, const char *name,
 
 static void pe_exports(void)
 {
+	itab_pe(&pe_info);
 	enum kgenome_status st;
 	unsigned i, names = 5000;
 
@@ -407,6 +412,7 @@ static void pe_exports(void)
 
 static void pe_imports(void)
 {
+	itab_pe(&pe_info);
 	enum kgenome_status st;
 	struct im_seen seen;
 	unsigned i;
@@ -486,20 +492,21 @@ static void pe_imports(void)
 /* NSEC: more section headers than the parser keeps */
 static void pe_sections(void)
 {
-	static uint32_t sec[100][2];
+	itab_pe(&pe_info);
+	static uint32_t sec[KGENOME_PE_MAX_SECTIONS + 4u][2];
 	unsigned i;
 
-	for (i = 0; i < 100u; i++) {
+	for (i = 0; i < KGENOME_PE_MAX_SECTIONS + 4u; i++) {
 		sec[i][0] = 0x1000u + 0x100u * i;
 		sec[i][1] = 0x100;
 	}
-	pe_base(100, (const uint32_t (*)[2])sec);
+	pe_base(KGENOME_PE_MAX_SECTIONS + 4u, (const uint32_t (*)[2])sec);
 	/* the section table of 100 x 40 bytes would run into the data; keep it inside
 	 * the headers by moving it - the parser reads it where the header says */
 	CK(pe_parse());
-	CK(pe_info.nsec_claimed == 100u);
-	/* KGENOME_PE_MAX_SECTIONS (96) pe_image.c:684 */
-	CK(pe_info.sec_count < 100u && (pe_info.anomalies & KGENOME_PE_ANOM_NSEC_CLAMPED));
+	CK(pe_info.nsec_claimed == KGENOME_PE_MAX_SECTIONS + 4u);
+	/* KGENOME_PE_MAX_SECTIONS (256) pe_image.c:684 */
+	CK(pe_info.sec_count < KGENOME_PE_MAX_SECTIONS + 4u && (pe_info.anomalies & KGENOME_PE_ANOM_NSEC_CLAMPED));
 }
 
 /*
@@ -1063,7 +1070,8 @@ static struct kgenome_elf_info dinfo;
 
 static void dobj(uint64_t len, struct kgenome_obj *obj)
 {
-	memset(&dinfo, 0, sizeof dinfo);
+	itab_elf(&dinfo);
+	memset(&dinfo, 0, sizeof dinfo); itab_elf(&dinfo);
 	dinfo.version = KGENOME_ELF_INFO_VERSION;
 	dinfo.valid = 1;
 	dinfo.elf_class = 2;
@@ -1467,6 +1475,7 @@ static uint64_t kmod_build(unsigned n_fill, unsigned fill_sym, uint64_t *len_out
 /* Is `write` linked to the LAST malloc? status folded in the low bits. */
 static unsigned kmod_run(unsigned n_fill, unsigned fill_sym, int *linked, unsigned *n_nodes)
 {
+	itab_elf(&kinfo);
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
@@ -1478,7 +1487,7 @@ static unsigned kmod_run(unsigned n_fill, unsigned fill_sym, int *linked, unsign
 	memset(&obj, 0, sizeof obj);
 	*linked = -1;
 	*n_nodes = 0;
-	if (!kgenome_elf_image_parse(kof_buf_make(kmod, len), &kinfo, &obj))
+	if (!kgenome_elf_image_parse(kof_buf_make(kmod, len), itab_elf(&kinfo), &obj))
 		return 99;
 	memset(&in, 0, sizeof in);
 	s = kgenome_diag_scan_with_inputs(&obj, kmod, len,
@@ -1544,6 +1553,7 @@ static void diag_rel_tables(void)
  */
 static unsigned pe_resolve_run(const uint8_t *code, uint32_t n, unsigned *selfres)
 {
+	itab_pe(&pe_info);
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
@@ -1553,7 +1563,7 @@ static unsigned pe_resolve_run(const uint8_t *code, uint32_t n, unsigned *selfre
 	memcpy(pe_a + RAW(0x1000), code, n);
 	*selfres = 0;
 	memset(&obj, 0, sizeof obj);
-	if (!kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), &pe_info, &obj))
+	if (!kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), itab_pe(&pe_info), &obj))
 		return 99;
 	memset(&in, 0, sizeof in);
 	s = kgenome_diag_scan_with_inputs(&obj, pe_a, sizeof pe_a, KGENOME_DIAG_RUN_APIHASH, &in);
@@ -1672,6 +1682,7 @@ static uint8_t pe_many[0x800u + 0x1000u * 24u];
 static void emu_pe_sections(void)
 {
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_budget bud;
@@ -1714,7 +1725,7 @@ static void emu_pe_sections(void)
 			}
 		}
 		memset(&obj, 0, sizeof obj);
-		CK(kgenome_pe_image_parse(kof_buf_make(pe_many, 0x800u + 0x1000u * nsec), &info, &obj));
+		CK(kgenome_pe_image_parse(kof_buf_make(pe_many, 0x800u + 0x1000u * nsec), itab_pe(&info), &obj));
 		CK(info.sec_count == nsec);
 		memset(&bud, 0, sizeof bud);
 		bud.max_insn = 100000;
@@ -1744,6 +1755,7 @@ static void emu_pe_sections(void)
  */
 static unsigned klk_run(unsigned len, uint32_t *kept, uint32_t *refused)
 {
+	itab_elf(&kinfo);
 	static const char shs[] = "\0.text\0.rela.text\0.symtab\0.strtab\0.shstrtab";
 	static const char strs[] = "\0kallsyms_lookup_name\0f";
 	const uint64_t text = 0x200, rela = 0x1000, sym = 0x1100, str = 0x1200, shstr = 0x1300, sh = 0x1400;
@@ -1806,7 +1818,7 @@ static unsigned klk_run(unsigned len, uint32_t *kept, uint32_t *refused)
 		}
 	}
 	memset(&obj, 0, sizeof obj);
-	if (!kgenome_elf_image_parse(kof_buf_make(kmod, sh + 6u * 64u), &kinfo, &obj))
+	if (!kgenome_elf_image_parse(kof_buf_make(kmod, sh + 6u * 64u), itab_elf(&kinfo), &obj))
 		return 99;
 	memset(&in, 0, sizeof in);
 	s = kgenome_diag_scan_with_inputs(&obj, kmod, sh + 6u * 64u,

@@ -5,6 +5,8 @@
 #ifndef FNTAB_PE_KIT_H
 #define FNTAB_PE_KIT_H
 
+#include "../../info_itab.h"
+
 #define FPK_UNUSED __attribute__((unused))     /* a test that includes the kit uses some of it */
 
 static int fails;
@@ -159,7 +161,7 @@ struct tab {
 FPK_UNUSED static void build(const uint8_t *b, uint32_t n, struct tab *t)
 {
 	memset(t, 0, sizeof *t);
-	t->ok = kgenome_pe_image_parse(kof_buf_make(b, n), &t->info, &t->obj);
+	t->ok = kgenome_pe_image_parse(kof_buf_make(b, n), itab_pe(&t->info), &t->obj);
 	t->obj.file_header = &t->info;
 	t->obj.obj_size = n;
 	if (t->ok)

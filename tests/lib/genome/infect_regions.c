@@ -10,6 +10,7 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 #define ELF_SIZE 0x1800u
 
@@ -28,6 +29,7 @@ static void put64(uint8_t *p, uint64_t v)
 
 static void seg(uint32_t i, uint32_t type, uint32_t perm, uint64_t off, uint64_t sz, uint64_t addr)
 {
+	itab_elf(&E);
 	E.seg[i].type = type;
 	E.seg[i].perm = perm;
 	E.seg[i].file_off = off;
@@ -38,6 +40,7 @@ static void seg(uint32_t i, uint32_t type, uint32_t perm, uint64_t off, uint64_t
 
 static void sec(uint32_t i, const char *name, uint32_t type, uint64_t flags, uint64_t off, uint64_t sz, uint64_t addr)
 {
+	itab_elf(&E);
 	snprintf(E.sec[i].name, sizeof E.sec[i].name, "%s", name);
 	E.sec[i].type = type;
 	E.sec[i].flags = flags;
@@ -48,8 +51,9 @@ static void sec(uint32_t i, const char *name, uint32_t type, uint64_t flags, uin
 
 static void elf_view(void)
 {
+	itab_elf(&E);
 	memset(file, 0, sizeof file);
-	memset(&E, 0, sizeof E);
+	memset(&E, 0, sizeof E); itab_elf(&E);
 	memset(&EO, 0, sizeof EO);
 	E.valid = 1;
 	E.elf_class = KGENOME_ELFCLASS_64;
@@ -232,6 +236,7 @@ static void elf_flags(void)
 
 static void bounds(void)
 {
+	itab_elf(&E);
 	static struct kgenome_infect_range many[KGENOME_INFECT_RANGE_MAX + 40u];
 	struct kgenome_infect_res rs;
 	enum kgenome_status st;
@@ -307,6 +312,7 @@ static struct kgenome_obj     PO;
 
 static void psec(uint32_t i, const char *name, uint64_t rva, uint64_t vsz, uint64_t off, uint64_t rsz, uint32_t perm)
 {
+	itab_pe(&P);
 	snprintf(P.sec[i].name, sizeof P.sec[i].name, "%s", name);
 	P.sec[i].mem_rva = rva;
 	P.sec[i].mem_size = vsz;
@@ -317,8 +323,9 @@ static void psec(uint32_t i, const char *name, uint64_t rva, uint64_t vsz, uint6
 
 static void pe_view(void)
 {
+	itab_pe(&P);
 	memset(file, 0, sizeof file);
-	memset(&P, 0, sizeof P);
+	memset(&P, 0, sizeof P); itab_pe(&P);
 	memset(&PO, 0, sizeof PO);
 	P.valid = 1;
 	P.pe32_plus = 1;
@@ -353,6 +360,7 @@ static void pe_view(void)
 
 static void pe_regions(void)
 {
+	itab_pe(&P);
 	struct kgenome_infect_res rs;
 	enum kgenome_status st;
 	const struct kgenome_infect_row *r;
@@ -430,6 +438,7 @@ static void pe_flags(void)
 
 static void pe_damaged(void)
 {
+	itab_pe(&P);
 	struct kgenome_infect_res rs;
 	enum kgenome_status st;
 	uint32_t i;

@@ -14,6 +14,7 @@
  *   EMU-G8   (vDSO) i386 `call *%gs:0x10` with eax = getpid: the call reaches the kernel entry and getpid is logged
  */
 #include "emu_adv_kit.h"
+#include "../../../info_itab.h"
 
 #define D(off) ((uint32_t)(EIB + P_DATA_OFF + (off)))
 
@@ -177,7 +178,7 @@ static void h3_pie(int c64)
 	memset(&r, 0, sizeof r);
 	r.img = img;
 	r.n = n;
-	if (kgenome_elf_image_parse(kof_buf_make(img, n), &r.info, &r.obj)) {
+	if (kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&r.info), &r.obj)) {
 		struct kgenome_budget bud;
 
 		r.obj.file_header = &r.info;
@@ -279,7 +280,7 @@ static void h5(int c64)
 		le(img + 0x80u + 24u + (c64 ? 240u : 224u) + (k ? 80u : 0u) + 8u, k ? 0x10u : 0u, 4);
 		p.img = img;
 		p.ib = EIB;
-		p.parsed = kgenome_pe_image_parse(kof_buf_make(img, p.n), &p.info, &p.obj);
+		p.parsed = kgenome_pe_image_parse(kof_buf_make(img, p.n), itab_pe(&p.info), &p.obj);
 		p.obj.file_header = &p.info;
 		p.obj.obj_size = p.n;
 		if (p.parsed) {
@@ -322,7 +323,7 @@ static void h5(int c64)
 		img = elf_write(&s, &r.n);
 		le(img + ph1 + (c64 ? 40u : 20u), ADV_TEXT + 4u, c64 ? 8u : 4u);    /* p_memsz under p_filesz */
 		r.img = img;
-		if (kgenome_elf_image_parse(kof_buf_make(img, r.n), &r.info, &r.obj)) {
+		if (kgenome_elf_image_parse(kof_buf_make(img, r.n), itab_elf(&r.info), &r.obj)) {
 			struct kgenome_budget bud;
 
 			r.obj.file_header = &r.info;

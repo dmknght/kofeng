@@ -337,10 +337,41 @@ static int meta_ask(const struct kof_obj_ctx *ctx, const struct kof_form_query *
 	rq.q = q;
 	rq.syms = oc_fact_syms;
 	rq.imports = fx_imports;
-	rq.cache = sc ? &sc->obj.diag.meta : NULL;
+	if (sc) {
+		struct kof_meta_cache *c = &sc->obj.diag.meta;
+		const uint32_t n = kof_meta_slots(&rq.desc);
+
+		/* THE ENTROPY CACHE IS AS BIG AS THE OBJECT'S TABLES, made on the first ask, charged to the tree and given back with the object
+		 * (oc_meta_drop); refused, the query computes for the call and the object says so. */
+		if (!c->n && n) {
+			const uint64_t bytes = kof_meta_cache_bytes(n);
+
+			if (bytes > oc_scan_room(sc) || !kof_meta_cache_make(c, n))
+				OC_LIMIT(sc, "the metadata entropy cache not made, entropies are computed for the call");
+			else
+				scan_charge(sc, bytes);
+		}
+		c->work = &sc->ledger.entropy_left;
+		rq.cache = c;
+	}
 	rq.bits = bits;
 	rq.bits_n = bits_n;
-	return kof_meta_query(&rq, res);
+	{
+		const int hit = kof_meta_query(&rq, res);
+
+		if (sc && sc->obj.diag.meta.cut && !sc->obj.diag.meta.said) {
+			sc->obj.diag.meta.said = 1;
+			OC_LIMIT(sc, "metadata entropy: the tree's allowance of histogram bytes is spent, the value is absent");
+		}
+		return hit;
+	}
+}
+
+/* The object is done: the cache goes back to the ledger it was charged to. */
+void oc_meta_drop(struct kof_scanner *sc)
+{
+	oc_scan_release(sc, kof_meta_cache_bytes(sc->obj.diag.meta.n));
+	kof_meta_cache_free(&sc->obj.diag.meta);
 }
 
 int oc_meta_query(const struct kof_obj_ctx *ctx, const char *const *words, uint32_t n)
@@ -361,6 +392,9 @@ int oc_meta_query(const struct kof_obj_ctx *ctx, const char *const *words, uint3
 		p[k] = words[k];
 		len[k] = strlen(words[k]);
 	}
+	/* DECIDED, NOT A DEFECT (2026-12-02, measured on aarch64, release build): a kof_meta() parses its words into a heap query and frees it on every call,
+	 * 264 ns a call against 62 ns for the query itself (cache warm), so 0.26 s per million calls. A cache of parsed queries would need state kept by the
+	 * scanner and a key by the words' text; not worth it. Measure again before adding one (a module that calls it hundreds of times an object would change this). */
 	if (!(q = kof_dsrc_query_of(p, len, (int)n, 0, &why))) {
 		KOF_TRACE("[meta] a module's kof_meta() is no query: %s\n", why ? why : "?");
 		return 0;
@@ -665,7 +699,8 @@ static int fx_eval(struct fx *x)
 	memset(per, 0, sizeof per);
 	x->vb = 0;
 	for (v = 0; v < x->nvar; v++) {
-		x->var[v].n = kof_meta_count(&d, x->var[v].attr, fx_imports);
+		/* a group's count is the object's, made once (sc->obj.diag.meta.count), not walked again for every ID of every form */
+		x->var[v].n = kof_meta_count(&d, x->var[v].attr, fx_imports, x->sc ? &x->sc->obj.diag.meta : NULL);
 		if (x->var[v].n > x->var[x->vb].n)
 			x->vb = v;
 		/* more IDs of a group than it has objects (a group with none included): no assignment of different objects */

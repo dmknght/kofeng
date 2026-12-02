@@ -13,6 +13,7 @@
 
 #include "hk.h"
 #include "image_kit.h"
+#include "../../info_itab.h"
 
 static void result(const char *id, const char *what, int before)
 {
@@ -24,9 +25,10 @@ static struct kgenome_obj bo;
 
 static void template_pe(int plus)
 {
+	itab_pe(&tmpl);
 	unsigned i;
 
-	memset(&tmpl, 0, sizeof tmpl);
+	memset(&tmpl, 0, sizeof tmpl); itab_pe(&tmpl);
 	tmpl.valid = 1;
 	tmpl.pe32_plus = (uint8_t)plus;
 	tmpl.machine = plus ? 0x8664u : 0x14cu;
@@ -48,13 +50,16 @@ static void decl(struct kgenome_sec_decl *d, const char *name, uint64_t rva, uin
 
 static int reparse(const uint8_t *img, uint64_t n)
 {
-	memset(&back, 0, sizeof back);
+	itab_pe(&back);
+	memset(&back, 0, sizeof back); itab_pe(&back);
 	memset(&bo, 0, sizeof bo);
-	return kgenome_pe_image_parse(kof_buf_make(img, n), &back, &bo);
+	return kgenome_pe_image_parse(kof_buf_make(img, n), itab_pe(&back), &bo);
 }
 
 static void t_write_hdr(void)
 {
+	itab_pe(&tmpl);
+	itab_pe(&back);
 	static uint8_t img[0x4000];
 	struct kgenome_sec_decl s[5];
 	struct kgenome_dir_decl dir[16];

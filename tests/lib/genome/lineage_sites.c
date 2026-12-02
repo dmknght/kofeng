@@ -22,6 +22,7 @@
  */
 #include "lineage_check.h"
 #include "lineage_raw.h"
+#include "../../info_itab.h"
 
 
 struct rscan {
@@ -35,7 +36,7 @@ static int re_scan_run(struct rscan *r, const struct rawelf *e, unsigned run)
 	struct kgenome_diag_inputs in;
 
 	memset(r, 0, sizeof *r);
-	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), &r->ei, &r->obj))
+	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), itab_elf(&r->ei), &r->obj))
 		return 0;
 	r->obj.file_header = &r->ei;
 	memset(&in, 0, sizeof in);
@@ -643,10 +644,11 @@ static void t_outside_caller(int callee_is_entry)
 	{
 		/* the caller's address in global 0 (.data): a function pointer the program keeps */
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		uint64_t at = KGENOME_BROKEN;
 
-		if (kgenome_elf_image_parse(kof_buf_make(g.b, g.n), &ei, &o)) {
+		if (kgenome_elf_image_parse(kof_buf_make(g.b, g.n), itab_elf(&ei), &o)) {
 			o.file_header = &ei;
 			at = kgenome_image_addr_to_off(&o, g.sym[LG_SYM_G(0)]);
 		}
@@ -941,6 +943,7 @@ static void t_noret_order(void)
 	static struct lg_prog p;
 	struct lg_rng rng = { 4646u };
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *ds;
@@ -992,7 +995,7 @@ static void t_noret_order(void)
 		}
 	memset(&o, 0, sizeof o);
 	memset(&in, 0, sizeof in);
-	CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), &ei, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), itab_elf(&ei), &o));
 	o.file_header = &ei;
 	in.lineage_stages = KGENOME_LINEAGE_S_FLOW;
 	ds = kgenome_diag_scan_with_inputs(&o, g.b, g.n, KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE, &in);

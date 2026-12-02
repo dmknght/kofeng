@@ -23,6 +23,7 @@
 #include "../../fuzz/diag/diag_seed.h"
 
 #include <phenotype/codemap.h>
+#include "../../info_itab.h"
 
 void *__real_malloc(size_t n);
 void *__real_calloc(size_t a, size_t b);
@@ -174,11 +175,11 @@ static int parse(const struct seed *s)
 {
 	memset(&st, 0, sizeof st);
 	if (s->pe) {
-		if (!kgenome_pe_image_parse(kof_buf_make(s->img, s->n), &st.pi, &st.obj))
+		if (!kgenome_pe_image_parse(kof_buf_make(s->img, s->n), itab_pe(&st.pi), &st.obj))
 			return 0;
 		st.obj.file_header = &st.pi;
 	} else {
-		if (!kgenome_elf_image_parse(kof_buf_make(s->img, s->n), &st.ei, &st.obj))
+		if (!kgenome_elf_image_parse(kof_buf_make(s->img, s->n), itab_elf(&st.ei), &st.obj))
 			return 0;
 		st.obj.file_header = &st.ei;
 	}

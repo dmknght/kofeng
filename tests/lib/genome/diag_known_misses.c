@@ -25,6 +25,7 @@
 #include <phenotype/codemap.h>
 #include <celllysis/xref.h>
 #include <phenotype/diag_text_names.h>
+#include "../../info_itab.h"
 
 /* An ELF64 with `nseg` PT_LOAD segments, each described by {offset, filesz, memsz, flags}; `code` at `code_at`. Returns the file size. */
 struct seg {
@@ -63,9 +64,10 @@ static struct kgenome_obj obj;
 
 static int parse_elf(unsigned n)
 {
-	memset(&ei, 0, sizeof ei);
+	itab_elf(&ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&obj, 0, sizeof obj);
-	if (!kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &obj))
+	if (!kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &obj))
 		return 0;
 	obj.file_header = &ei;
 	return 1;
@@ -102,14 +104,15 @@ static void f2(void)
 {
 	static struct hk_pe p;
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_diag_apihash_set *a;
 	uint64_t spent = 0, big = 0;
 
 	ds_pe(&p, 2u | 8u);                                /* the loader-data read, then a spin: the run ends only by its budget */
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&pi), &o));
 	o.file_header = &pi;
 	kgenome_budget_default(&bud, p.n, kgenome_diag_code_bytes(&o, p.n));
 	bud.max_insn = bud.max_insn_resolve = 100;

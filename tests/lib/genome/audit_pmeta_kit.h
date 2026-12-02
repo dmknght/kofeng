@@ -20,6 +20,7 @@
 #include <phenotype/diag_scan.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 #define AK_MAXSEC 12
 
@@ -156,16 +157,18 @@ static HK_UNUSED void ak_sym(uint8_t *img, uint64_t at, int is64, uint32_t name,
 static HK_UNUSED int ak_table(const uint8_t *img, size_t n, struct kgenome_func_set *fs)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj obj;
 
-	memset(&ei, 0, sizeof ei);
-	memset(&pi, 0, sizeof pi);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	memset(&obj, 0, sizeof obj);
 	memset(fs, 0, sizeof *fs);
-	if (kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &obj))
+	if (kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &obj))
 		obj.file_header = &ei;
-	else if (kgenome_pe_image_parse(kof_buf_make(img, n), &pi, &obj))
+	else if (kgenome_pe_image_parse(kof_buf_make(img, n), itab_pe(&pi), &obj))
 		obj.file_header = &pi;
 	else
 		return 0;

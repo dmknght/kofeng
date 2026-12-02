@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <kgenome.h>
+#include "../../info_itab.h"
 
 #define HDR     0x400u
 #define TXT     0x1000u
@@ -103,7 +104,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), pi, &o) || !pi->valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = F_LEN, .info = pi, .bud = &bud, .rep = &rep, .oep = prog, .n_oep = 2 });
@@ -113,6 +114,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 static uint64_t addr_of(unsigned bits, const char *name)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(bits);
 	struct kgenome_emu *e;
 	uint64_t a = 0;
@@ -163,6 +165,7 @@ static void a_keep(struct asm32 *a, uint32_t va) { a_b(a, 0xA3); a_d(a, va); }  
 static struct kgenome_emu *api_run(unsigned bits, uint8_t **fp, void (*fill)(uint8_t *f, struct asm32 *a))
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(bits);
 	struct asm32 a;
 	struct kgenome_emu *e;

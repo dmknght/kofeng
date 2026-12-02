@@ -37,6 +37,7 @@
 #include <string.h>
 #include <kgenome.h>
 #include <genotype/image/pe_rebuild.h>
+#include "../../info_itab.h"
 
 #define HDR     0x400u
 #define TXT     0x1000u
@@ -111,7 +112,7 @@ static struct kgenome_emu *run_file(const uint8_t *f, struct kgenome_pe_info *pi
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), pi, &o) || !pi->valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = F_LEN, .info = pi, .bud = &bud, .rep = &rep, .oep = prog, .n_oep = 2, .oep_file = ff });
@@ -125,6 +126,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 static uint64_t addr_of(unsigned bits, const char *name)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(bits, ".prot");
 	struct kgenome_emu *e;
 	uint64_t a = 0;
@@ -246,6 +248,7 @@ static uint8_t *comp_new(uint32_t raw0)
 static void file_case(const char *name, uint32_t raw0, const struct kgenome_emu_oep_file *ff, int want_patch)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = comp_new(raw0), ij[2] = { 0 };
 	struct kgenome_emu *e;
 	char what[200];
@@ -270,6 +273,7 @@ static void file_case(const char *name, uint32_t raw0, const struct kgenome_emu_
 static void file_v2(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_emu_oep_file ff;
 	struct kgenome_obj o;
 	uint8_t *f = pe_new(32, ".prot");
@@ -281,14 +285,14 @@ static void file_v2(void)
 	w32(sec_of(f, 32, 2) + 8, 0x1000u);
 	w32(sec_of(f, 32, 2) + 16, 0x1000u);
 	memset(&o, 0, sizeof o);
-	ck(kgenome_pe_image_parse(kof_buf_make(f, F_LEN), &pi, &o) && pi.valid, "file_v2: the header parses");
+	ck(kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(&pi), &o) && pi.valid, "file_v2: the header parses");
 	kgenome_emu_unp_pe_oep_file(&pi, &ff);
 	ck(ff.v2_by_sections == 1 && ff.sec0_mem == SLEN && ff.sec0_raw == SLEN,
 	   "file_v2: last 0x1000/0x1000 and the one before 0x1000 in memory: v2; section 0 read as it is");
 	/* the protected file's last section 0x1000 in memory but 0x200 on file: not v2 (its rebuild would say 0x1000) */
 	w32(sec_of(f, 32, 2) + 16, 0x200u);
 	memset(&o, 0, sizeof o);
-	(void)kgenome_pe_image_parse(kof_buf_make(f, F_LEN), &pi, &o);
+	(void)kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(&pi), &o);
 	kgenome_emu_unp_pe_oep_file(&pi, &ff);
 	ck(ff.v2_by_sections == 0, "file_v2: the last section 0x200 on file: not v2");
 	free(f);
@@ -359,6 +363,7 @@ struct st { uint32_t slot; uint64_t v; };
 static uint8_t *iat_image(const struct st *s, unsigned n, uint32_t seed, uint64_t *olen, struct kgenome_emu **ep)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(64, ".prot"), *c, *out = NULL;
 	unsigned k = 0, i;
 
@@ -452,6 +457,7 @@ static void site_bytes(uint8_t s[6], uint32_t va, int nop_first, int jmp, uint64
 static void guard_case(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t ch = addr_of(32, "CloseHandle"), va = addr_of(32, "VirtualAlloc");
 	const uint64_t vp = addr_of(32, "VirtualProtect"), sl = addr_of(32, "Sleep"), ex = addr_of(32, "ExitProcess");
 	const uint64_t gt = addr_of(32, "GetTickCount");
@@ -520,6 +526,7 @@ static void guard_case(void)
 static void antidump_case(unsigned bits, const char *pname, unsigned want)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint32_t off = 0x40u + 24u + (bits == 64 ? 0xF0u : 0xE0u) + 80u + 1u;
 	uint8_t *f = pe_new(bits, pname), *c, got = 0;
 	struct kgenome_emu *e;
@@ -565,6 +572,7 @@ static void a_keep(struct asm32 *a, uint32_t va) { a_b(a, 0xA3); a_d(a, va); }  
 static struct kgenome_emu *api_run(uint8_t **fp, void (*fill)(uint8_t *f, struct asm32 *a))
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(32, ".prot");
 	struct asm32 a;
 	struct kgenome_emu *e;

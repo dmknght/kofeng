@@ -66,8 +66,17 @@
  * what it collected was not strings at all but printable byte sequences inside
  * machine code that unrelated programs share.
  */
-#define KOFSIG_ABI_VERSION 4
-#define KOFSIG_ABI_MIN     3
+/*
+ * 5 - THE SECTION AND SEGMENT TABLES OF AN ELF AND A PE ARE POINTERS, NOT ARRAYS (2026-12-02, owner).
+ *
+ * struct kof_elf_info (kgenome_elf_info) held seg[64], sec[128], sec_link[128], sec_info[128] and struct kof_pe_info held sec[96], inline: every
+ * view cost its full size and a file with more sections lost the rest. They are now pointers to a block the host supplies, sized to the file up to
+ * 256 entries (a denial-of-service bound), with their capacities and a tag; every field after the first array moved. A module built against ABI 4
+ * indexes sec[i] at the old offset and reads whatever now lives there, so both halves of this number move, as the note above says they must.
+ * A module reads the tables as before (kof_elf(ctx)->sec[i], bounded by sec_count): the syntax did not change, the layout did.
+ */
+#define KOFSIG_ABI_VERSION 5
+#define KOFSIG_ABI_MIN     5
 
 /*
  * A BUMP IS OWED, AND IT IS THE OWNER'S, a SECOND TIME (2026-10-15, the old verdict

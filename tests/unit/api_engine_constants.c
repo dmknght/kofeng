@@ -746,7 +746,7 @@ static const struct group groups[] = {
 	{ "kofcore/kofmod/gzip.h: KOF_GZIP_INFO", g056, 1, 2 },
 	{ "kofcore/kofmod/gzip.h: KOF_SCAN_GZIP", g058, 1, 2 },
 	{ "kofcore/kofmod/infected.h: KOF_INF", g060, 2, 1 },
-	{ "kofcore/kofmod/kofabi.h: KOFSIG_ABI", g061, 2, 1 },
+	{ "kofcore/kofmod/kofabi.h: KOFSIG_ABI", g061, 2, 2 },   /* not distinct: the floor equals the ceiling whenever a view struct moved (kofabi.h, ABI 5) */
 	{ "kofcore/kofmod/kofcap.h: KOF_FLOWF", g062, 1, 2 },
 	{ "kofcore/kofmod/kofcap.h: KOF_NUCLEO_ACTION", g063, 2, 1 },
 	{ "kofcore/kofmod/kofcap.h: KOF_NUCLEO", g064, 18, 1 },
@@ -921,7 +921,7 @@ static const struct pin pins[] = {
 	{ "KOF_GZIP_DEFLATE", (uint64_t)(KOF_GZIP_DEFLATE), 8ull }, { "KOF_GZIP_INFO_VERSION", (uint64_t)(KOF_GZIP_INFO_VERSION), 1ull },
 	{ "KOF_SCAN_GZIP_CLAIMED", (uint64_t)(KOF_SCAN_GZIP_CLAIMED), 30ull },
 	{ "KOF_INF_BODY", (uint64_t)(KOF_INF_BODY), 0ull }, { "KOF_INF_DAMAGE", (uint64_t)(KOF_INF_DAMAGE), 1ull },
-	{ "KOFSIG_ABI_MIN", (uint64_t)(KOFSIG_ABI_MIN), 3ull }, { "KOFSIG_ABI_VERSION", (uint64_t)(KOFSIG_ABI_VERSION), 4ull },
+	{ "KOFSIG_ABI_MIN", (uint64_t)(KOFSIG_ABI_MIN), 5ull }, { "KOFSIG_ABI_VERSION", (uint64_t)(KOFSIG_ABI_VERSION), 5ull },
 	{ "KOF_FLOWF_WX", (uint64_t)(KOF_FLOWF_WX), 16ull }, { "KOF_NUCLEO_ACTION_READ", (uint64_t)(KOF_NUCLEO_ACTION_READ), 262ull },
 	{ "KOF_NUCLEO_ACTION_WRITE", (uint64_t)(KOF_NUCLEO_ACTION_WRITE), 263ull }, { "KOF_NUCLEO_ALLOC", (uint64_t)(KOF_NUCLEO_ALLOC), 257ull },
 	{ "KOF_NUCLEO_ALLOC_EXEC", (uint64_t)(KOF_NUCLEO_ALLOC_EXEC), 258ull }, { "KOF_NUCLEO_ANTI_DEBUG", (uint64_t)(KOF_NUCLEO_ANTI_DEBUG), 2ull },

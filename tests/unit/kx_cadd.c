@@ -15,6 +15,7 @@
 #include "../../kofexamine/kv_decl_conds.c"
 #include "../../kofexamine/kv_decl_head.c"
 #include "../../kofexamine/kv_decl_meta.c"
+#include "../info_itab.h"
 
 /* What the rest of the viewer answers, for the object these cases build (an ELF with a block table). The popup layout and the drawing
  * are the viewer's own (kofview.c is linked); what is not reached is left to the unresolved symbols the link ignores. */
@@ -420,12 +421,14 @@ static const char *mleaf_text(uint32_t bi)
 static void meta_menus(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	static uint8_t bytes[0x400];
 	const struct mclause *c;
 
 	fresh();
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.valid = 1;
 	ei.e_type = 2;
 	ei.e_machine = 62;
@@ -524,7 +527,7 @@ static void meta_menus(void)
 	CK(!strcmp(rows(), "==|<|<=|>|>="), rows());
 	CK(take_eq("<") && V.ed.dr.opt_op[OPT_SIZE] == KOF_FACT_OP_LT, "the option's comparison is the fact's word for <");
 	/* a PE keeps its Header group */
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	pi.valid = 1;
 	pi.n_dirs = 16;
 	pi.dir[1].size = 0x28;
@@ -565,11 +568,12 @@ static void meta_menus(void)
 static void meta_id_menu(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static uint8_t bytes[0x400];
 	char t[32];
 
 	fresh();
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.valid = 1;
 	ei.e_type = 2;
 	ei.sec_count = 2;

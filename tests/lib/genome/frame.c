@@ -23,12 +23,14 @@
 #include <phenotype/diag_scan.h>
 #include <phenotype/frame.h>
 #include <genotype/image/obj.h>
+#include "../../info_itab.h"
 
 static struct kgenome_elf_info ei_of(int be, uint32_t flags)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.elf_data = be ? KGENOME_ELFDATA_BE : 1;
 	ei.e_flags = flags;
 	return ei;

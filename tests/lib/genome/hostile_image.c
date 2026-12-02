@@ -35,6 +35,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 #define CAP 8192u
 
@@ -118,6 +119,7 @@ static struct kgenome_true_result tres;
 static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *use,
 		     int diag)
 {
+	itab_elf(&eiA);
 	kof_buf f = kof_buf_make(p, n);
 	struct kgenome_obj o;
 	const struct kgenome_elf_info *e;
@@ -134,8 +136,8 @@ static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *
 	(void)kgenome_elf_sniff(f);
 	memset(&o, 0, sizeof o);
 	if (!use) {
-		memset(&eiA, 0, sizeof eiA);
-		(void)kgenome_elf_image_parse(f, &eiA, &o);
+		memset(&eiA, 0, sizeof eiA); itab_elf(&eiA);
+		(void)kgenome_elf_image_parse(f, itab_elf(&eiA), &o);
 		e = &eiA;
 	} else {
 		e = use;
@@ -263,6 +265,7 @@ static uint8_t scratch[0x4000];
 
 static void walk_pe(const uint8_t *p, size_t n, const struct kgenome_pe_info *use, int diag)
 {
+	itab_pe(&piA);
 	kof_buf f = kof_buf_make(p, n);
 	struct kgenome_obj o;
 	const struct kgenome_pe_info *e;
@@ -280,8 +283,8 @@ static void walk_pe(const uint8_t *p, size_t n, const struct kgenome_pe_info *us
 	(void)kgenome_pe_sniff(f);
 	memset(&o, 0, sizeof o);
 	if (!use) {
-		memset(&piA, 0, sizeof piA);
-		(void)kgenome_pe_image_parse(f, &piA, &o);
+		memset(&piA, 0, sizeof piA); itab_pe(&piA);
+		(void)kgenome_pe_image_parse(f, itab_pe(&piA), &o);
 		e = &piA;
 	} else {
 		e = use;
@@ -394,11 +397,12 @@ static void walk_pe(const uint8_t *p, size_t n, const struct kgenome_pe_info *us
 static void cut_elf_all(const struct hk_elf *e, int diag_every)
 {
 	static struct kgenome_elf_info whole;
+	itab_elf(&whole);
 	struct kgenome_obj o;
 	size_t n;
 
-	memset(&whole, 0, sizeof whole);
-	(void)kgenome_elf_image_parse(kof_buf_make(e->b, e->n), &whole, &o);
+	memset(&whole, 0, sizeof whole); itab_elf(&whole);
+	(void)kgenome_elf_image_parse(kof_buf_make(e->b, e->n), itab_elf(&whole), &o);
 	for (n = 0; n <= e->n; n++) {
 		const uint8_t *p = gb_put(&G, e->b, n);
 		int diag = diag_every && n % (size_t)diag_every == 0 ? (n % ((size_t)diag_every * 4u) == 0 ? 2 : 1) : 0;
@@ -424,11 +428,12 @@ static int fam_trunc_elf(void *arg)
 static void cut_pe_all(const struct hk_pe *pe, int diag_every)
 {
 	static struct kgenome_pe_info whole;
+	itab_pe(&whole);
 	struct kgenome_obj o;
 	size_t n;
 
-	memset(&whole, 0, sizeof whole);
-	(void)kgenome_pe_image_parse(kof_buf_make(pe->b, pe->n), &whole, &o);
+	memset(&whole, 0, sizeof whole); itab_pe(&whole);
+	(void)kgenome_pe_image_parse(kof_buf_make(pe->b, pe->n), itab_pe(&whole), &o);
 	for (n = 0; n <= pe->n; n++) {
 		const uint8_t *p = gb_put(&G, pe->b, n);
 		int diag = diag_every && n % (size_t)diag_every == 0 ? (n % ((size_t)diag_every * 4u) == 0 ? 2 : 1) : 0;
@@ -1045,6 +1050,7 @@ static int fam_import_quadratic(void *arg)
 		uint32_t tbl = d0 + 0x10000;
 		kof_buf f;
 		struct kgenome_pe_info pi;
+		itab_pe(&pi);
 		struct kgenome_obj o;
 		struct imp_chk ic;
 		enum kgenome_status st = KGENOME_OK;
@@ -1070,8 +1076,8 @@ static int fam_import_quadratic(void *arg)
 			gb_init(&g2, sizeof big);
 			p = gb_put(&g2, big, sizeof big);
 			f = kof_buf_make(p, sizeof big);
-			memset(&pi, 0, sizeof pi);
-			if (!kgenome_pe_image_parse(f, &pi, &o))
+			memset(&pi, 0, sizeof pi); itab_pe(&pi);
+			if (!kgenome_pe_image_parse(f, itab_pe(&pi), &o))
 				return 2;
 			memset(&ic, 0, sizeof ic);
 			ic.n = sizeof big;
@@ -1104,6 +1110,7 @@ static int fam_export_count(void *arg)
 	(void)arg;
 	for (plus = 0; plus < 2; plus++) {
 		struct kgenome_pe_info pi;
+		itab_pe(&pi);
 		struct kgenome_obj o;
 		struct imp_chk ic;
 		enum kgenome_status st = KGENOME_OK;
@@ -1113,8 +1120,8 @@ static int fam_export_count(void *arg)
 		hk_pe(&pe, plus);
 		hk_w(pe.b + pe.exp_off + 24, 0xffffffffu, 4, 0);
 		f = kof_buf_make(gb_put(&G, pe.b, pe.n), pe.n);
-		memset(&pi, 0, sizeof pi);
-		if (!kgenome_pe_image_parse(f, &pi, &o))
+		memset(&pi, 0, sizeof pi); itab_pe(&pi);
+		if (!kgenome_pe_image_parse(f, itab_pe(&pi), &o))
 			return 2;
 		memset(&ic, 0, sizeof ic);
 		ic.n = pe.n;
@@ -1152,6 +1159,7 @@ static int export_sentinel(void *arg)
 {
 	static struct hk_pe pe;
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct nameoff_seen s = { 0, 0 };
 	kof_buf f;
@@ -1160,8 +1168,8 @@ static int export_sentinel(void *arg)
 	hk_pe(&pe, 1);
 	hk_w(pe.b + pe.exp_off + 0x30, 0x9000, 4, 0);   /* the first name's RVA: in no section */
 	f = kof_buf_make(gb_put(&G, pe.b, pe.n), pe.n);
-	memset(&pi, 0, sizeof pi);
-	if (!kgenome_pe_image_parse(f, &pi, &o))
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	if (!kgenome_pe_image_parse(f, itab_pe(&pi), &o))
 		return 2;
 	(void)kgenome_pe_exports(f, &pi, sentinel_cb, &s, NULL);
 	return s.calls > 0 && s.broken == 0 ? 0 : 1;
@@ -1172,6 +1180,7 @@ static int export_dir_unresolved(void *arg)
 {
 	static struct hk_pe pe;
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct nameoff_seen s = { 0, 0 };
 	kof_buf f;
@@ -1185,8 +1194,8 @@ static int export_dir_unresolved(void *arg)
 	hk_w(pe.b + 30, 0x2000, 4, 0);           /* AddressOfNames: the import descriptors */
 	hk_w(pe.b + 34, 0x2060, 4, 0);           /* AddressOfNameOrdinals */
 	f = kof_buf_make(gb_put(&G, pe.b, pe.n), pe.n);
-	memset(&pi, 0, sizeof pi);
-	if (!kgenome_pe_image_parse(f, &pi, &o))
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	if (!kgenome_pe_image_parse(f, itab_pe(&pi), &o))
 		return 2;
 	(void)kgenome_pe_exports(f, &pi, sentinel_cb, &s, NULL);
 	return s.calls == 0 ? 0 : 1;
@@ -1197,6 +1206,7 @@ static int reloc_site(void *arg)
 {
 	static struct hk_elf e;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_elf_relocs rt;
 	kof_buf f;
@@ -1207,8 +1217,8 @@ static int reloc_site(void *arg)
 	hk_elf(&e, 1, 0, 1);
 	hk_w(e.b + e.rela, 0x8000000000000000ull, 8, 0);   /* r_offset of the first */
 	f = kof_buf_make(gb_put(&G, e.b, e.n), e.n);
-	memset(&ei, 0, sizeof ei);
-	if (!kgenome_elf_image_parse(f, &ei, &o))
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	if (!kgenome_elf_image_parse(f, itab_elf(&ei), &o))
 		return 2;
 	memset(&rt, 0, sizeof rt);
 	(void)kgenome_elf_reloc_table(f, &ei, KGENOME_ELF_RELOC_CODE | KGENOME_ELF_RELOC_DATA, &rt);

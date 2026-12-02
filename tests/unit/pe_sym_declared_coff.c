@@ -35,6 +35,7 @@
 #include "../lib/genome/fntab_pe_kit.h"
 #include "../../libkofeng/kofcore/kofmod/kofsym.h"
 #include "../../libkofeng/analyzers/parsers/binaries/funcs.h"
+#include "../info_itab.h"
 
 /* One more than KOF_SYM_MAX_RECS (4096): every one of these is a real FUNCTION record
  * (type 0x20, class EXTERNAL, section 1 = the one CODE section, value 0) that
@@ -46,6 +47,7 @@ static void t_pe_coff_declared_sizes_in_one_pass(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	static struct csym sy[NSYM];
 	uint8_t *buf = NULL;
@@ -64,9 +66,9 @@ static void t_pe_coff_declared_sizes_in_one_pass(void)
 	pb_syms(&p, sy, NSYM);
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 
 	n = kof_syms_build_grow(KOF_FMT_PE, p.b, p.n, &info, NULL, &buf, &cap, &passes);
 	CK(n > KOF_SYM_HDRLEN);

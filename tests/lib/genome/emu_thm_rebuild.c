@@ -36,6 +36,7 @@
 #include <string.h>
 #include <kgenome.h>
 #include <genotype/image/pe_rebuild.h>
+#include "../../info_itab.h"
 
 #define BASE    0x0000000140000000ull
 #define HDR     0x400u
@@ -114,7 +115,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), pi, &o) || !pi->valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = F_LEN, .info = pi, .bud = &bud, .rep = &rep, .oep = oep, .n_oep = n_oep });
@@ -124,6 +125,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 static uint64_t addr_of(const char *name)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new();
 	struct kgenome_emu *e;
 	uint64_t a = 0;
@@ -177,6 +179,7 @@ static const char *bound(const uint8_t *out, uint64_t olen, uint32_t slot, unsig
 static void imports(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	static const char *const fn[5] = { "VirtualProtect", "VirtualAlloc", "ExitProcess", "GetTickCount", "Sleep" };
 	static const uint32_t slot[5] = { DAT + 0x100u, DAT + 0x108u, DAT + 0x110u, DAT + 0x120u, DAT + 0x128u };
 	uint64_t a[5];
@@ -253,6 +256,7 @@ static uint32_t entry_of(const uint8_t *out)
 static void oep_watch(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(), *c, *out = NULL;
 	struct kgenome_emu *e;
 	struct kgenome_emu_oep oep = { DAT + 0x800u, 0x800u };   /* the program: the second half of .data */
@@ -287,6 +291,7 @@ static void oep_watch(void)
 static void oep_clr(int restore)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint64_t ll = addr_of("LoadLibraryA"), gp = addr_of("GetProcAddress");
 	uint8_t *f = pe_new(), *c, *out = NULL;
 	struct kgenome_emu *e;
@@ -332,6 +337,7 @@ static void oep_clr(int restore)
 static void dll(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(), *c;
 	struct kgenome_emu *e;
 	uint8_t d[0x20];
@@ -379,6 +385,7 @@ static unsigned call5(uint8_t *c, uint64_t fn, uint64_t a, uint64_t b, uint64_t 
 static void answers(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint64_t ntq = addr_of("NtQueryInformationProcess"), zwq = addr_of("ZwQueryInformationProcess");
 	uint64_t crd = addr_of("CheckRemoteDebuggerPresent"), w64p = addr_of("IsWow64Process");
 	uint64_t gtc = addr_of("GetThreadContext");

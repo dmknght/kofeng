@@ -189,11 +189,16 @@ static void script_island_declare(const struct kof_obj_ctx *ctx, struct kof_scan
 	 * has no tag to read a tagless text's format from).
 	 */
 	{
-		struct kof_script_info isl_info;
+		/* the child takes the block: a heap copy of a stack local, made here, where the stack local is */
+		struct kof_script_info *isl_info = calloc(1, sizeof *isl_info);
 
-		memset(&isl_info, 0, sizeof isl_info);
-		isl_info.kind = ctx->subtype;
-		oc_rebuild_desc(ctx, KOF_FMT_SCRIPT, ctx->arch, ctx->subtype, 0u, &isl_info, (uint32_t)sizeof isl_info);
+		if (isl_info) {
+			isl_info->kind = ctx->subtype;
+			oc_rebuild_desc(ctx, KOF_FMT_SCRIPT, ctx->arch, ctx->subtype, 0u, (void **)&isl_info, (uint32_t)sizeof *isl_info);
+			free(isl_info);         /* NULL when the child took it */
+		} else {
+			OC_LIMIT(kof_scan_of(ctx), "island description not allocated, the island is raw");
+		}
 	}
 	if (isl->name_len && (uint64_t)isl->name_off + isl->name_len <= obj.n &&
 	    isl->name_len < sizeof label - 24u)

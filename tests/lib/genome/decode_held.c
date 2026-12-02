@@ -39,6 +39,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../info_itab.h"
 
 static int fails;
 static unsigned g_reached;      /* offsets of the last compare() that a reached instruction starts at (the walk holds them) */
@@ -119,7 +120,7 @@ static int obj_open(struct obj *x, uint8_t *b, uint64_t n, int is64)
 	x->n = n;
 	x->is64 = is64;
 	x->code = is64 ? 0x78u : 0x54u;
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), &x->ei, &x->o))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(&x->ei), &x->o))
 		return 0;
 	x->o.file_header = &x->ei;
 	return x->o.arch == (is64 ? KGENOME_ARCH_X86_64 : KGENOME_ARCH_X86);

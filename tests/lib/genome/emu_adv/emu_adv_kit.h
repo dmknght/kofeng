@@ -18,6 +18,7 @@
 #include <phenotype/emu.h>
 #include <phenotype/emu_unpack.h>
 #include <kgenome_budget.h>
+#include "../../../info_itab.h"
 
 /* ---- SKIP and PARTIAL rows ---- */
 static ADV_UNUSED unsigned g_skips;
@@ -231,7 +232,7 @@ static ADV_UNUSED void pe_run(struct prun *p, const struct pe_spec *s, uint64_t 
 	if (s->plus)
 		le(p->img + 0x80u + 24u + 24u, EIB, 8);         /* OptionalHeader.ImageBase (PE32+) */
 	p->ib = EIB;
-	p->parsed = kgenome_pe_image_parse(kof_buf_make(p->img, p->n), &p->info, &p->obj);
+	p->parsed = kgenome_pe_image_parse(kof_buf_make(p->img, p->n), itab_pe(&p->info), &p->obj);
 	p->obj.file_header = &p->info;
 	p->obj.obj_size = p->n;
 	if (!p->parsed)
@@ -301,7 +302,7 @@ static ADV_UNUSED void elf_run(struct erun *r, const struct elf_spec *s, uint64_
 
 	memset(r, 0, sizeof *r);
 	r->img = elf_write(s, &r->n);
-	if (!kgenome_elf_image_parse(kof_buf_make(r->img, r->n), &r->info, &r->obj))
+	if (!kgenome_elf_image_parse(kof_buf_make(r->img, r->n), itab_elf(&r->info), &r->obj))
 		return;
 	r->obj.file_header = &r->info;
 	r->obj.obj_size = r->n;

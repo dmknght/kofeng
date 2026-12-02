@@ -20,6 +20,7 @@
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
 #include "../../libkofeng/analyzers/genome_obj.h"
+#include "view_rel.h"
 
 static int fails __attribute__((unused));
 
@@ -113,7 +114,9 @@ static inline struct kgenome_diag_scan *cf_scan(const uint8_t *b, uint64_t n, un
 			struct kgenome_obj gobj;
 
 			kof_genome_obj(ctx, &gobj);
-			return kgenome_diag_scan_with(&gobj, b, n, run);
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with(&gobj, b, n, run);
+			view_rel(ctx, view);
+			return r_;
 		}
 	return NULL;
 }

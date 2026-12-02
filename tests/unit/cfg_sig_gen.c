@@ -53,6 +53,7 @@
 static int fails;
 static struct kof_editor E;
 #include "draft_cat.h"   /* the tree's Pathogens catalog lent to the editor (dc_load): a unit's type is its variant's */
+#include "../info_itab.h"
 static char dir[400], root[300], msg[800];
 static const char *builder = "build/release/bin/ksigbuilder";
 static const char *dbdir = "build/test/databases-sigs";
@@ -325,11 +326,12 @@ static struct cs_obj O;
 static enum kof_cfgsign_state sign_fn(const struct cs_obj *o, uint32_t k, struct kof_cfgsign *cs)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kof_obj_ctx c;
 	struct kof_cfgsign_req rq;
 
 	memset(&c, 0, sizeof c);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.elf_data = 1;
 	c.format = KOF_FMT_ELF;
 	c.arch = KGENOME_ARCH_X86_64;

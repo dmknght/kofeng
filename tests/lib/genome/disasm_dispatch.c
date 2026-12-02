@@ -8,6 +8,7 @@
 #include <genotype/x86/x86.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 static void levels(void)
 {
@@ -33,9 +34,10 @@ static struct kgenome_elf_info g_elf;
 
 static struct kgenome_obj elf_obj(unsigned arch, uint64_t entry, unsigned data, uint32_t flags)
 {
+	itab_elf(&g_elf);
 	struct kgenome_obj o;
 
-	memset(&g_elf, 0, sizeof g_elf);
+	memset(&g_elf, 0, sizeof g_elf); itab_elf(&g_elf);
 	g_elf.entry_addr = entry;
 	g_elf.elf_data = (uint8_t)data;
 	g_elf.e_flags = flags;

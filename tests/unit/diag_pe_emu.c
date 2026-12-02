@@ -40,6 +40,7 @@
 #include "../../libkofeng/kofcore/kofmod/pe.h"
 #include "../../libkofeng/analyzers/genome_obj.h"
 #include "asking_db.h"
+#include "view_rel.h"
 
 static int fails;
 
@@ -70,6 +71,9 @@ static void put16(uint8_t *b, unsigned at, uint16_t v)
 	b[at + 1u] = (uint8_t)(v >> 8);
 }
 static unsigned char view[1u << 21];
+/* the view of the last parse stays valid until the next one: the callers read it after the scan (kof_pe(&ctx)), so it is given back here */
+static int held;
+static uint8_t held_fmt;
 
 
 
@@ -164,6 +168,13 @@ static struct kgenome_diag_scan *scan(const uint8_t *b, uint64_t n,
 
 	buf.p = b;
 	buf.n = n;
+	if (held) {
+		const struct kof_view_ops *o = kof_view_ops_of(held_fmt);
+
+		if (o)
+			o->release(view);
+		held = 0;
+	}
 	memset(ctx, 0, sizeof *ctx);
 	memset(view, 0, sizeof view);
 	pl = kof_parser_list(&np);
@@ -173,6 +184,8 @@ static struct kgenome_diag_scan *scan(const uint8_t *b, uint64_t n,
 			struct kgenome_obj gobj;
 
 			kof_genome_obj(ctx, &gobj);
+			held = 1;
+			held_fmt = ctx->format;
 			return kgenome_diag_scan_with(&gobj, b, n, run);
 		}
 	printf("  FAIL %s: the engine did not parse it\n", what);

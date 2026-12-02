@@ -27,6 +27,7 @@
 #include "../../libkofeng/kofeng.h"
 #include "../../libkofeng/kofcore/kofmod/kofentry.h"
 #include "notes.h"
+#include "../info_itab.h"
 
 #define MAXV 16384u
 
@@ -74,6 +75,7 @@ int main(int argc, char **argv)
 	struct kof_scan_option opt;
 	struct seen s;
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj g;
 	struct kgenome_endian_plan plan;
 	struct kgenome_true_all lib;
@@ -89,9 +91,9 @@ int main(int argc, char **argv)
 	memcpy(be.b + be.text + 5040u, "No such file or directory", 26);
 	memcpy(be.b + be.text + 5080u, "Bad address", 12);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&g, 0, sizeof g);
-	CK(kgenome_elf_image_parse(kof_buf_make(be.b, be.n), &info, &g));
+	CK(kgenome_elf_image_parse(kof_buf_make(be.b, be.n), itab_elf(&info), &g));
 	g.file_header = &info;
 	CK(kgenome_endian_plan_build(kof_buf_make(be.b, be.n), &g, &plan) == KGENOME_OK);
 	kgenome_true_find_all(kof_buf_make(be.b, be.n), &info, &lib);

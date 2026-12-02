@@ -14,6 +14,7 @@
  */
 
 #include "caps_fix.h"
+#include "view_rel.h"
 #include <celllysis/celllysis.h>
 #include <celllysis/xref.h>
 #include "../../kofexamine/kofscfind.h"
@@ -59,7 +60,12 @@ static int run_with(uint64_t len, uint32_t xref, struct kofscfind *out)
 	in.n = len;
 	in.xref = sweep;
 	xref_answer = xref;
-	return kofscfind_run(&in, out) == KGENOME_OK;
+	{
+		int r_ = kofscfind_run(&in, out) == KGENOME_OK;
+
+		view_rel(&ctx, view);
+		return r_;
+	}
 }
 
 static void run_tests(void)
@@ -149,7 +155,12 @@ static int find_run(uint64_t len, struct kofscfind *out)
 		     pl[i].parse(buf, view, &ctx);
 	CK(ok);
 	kof_genome_obj(&ctx, &gobj);
-	return kofscfind_find(&gobj, img, len, out) == KGENOME_OK;
+	{
+		int r_ = kofscfind_find(&gobj, img, len, out) == KGENOME_OK;
+
+		view_rel(&ctx, view);
+		return r_;
+	}
 }
 
 static void find_tests(void)
@@ -192,11 +203,13 @@ static const struct kgenome_elf_info *parse_img(const uint8_t *b, uint64_t n,
 {
 	static struct kof_obj_ctx ctx;
 	static uint8_t view[1u << 16];
+	static struct view_held held;
 	const struct kof_parser *pl;
 	kof_buf buf = kof_buf_make(b, n);
 	uint32_t np, i;
 	int ok = 0;
 
+	view_held_drop(&held, view);
 	memset(&ctx, 0, sizeof ctx);
 	memset(view, 0, sizeof view);
 	pl = kof_parser_list(&np);
@@ -205,6 +218,7 @@ static const struct kgenome_elf_info *parse_img(const uint8_t *b, uint64_t n,
 		     pl[i].parse(buf, view, &ctx);
 	if (!ok)
 		return NULL;
+	view_held_set(&held, &ctx);
 	kof_genome_obj(&ctx, gobj);
 	return kgenome_obj_elf(gobj);
 }
@@ -296,7 +310,12 @@ static int try_find(const uint8_t *b, uint64_t len, struct kofscfind *out)
 		return -1;
 	kof_genome_obj(&ctx, &gobj);
 	memset(out, 0xa5, sizeof *out);
-	return kofscfind_find(&gobj, b, len, out) == KGENOME_OK;
+	{
+		int r_ = kofscfind_find(&gobj, b, len, out) == KGENOME_OK;
+
+		view_rel(&ctx, view);
+		return r_;
+	}
 }
 
 /* What every answer must satisfy whatever the object looked like. */

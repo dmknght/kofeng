@@ -23,6 +23,7 @@
 #include "../../../libkofeng/detectors/linkage/kofdiag.h"
 #include <kofmod/kofdiagtree.h>
 #include <phenotype/diag_scan_state.h>
+#include "../../info_itab.h"
 
 /* ---- the model writer ---------------------------------------------------------------------------------------------------------- */
 
@@ -256,6 +257,7 @@ static uint8_t simg[DS_CODE_MAX + 0x100];
 
 static void make_scans(void)
 {
+	itab_elf_fz(&sei);
 	static struct ds_code code;
 	static const char php[] = "<?php $x = $_GET[0]; system($x); eval($x);\n";
 	struct kgenome_diag_text_req rq;
@@ -265,7 +267,7 @@ static void make_scans(void)
 		return;
 	ds_prog(&code, 0);
 	n = ds_elf64(simg, &code, 0x3e);
-	if (kgenome_elf_image_parse(kof_buf_make(simg, n), &sei, &sobj)) {
+	if (kgenome_elf_image_parse(kof_buf_make(simg, n), itab_elf_fz(&sei), &sobj)) {
 		sobj.file_header = &sei;
 		scans[0] = kgenome_diag_scan_with(&sobj, simg, n, KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL);
 	}

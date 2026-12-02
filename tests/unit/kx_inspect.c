@@ -24,6 +24,7 @@
 #include "../lib/ctr_writers.h"
 #include "../lib/genome/hk.h"
 #include "known_miss.h"
+#include "../info_itab.h"
 
 static int fails, checks;
 
@@ -916,14 +917,16 @@ static void toolchain_suite(void)
 {
 	static const struct kof_inspect_style st = { "<I>", "<L>", "<W>", "</>" };
 	static struct kgenome_pe_info pe;
+	itab_pe(&pe);
 	static struct kgenome_elf_info el;
+	itab_elf(&el);
 	struct kof_obj_ctx ctx;
 	struct lines l;
 	uint8_t data[128];
 	unsigned i;
 
 	memset(&ctx, 0, sizeof ctx);
-	memset(&pe, 0, sizeof pe);
+	memset(&pe, 0, sizeof pe); itab_pe(&pe);
 	ctx.format = KOF_FMT_PE;
 	/* a PE with no CLR and no linker version says nothing */
 	memset(&l, 0, sizeof l);
@@ -965,7 +968,7 @@ static void toolchain_suite(void)
 	kof_inspect_toolchain(&ctx, NULL, kof_buf_make(data, 1), &st, take, &l);
 
 	/* an ELF: static or dynamic from PT_INTERP, the compiler from .comment (clipped to the object and to the row) */
-	memset(&el, 0, sizeof el);
+	memset(&el, 0, sizeof el); itab_elf(&el);
 	ctx.format = KOF_FMT_ELF;
 	memset(data, 0, sizeof data);
 	memcpy(data + 8, "GCC: (GNU) 13.2.0\0second", 24);

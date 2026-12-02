@@ -19,6 +19,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_parse.h"
 #include <phenotype/emu_unpack.h>
 #include "../../libkofeng/kofeng.h"
+#include "../info_itab.h"
 
 #define BASE      0x0000000140000000ull
 #define TEXT_RVA  0x1000u
@@ -165,6 +166,8 @@ int main(void)
 	size_t len = 0;
 	unsigned char *f = build(&len), *g;
 	struct kgenome_pe_info *info = calloc(1, sizeof *info);
+	if (info)
+		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_pe_imptab own, other;
 	uint64_t a0, a1, b0, b1, c0, c1;
@@ -180,7 +183,7 @@ int main(void)
 	 * them points at offsets that are empty in `f` */
 	w64(g + DATA_OFF + ILT, DATA_RVA + HINTNAME + 0x20u);
 	memcpy(g + DATA_OFF + HINTNAME + 0x22u, "VirtualFree", 12);
-	if (!kof_pe_parse(kof_buf_make(f, len), info, ctx) || !info->valid) {
+	if (!kof_pe_parse(kof_buf_make(f, len), itab_pe(info), ctx) || !info->valid) {
 		ck(0, "the hand-built PE did not parse");
 		goto out;
 	}

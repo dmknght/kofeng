@@ -36,6 +36,7 @@
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
 #include "../../libkofeng/analyzers/genome_obj.h"
+#include "view_rel.h"
 
 static int fails;
 
@@ -170,8 +171,10 @@ static struct kgenome_diag_scan *scan(const uint8_t *b, uint64_t n,
 			 * from a run would be a different question counted
 			 * in the same total. */
 			kof_genome_obj(ctx, &gobj);
-			return kgenome_diag_scan_with(&gobj, b, n,
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with(&gobj, b, n,
 						  KGENOME_DIAG_RUN_SYSCALL);
+			view_rel(ctx, view);
+			return r_;
 		}
 	printf("  FAIL %s: the engine did not parse it\n", what);
 	fails++;

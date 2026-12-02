@@ -14,6 +14,7 @@
 
 #include "caps_fix.h"
 #include <phenotype/diag_private.h>
+#include "view_rel.h"
 
 static unsigned char view[1u << 22];
 static uint8_t img[1u << 21];
@@ -42,8 +43,10 @@ static struct kgenome_diag_scan *scan_with(unsigned n, const struct kgenome_budg
 			memset(&in, 0, sizeof in);
 			in.budget = b;
 			kof_genome_obj(&ctx, &gobj);
-			return kgenome_diag_scan_with_inputs(&gobj, img, len,
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(&gobj, img, len,
 							     KGENOME_DIAG_RUN_SYSCALL, &in);
+			view_rel(&ctx, view);
+			return r_;
 		}
 	return NULL;
 }

@@ -12,6 +12,7 @@
 #include "lineage_check.h"
 #include "lineage_raw.h"
 #include <phenotype/diag_private.h>
+#include "../../info_itab.h"
 
 #define EXPECT(cond, ...) do { if (!(cond)) { printf("FAIL " __VA_ARGS__); printf("\n"); hk_fails++; } } while (0)
 
@@ -64,7 +65,7 @@ static struct kgenome_diag_scan *scan(const struct rawelf *e, struct kgenome_elf
 
 	memset(o, 0, sizeof *o);
 	memset(&in, 0, sizeof in);
-	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), ei, o))
+	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), itab_elf(ei), o))
 		return NULL;
 	o->file_header = ei;
 	kgenome_budget_default(&kb, e->n, e->n);
@@ -116,6 +117,7 @@ int main(int argc, char **argv)
 {
 	static struct rawelf e;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_diag_scan *s;
 	struct kgenome_diag_drops d;

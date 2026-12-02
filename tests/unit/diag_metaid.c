@@ -53,6 +53,16 @@ struct obj {
 	void *view;
 };
 
+/* the engine's view of an ELF or a PE owns its section table (kof_view_ops): given back with the view */
+static void view_drop(const struct kof_obj_ctx *c, void *v)
+{
+	const struct kof_view_ops *o = c ? kof_view_ops_of(c->format) : NULL;
+
+	if (o && v)
+		o->release(v);
+	free(v);
+}
+
 static int parse(struct obj *o, const uint8_t *b, size_t n)
 {
 	const struct kof_parser *p = kof_parser_of(KOF_FMT_ELF);
@@ -197,10 +207,29 @@ static void query(void)
 	memset(&d, 0, sizeof d);
 	d.ctx = &o.ctx;
 	d.bytes = kof_buf_make(A, n);
-	OKF(kof_meta_count(&d, attr_of(KOF_MG_ELF_SEGMENT, "type"), NULL) == 2u, "two segments");
-	OKF(kof_meta_count(&d, attr_of(KOF_MG_ELF_SECTION, "name"), NULL) == 5u, "five sections");
-	OKF(kof_meta_count(&d, attr_of(KOF_MG_ELF_SEGMENT, "number_of_segments"), NULL) == 0u, "a count is no object's");
-	OKF(kof_meta_count(&d, attr_of(KOF_MG_PE_SECTION, "name"), NULL) == 0u, "an ELF has no PE section");
+	OKF(kof_meta_count(&d, attr_of(KOF_MG_ELF_SEGMENT, "type"), NULL, NULL) == 2u, "two segments");
+	OKF(kof_meta_count(&d, attr_of(KOF_MG_ELF_SECTION, "name"), NULL, NULL) == 5u, "five sections");
+	OKF(kof_meta_count(&d, attr_of(KOF_MG_ELF_SEGMENT, "number_of_segments"), NULL, NULL) == 0u, "a count is no object's");
+	OKF(kof_meta_count(&d, attr_of(KOF_MG_PE_SECTION, "name"), NULL, NULL) == 0u, "an ELF has no PE section");
+	/* a group's count is the OBJECT'S, made once (META-RECOUNT, 2026-12-02): with a cache the second ask is read, not walked. Proved by asking the same
+	 * cache about ANOTHER object: it answers the first one's count, which a walk could not (RED: with no cache in the call it answers 1). */
+	{
+		struct obj o2;
+		struct kof_meta_desc d2;
+		struct kof_meta_cache cc;
+		const size_t n2 = mf_make_elf(B, sizeof B, 3, NULL, NULL, a_segs, 1);
+
+		memset(&cc, 0, sizeof cc);
+		OKF(n2 && parse(&o2, B, n2), "a second ELF of one segment parses");
+		memset(&d2, 0, sizeof d2);
+		d2.ctx = &o2.ctx;
+		d2.bytes = kof_buf_make(B, n2);
+		OKF(kof_meta_count(&d, attr_of(KOF_MG_ELF_SEGMENT, "type"), NULL, &cc) == 2u, "first ask walks: two");
+		OKF(kof_meta_count(&d2, attr_of(KOF_MG_ELF_SEGMENT, "type"), NULL, &cc) == 2u, "second ask reads the cache: two, not one");
+		OKF(kof_meta_count(&d2, attr_of(KOF_MG_ELF_SEGMENT, "type"), NULL, NULL) == 1u, "with no cache it walks: one");
+		OKF(kof_meta_count(&d2, attr_of(KOF_MG_ELF_SECTION, "name"), NULL, &cc) == 3u, "another group is its own entry: three sections");
+		view_drop(&o2.ctx, o2.view);
+	}
 	/* bits: the answer of each object, every object asked */
 	q = query_of("elf_segment, id 1, flags, has, PF_X", &why);
 	OKF(q && q->id == 1u, "an ID leaf reads (%s)", q ? "" : why);
@@ -226,6 +255,10 @@ static void query(void)
 	kof_form_query_free(q);
 	/* the entropy, once per object: two queries, one cache, a histogram per section that has bytes. RED: no cache, every query made them */
 	memset(&cache, 0, sizeof cache);
+	/* the cache is as big as the object's tables (2026-12-02: it was 192 slots whatever the file): five sections and two segments */
+	OKF(kof_meta_slots(&d) == 7u, "seven slots: five sections, two segments (%u)", kof_meta_slots(&d));
+	OKF(kof_meta_cache_make(&cache, kof_meta_slots(&d)) && cache.n == 7u, "the cache is made to that size");
+	OKF(kof_meta_cache_bytes(7u) == (1u + 7u) * 8u, "one word of bits and seven entropies (%llu)", (unsigned long long)kof_meta_cache_bytes(7u));
 	q = query_of("elf_section, entropy, >, 3.5", &why);
 	rq.q = q;
 	rq.bits = bits;
@@ -242,6 +275,30 @@ static void query(void)
 		rq.q = q;
 		rq.bits = NULL;
 		OKF(q && kof_meta_query(&rq, &res) && cache.passes == first, "another leaf, any: none (%u)", cache.passes);
+		kof_form_query_free(q);
+	}
+	kof_meta_cache_free(&cache);
+	OKF(cache.n == 0u && cache.have == NULL, "freed");
+	/* THE TREE'S ALLOWANCE: a range it does not hold is not counted, the value is absent and the miss says cut (RED before: no allowance, every
+	 * range counted whatever the sum) */
+	{
+		uint64_t work = 8u;                      /* section 1 holds 16 bytes (0..15) */
+
+		memset(&cache, 0, sizeof cache);
+		cache.work = &work;
+		q = query_of("elf_section, entropy, >, 0.5", &why);
+		rq.q = q;
+		rq.bits = NULL;
+		rq.cache = &cache;
+		OKF(q && !kof_meta_query(&rq, &res), "no answer under a spent allowance");
+		OKF(cache.cut == 1u && res.miss == KOF_MM_CUT && work == 0u, "said cut, not a missing field (cut %u, miss %u, left %llu)", cache.cut,
+		    res.miss, (unsigned long long)work);
+		kof_form_query_free(q);
+		/* a tool's call has none: computed for the call, no cache */
+		memset(&cache, 0, sizeof cache);
+		q = query_of("elf_section, entropy, >, 3.5", &why);
+		rq.q = q;
+		OKF(q && kof_meta_query(&rq, &res) && cache.passes > 0u && cache.cut == 0u, "with no allowance and no slots: counted for the call");
 		kof_form_query_free(q);
 	}
 	/* an ID where none is taken: refused by the query's check */
@@ -289,7 +346,7 @@ static void query(void)
 		kof_form_free(g);
 		kof_form_free(f);
 	}
-	free(o.view);
+	view_drop(&o.ctx, o.view);
 }
 
 /* ---- the engine ------------------------------------------------------------------------------------------------------------- */

@@ -20,6 +20,7 @@
  * targets, an unbounded table, a dense overlap region, or an extent 10^7 times the code.
  */
 #include "adv_kit.h"
+#include "../../info_itab.h"
 
 #define RO_VA   (ADV_BASE + 0x2000u)
 
@@ -37,7 +38,7 @@ static void lw_run(struct lw *w, const uint8_t *img, uint32_t n, uint64_t limit)
 {
 	memset(w, 0, sizeof *w);
 	kgenome_ledger_init(&w->lg, limit);
-	if (!kgenome_elf_image_parse(kof_buf_make(img, n), &w->ei, &w->o))
+	if (!kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&w->ei), &w->o))
 		return;
 	w->o.file_header = &w->ei;
 	w->o.obj_size = n;

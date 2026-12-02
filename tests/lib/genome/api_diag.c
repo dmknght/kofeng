@@ -14,6 +14,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 static struct hk_elf E;
 static struct hk_pe  P;
@@ -22,20 +23,23 @@ static struct kgenome_pe_info pi;
 
 static void parse_both(void)
 {
+	itab_pe(&pi);
+	itab_elf(&ei);
 	struct kgenome_obj o;
 
 	hk_elf(&E, 1, 0, 0);
 	hk_pe(&P, 1);
-	memset(&ei, 0, sizeof ei);
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), &ei, &o));
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), itab_elf(&ei), &o));
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 }
 
 static struct kgenome_obj elf_obj(void)
 {
+	itab_elf(&ei);
 	struct kgenome_obj o;
-	kgenome_elf_image_parse(kof_buf_make(E.b, E.n), &ei, &o);
+	kgenome_elf_image_parse(kof_buf_make(E.b, E.n), itab_elf(&ei), &o);
 	o.file_header = &ei;
 	return o;
 }
@@ -44,6 +48,7 @@ static struct kgenome_obj elf_obj(void)
 
 static int code_range_index_case(void *arg)
 {
+	itab_elf(&ei);
 	struct hk_gb g;
 	struct kgenome_elf_info *e;
 	uint64_t at = 0;
@@ -60,6 +65,7 @@ static int code_range_index_case(void *arg)
 /* an object that is only headers (or shorter) has no code: the headers are not code */
 static int code_range_headers_case(void *arg)
 {
+	itab_elf(&ei);
 	uint64_t at = 99, have;
 
 	(void)arg;
@@ -73,8 +79,11 @@ static int code_range_headers_case(void *arg)
 
 static void t_code_range(void)
 {
+	itab_pe(&pi);
+	itab_elf(&ei);
 	uint64_t at, have;
 	struct kgenome_elf_info w;
+	itab_elf(&w);
 	int sig = 0;
 
 	parse_both();
@@ -86,7 +95,7 @@ static void t_code_range(void)
 	at = 99;
 	CK(kgenome_diag_code_range(&ei, 1, E.n, &at) == 0 && at == 99);
 	CK(kgenome_diag_code_range(&ei, 63, E.n, &at) == 0 && at == 99);
-	w = ei;
+	itab_elf_copy(&w, &ei);
 	w.seg[0].perm = KGENOME_PERM_R | KGENOME_PERM_W;
 	CK(kgenome_diag_code_range(&w, 0, E.n, &at) == 0 && at == 99);
 	/* clipped to the object */
@@ -95,25 +104,25 @@ static void t_code_range(void)
 	CK(have == 50 && at == E.ph + E.ph_ent);
 	CK(kgenome_diag_code_range(&ei, 0, 0, &at) == 0);
 	/* a program header table that claims to wrap the address space does not move the start */
-	w = ei;
+	itab_elf_copy(&w, &ei);
 	w.phoff = UINT64_MAX - 10u;
 	w.phnum = 0xffff;
 	w.phentsize = 0xffff;
 	at = 99;
 	have = kgenome_diag_code_range(&w, 0, E.n, &at);
 	CK(at <= E.n && have <= E.n);
-	w = ei;
+	itab_elf_copy(&w, &ei);
 	w.phoff = 0x7fffffffffffffffull;
 	at = 99;
 	have = kgenome_diag_code_range(&w, 0, E.n, &at);
 	CK(at <= E.n && have <= E.n);
 	/* a segment whose file range is beyond the object */
-	w = ei;
+	itab_elf_copy(&w, &ei);
 	w.seg[0].file_off = UINT64_MAX - 2u;
 	w.seg[0].file_size = 100;
 	at = 99;
 	CK(kgenome_diag_code_range(&w, 0, E.n, &at) == 0 && at == 99);
-	w = ei;
+	itab_elf_copy(&w, &ei);
 	w.seg[0].file_off = 0;
 	w.seg[0].file_size = UINT64_MAX;
 	at = 99;
@@ -193,6 +202,8 @@ static void funcs_inside(const struct kgenome_func_set *fs, uint64_t n, const ch
 
 static void t_funcs(void)
 {
+	itab_pe(&pi);
+	itab_elf(&ei);
 	struct kgenome_obj o = elf_obj();
 	struct kgenome_func_set a, b, c, v;
 	struct kgenome_diag_walk *w;
@@ -234,7 +245,8 @@ static void t_funcs(void)
 
 	/* an object with no symbols: the functions its code enters (or none), inside the object */
 	{
-		struct kgenome_elf_info stripped = ei;
+		struct kgenome_elf_info stripped;
+		itab_elf_copy(&stripped, &ei);
 		struct kgenome_obj so = o;
 		unsigned i;
 
@@ -307,6 +319,7 @@ static void t_funcs(void)
 
 static void t_apihash(void)
 {
+	itab_pe(&pi);
 	struct kgenome_obj po, eo = elf_obj();
 	struct kgenome_diag_scan *s;
 	const struct kgenome_diag_apihash_set *a, *b;
@@ -346,6 +359,7 @@ static void t_budgets(void)
 	/* the object, and 300 `mov eax, 41 ; syscall ; ret` stubs after it inside the one PT_LOAD */
 	static uint8_t img[4096];
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj o;
 	unsigned n = E.n, i, k;
 	static const uint64_t bytes[] = { 1, 8, 100, 1000, 20000, 100000, 1u << 20 };
@@ -358,8 +372,8 @@ static void t_budgets(void)
 	}
 	hk_w(img + E.ph + 32, n, 8, 0);
 	hk_w(img + E.ph + 40, n + 0x100u, 8, 0);
-	memset(&info, 0, sizeof info);
-	CK(kgenome_elf_image_parse(kof_buf_make(img, n), &info, &o));
+	memset(&info, 0, sizeof info); itab_elf(&info);
+	CK(kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&info), &o));
 	o.file_header = &info;
 
 	/* a byte allowance: what the scan charged never exceeds it, whatever it was */

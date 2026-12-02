@@ -11,6 +11,7 @@
  * stub's own `jmp [slot]` is not, and an ELF with no dynamic symbol table has no node. And the node carries its import's ROW (t_row_carried).
  */
 #include "lineage_check.h"
+#include "../../info_itab.h"
 
 static void t_generated(void)
 {
@@ -34,10 +35,10 @@ static void t_generated(void)
 				continue;
 			memset(&sc, 0, sizeof sc);
 			if (target >= LG_T_PE64) {
-				CK(kgenome_pe_image_parse(kof_buf_make(g.b, g.n), &sc.pi, &sc.obj));
+				CK(kgenome_pe_image_parse(kof_buf_make(g.b, g.n), itab_pe(&sc.pi), &sc.obj));
 				sc.obj.file_header = &sc.pi;
 			} else {
-				CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), &sc.ei, &sc.obj));
+				CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), itab_elf(&sc.ei), &sc.obj));
 				sc.obj.file_header = &sc.ei;
 			}
 			memset(&in, 0, sizeof in);
@@ -129,6 +130,7 @@ static void t_static(void)
 	struct lg_rng r = { 99u };
 	struct lg_scan sc;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	uint32_t i;
 
@@ -139,7 +141,7 @@ static void t_static(void)
 	CK(lg_codegen(&c, &p, &r, LG_T_ELF64));
 	CK(lg_build(&g, &c, &r, 0));
 	/* remove the dynamic symbol table's type: the section is then not a symbol table */
-	CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), &ei, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), itab_elf(&ei), &o));
 	for (i = 0; i < ei.sec_count; i++)
 		if (ei.sec[i].type == 11u)
 			lg_p32(g.b, (uint32_t)ei.shoff + i * 64u + 4u, 1u);     /* sh_type := PROGBITS */

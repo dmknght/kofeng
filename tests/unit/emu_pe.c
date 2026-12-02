@@ -34,6 +34,7 @@
 #include <phenotype/emu_unpack.h>
 #include "../../libkofeng/kofeng.h"
 #include "../../libkofeng/analyzers/genome_obj.h"
+#include "../info_itab.h"
 
 #define BASE      0x0000000140000000ull
 #define HDR_LEN   0x400u
@@ -178,6 +179,8 @@ static void decodes(void)
 	size_t len = 0;
 	unsigned char *f = build(&len);
 	struct kgenome_pe_info *info = calloc(1, sizeof *info);
+	if (info)
+		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
@@ -190,7 +193,7 @@ static void decodes(void)
 		ck(0, "out of memory building the fixture");
 		goto out;
 	}
-	if (!kof_pe_parse(kof_buf_make(f, len), info, ctx) || !info->valid) {
+	if (!kof_pe_parse(kof_buf_make(f, len), itab_pe(info), ctx) || !info->valid) {
 		ck(0, "the hand-built PE did not parse");
 		goto out;
 	}
@@ -267,6 +270,8 @@ static void refuses_arm64(void)
 	size_t len = 0;
 	unsigned char *f = build(&len);
 	struct kgenome_pe_info *info = calloc(1, sizeof *info);
+	if (info)
+		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_obj gobj;
 
@@ -275,7 +280,7 @@ static void refuses_arm64(void)
 		goto out;
 	}
 	w16(f + 0x40 + 4, 0xAA64);        /* Machine: ARM64 */
-	if (!kof_pe_parse(kof_buf_make(f, len), info, ctx) || !info->valid) {
+	if (!kof_pe_parse(kof_buf_make(f, len), itab_pe(info), ctx) || !info->valid) {
 		ck(0, "the ARM64 variant did not parse");
 		goto out;
 	}
@@ -378,6 +383,8 @@ static void selects_appended(void)
 	size_t len = 0;
 	unsigned char *f = build_appended(&len);
 	struct kgenome_pe_info *info = calloc(1, sizeof *info);
+	if (info)
+		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_obj gobj;
 
@@ -385,7 +392,7 @@ static void selects_appended(void)
 		ck(0, "out of memory building the fixture");
 		goto out;
 	}
-	if (!kof_pe_parse(kof_buf_make(f, len), info, ctx) || !info->valid) {
+	if (!kof_pe_parse(kof_buf_make(f, len), itab_pe(info), ctx) || !info->valid) {
 		ck(0, "the packer-shaped PE did not parse");
 		goto out;
 	}

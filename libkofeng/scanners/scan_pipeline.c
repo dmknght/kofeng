@@ -417,8 +417,20 @@ static void st_serve(struct kof_pipeline *p)
 		uint32_t ns = 0;
 		const uint8_t *sb = kof_scan_served_syms(&p->ctx, &ns);
 
-		if (sb && sc->cur.src && !kof_src_declare_syms(sc->cur.src, sb, ns))
-			oc_scan_limit(sc);      /* the result carries no served symbols: said (engine_defect2 E2) */
+		if (sb && ns && sc->cur.src) {
+			/* KNOWN DEFECT UNCHARGED-TABLES (2026-12-02, R) [sev L]: this copy of the served symbols is charged to NO ledger. A child's tables are charged with its record (kid_charge), but this source is the object in hand, whose record carries no charge.
+			 * Root cause: `sb` is the scanner's kept block (sc->syms.buf, reused for the next object), so the source must own a copy, and a source has no way to be charged after its record was made. Trigger: every object with served symbols (the result's kof_result.syms).
+			 * Effect: up to the symbol block (an ELF .symtab can be MBs) outside the ledger for the object's life; not measured. Reproducer: none (read). Fix: let the result read the kept block in place (the source needs no copy of what the scanner holds), or charge it through one allocation API for object tables (design note F1). */
+			uint8_t *own = malloc(ns);
+
+			if (!own) {
+				oc_scan_limit(sc);      /* the result carries no served symbols: said (engine_defect2 E2) */
+			} else {
+				memcpy(own, sb, ns);
+				kof_src_declare_syms(sc->cur.src, &own, ns);
+				free(own);              /* NULL when the source took it */
+			}
+		}
 	}
 }
 
@@ -481,7 +493,8 @@ static void st_publish(struct kof_pipeline *p)
 	out->image_fmt = (uint8_t)KOF_FMT_UNKNOWN;
 	if (p->ctx.file_header && (p->ctx.format == KOF_FMT_ELF || p->ctx.format == KOF_FMT_PE)) {
 		out->image = p->ctx.file_header;
-		out->image_len = kof_parser_of(p->ctx.format)->view_size;
+		/* the lib's view, not the engine's wrapper around it (its account and its block): the first `supplied` bytes of the row's view */
+		out->image_len = kof_view_ops_of(p->ctx.format)->supplied;
 		out->image_fmt = p->ctx.format;
 		out->image_entry_off = p->ctx.entry_off;
 	}
@@ -954,12 +967,6 @@ void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 	OC_MEM(sc, "object end depth %u size %llu (trace trimmed; products held to the next object)", (unsigned)pdepth, (unsigned long long)buf.n);
 	/* What this object learned is shared with the renderings of it it made. */
 	kof_prod_publish(sc);
-	/*
-	 * AND WHAT THE FILE SIZED IS GIVEN BACK: the tables of its parsed view (zip, pdf) and
-	 * the extent buffers that grew for it. Nothing reads either after the pipeline - the
-	 * children are already collected, and the next object parses its own - so holding
-	 * them would charge the ledger, for the rest of the tree, for the structure of an
-	 * object that is finished.
-	 */
-	sx_views_release(sc);
+	/* (The tables of the parsed view and the extent buffers that grew for the object are given back by the walk, after the host's callback: the
+	 * image the result publishes - kof_result.image - is the live view of an ELF or a PE, and is valid until then. See tree_report's caller.) */
 }

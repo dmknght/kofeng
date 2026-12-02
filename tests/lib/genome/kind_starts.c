@@ -25,6 +25,7 @@
 
 #include <kgenome.h>
 #include <genotype/image/fntab.h>
+#include "../../info_itab.h"
 
 static int failures;
 
@@ -262,7 +263,7 @@ static int parse_elf(const uint8_t *f, uint32_t n, struct kgenome_elf_info *e, s
 {
 	memset(e, 0, sizeof *e);
 	memset(o, 0, sizeof *o);
-	return kgenome_elf_image_parse(kof_buf_make(f, n), e, o);
+	return kgenome_elf_image_parse(kof_buf_make(f, n), itab_elf(e), o);
 }
 
 /* The list the tables say for this header. */
@@ -292,6 +293,7 @@ static void t_matrix(void)
 {
 	static uint8_t f[ESZ];
 	static struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kgenome_obj ob;
 	static const uint16_t ets[] = { 1, 2, 3, 4 };
 	unsigned a, b, c, d, m, cases = 0;
@@ -333,6 +335,7 @@ static void t_pie(void)
 {
 	static uint8_t f[ESZ];
 	static struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kgenome_obj ob;
 	struct eopt o;
 
@@ -354,6 +357,8 @@ static void t_hostile(void)
 {
 	static uint8_t f[ESZ], be[ESZ];
 	static struct kgenome_elf_info e, e2;
+	itab_elf(&e);
+	itab_elf(&e2);
 	struct kgenome_obj ob;
 	struct eopt o;
 	uint32_t i, cut;
@@ -467,6 +472,7 @@ static void t_lkm(void)
 {
 	static uint8_t f[ESZ];
 	static struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kgenome_obj ob;
 
 	build_ko(f, 1, 1);
@@ -550,13 +556,14 @@ static int parse_pe(const uint8_t *f, uint32_t n, struct kgenome_pe_info *p, str
 {
 	memset(p, 0, sizeof *p);
 	memset(o, 0, sizeof *o);
-	return kgenome_pe_image_parse(kof_buf_make(f, n), p, o);
+	return kgenome_pe_image_parse(kof_buf_make(f, n), itab_pe(p), o);
 }
 
 static void t_pe(void)
 {
 	static uint8_t f[PSZ];
 	static struct kgenome_pe_info p;
+	itab_pe(&p);
 	struct kgenome_obj ob;
 	unsigned dll, nat, ent, clr, tls, cases = 0;
 
@@ -625,7 +632,9 @@ static void t_gate(void)
 {
 	static uint8_t f[ESZ + 0x8000u], pf[PSZ];
 	static struct kgenome_elf_info e;
+	itab_elf(&e);
 	static struct kgenome_pe_info p;
+	itab_pe(&p);
 	struct kgenome_obj ob;
 	struct eopt o;
 	unsigned refused = 99;
@@ -719,7 +728,9 @@ static void t_decide(void)
 {
 	static uint8_t f[ESZ];
 	static struct kgenome_elf_info e;
+	itab_elf(&e);
 	static struct kgenome_pe_info p;
+	itab_pe(&p);
 	struct kgenome_obj ob;
 	struct eopt o;
 	unsigned k;
@@ -737,7 +748,7 @@ static void t_decide(void)
 	CK(e.kind == KGENOME_ELF_K_NONE && e.starts.n == 0);
 	kgenome_elf_kind_decide(kof_buf_make(f, ESZ), NULL);
 	kgenome_pe_kind_decide(kof_buf_make(f, ESZ), NULL);
-	memset(&p, 0, sizeof p);
+	memset(&p, 0, sizeof p); itab_pe(&p);
 	kgenome_pe_kind_decide(kof_buf_make(f, ESZ), &p);
 	CK(p.kind == KGENOME_PE_K_NONE && p.starts.n == 0);
 }

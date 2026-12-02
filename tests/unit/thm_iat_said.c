@@ -20,6 +20,7 @@
 #include "../../libkofeng/scanners/scan.h"
 #include <kofmod/emu_harvest.h>
 #include <phenotype/emu_unpack.h>
+#include "../info_itab.h"
 
 #define PE_BASE 0x0000000140000000ull
 #define HDR     0x400u
@@ -85,6 +86,7 @@ static int addrs(uint64_t *vp, uint64_t *gt)
 {
 	static uint8_t f[F_LEN];
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_report rep;
@@ -94,7 +96,7 @@ static int addrs(uint64_t *vp, uint64_t *gt)
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = 4;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), &pi, &o))
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(&pi), &o))
 		return 0;
 	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = f, .n = F_LEN, .info = &pi, .bud = &bud, .rep = &rep });
 	if (!e)

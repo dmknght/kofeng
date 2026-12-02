@@ -18,6 +18,7 @@
 
 #include "caps_fix.h"
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
+#include "view_rel.h"
 
 static uint8_t img[1u << 21];
 
@@ -45,7 +46,9 @@ static struct kgenome_diag_scan *scan_with(uint64_t len, uint64_t bytes)
 			b.max_bytes = bytes;
 			in.budget = bytes ? &b : NULL;
 			kof_genome_obj(&ctx, &gobj);
-			return kgenome_diag_scan_with_inputs(&gobj, img, len, KGENOME_DIAG_RUN_ALL, &in);
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(&gobj, img, len, KGENOME_DIAG_RUN_ALL, &in);
+			view_rel(&ctx, view);
+			return r_;
 		}
 	return NULL;
 }

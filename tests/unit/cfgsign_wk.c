@@ -15,6 +15,7 @@
 #include "../../libkofeng/analyzers/cfgsign.h"
 #include "../../libkofeng/analyzers/genome_obj.h"
 #include <phenotype/diag_wrapper_private.h>
+#include "../info_itab.h"
 
 #define CKM(c, ...) do { checks++; if (!(c)) { printf("  FAIL %s:%d  ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
@@ -100,6 +101,7 @@ static void t_same_answer(void)
 		static uint8_t TX[0x100];
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kof_obj_ctx ctx;
 		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
@@ -164,6 +166,7 @@ static void t_states(void)
 	static uint8_t TX[0x100];
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kof_obj_ctx ctx;
 	struct kof_cfgsign_req rq;
@@ -255,6 +258,7 @@ static void t_long_function(void)
 	static uint8_t TX[0x800];
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kof_obj_ctx ctx;
 	struct kof_cfgsign_req rq;
@@ -325,6 +329,7 @@ static void t_early_property(void)
 		char nm[12][8];
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kof_obj_ctx ctx;
 		struct kgenome_diag_walk *wk;

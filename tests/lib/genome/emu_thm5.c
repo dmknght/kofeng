@@ -37,6 +37,7 @@
 #include <string.h>
 #include <kgenome.h>
 #include <genotype/image/pe_rebuild.h>
+#include "../../info_itab.h"
 
 #define HDR     0x400u
 #define TXT     0x1000u
@@ -107,7 +108,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), pi, &o) || !pi->valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = F_LEN, .info = pi, .bud = &bud, .rep = &rep, .oep = prog, .n_oep = 2 });
@@ -116,6 +117,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 static uint64_t addr_of(unsigned bits, const char *name)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(bits);
 	struct kgenome_emu *e;
 	uint64_t a = 0;
@@ -268,6 +270,7 @@ static void efl_case(const char *name, int dec, int site_old, uint32_t base, uin
 		     uint32_t want1, uint32_t want2, int want_j, int want_patch)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t ch = addr_of(32, "CloseHandle"), va = addr_of(32, "VirtualAlloc");
 	uint8_t *f, ij[2] = { 0 }, mj[6] = { 0 };
 	struct kgenome_emu *e;
@@ -301,6 +304,7 @@ static void efl_case(const char *name, int dec, int site_old, uint32_t base, uin
 static void efl_v3(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t ch = addr_of(32, "CloseHandle"), va = addr_of(32, "VirtualAlloc");
 	const uint32_t k32 = (uint32_t)kgenome_emu_win_mod_base(KGENOME_EMU_WIN_MOD_K32, 32);
 	uint8_t *f = v2_new(ch, va, 1, 0, k32, k32);
@@ -354,6 +358,7 @@ static void efl_past(void)
 
 	for (v = 0; v < 2u; v++) {
 		static struct kgenome_pe_info pi;
+		itab_pe(&pi);
 		uint8_t *f = v2_new(ch, va, 1, 0, k32, k32);
 		const uint32_t to = v ? PRT + 0x100u : PRT + 0x1000u;   /* past MJ_1 / before it with a 66 */
 		struct kgenome_emu *e;
@@ -378,6 +383,7 @@ static void efl_past(void)
 static void efl_v1(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t ch = addr_of(32, "CloseHandle"), va = addr_of(32, "VirtualAlloc");
 	uint8_t *f = pe_new(32), *c;
 	struct kgenome_emu *e;
@@ -500,6 +506,7 @@ static unsigned st64(uint8_t *c, uint64_t va, uint64_t v)
 static void vm_iat32(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t va = addr_of(32, "VirtualAlloc"), vp = addr_of(32, "VirtualProtect");
 	const uint64_t sl = addr_of(32, "Sleep"), ex = addr_of(32, "ExitProcess");
 	uint8_t *f = pe_new(32), *c, *out = NULL;
@@ -557,6 +564,7 @@ static void vm_iat32(void)
 static void vm_delphi64(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t va = addr_of(64, "VirtualAlloc"), vp = addr_of(64, "VirtualProtect");
 	const uint64_t sl = addr_of(64, "Sleep"), ex = addr_of(64, "ExitProcess");
 	uint8_t *f = pe_new(64), *c, *out = NULL;
@@ -610,6 +618,7 @@ static void vm_delphi64(void)
 static void msvc64(unsigned linker)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(64), *c, *out = NULL;
 	struct kgenome_emu *e;
 	uint64_t olen = 0;

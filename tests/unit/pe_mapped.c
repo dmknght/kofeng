@@ -47,6 +47,7 @@
 #include <kofmod/pe.h>
 
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_parse.h"
+#include "../info_itab.h"
 
 struct tally {
 	uint64_t seen;          /* PE files parsed both ways */
@@ -118,6 +119,7 @@ static uint64_t first_code(const struct kof_obj_ctx *ctx, int *found)
 static void one_file(const char *path, struct tally *t)
 {
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kof_obj_ctx ctx;
 	struct stat st;
 	unsigned char *file, *mem;
@@ -150,9 +152,9 @@ static void one_file(const char *path, struct tally *t)
 		return;
 	}
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
-	if (!kof_pe_parse(kof_buf_make(file, (uint64_t)st.st_size), &info,
+	if (!kof_pe_parse(kof_buf_make(file, (uint64_t)st.st_size), itab_pe(&info),
 			  &ctx) || !ctx.resolve_scan) {
 		free(file);
 		return;                 /* not a PE, or refused: not our business */
@@ -201,10 +203,10 @@ static void one_file(const char *path, struct tally *t)
 		memcpy(mem + va, file + off, (size_t)len);
 	}
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
 	info.layout = KGENOME_PE_LAYOUT_MAPPED;
-	if (!kof_pe_parse(kof_buf_make(mem, img), &info, &ctx) ||
+	if (!kof_pe_parse(kof_buf_make(mem, img), itab_pe(&info), &ctx) ||
 	    !ctx.resolve_scan) {
 		printf("  %s: mapped parse refused\n", path);
 		t->bad++;

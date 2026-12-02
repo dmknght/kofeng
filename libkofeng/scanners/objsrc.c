@@ -249,40 +249,27 @@ uint8_t kof_src_region_fmt_of(const struct kof_objsrc *s)
 	return s ? s->rgn_fmt : 0u;
 }
 
-int kof_src_declare_regions(struct kof_objsrc *s, uint8_t fmt,
-			    const struct kof_src_region *r, uint32_t n)
+/* A declaration TAKES the producer's table (every kof_src_declare_* below but desc): the source owns the allocation from here and
+ * `*take` is NULL, so there is no second copy and nothing that can fail. The table is as long as the producer's is (no bound but
+ * what was declared: norm_defect_engine N3); the producer's slack past `n` is given back. Nothing declared (`n` 0, NULL) takes
+ * nothing and the caller keeps what it holds. */
+static void *src_take(void **take, size_t bytes)
 {
-	struct kof_src_region *own = NULL;
+	void *p = *take, *g;
 
-	if (!s || !r)
-		return 1;
-	/*
-	 * Copied rather than pointed at. The caller's table is a local in the
-	 * function that built the view, and the source outlives it by the whole
-	 * of the child's scan.
-	 *
-	 * ALLOCATED TO WHAT WAS DECLARED. The table was sixteen entries and a producer's own was
-	 * clipped to them, silently: a PE with more disjoint code extents than that lost the later
-	 * ones from the view's regions (norm_defect_engine N3). A table is as long as the producer's
-	 * is. 0 is a failed allocation, and the caller says so (the view carries no table).
-	 */
-	if (n) {
-		own = malloc((size_t)n * sizeof *own);
-		if (!own) {
-			KOF_TRACE("[src] declare_regions: %u-entry table could not be allocated, view carries none\n",
-				  (unsigned)n);
-			free(s->rgn);
-			s->rgn = NULL;
-			s->n_rgn = 0;
-			return 0;
-		}
-		memcpy(own, r, (size_t)n * sizeof *own);
-	}
+	*take = NULL;
+	g = realloc(p, bytes);          /* a shrink; refused, the larger block is still the table */
+	return g ? g : p;
+}
+
+void kof_src_declare_regions(struct kof_objsrc *s, uint8_t fmt, struct kof_src_region **take, uint32_t n)
+{
+	if (!s || !take || !*take)
+		return;
 	free(s->rgn);
-	s->rgn = own;
+	s->rgn = n ? src_take((void **)take, (size_t)n * sizeof *s->rgn) : NULL;
 	s->n_rgn = n;
 	s->rgn_fmt = fmt;
-	return 1;
 }
 
 uint32_t kof_src_regions_of(const struct kof_objsrc *s,
@@ -473,6 +460,35 @@ void kof_src_label_account(struct kof_objsrc *s, void (*release)(void *, uint64_
 uint64_t kof_src_record_cost(void)
 {
 	return sizeof(struct kof_objsrc);
+}
+
+/* What the tables this source owns hold, in bytes: charged with its record (kid_charge) and given back with it. */
+uint64_t kof_src_tables_cost(const struct kof_objsrc *s)
+{
+	if (!s)
+		return 0;
+	return (uint64_t)s->n_rgn * sizeof *s->rgn + s->n_syms + (uint64_t)s->n_funcs * sizeof *s->funcs +
+	       (uint64_t)s->n_fixed * sizeof *s->fixed + (uint64_t)s->n_cipher * sizeof *s->cipher +
+	       (s->has_desc ? s->desc.info_len : 0u);
+}
+
+/* Free the tables a ledger could not hold: the object arrives without them and the caller says so (a Limit). The image
+ * description stays - without it the object is not what its producer declared, and it is the small one. */
+void kof_src_drop_tables(struct kof_objsrc *s)
+{
+	if (!s)
+		return;
+	free(s->rgn);
+	free(s->syms);
+	free(s->funcs);
+	free(s->fixed);
+	free(s->cipher);
+	s->rgn = NULL;
+	s->syms = NULL;
+	s->funcs = NULL;
+	s->fixed = NULL;
+	s->cipher = NULL;
+	s->n_rgn = s->n_syms = s->n_funcs = s->n_fixed = s->n_cipher = 0;
 }
 
 void kof_src_charge_record(struct kof_objsrc *s, uint64_t cost,
@@ -930,84 +946,46 @@ struct kof_objsrc *kof_src_ref(struct kof_objsrc *s)
  * COPIED, because the caller's buffer is the scanner's working one and is
  * rebuilt for the next object. Freed with the source.
  */
-int kof_src_declare_syms(struct kof_objsrc *s, const uint8_t *b, uint32_t n)
+void kof_src_declare_syms(struct kof_objsrc *s, uint8_t **take, uint32_t n)
 {
-	uint8_t *own;
-
-	if (!s || !b || !n)
-		return 1;
-	own = malloc(n);
-	if (!own) {
-		KOF_TRACE("[src] declare_syms: %u byte(s) could not be allocated, view arrives without them\n", n);
-		return 0;       /* the view arrives without them, and the caller says so (engine_defect2 E2) */
-	}
-	memcpy(own, b, n);
+	if (!s || !take || !*take || !n)
+		return;
+	/* KNOWN DEFECT SYMS-COPIES (2026-12-02, R) [sev M]: one object's symbol block lives in several buffers by ROLE: the scanner's sc->syms.buf (kept, reused per object), sc->pend.syms (kept, sized to the parent's block WHOLE, scan_norm.c), this source's, and a copy made from sc->syms.buf at st_serve (scan_pipeline.c).
+	 * Root cause: no object owns "its symbols": the block is scratch that is copied when it changes role; scripts name theirs through kof_syms_build_grow_script into the same sc->syms.buf, so a script and a binary share one path by accident of the buffer, not by design.
+	 * Trigger: a normalised view of anything with a symbol block (an ELF .symtab block can be MBs). Effect: the view's copy is gone (the pend buffer is moved here); the st_serve copy and the two kept buffers remain, not measured. Reproducer: LD_PRELOAD shim (NOTE_STATE_2026-12-02.md section 8), a big ELF.
+	 * Fix: one block per object, owned by its source and read by index; recheck the script naming (scan_norm_syms.c, objctx_textscan.c) against it when the scripting logic is improved. */
 	free(s->syms);
-	s->syms = own;
+	s->syms = src_take((void **)take, n);
 	s->n_syms = n;
-	return 1;
 }
 
-int kof_src_declare_funcs(struct kof_objsrc *s, const struct kgenome_func *v,
-			  uint32_t n)
+/* The set's table only: its further ranges and starts are the producer's and go with the set (kgenome_funcs_free), as the copy never carried them. */
+void kof_src_declare_funcs(struct kof_objsrc *s, struct kgenome_func_set *take)
 {
-	struct kgenome_func *own;
-
-	if (!s || !v || !n)
-		return 1;
-	/* KNOWN DEFECT COPY-DECLARE (2026-12-02, R) [sev L]: every kof_src_declare_* (regions, funcs, fixed, cipher, syms, desc) copies a table the producer already holds in the scanner's pend/work area.
-	 * Root cause: the producer's buffer is the scanner's scratch (rebuilt for the next object), so the source cannot borrow it, and the producer builds it only to hand it over; ownership is never MOVED.
-	 * Trigger: every normalised or unpacked child that declares a table. Effect: one extra copy of each table per child (n * element size), at the time both exist; the funcs copy is then copied again (COPY-FUNCS).
-	 * Reproducer: none (read). Fix: build the table directly in the allocation the source will own (declare takes the pointer, the scratch is not reused), or hand the buffer over and drop the scratch. */
-	own = malloc((size_t)n * sizeof *own);
-	if (!own) {
-		KOF_TRACE("[src] declare_funcs: %u-entry table could not be allocated, view arrives without them\n",
-			  (unsigned)n);
-		return 0;       /* the view arrives without them, and the caller says so (engine_defect2 E2) */
-	}
-	memcpy(own, v, (size_t)n * sizeof *own);
+	if (!s || !take || !take->v || !take->n)
+		return;
 	free(s->funcs);
-	s->funcs = own;
-	s->n_funcs = n;
-	return 1;
+	s->n_funcs = take->n;
+	s->funcs = src_take((void **)&take->v, (size_t)take->n * sizeof *s->funcs);
+	take->n = 0;
 }
 
-int kof_src_declare_fixed(struct kof_objsrc *s, const struct kof_range *v, uint32_t n)
+void kof_src_declare_fixed(struct kof_objsrc *s, struct kof_range **take, uint32_t n)
 {
-	struct kof_range *own;
-
-	if (!s || !v || !n)
-		return 1;
-	own = malloc((size_t)n * sizeof *own);
-	if (!own) {
-		KOF_TRACE("[src] declare_fixed: %u-entry table could not be allocated, view arrives cut as its own bytes say\n",
-			  (unsigned)n);
-		return 0;       /* the view arrives cut as its own bytes say, and the caller says so (E2) */
-	}
-	memcpy(own, v, (size_t)n * sizeof *own);
+	if (!s || !take || !*take || !n)
+		return;
 	free(s->fixed);
-	s->fixed = own;
+	s->fixed = src_take((void **)take, (size_t)n * sizeof *s->fixed);
 	s->n_fixed = n;
-	return 1;
 }
 
-int kof_src_declare_cipher(struct kof_objsrc *s, const struct kof_range *v, uint32_t n)
+void kof_src_declare_cipher(struct kof_objsrc *s, struct kof_range **take, uint32_t n)
 {
-	struct kof_range *own;
-
-	if (!s || !v || !n)
-		return 1;
-	own = malloc((size_t)n * sizeof *own);
-	if (!own) {
-		KOF_TRACE("[src] declare_cipher: %u-entry table could not be allocated, the object carries none\n",
-			  (unsigned)n);
-		return 0;       /* the caller says so: an object that does not know it holds ciphertext is not complete */
-	}
-	memcpy(own, v, (size_t)n * sizeof *own);
+	if (!s || !take || !*take || !n)
+		return;
 	free(s->cipher);
-	s->cipher = own;
+	s->cipher = src_take((void **)take, (size_t)n * sizeof *s->cipher);
 	s->n_cipher = n;
-	return 1;
 }
 
 const struct kof_range *kof_src_cipher_of(const struct kof_objsrc *s, uint32_t *n)
@@ -1017,25 +995,17 @@ const struct kof_range *kof_src_cipher_of(const struct kof_objsrc *s, uint32_t *
 	return s ? s->cipher : NULL;
 }
 
-int kof_src_declare_desc(struct kof_objsrc *s, const struct kof_src_desc *d)
+/* The description TAKES its block like the tables (kof_src_declare_*): `d->info` is a malloc'd block of `info_len` bytes, the source's from here, and
+ * NULL in `*d` after. Nothing declared (NULL, no length) takes nothing. */
+void kof_src_declare_desc(struct kof_objsrc *s, struct kof_src_desc *d)
 {
-	void *own;
-
 	if (!s || !d || !d->info || !d->info_len)
-		return 1;
-	own = malloc(d->info_len);
-	if (!own) {
-		KOF_TRACE("[src] declare_desc: %u byte(s) could not be allocated, view arrives without it\n",
-			  (unsigned)d->info_len);
-		return 0;       /* the view arrives without it, and is raw: the caller says so (E2) */
-	}
-	memcpy(own, d->info, d->info_len);
+		return;
 	free(s->desc_info);
 	s->desc = *d;
-	s->desc.info = own;
-	s->desc_info = own;
+	s->desc_info = d->info;
 	s->has_desc = 1;
-	return 1;
+	d->info = NULL;
 }
 
 const struct kof_src_desc *kof_src_desc_of(const struct kof_objsrc *s)

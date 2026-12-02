@@ -259,7 +259,7 @@ static int child_close(const struct kof_obj_ctx *ctx)
 			     sc->pend.as_arch == KGENOME_ARCH_X86_64)) {
 				int is64 = sc->pend.as_arch == KGENOME_ARCH_X86_64;
 
-				as_pe = *tmpl;
+				as_pe = *tmpl;  /* a READ-ONLY alias: the table pointer is the template's, and kgenome_pe_write_hdr only reads the view */
 				as_pe.pe32_plus = (uint8_t)(is64 ? 1 : 0);
 				as_pe.machine = (uint16_t)(is64 ? 0x8664u
 								: 0x014cu);
@@ -484,41 +484,33 @@ uint64_t oc_rebuild_gather(const struct kof_obj_ctx *ctx, uint32_t mask, uint64_
 /*
  * THE NEXT CHILD IS TOLD WHAT IT IS, not asked (scan_norm.c's own header comment on this,
  * at length: a view's header is the parent's byte for byte and reading it back gives the
- * wrong answer). `img`/`img_len` is a copy of the format's own header struct (a PE/ELF
- * image description, a `struct kof_script_info`): copied into scanner-owned storage here so
- * the caller's own copy (a stack local, an island's single-use one) need not outlive this
- * call. Spent by oc_kid_push like `kind`/`stands_for_parent` beside it - kof_src_declare_desc,
- * read back by sx_inherit_image when the child becomes current. A copy that cannot be
- * afforded leaves the child raw (OC_LIMIT, as every other over-ceiling answer does) rather
- * than silently describing it wrong.
+ * wrong answer). `*img`/`img_len` is the format's own description (a PE/ELF pack, a flat
+ * `struct kof_script_info`) as a malloc'd block the child TAKES: `*img` is NULL after, and a
+ * caller whose copy is a stack local makes its heap copy at its own call. Spent by oc_kid_push
+ * like `kind`/`stands_for_parent` beside it - kof_src_declare_desc, read back by
+ * sx_inherit_image when the child becomes current. A block nobody could make leaves the child
+ * raw (said by the producer: OC_LIMIT, as every other over-ceiling answer) rather than
+ * silently describing it wrong.
  */
 void oc_rebuild_desc(const struct kof_obj_ctx *ctx, uint8_t fmt, uint8_t arch, uint8_t subtype,
-		   uint64_t entry_off, const void *img, uint32_t img_len)
+		   uint64_t entry_off, void **img, uint32_t img_len)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
-	if (!img || !img_len)
+	if (!img || !*img || !img_len)
 		return;
-	if (sc->pend.desc_cap < img_len) {
-		uint8_t *g = realloc(sc->pend.desc_buf, img_len);
-
-		if (g) {
-			sc->pend.desc_buf = g;
-			sc->pend.desc_cap = img_len;
-		} else {
-			OC_LIMIT(sc, "child image description not allocated");
-		}
-	}
-	if (sc->pend.desc_cap < img_len)
-		return;
-	memcpy(sc->pend.desc_buf, img, img_len);
+	/* TAKEN, not copied: the producer built the block for this child and has no use for it after (the copy into a buffer kept for the next view,
+	 * and the copy the source then made of that one, are gone). A description already pending is replaced, and freed. */
+	if (sc->pend.desc_set)
+		free(sc->pend.desc.info);
 	sc->pend.desc.fmt = fmt;
 	sc->pend.desc.arch = arch;
 	sc->pend.desc.subtype = subtype;
 	sc->pend.desc.entry_off = entry_off;
-	sc->pend.desc.info = sc->pend.desc_buf;
+	sc->pend.desc.info = *img;
 	sc->pend.desc.info_len = img_len;
 	sc->pend.desc_set = 1;
+	*img = NULL;
 }
 
 /*
@@ -1032,6 +1024,7 @@ void kof_scan_budget(struct kof_scanner *sc, uint64_t obj_size,
 	sc->ledger.emu_insn_left = oc_emu_tree_insn(obj_size, opt->max_emu_insn);
 	sc->ledger.emu_floor_left = KOF_SCAN_EMU_FLOOR_RUNS;
 	sc->ledger.meta_work_left = KOF_SCAN_META_WORK;
+	sc->ledger.entropy_left = kof_sat_add(KOF_SCAN_ENTROPY_FLOOR, obj_size > UINT64_MAX / 4u ? UINT64_MAX : obj_size * 4u);
 	/* what the last tree left charged goes back to the engine with it (MEM-3: the tree's bytes are the engine's count too); what the scanner
 	 * keeps is the engine's, not the tree's (oc_keep_take, MEM-2) */
 	oc_scan_release(sc, sc->ledger.resident);

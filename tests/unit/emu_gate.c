@@ -29,6 +29,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_parse.h"
 #include <phenotype/emu_unpack.h>
 #include "../../libkofeng/analyzers/genome_obj.h"
+#include "../info_itab.h"
 
 static int failures;
 
@@ -82,10 +83,11 @@ static void build(uint8_t *f, uint64_t entry, int phoff_past_eof)
 static enum kgenome_emu_unp_why gate_of(const uint8_t *f)
 {
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kof_obj_ctx ctx;
 	struct kgenome_obj gobj;
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&ctx, 0, sizeof ctx);
 	if (!kof_elf_parse(kof_buf_make(f, FSIZE), &info, &ctx))
 		return KGENOME_EMU_UNP_NO;
@@ -111,6 +113,7 @@ int main(void)
 		0x48,0x31,0xFF, 0x48,0xC7,0xC0, 0x3C,0,0,0, 0x0F,0x05
 	};
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kof_obj_ctx ctx;
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
@@ -161,7 +164,7 @@ int main(void)
 	if (why != KGENOME_EMU_UNP_WHY_BROKEN)
 		fail("an unreadable program header table was not recognised");
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&ctx, 0, sizeof ctx);
 	kof_elf_parse(kof_buf_make(f, FSIZE), &info, &ctx);
 	{
@@ -216,6 +219,7 @@ int main(void)
 		       LSIZE = LDATA + LDLEN + 16 };
 		static uint8_t g[LSIZE];
 		struct kgenome_elf_info li;
+		itab_elf(&li);
 		struct kof_obj_ctx lc;
 		struct kgenome_obj gobj;
 		uint8_t *ph;
@@ -260,7 +264,7 @@ int main(void)
 		/* the import name, as the dynamic string table would hold it */
 		memcpy(g + LDATA + LDLEN, "mprotect\0", 9);
 
-		memset(&li, 0, sizeof li);
+		memset(&li, 0, sizeof li); itab_elf(&li);
 		memset(&lc, 0, sizeof lc);
 		kof_elf_parse(kof_buf_make(g, sizeof g), &li, &lc);
 		kof_genome_obj(&lc, &gobj);
@@ -271,7 +275,7 @@ int main(void)
 
 		/* The import alone, with no ciphertext block, must NOT fire. */
 		memset(g + LDATA, 0, LDLEN);
-		memset(&li, 0, sizeof li);
+		memset(&li, 0, sizeof li); itab_elf(&li);
 		memset(&lc, 0, sizeof lc);
 		kof_elf_parse(kof_buf_make(g, sizeof g), &li, &lc);
 		kof_genome_obj(&lc, &gobj);

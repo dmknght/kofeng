@@ -373,10 +373,13 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	o->img = NULL;
 	o->img_len = 0;
 	if (res && res->image && res->image_len && o->level == KOF_LEVEL_NORMALIZE) {
-		o->img = malloc(res->image_len);
+		/* the engine's view is valid for this callback, its tables with it: what is kept is a PACK of it (the view and its tables in one block) */
+		const uint64_t len = res->image_fmt == KOF_FMT_PE ? kgenome_pe_info_packed(res->image) : kgenome_elf_info_packed(res->image);
+
+		o->img = malloc((size_t)len);
 		if (o->img) {
-			memcpy(o->img, res->image, res->image_len);
-			o->img_len = res->image_len;
+			o->img_len = (uint32_t)(res->image_fmt == KOF_FMT_PE ? kgenome_pe_info_pack(res->image, o->img, len)
+								       : kgenome_elf_info_pack(res->image, o->img, len));
 			o->img_fmt = res->image_fmt;
 			o->img_entry = res->image_entry_off;
 		}
@@ -1293,13 +1296,20 @@ static int examine_one(struct view *v, uint32_t i)
 		 * replaces the parse whole, and nothing is remapped here.
 		 */
 		if (o->img && o->fmt && o->info && o->level == KOF_LEVEL_NORMALIZE &&
-		    o->img_fmt == o->ctx.format && o->img_len == o->fmt->view_size) {
-			kof_inspect_free(o->fmt, o->info);
-			o->info = o->img;
-			o->img = NULL;
-			o->ctx.file_header = o->info;
-			o->ctx.entry_off = o->img_entry;
-			o->img_declared = 1;
+		    o->img_fmt == o->ctx.format && o->img_len) {
+			/* the pack is read in place: the view is made over it (its tables are the pack's, o->img stays until the object goes) */
+			void *own = calloc(1, o->fmt->view_size);
+
+			if (own && (o->img_fmt == KOF_FMT_PE ? kgenome_pe_info_unpack(own, o->img, o->img_len)
+								 : kgenome_elf_info_unpack(own, o->img, o->img_len))) {
+				kof_inspect_free(o->fmt, o->info);
+				o->info = own;
+				own = NULL;
+				o->ctx.file_header = o->info;
+				o->ctx.entry_off = o->img_entry;
+				o->img_declared = 1;
+			}
+			free(own);
 		}
 		/*
 		 * A DECLARED REGION TABLE BEATS THE PARSED ONE, and only the

@@ -14,6 +14,7 @@
 
 #include "hk.h"
 #include "image_kit.h"
+#include "../../info_itab.h"
 
 #define N 0x4000u
 
@@ -23,10 +24,11 @@ static struct kgenome_obj obj;
 
 static int parse_n(uint32_t layout, uint64_t n)
 {
-	memset(&info, 0, sizeof info);
+	itab_pe(&info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	info.layout = layout;
 	memset(&obj, 0, sizeof obj);
-	return kgenome_pe_image_parse(kof_buf_make(img, n), &info, &obj);
+	return kgenome_pe_image_parse(kof_buf_make(img, n), itab_pe(&info), &obj);
 }
 
 static int parse(void)
@@ -63,6 +65,7 @@ static void result(const char *id, const char *what, int before)
 
 static void t_machine(void)
 {
+	itab_pe(&info);
 	static const struct { uint16_t m; uint32_t arch; } tab[] = {
 		{ 0x014c, KGENOME_ARCH_X86 }, { 0x8664, KGENOME_ARCH_X86_64 },
 		{ 0x01c0, KGENOME_ARCH_ARM }, { 0x01c2, KGENOME_ARCH_ARM }, { 0x01c4, KGENOME_ARCH_ARM },
@@ -97,6 +100,7 @@ static void t_machine(void)
 
 static void t_resource(void)
 {
+	itab_pe(&info);
 	struct ik_pe p;
 	int before = hk_fails;
 
@@ -175,6 +179,7 @@ static void clr_pe(struct ik_pe *p, uint32_t md_rva, uint32_t md_size)
 
 static void t_clr(void)
 {
+	itab_pe(&info);
 	struct ik_pe p;
 	int before = hk_fails;
 	char ver[200];
@@ -226,7 +231,7 @@ static void t_clr(void)
 	memcpy(img + 0x910, "v4.0.30319", 10);
 	{
 		int ok = (memset(&info, 0, sizeof info), memset(&obj, 0, sizeof obj),
-			  kgenome_pe_image_parse(kof_buf_make(img, 0x915), &info, &obj));
+			  kgenome_pe_image_parse(kof_buf_make(img, 0x915), itab_pe(&info), &obj));
 
 		CK(ok);
 		CK(info.clr_version[0] == 0);
@@ -266,6 +271,7 @@ static void t_clr(void)
 
 static void t_headers(void)
 {
+	itab_pe(&info);
 	struct ik_pe p;
 	int before = hk_fails;
 
@@ -328,10 +334,10 @@ static void t_headers(void)
 	CK(parse());
 	CK((info.anomalies & KGENOME_PE_ANOM_NSEC_ZERO) != 0 && info.sec_count == 0);
 	base_pe(&p, 0);
-	p.nsec_claim = 200;
+	p.nsec_claim = KGENOME_PE_MAX_SECTIONS + 44u;
 	fresh(&p);
 	CK(parse());
-	CK((info.anomalies & KGENOME_PE_ANOM_NSEC_CLAMPED) != 0 && info.nsec == KGENOME_PE_MAX_SECTIONS && info.nsec_claimed == 200);
+	CK((info.anomalies & KGENOME_PE_ANOM_NSEC_CLAMPED) != 0 && info.nsec == KGENOME_PE_MAX_SECTIONS && info.nsec_claimed == KGENOME_PE_MAX_SECTIONS + 44u);
 	CK((info.anomalies & KGENOME_PE_ANOM_SECTAB_PAST_EOF) == 0);
 	CK(info.sec_count == KGENOME_PE_MAX_SECTIONS);   /* the zeroed rows past the three real ones are read as sections */
 	base_pe(&p, 0);
@@ -350,12 +356,13 @@ static void t_headers(void)
 	CK(info.stub_len == 0x20u && (info.anomalies & KGENOME_PE_ANOM_STUB_NONSTANDARD) != 0);
 	/* no view, no object: refused */
 	CK(kgenome_pe_image_parse(kof_buf_make(img, N), NULL, &obj) == 0);
-	CK(kgenome_pe_image_parse(kof_buf_make(img, N), &info, NULL) == 0);
+	CK(kgenome_pe_image_parse(kof_buf_make(img, N), itab_pe(&info), NULL) == 0);
 	result("P4 ", "header failures and anomalies", before);
 }
 
 static void t_sections(void)
 {
+	itab_pe(&info);
 	struct ik_pe p;
 	int before = hk_fails;
 
@@ -420,6 +427,7 @@ static void t_sections(void)
 
 static void t_entry_and_tail(void)
 {
+	itab_pe(&info);
 	struct ik_pe p;
 	int before = hk_fails;
 
@@ -538,6 +546,7 @@ static void imp_pe(struct ik_pe *p, int plus)
 
 static void t_imports(void)
 {
+	itab_pe(&info);
 	struct ik_pe p;
 	struct ir r;
 	enum kgenome_status st;
@@ -650,9 +659,9 @@ static void t_imports(void)
 			memset(big + 0xa00, 'L', 5000);       /* the library name: longer than the 4096 the walk reads */
 			if (plus) { ik_w64(big + 0x900, 0x2400); } else { ik_w32(big + 0x900, 0x2400); }
 			memset(big + 0xc00 + 2, 'F', 5000);   /* and so is the function's */
-			memset(&info, 0, sizeof info);
+			memset(&info, 0, sizeof info); itab_pe(&info);
 			memset(&obj, 0, sizeof obj);
-			CK(kgenome_pe_image_parse(kof_buf_make(big, sizeof big), &info, &obj));
+			CK(kgenome_pe_image_parse(kof_buf_make(big, sizeof big), itab_pe(&info), &obj));
 			memset(&r, 0, sizeof r);
 			n = kgenome_pe_imports(kof_buf_make(big, sizeof big), &info, imp_cb, &r, &st);
 			CK(n == 1u && st == KGENOME_TRUNCATED);
@@ -680,8 +689,9 @@ static void t_imports(void)
 	/* not valid, no callback, no directory, a directory that resolves nowhere: nothing */
 	{
 		struct kgenome_pe_info bad;
+		itab_pe(&bad);
 
-		memset(&bad, 0, sizeof bad);
+		memset(&bad, 0, sizeof bad); itab_pe(&bad);
 		CK(kgenome_pe_imports(kof_buf_make(img, N), &bad, imp_cb, &r, &st) == 0);
 		CK(kgenome_pe_imports(kof_buf_make(img, N), &info, NULL, &r, &st) == 0);
 		CK(kgenome_pe_imports(kof_buf_make(NULL, 0), &info, imp_cb, &r, &st) == 0);

@@ -33,6 +33,7 @@
 #include <genotype/image/fntab.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>
+#include "../../info_itab.h"
 
 #define ADV_UNUSED __attribute__((unused))
 
@@ -563,13 +564,15 @@ struct wres {
 static ADV_UNUSED void w_read(struct wres *r, uint8_t *img, uint32_t n, int pe)
 {
 	memset(r, 0, sizeof *r);
+	itab_elf(&r->ei);
+	itab_pe(&r->pi);   /* the view members are the caller's tables: bound to this instance */
 	r->img = img;
 	r->n = n;
 	if (pe) {
-		r->parsed = kgenome_pe_image_parse(kof_buf_make(img, n), &r->pi, &r->o);
+		r->parsed = kgenome_pe_image_parse(kof_buf_make(img, n), itab_pe(&r->pi), &r->o);
 		r->o.file_header = &r->pi;
 	} else {
-		r->parsed = kgenome_elf_image_parse(kof_buf_make(img, n), &r->ei, &r->o);
+		r->parsed = kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&r->ei), &r->o);
 		r->o.file_header = &r->ei;
 	}
 	r->o.obj_size = n;

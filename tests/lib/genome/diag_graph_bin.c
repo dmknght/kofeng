@@ -42,6 +42,7 @@
 
 #include "hk.h"
 #include <phenotype/diag_private.h>
+#include "../../info_itab.h"
 
 /* ---- the wrapped calls: link time, no change in the product ------------------------------------ */
 
@@ -252,11 +253,12 @@ static struct kgenome_elf_info ei;
 static struct kgenome_diag_scan *scan_img(uint64_t n, unsigned run, const struct kgenome_budget *bud,
 					  unsigned stages, struct kgenome_obj *o)
 {
+	itab_elf(&ei);
 	struct kgenome_diag_inputs in;
 
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_elf_image_parse(kof_buf_make(img, n), &ei, o)) {
+	if (!kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), o)) {
 		printf("  FAIL %s:%d  the image did not parse\n", __FILE__, __LINE__);
 		hk_fails++;
 		return NULL;
@@ -1266,14 +1268,15 @@ int __wrap_kgenome_cell_next(struct kgenome_cell_cur *k, const struct kgenome_ce
  * the pipeline's one decode and always runs, so a scan holds one): the counter below is the sweep's work PLUS these, and the bounds are the sweep's. */
 static unsigned walk_cell_calls(const struct cb *c)
 {
+	itab_elf(&ei);
 	static struct kgenome_obj o;
 	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
 	uint64_t n = elf64(img, c, 0);
 	unsigned before = cell_next_calls, got;
 
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&o, 0, sizeof o);
-	if (!wk || !kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &o)) {
+	if (!wk || !kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &o)) {
 		kgenome_diag_walk_free(wk);
 		return 0;
 	}

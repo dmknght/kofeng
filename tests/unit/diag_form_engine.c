@@ -51,6 +51,7 @@
 #include <kofmod/kofsig.h>
 #include "../../libkofeng/scanners/scan.h"
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
+#include "view_rel.h"
 #include "../../libkofeng/databases/diagsrc.h"
 
 static int failures;
@@ -1585,6 +1586,7 @@ static void gate(void)
 			for (b = 0; b < 64u; b++)
 				if ((word >> b) & 1u)
 					raised[n_raised++] = (uint8_t)b;
+			view_rel(&ctx, view);
 		}
 		free(view);
 	}
@@ -1829,8 +1831,10 @@ static void leaves(void)
 		void *view = calloc(1, ep->view_size);
 
 		memset(&ctx, 0, sizeof ctx);
-		if (view && ep->parse(kof_buf_make(elf, sizeof elf), view, &ctx))
+		if (view && ep->parse(kof_buf_make(elf, sizeof elf), view, &ctx)) {
 			word = ep->anomalies(view);
+			view_rel(&ctx, view);
+		}
 		free(view);
 	}
 	for (b = 0; b < 64u; b++) {

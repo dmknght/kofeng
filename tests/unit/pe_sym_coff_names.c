@@ -26,6 +26,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_sym.h"
 #include "../../libkofeng/analyzers/parsers/binaries/funcs.h"
 #include "../../libkofeng/kofcore/kofmod/kofsym.h"
+#include "../info_itab.h"
 
 static struct hk_pe P;
 
@@ -94,6 +95,7 @@ static void t_names_resolve(void)
 	static const uint32_t val[2] = { 0x10, 0x180 };
 	static const uint8_t cls[2] = { 2, 2 };
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	static uint8_t blk[1u << 16];
@@ -104,8 +106,8 @@ static void t_names_resolve(void)
 	hk_pe(&P, 1);
 	append_coff_syms(&P, nm, val, cls, 2);
 
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 
 	memset(&l, 0, sizeof l);
 	kgenome_fntab_pe_coff(kof_buf_make(P.b, P.n), &pi, &l);
@@ -142,6 +144,7 @@ static void t_static_storage_class_resolves_too(void)
 	static const uint32_t val[1] = { 0x20 };
 	static const uint8_t cls[1] = { 3 };      /* STATIC */
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	static uint8_t blk[1u << 16];
@@ -151,8 +154,8 @@ static void t_static_storage_class_resolves_too(void)
 	hk_pe(&P, 0);
 	append_coff_syms(&P, nm, val, cls, 1);
 
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	memset(&l, 0, sizeof l);
 	kgenome_fntab_pe_coff(kof_buf_make(P.b, P.n), &pi, &l);
 	CK(l.n == 1u);
@@ -174,13 +177,14 @@ static void t_imports_exports_unaffected(void)
 {
 	static uint8_t blk[1u << 16];
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	uint32_t n, cut = 9;
 	const uint8_t *r;
 
 	hk_pe(&P, 1);
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	n = kof_pe_syms(kof_buf_make(P.b, P.n), &pi, blk, sizeof blk);
 
 	r = find_rec(blk, n, "kernel32.dll!ExitProcess");

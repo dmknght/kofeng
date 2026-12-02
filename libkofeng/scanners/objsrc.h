@@ -192,6 +192,8 @@ void kof_src_label_account(struct kof_objsrc *, void (*release)(void *, uint64_t
  * called on every path a child can die on. A slot of its own, like the label's.
  */
 uint64_t kof_src_record_cost(void);
+uint64_t kof_src_tables_cost(const struct kof_objsrc *);
+void kof_src_drop_tables(struct kof_objsrc *);
 void kof_src_charge_record(struct kof_objsrc *, uint64_t cost,
 			   void (*release)(void *, uint64_t), void *arg);
 
@@ -276,10 +278,11 @@ struct kof_src_region {
  * once from the file and once from its view.
  */
 
-/* Returns 0 when the table could not be allocated (the object carries none and the caller says so),
- * 1 otherwise. There is no bound on `n` but what the producer declares. */
-int      kof_src_declare_regions(struct kof_objsrc *, uint8_t fmt,
-				 const struct kof_src_region *, uint32_t n);
+/* THE FIVE DECLARATIONS BELOW (regions, syms, funcs, fixed, cipher) TAKE THE TABLE: `*take` must be a malloc'd block and is NULL
+ * after (the funcs set gives up its `v`), so the source owns the one allocation and there is nothing left to refuse. Nothing
+ * declared takes nothing. There is no bound on `n` but what the producer declares. The image description is still copied. */
+void     kof_src_declare_regions(struct kof_objsrc *, uint8_t fmt,
+				 struct kof_src_region **take, uint32_t n);
 uint8_t  kof_src_region_fmt_of(const struct kof_objsrc *);
 /*
  * The symbol records a producer hands over with a rendering, because the
@@ -287,20 +290,18 @@ uint8_t  kof_src_region_fmt_of(const struct kof_objsrc *);
  * definition. Declared before the child is pushed, read wherever the engine
  * would otherwise build a block.
  */
-/* The four declarations below answer 0 when their copy could not be allocated (the child then carries
- * none of it) and 1 otherwise, nothing to declare included: a caller that gets 0 says so
- * (oc_scan_limit), because a view that arrives without its parent's symbols is not complete. */
-int      kof_src_declare_syms(struct kof_objsrc *, const uint8_t *, uint32_t);
+void     kof_src_declare_syms(struct kof_objsrc *, uint8_t **take, uint32_t);
 const uint8_t *kof_src_syms_of(const struct kof_objsrc *, uint32_t *);
 struct kgenome_func;
-int      kof_src_declare_funcs(struct kof_objsrc *, const struct kgenome_func *, uint32_t);
+struct kgenome_func_set;
+void     kof_src_declare_funcs(struct kof_objsrc *, struct kgenome_func_set *take);
 const struct kgenome_func *kof_src_funcs_of(const struct kof_objsrc *, uint32_t *);
 /*
  * The units of the parent's cut that a view's decode rewrote, in the view's offsets: what the
  * view's own cut leaves whole instead of finding again - see kgenome_mutation_req.fixed.
  */
 struct kof_range;
-int      kof_src_declare_fixed(struct kof_objsrc *, const struct kof_range *, uint32_t);
+void     kof_src_declare_fixed(struct kof_objsrc *, struct kof_range **take, uint32_t);
 const struct kof_range *kof_src_fixed_of(const struct kof_objsrc *, uint32_t *);
 /*
  * THE RANGES OF THIS OBJECT THAT ARE STILL CIPHERTEXT, in its own offsets: the ONE carrier of "this
@@ -310,7 +311,7 @@ const struct kof_range *kof_src_fixed_of(const struct kof_objsrc *, uint32_t *);
  * KOF_BROKEN_ENCRYPTED only when it carries ranges and none of their bytes went into a child decrypted
  * (obj_encrypted); what a child still holds is that child's, said on it.
  */
-int      kof_src_declare_cipher(struct kof_objsrc *, const struct kof_range *, uint32_t);
+void     kof_src_declare_cipher(struct kof_objsrc *, struct kof_range **take, uint32_t);
 const struct kof_range *kof_src_cipher_of(const struct kof_objsrc *, uint32_t *);
 
 
@@ -338,7 +339,7 @@ struct kof_src_desc {
 	const void *info;
 	uint32_t    info_len;
 };
-int kof_src_declare_desc(struct kof_objsrc *, const struct kof_src_desc *);
+void kof_src_declare_desc(struct kof_objsrc *, struct kof_src_desc *take);
 const struct kof_src_desc *kof_src_desc_of(const struct kof_objsrc *);
 
 /* The parent's analysis, shared with the rendering - see objprod.h. The source

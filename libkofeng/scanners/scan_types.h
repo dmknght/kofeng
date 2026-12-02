@@ -87,6 +87,15 @@
  */
 #define KOF_SCAN_META_WORK (16ull << 20)
 
+/*
+ * THE BYTES A TREE'S METADATA ENTROPY MAY COUNT (kof_scan_ledger.entropy_left): a DoS bound sized from the ROOT (CLAUDE.md 4), because the ranges an
+ * entropy is asked of are the header's and may all name the whole file (up to 192 sections and segments of one object). A well-formed file asks about
+ * twice its size (the sections, then the segments over them), so the allowance is four times the root and a floor of 64 MiB for a small one. A range
+ * it does not hold is not counted: the value is absent (KOF_MM_CUT) and the object says Limit. The cost of a histogram is an estimate here, not a figure
+ * measured in this tree.
+ */
+#define KOF_SCAN_ENTROPY_FLOOR (64ull << 20)
+
 /* How many of a tree's first interpreter runs keep their floor when the tree's
  * instruction allowance (kof_scan_ledger.emu_insn_left) is spent: the root's and the first
  * four children's. See the block above emu_grant in objctx_emu.c. */

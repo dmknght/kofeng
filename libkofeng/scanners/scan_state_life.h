@@ -27,6 +27,8 @@ struct kof_scan_obj_sym {
 	/* The functions the same symbols name, built once beside the block - see
 	 * oc_funcs. */
 	struct kgenome_func_set funcs;
+	/* A VIEW'S TABLE, read where the source holds it (kof_src_declare_funcs): v and n only, never freed from here. Empty (v NULL) for any other object. */
+	struct kgenome_func_set view;
 	/* A SCRIPT'S ISLANDS (celllysis/script_islands.h), built with its function table from the same one lex (funcs_of,
 	 * kof_script_parts_build) and charged to the ledger for as long as the object lives (`isl_charged`). NULL for any other
 	 * format, or when the ledger could not hold them (said: oc_scan_limit). */

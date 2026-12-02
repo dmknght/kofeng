@@ -27,6 +27,7 @@
 
 #include <phenotype/diag_private.h>
 #include <genotype/image/fntab.h>
+#include "../../info_itab.h"
 
 #define VB64 0x400000u
 #define VB32 0x10000u
@@ -447,6 +448,7 @@ static void t_walk(void)
 {
 	uint8_t c[0x30];
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj obj;
 	struct kgenome_func_set a, b;
 	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
@@ -463,9 +465,9 @@ static void t_walk(void)
 	c[0x2c] = 0xc3;
 	n = build(1, 62, c, sizeof c, 0, 0, 0, 0);
 	CK(n && ak_table(img, n, &a));
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&obj, 0, sizeof obj);
-	CK(wk && kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &obj));
+	CK(wk && kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &obj));
 	obj.file_header = &ei;
 	kgenome_diag_funcs_with_walk(&obj, img, n, wk, &b);
 	same = a.n == b.n;
@@ -496,6 +498,7 @@ static void t_cap(void)
 		const size_t n_text = w ? small : big;
 		struct ak_elf e;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj obj;
 		struct kgenome_func_set fs;
 		size_t n;
@@ -512,9 +515,9 @@ static void t_cap(void)
 		e.sec[1] = (struct ak_sec){ ".text", 1, 6, TX, n_text, 0, 0, 0 };
 		e.nsec = 2;
 		n = ak_elf_finish(b, big + 0x1000u, &e, TX + n_text + 0x10u, TX + n_text + 0x100u);
-		memset(&ei, 0, sizeof ei);
+		memset(&ei, 0, sizeof ei); itab_elf(&ei);
 		memset(&obj, 0, sizeof obj);
-		CK(n && kgenome_elf_image_parse(kof_buf_make(b, n), &ei, &obj));
+		CK(n && kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(&ei), &obj));
 		obj.file_header = &ei;
 		kgenome_diag_funcs_of(&obj, b, n, &fs);
 		/* FLIP 2026-11-30 (no NO_META case): the small text is one DERIVED function over all of it, nothing undeclared: COMPLETE. The big one says

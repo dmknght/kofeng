@@ -14,6 +14,7 @@
 
 #include "../../lib/genome/hk.h"
 #include "../../lib/fuzz_drv.h"
+#include "../../info_itab.h"
 
 static void seeds(struct fz_corpus *c)
 {
@@ -45,10 +46,10 @@ static void *parse(struct fz_ctx *c, const uint8_t *in, size_t n)
 	kof_buf f = kof_buf_make(in, n);
 
 	memset(&state, 0, sizeof state);
-	if (kgenome_elf_image_parse(f, &state.e, &state.obj))
+	if (kgenome_elf_image_parse(f, itab_elf_fz(&state.e), &state.obj))
 		return &state;
 	memset(&state, 0, sizeof state);
-	if (kgenome_pe_image_parse(f, &state.p, &state.obj))
+	if (kgenome_pe_image_parse(f, itab_pe_fz(&state.p), &state.obj))
 		return &state;
 	fz_digest(c, 0xdead);
 	return NULL;

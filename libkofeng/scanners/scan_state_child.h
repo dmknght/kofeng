@@ -356,13 +356,10 @@ struct kof_scan_pend {
 	/*
 	 * AND THE IMAGE IT IS A RENDERING OF - format, architecture, entry and the
 	 * parent's info struct with every file offset carried through the
-	 * transform (see kof_src_declare_desc). `pend_desc.info` points at
-	 * pend_desc_buf, which is kept for the next view and only grows. Spent by
-	 * kid_push with the rest.
+	 * transform (see kof_src_declare_desc). `desc.info` is a malloc'd PACK (kgenome_*_info_pack) the producer handed over (oc_rebuild_desc takes
+	 * it): the child's from kid_push on, freed here when no child takes it (oc_pend_clear). It was a copy in a buffer kept for the next view.
 	 */
 	struct kof_src_desc desc;
-	uint8_t *desc_buf;
-	uint32_t desc_cap;
 	uint8_t desc_set;
 	/* And what it is for, which is also its name when nothing named it. */
 	uint32_t kind;

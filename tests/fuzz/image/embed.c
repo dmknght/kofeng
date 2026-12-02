@@ -12,6 +12,7 @@
 
 #include "../../lib/genome/hk.h"
 #include "../../lib/fuzz_drv.h"
+#include "../../info_itab.h"
 
 static void seed_elf(struct fz_corpus *c, const char *name, int is64, int be)
 {
@@ -55,8 +56,8 @@ static void *parse(struct fz_ctx *c, const uint8_t *in, size_t n)
 	int ok;
 
 	memset(&state, 0, sizeof state);
-	ok = kgenome_elf_sniff(f) ? kgenome_elf_image_parse(f, &state.elf, &state.obj)
-			       : kgenome_pe_image_parse(f, &state.pe, &state.obj);
+	ok = kgenome_elf_sniff(f) ? kgenome_elf_image_parse(f, itab_elf_fz(&state.elf), &state.obj)
+			       : kgenome_pe_image_parse(f, itab_pe_fz(&state.pe), &state.obj);
 	if (!ok) {
 		fz_digest(c, 0xdead);
 		return NULL;

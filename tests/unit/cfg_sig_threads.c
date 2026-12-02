@@ -39,6 +39,7 @@ static const char *dbdir = "build/test/databases-sigs";
 #define OKF(cond, ...) do { if (!(cond)) { printf("  FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
 
 #include "cfg_pack.h"
+#include "../info_itab.h"
 
 #define N_OBJ 4u
 #define N_TH 20u
@@ -146,6 +147,7 @@ int main(void)
 	struct cs_spec g[4];
 	struct scene sc;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kof_obj_ctx c;
 	struct kof_cfgsign cs;
 	struct kof_cfgsign_req rq;
@@ -169,7 +171,7 @@ int main(void)
 	for (i = 0; i < N_OBJ; i++)
 		OKF(cs_build(&OBJ[i], &g[i], 1, 0), "build %u", i);
 	memset(&c, 0, sizeof c);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.elf_data = 1;
 	c.format = KOF_FMT_ELF; c.arch = KGENOME_ARCH_X86_64; c.obj_size = OBJ[0].n; c.file_header = &ei;
 	memset(&rq, 0, sizeof rq);

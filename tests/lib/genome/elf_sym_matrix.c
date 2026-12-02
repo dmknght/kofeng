@@ -32,6 +32,7 @@
  * result through kgenome_fntab_merge, the real merge function (not a copy).
  */
 #include "fntab_kit.h"
+#include "../../info_itab.h"
 
 static uint8_t TX[0x100];
 
@@ -48,6 +49,7 @@ static void t_degenerate_strip(void)
 	};
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	uint32_t n;
@@ -97,6 +99,7 @@ static void t_nested_func_same_source(void)
 	};
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	struct kgenome_func_set s;

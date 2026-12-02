@@ -348,10 +348,12 @@ void kof_scan_free(struct kof_scanner *sc)
 	free(sc->syms.buf);
 	kgenome_funcs_free(&sc->obj.sym.funcs);
 	oc_script_islands_drop(sc);
+	oc_meta_drop(sc);
 	kgenome_frame_cache_free(sc->obj.diag.frames);
 	kgenome_diag_walk_free(sc->obj.diag.walk);
 	free(sc->pend.syms);
-	free(sc->pend.desc_buf);
+	if (sc->pend.desc_set)
+		free(sc->pend.desc.info);
 	kgenome_funcs_free(&sc->pend.funcs);
 	free(sc->pend.fixed);
 	free(sc->pend.rgn);
@@ -422,9 +424,10 @@ void kof_scan_trim(struct kof_scanner *sc, unsigned flags)
 		free(sc->pend.rgn);
 		sc->pend.rgn = NULL;
 		sc->pend.rgn_cap = 0;
-		free(sc->pend.desc_buf);
-		sc->pend.desc_buf = NULL;
-		sc->pend.desc_cap = 0;
+		if (sc->pend.desc_set)
+			free(sc->pend.desc.info);
+		sc->pend.desc.info = NULL;
+		sc->pend.desc_set = 0;
 		free(sc->emu.rep_p);
 		sc->emu.rep_p = NULL;
 	}
@@ -703,6 +706,7 @@ void sx_obj_begin(struct kof_scanner *sc)
 	kgenome_diag_apihash_free(sc->obj.diag.apihash);
 	oc_emu_kept_drop(sc);
 	kgenome_pe_imptab_free(&sc->obj.diag.pe_imp);
+	oc_meta_drop(sc);
 	/* The graph of the object that has just finished: held until here so
 	 * anything reporting on it could still read it. */
 	kof_scan_diag_drop(sc);

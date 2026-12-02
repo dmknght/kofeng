@@ -43,6 +43,7 @@
 #include <genotype/image/elf_image.h>
 #include <genotype/image/fntab.h>
 #include <phenotype/diag_scan.h>
+#include "../info_itab.h"
 
 #define DB_RELEASE "build/release/databases"
 #define FIX_DIR "/mnt/games/normtest/pe_elf_fixtures/samples/g21_packer"
@@ -126,12 +127,13 @@ struct measure { int parsed; uint32_t n_funcs; uint64_t code_bytes; };
 static void measure_child(const uint8_t *b, uint64_t n, struct measure *m)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 
 	memset(m, 0, sizeof *m);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&o, 0, sizeof o);
-	if (n > (uint64_t)0xffffffffu || !kgenome_elf_image_parse(kof_buf_make(b, (uint32_t)n), &ei, &o))
+	if (n > (uint64_t)0xffffffffu || !kgenome_elf_image_parse(kof_buf_make(b, (uint32_t)n), itab_elf(&ei), &o))
 		return;
 	o.file_header = &ei;
 	m->parsed = 1;

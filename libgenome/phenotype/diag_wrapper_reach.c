@@ -990,7 +990,7 @@ static void seeds_pe(const struct kgenome_diag_wrapper_ctx *c, const struct kgen
 	w.n_ext = n_ext;
 	w.ps = p->pe32_plus ? 8u : 4u;
 
-	for (i = 0; i < p->nsec && i < KGENOME_PE_MAX_SECTIONS; i++)
+	for (i = 0; i < p->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++)
 		words_in(c, cs, &w, p->sec[i].file_off, p->sec[i].file_size, p->image_base + p->sec[i].mem_rva, s);
 	seeds_pe_reloc(c, p, cs, s);
 	seeds_pe_unwind(c, p, cs, s);

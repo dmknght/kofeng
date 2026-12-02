@@ -38,7 +38,7 @@ void kgenome_pe_probe(kof_buf file, const void *info, struct kgenome_fntab_meta 
 	m->pe_clr = (uint8_t)kgenome_pe_kind_managed(p->kind);
 	/* no executable section holds a byte of the file: the sections' own extent (the one the walk reads) */
 	m->pe_nocode = 1;
-	for (i = 0; i < p->nsec && i < KGENOME_PE_MAX_SECTIONS; i++)
+	for (i = 0; i < p->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++)
 		if (kgenome_pe_sec_is_code(p, &p->sec[i]) && kgenome_pe_sec_extent(&p->sec[i], file.n, &at))
 			m->pe_nocode = 0;
 }

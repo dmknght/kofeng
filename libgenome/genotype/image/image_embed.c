@@ -120,7 +120,7 @@ static uint32_t spans_of(const struct kgenome_obj *obj, kof_buf file, int code, 
 	} else if (obj->format == KGENOME_FMT_PE) {
 		const struct kgenome_pe_info *p = kgenome_obj_pe(obj);
 
-		for (i = 0; i < p->nsec && i < KGENOME_PE_MAX_SECTIONS; i++)
+		for (i = 0; i < p->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++)
 			if (!!kgenome_pe_sec_is_code(p, &p->sec[i]) == !!code)
 				rset_put(&add, p->sec[i].file_off, p->sec[i].file_size, file.n);
 	}
@@ -333,6 +333,8 @@ int kgenome_elf_hdr_valid(kof_buf f)
 	if (ehsize != (is64 ? 64u : 52u) || phentsize != (is64 ? 56u : 32u) || !phnum)
 		return 0;
 	memset(&obj, 0, sizeof obj);
+	/* only the header is asked about (valid, the machine): a view with no tables, which the parse reads as cut and says so */
+	kgenome_elf_info_bind(&e, NULL, 0, 0);
 	return kgenome_elf_image_parse(f, &e, &obj) && e.valid && obj.arch != KGENOME_ARCH_OTHER;
 }
 
@@ -349,8 +351,12 @@ uint64_t kgenome_elf_extent(kof_buf f)
 	struct kgenome_obj obj;
 	uint64_t end, t;
 	uint32_t i;
+	uint64_t blk[KGENOME_ELF_TABS_MAX_BYTES / sizeof(uint64_t) + 1u];  /* no allocator here, and one parse per candidate: a block at the bound, on the stack */
+	uint32_t ns, nc;
 
 	memset(&obj, 0, sizeof obj);
+	kgenome_elf_tabs_need(f, &ns, &nc);
+	kgenome_elf_info_bind(&e, blk, ns, nc);
 	if (!kgenome_elf_image_parse(f, &e, &obj) || !e.valid)
 		return 0;
 	end = e.elf_class == KGENOME_ELFCLASS_64 ? 64u : 52u;
@@ -389,8 +395,12 @@ static uint64_t pe_extent(kof_buf f)
 {
 	struct kgenome_pe_info p;
 	struct kgenome_obj obj;
+	uint64_t blk[KGENOME_PE_TABS_MAX_BYTES / sizeof(uint64_t) + 1u];  /* as kgenome_elf_extent: a block at the bound, on the stack */
+	uint32_t n;
 
 	memset(&obj, 0, sizeof obj);
+	kgenome_pe_tabs_need(f, &n);
+	kgenome_pe_info_bind(&p, blk, n);
 	if (!kgenome_pe_image_parse(f, &p, &obj) || !p.valid)
 		return 0;
 	return p.overlay_off && p.overlay_off <= f.n ? p.overlay_off : 0;

@@ -69,6 +69,8 @@ struct kof_scan_ledger {
 	uint32_t emu_floor_left;
 	/* THE STEPS THIS TREE'S METADATA OBJECT IDS MAY STILL TAKE - KOF_SCAN_META_WORK, see there; charged by objctx_diag_form.c. */
 	uint64_t meta_work_left;
+	/* THE HISTOGRAM BYTES THIS TREE'S METADATA ENTROPY MAY STILL COUNT - KOF_SCAN_ENTROPY_FLOOR plus four times the root, see there; charged by kofmeta.c's meta_entropy through the object's cache. */
+	uint64_t entropy_left;
 	/*
 	 * THE BYTES THIS TREE MAY STILL OFFER AS WINDOWS. A window is a child that is a view of
 	 * its parent's bytes: it costs no produced byte, no memory and no budget, but it is

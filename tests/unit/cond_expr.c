@@ -50,6 +50,7 @@ static int fails;
 
 static struct kof_editor E;
 #include "draft_cat.h"   /* the catalog a unit's family and variant name (dc_variant) */
+#include "../info_itab.h"
 
 /* The family the units of a case are given (it was the header's: owner, 2026-11-27, the family is each unit's own). */
 static char test_family[64];
@@ -475,6 +476,7 @@ static void view_inputs(void)
 		0x0b,0x01
 	};
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kof_obj_ctx ctx;
 
 	/*
@@ -482,9 +484,9 @@ static void view_inputs(void)
 	 * view before handing it over, and what the three that did not were
 	 * accidentally relying on the allocator for.
 	 */
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
-	if (!kof_pe_parse(kof_buf_make(pe, sizeof pe), &info, &ctx)) {
+	if (!kof_pe_parse(kof_buf_make(pe, sizeof pe), itab_pe(&info), &ctx)) {
 		printf("  note: the minimal PE did not parse; the view input "
 		       "case did not run\n");
 		return;
@@ -496,10 +498,10 @@ static void view_inputs(void)
 	 * field back - a version that cleared it would make every declared
 	 * mapped image resolve its regions at file offsets, silently.
 	 */
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
 	info.layout = KGENOME_PE_LAYOUT_MAPPED;
-	if (kof_pe_parse(kof_buf_make(pe, sizeof pe), &info, &ctx))
+	if (kof_pe_parse(kof_buf_make(pe, sizeof pe), itab_pe(&info), &ctx))
 		CK(info.layout == KGENOME_PE_LAYOUT_MAPPED);
 
 	/*
@@ -507,10 +509,10 @@ static void view_inputs(void)
 	 * mapped - an origin on bytes that came off a disk would be a claim
 	 * about where they were read from, which nobody made.
 	 */
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
 	info.mem_origin = KGENOME_PE_ORIGIN_MANUAL;
-	if (kof_pe_parse(kof_buf_make(pe, sizeof pe), &info, &ctx))
+	if (kof_pe_parse(kof_buf_make(pe, sizeof pe), itab_pe(&info), &ctx))
 		CK(info.mem_origin == KGENOME_PE_ORIGIN_NONE);
 }
 

@@ -453,37 +453,87 @@ static int real_ok(uint64_t bits)
 	return d == d && d >= 0.0 && d - d == 0.0;
 }
 
-/* The cache holds every object a kgenome table keeps (kofmeta.h, struct kof_meta_cache). */
-_Static_assert(KGENOME_ELF_MAX_SECTIONS <= KOF_META_CACHE_SEC && KGENOME_PE_MAX_SECTIONS <= KOF_META_CACHE_SEC &&
-	       KGENOME_ELF_MAX_SEGMENTS <= KOF_META_CACHE_N - KOF_META_CACHE_SEC, "the entropy cache holds every object of a table");
+uint32_t kof_meta_slots(const struct kof_meta_desc *d)
+{
+	const struct kgenome_elf_info *ei = d && d->ctx && d->ctx->format == KOF_FMT_ELF ? kof_elf(d->ctx) : NULL;
+	const struct kgenome_pe_info *pi = d && d->ctx && d->ctx->format == KOF_FMT_PE ? kof_pe(d->ctx) : NULL;
+
+	if (ei && ei->valid)
+		return ei->sec_count + ei->seg_count;
+	return pi && pi->valid ? pi->sec_count : 0u;
+}
+
+uint64_t kof_meta_cache_bytes(uint32_t n)
+{
+	return n ? ((uint64_t)((n + 63u) / 64u) + n) * sizeof(uint64_t) : 0u;
+}
+
+/* Exactly `n` slots in one allocation, none made yet. 0 when memory is refused: the cache stays empty and a query computes for the call. */
+int kof_meta_cache_make(struct kof_meta_cache *c, uint32_t n)
+{
+	uint64_t *p;
+
+	if (!c || !n)
+		return 0;
+	p = calloc((size_t)(kof_meta_cache_bytes(n) / sizeof *p), sizeof *p);
+	if (!p)
+		return 0;
+	c->have = p;
+	c->ent = p + (n + 63u) / 64u;
+	c->n = n;
+	return 1;
+}
+
+void kof_meta_cache_free(struct kof_meta_cache *c)
+{
+	if (!c)
+		return;
+	free(c->have);
+	c->have = c->ent = NULL;
+	c->n = 0;
+}
 
 /* Entropy of [off, off+len) of the file, its real value in bits per byte (kentropy_hist_real), as a real attribute's bits: 0.0 for a range
- * outside the file. ONCE PER SCANNED OBJECT: `slot` (kof_meta_cache) is read when the cache has it and written when it is made. */
-static uint64_t meta_entropy(const struct meta_src *s, unsigned slot, uint64_t off, uint64_t len)
+ * outside the file. ONCE PER SCANNED OBJECT: `slot` (kof_meta_cache) is read when the cache has it and written when it is made.
+ * THE TREE'S ALLOWANCE (cache->work) IS SPENT ON WHAT IS COUNTED: the ranges are the header's, clipped to the object and not disjoint, so the
+ * sum over the objects of one file is not bounded by its size (a hostile table: every section naming the whole file). A range the allowance
+ * does not hold is not counted: 0, the value is absent and `cut` says why (the query's miss is KOF_MM_CUT). */
+static int meta_entropy(const struct meta_src *s, unsigned slot, uint64_t off, uint64_t len, uint64_t *out)
 {
 	const struct kof_meta_desc *d = s->d;
-	struct kof_meta_cache *c = slot < KOF_META_CACHE_N ? s->cache : NULL;
+	struct kof_meta_cache *c = s->cache && slot < s->cache->n ? s->cache : NULL;
 	uint32_t hist[256];
 	uint64_t r;
 
-	if (c && ((c->have[slot >> 6] >> (slot & 63u)) & 1u))
-		return c->ent[slot];
+	if (c && ((c->have[slot >> 6] >> (slot & 63u)) & 1u)) {
+		*out = c->ent[slot];
+		return 1;
+	}
 	if (!d->bytes.p || off >= d->bytes.n || !len) {
 		r = kof_meta_bits_of(0.0);
 	} else {
 		if (len > d->bytes.n - off)
 			len = d->bytes.n - off;
+		if (s->cache && s->cache->work) {
+			if (*s->cache->work < len) {
+				*s->cache->work = 0;
+				s->cache->cut = 1;
+				return 0;
+			}
+			*s->cache->work -= len;
+		}
 		memset(hist, 0, sizeof hist);
 		kentropy_count(hist, d->bytes.p + off, len);
 		r = kof_meta_bits_of(kentropy_hist_real(hist, len));
-		if (c)
-			c->passes++;
+		if (s->cache)
+			s->cache->passes++;
 	}
 	if (c) {
 		c->ent[slot] = r;
 		c->have[slot >> 6] |= 1ull << (slot & 63u);
 	}
-	return r;
+	*out = r;
+	return 1;
 }
 
 /*
@@ -564,7 +614,12 @@ static int meta_get(const struct meta_src *s, const struct meta_obj *o, uint16_t
 		case A_ES_SIZE:    v->num = x->file_size; return 1;
 		case A_ES_OFFSET:  v->num = x->file_off; return 1;
 		case A_ES_ADDR:    v->num = x->mem_addr; return 1;
-		default:           v->num = x->type == 8u ? kof_meta_bits_of(0.0) : meta_entropy(s, o->i, x->file_off, x->file_size); return 1;
+		default:
+			if (x->type == 8u) {
+				v->num = kof_meta_bits_of(0.0);
+				return 1;
+			}
+			return meta_entropy(s, o->i, x->file_off, x->file_size, &v->num);
 		}
 	}
 	if (a->group == KOF_MG_ELF_SEGMENT && ei && o->i < ei->seg_count) {
@@ -577,7 +632,7 @@ static int meta_get(const struct meta_src *s, const struct meta_obj *o, uint16_t
 		case A_EG_MSIZE:   v->num = x->mem_size; return 1;
 		case A_EG_OFFSET:  v->num = x->file_off; return 1;
 		case A_EG_ADDR:    v->num = x->mem_addr; return 1;
-		default:           v->num = meta_entropy(s, KOF_META_CACHE_SEC + o->i, x->file_off, x->file_size); return 1;
+		default:           return meta_entropy(s, ei->sec_count + o->i, x->file_off, x->file_size, &v->num);
 		}
 	}
 	if (a->group == KOF_MG_PE_SECTION && pi && o->i < pi->sec_count) {
@@ -590,7 +645,7 @@ static int meta_get(const struct meta_src *s, const struct meta_obj *o, uint16_t
 		case A_PS_VSIZE:   v->num = x->mem_size; return 1;
 		case A_PS_OFFSET:  v->num = x->file_off; return 1;
 		case A_PS_RVA:     v->num = x->mem_rva; return 1;
-		default:           v->num = meta_entropy(s, o->i, x->file_off, x->file_size); return 1;
+		default:           return meta_entropy(s, o->i, x->file_off, x->file_size, &v->num);
 		}
 	}
 	if (a->group == KOF_MG_PE_DIR && pi && o->i < pi->n_dirs) {
@@ -1042,7 +1097,7 @@ static int field_value(struct qx *x, const struct meta_obj *o, uint64_t *r, doub
 	uint64_t v;
 
 	if (!fa || !meta_get(x->s, o, q->field, &f)) {
-		miss(x, KOF_MM_NO_FIELD);
+		miss(x, x->s->cache && x->s->cache->cut ? KOF_MM_CUT : KOF_MM_NO_FIELD);   /* an entropy the tree's allowance did not hold is a cut, not a field the file lacks */
 		return 0;
 	}
 	*real = fa->real || x->a->real;
@@ -1111,7 +1166,7 @@ static int query_one(struct qx *x, const struct meta_obj *o)
 	int h, real = x->a->real;
 
 	if (!meta_get(x->s, o, q->attr, &v)) {
-		miss(x, KOF_MM_NO_FIELD);
+		miss(x, x->s->cache && x->s->cache->cut ? KOF_MM_CUT : KOF_MM_NO_FIELD);   /* an entropy the tree's allowance did not hold is a cut, not a field the file lacks */
 		return 0;
 	}
 	x->present = 1;
@@ -1258,18 +1313,26 @@ static int count_one(void *user, const struct meta_obj *o)
 }
 
 uint32_t kof_meta_count(const struct kof_meta_desc *d, uint16_t attr,
-			const struct kgenome_pe_imptab *(*imports)(const struct kof_obj_ctx *ctx))
+			const struct kgenome_pe_imptab *(*imports)(const struct kof_obj_ctx *ctx), struct kof_meta_cache *cache)
 {
 	const struct kof_meta_attr *a = kof_meta_attr(attr);
 	struct meta_src s;
-	uint32_t n = 0;
+	uint32_t n = 0, k;
 
 	if (!d || !d->ctx || !kof_meta_attr_takes_id(attr))
 		return 0;
+	k = (uint32_t)a->group * 2u + (entry_attr(attr) ? 1u : 0u);
+	/* ONCE PER OBJECT: a group's count is a property of the object, asked for every ID of every diagnose (META-RECOUNT) */
+	if (cache && k < KOF_MG_COUNT * 2u && (cache->counted >> k & 1u))
+		return cache->count[k];
 	src_of(&s, d);
 	s.imports = imports;
 	/* the query's own walk (kof_meta_query: every object, an import's or an export's entries for an entry attribute) */
 	(void)meta_walk(&s, a->group, NULL, 1, entry_attr(attr), count_one, &n);
+	if (cache && k < KOF_MG_COUNT * 2u) {
+		cache->count[k] = n;
+		cache->counted |= 1u << k;
+	}
 	return n;
 }
 

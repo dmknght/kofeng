@@ -12,13 +12,14 @@
 
 #include "hk.h"
 #include "callnames_img.h"
+#include "../../info_itab.h"
 
 static uint8_t E[CI_ELF_SIZE];
 
 static int parse_elf(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei, struct kgenome_obj *o)
 {
 	memset(ei, 0, sizeof *ei);
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), ei, o))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(ei), o))
 		return 0;
 	o->file_header = ei;
 	return 1;
@@ -48,6 +49,7 @@ static void want(const struct kgenome_callnames *t, const uint8_t *b, uint32_t n
 static void elf_table(void)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_callnames t;
 	struct kgenome_ledger led;
@@ -90,6 +92,7 @@ static void elf_table(void)
 static void elf_no_entry(void)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_callnames t;
 
@@ -107,6 +110,7 @@ static void elf_no_entry(void)
 static void elf_hostile(void)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_callnames t;
 	uint32_t i;
@@ -170,6 +174,7 @@ static void elf_hostile(void)
 static void elf_ledger_and_scope(void)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_callnames t;
 	struct kgenome_ledger led;
@@ -207,6 +212,7 @@ static void pe_table(int plus)
 {
 	struct hk_pe P;
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_callnames t;
 	struct kgenome_ledger led;
@@ -214,8 +220,8 @@ static void pe_table(int plus)
 
 	hk_pe(&P, plus);
 	ci_pe_code(&P);
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	o.file_header = &pi;
 	CK(kgenome_callnames_applicable(&o));
 	kgenome_ledger_init(&led, 0);

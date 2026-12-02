@@ -43,6 +43,7 @@
 #include "../../libkofeng/scanners/objsrc.h"
 #include <genotype/image/funcs.h>
 #include <phenotype/diag_scan.h>
+#include "../info_itab.h"
 
 #ifndef __SANITIZE_ADDRESS__
 #define CAN_FAIL 1
@@ -410,6 +411,7 @@ static void n6_remap_status(void)
 	FILE *f = fopen("build/test/fixtures/plain-elf64", "rb");
 	size_t n;
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj g;
 	struct kgenome_func_set fs;
 	struct vres r;
@@ -422,9 +424,9 @@ static void n6_remap_status(void)
 	}
 	n = fread(buf, 1, sizeof buf, f);
 	fclose(f);
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&g, 0, sizeof g);
-	CK(kgenome_elf_image_parse(kof_buf_make(buf, n), &info, &g));
+	CK(kgenome_elf_image_parse(kof_buf_make(buf, n), itab_elf(&info), &g));
 	g.file_header = &info;
 	/* the table the scan builds (round 2: the undeclared code is in it too, so its size is the symbols' plus the gaps) */
 	kgenome_diag_funcs_of(&g, buf, n, &fs);
@@ -476,7 +478,8 @@ static struct kof_objsrc *view_child(void)
 	kof_src_declare_level(k, KOF_LEVEL_NORMALIZE, 0, 0);
 	memset(&d, 0, sizeof d);
 	d.fmt = KOF_FMT_ELF;
-	d.info = info;
+	d.info = malloc(sizeof info);     /* the source takes the block */
+	memcpy(d.info, info, sizeof info);
 	d.info_len = sizeof info;
 	kof_src_declare_desc(k, &d);
 	return k;

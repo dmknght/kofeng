@@ -21,6 +21,7 @@
 #endif
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>        /* kgenome_diag_extent: the one code extent */
+#include "../../info_itab.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -214,7 +215,7 @@ static int parse(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei, stru
 {
 	memset(ei, 0, sizeof *ei);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), ei, o))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(ei), o))
 		return 0;
 	o->file_header = ei;
 	return 1;
@@ -298,6 +299,7 @@ static void t_symtab_kinds(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint32_t n;
@@ -349,6 +351,7 @@ static void t_symtab_thumb(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint32_t n;
@@ -421,6 +424,7 @@ static void t_walk_x86(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint32_t n = build_x86(&in, 1, 0, NULL, 0, NULL);       /* sections, no unwind data */
@@ -511,6 +515,7 @@ static void t_walk_no_calls_collapse(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint8_t t[0x40];
@@ -547,6 +552,7 @@ static void t_walk_no_calls_collapse(void)
 	{
 		struct elf_in in2;
 		struct kgenome_elf_info ei2;
+		itab_elf(&ei2);
 		struct kgenome_obj o2;
 		struct kgenome_func_set fs2;
 		struct lay l2;
@@ -586,6 +592,7 @@ static void t_walk_padding_crossing(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint8_t t[0x20];
@@ -644,6 +651,7 @@ static void t_walk_arch(const struct arch_fx *fx)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint8_t t[0x80];
@@ -737,6 +745,7 @@ static void t_walk_mips_indirect_jalr(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint8_t t[0x40];
@@ -794,6 +803,7 @@ static void t_walk_mips_indirect_jalr_got(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint8_t t[0x48];
@@ -856,6 +866,7 @@ static void t_walk_mips_indirect_jalr_no_lw(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint8_t t[0x30];
@@ -917,6 +928,7 @@ static void t_walk_mips_indirect_jalr_prologue_gp(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk;
@@ -992,6 +1004,7 @@ static void t_walk_mips_indirect_jalr_prologue_gp_broken(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_diag_walk *wk;
 	uint8_t t[0x34];
@@ -1058,6 +1071,7 @@ static void t_walk_arm_indirect_blx_no_edge(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk;
@@ -1129,6 +1143,7 @@ static void t_walk_arm_push_prologue_not_absorbed(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint8_t t[0x10];
@@ -1188,6 +1203,7 @@ static void t_walk_ppc_indirect_bctrl_no_edge(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk;
@@ -1254,6 +1270,7 @@ static void t_walk_arm64_indirect_blr_no_edge(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk;
@@ -1323,6 +1340,7 @@ static void t_walk_mips_symtab_gp_disp_ignored(void)
 {
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint32_t n;

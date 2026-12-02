@@ -22,6 +22,7 @@
 #define _GNU_SOURCE
 #include "../../lib/genome/emu_adv/emu_adv_kit.h"
 #include "../../../libkofeng/kofeng.h"
+#include "../../info_itab.h"
 
 #define MAXO 64u
 
@@ -355,13 +356,14 @@ static void j6(void)
 	scan(img, n, &r, 0);
 	for (i = 0; i < r.n; i++) {
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 
 		if (r.o[i].level != KOF_LEVEL_UNPACK || r.o[i].len < 64u || memcmp(r.o[i].b, "\177ELF", 4))
 			continue;
-		memset(&ei, 0, sizeof ei);
+		memset(&ei, 0, sizeof ei); itab_elf(&ei);
 		memset(&o, 0, sizeof o);
-		if (kgenome_elf_image_parse(kof_buf_make(r.o[i].b, r.o[i].len), &ei, &o)) {
+		if (kgenome_elf_image_parse(kof_buf_make(r.o[i].b, r.o[i].len), itab_elf(&ei), &o)) {
 			uint64_t ent;
 
 			memcpy(&ent, r.o[i].b + 24, 8);

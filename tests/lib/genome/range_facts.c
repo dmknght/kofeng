@@ -11,6 +11,7 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 #define FILE_SIZE 0x5000u
 #define TEXT_OFF  0x100u
@@ -47,12 +48,13 @@ static void put64(uint8_t *p, uint64_t v)
 
 static void build(void)
 {
+	itab_elf(&E);
 	static const uint8_t pay[] = { 0x48, 0x31, 0xc0, 0xb0, 0x3b, 0x0f, 0x05, 0xc3 };    /* xor rax,rax; mov al,0x3b; syscall; ret */
 	static const char str[] = "hello world, hello world";
 	uint32_t i;
 
 	memset(file, 0, sizeof file);
-	memset(&E, 0, sizeof E);
+	memset(&E, 0, sizeof E); itab_elf(&E);
 	memset(&O, 0, sizeof O);
 	/* .text: lea rax,[rip+disp] -> the payload ; call rax ; ret ; nops */
 	file[TEXT_OFF] = 0x48; file[TEXT_OFF + 1] = 0x8d; file[TEXT_OFF + 2] = 0x05;
@@ -169,6 +171,7 @@ static void ordinary_variables(void)
 
 static void bounds_and_hostile(void)
 {
+	itab_elf(&E);
 	struct kgenome_range_facts f;
 	struct kgenome_budget b;
 	struct kgenome_range_req rq;
@@ -275,13 +278,14 @@ static void architectures(void)
 static void pe_image(void)
 {
 	static struct kgenome_pe_info P;
+	itab_pe(&P);
 	static struct kgenome_obj PO;
 	struct kgenome_xref *m = NULL;
 	struct kgenome_range_facts f;
 	struct kgenome_range_req rq;
 
 	memset(file, 0, sizeof file);
-	memset(&P, 0, sizeof P);
+	memset(&P, 0, sizeof P); itab_pe(&P);
 	memset(&PO, 0, sizeof PO);
 	P.valid = 1;
 	P.pe32_plus = 1;

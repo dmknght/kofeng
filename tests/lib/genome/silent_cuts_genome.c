@@ -31,6 +31,7 @@
 
 #include "hk.h"
 #include "../../unit/failalloc.h"
+#include "../../info_itab.h"
 
 static struct hk_elf E;
 static struct hk_pe  P;
@@ -50,6 +51,8 @@ static uint64_t mix(uint64_t h, uint64_t v)
 
 static __attribute__((unused)) struct sig scan_sig(int pe, unsigned run)
 {
+	itab_elf(&ei);
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_diag_scan *s;
 	struct sig g;
@@ -58,14 +61,14 @@ static __attribute__((unused)) struct sig scan_sig(int pe, unsigned run)
 	memset(&g, 0, sizeof g);
 	memset(&o, 0, sizeof o);
 	if (pe) {
-		memset(&pi, 0, sizeof pi);
-		if (!kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o))
+		memset(&pi, 0, sizeof pi); itab_pe(&pi);
+		if (!kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o))
 			return g;
 		o.file_header = &pi;
 		s = kgenome_diag_scan_with(&o, P.b, P.n, run);
 	} else {
-		memset(&ei, 0, sizeof ei);
-		if (!kgenome_elf_image_parse(kof_buf_make(E.b, E.n), &ei, &o))
+		memset(&ei, 0, sizeof ei); itab_elf(&ei);
+		if (!kgenome_elf_image_parse(kof_buf_make(E.b, E.n), itab_elf(&ei), &o))
 			return g;
 		o.file_header = &ei;
 		s = kgenome_diag_scan_with(&o, E.b, E.n, run);

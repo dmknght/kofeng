@@ -19,6 +19,7 @@
 #include <kgenome.h>
 
 #include "endian_kit.h"
+#include "../../info_itab.h"
 
 #define MIN 8u
 
@@ -34,7 +35,7 @@ static void twin(void)
 		ek_build(&be, &ek_archs[k], 1, ek_archs[k].unit != 0);
 		ek_build(&le, &ek_archs[k], 0, 1);
 		memset(&p, 0, sizeof p);
-		CK(kgenome_elf_image_parse(kof_buf_make(be.b, be.n), &p.info, &p.g));
+		CK(kgenome_elf_image_parse(kof_buf_make(be.b, be.n), itab_elf(&p.info), &p.g));
 		p.g.file_header = &p.info;
 		CK(kgenome_endian_plan_build(kof_buf_make(be.b, be.n), &p.g, &pl) == KGENOME_OK);
 		(void)kgenome_endian_apply(be.b, be.n, &pl);

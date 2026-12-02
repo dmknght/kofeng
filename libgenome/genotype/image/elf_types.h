@@ -23,7 +23,7 @@
 
 #include <genotype/image/image_starts.h>   /* struct kgenome_starts, carried by the view below */
 
-#define KGENOME_ELF_INFO_VERSION 1
+#define KGENOME_ELF_INFO_VERSION 2
 
 /* ELF class and byte order, as normalised by the parser. */
 enum {
@@ -94,11 +94,17 @@ enum {
  * to a maximum of 43912 - which is why symbols are not stored here at all and
  * are reached through an accessor instead.
  *
- * The bound is also the clamp: a forged count cannot drive iteration, and
- * hitting it sets the matching anomaly rather than failing.
+ * THE TABLES ARE THE CALLER'S AND SIZED TO THE FILE (2026-12-02; they were arrays of 64 and 128 inside the struct): the caller supplies
+ * `seg`, `sec`, `sec_link` and `sec_info` with their capacities before the parse (kgenome_elf_info_bind), and kgenome_elf_tabs_need says how many
+ * the file can fill. These two numbers are the most a parse reads.
+ *
+ * 256 IS A DENIAL-OF-SERVICE BOUND AND NOTHING ELSE (owner, 2026-12-02), twice the old section bound and four times the segment one. A header
+ * states each count in 16 bits, so a parse is bounded by min(65535, file size / entry size) whatever this says; what the bound limits is what
+ * every later reader of a table pays (a lookup is a scan of it, an entropy a pass over each range). A table the file declares past it, or past
+ * the caller's capacity, is CUT and the matching anomaly says so (PHNUM_CLAMPED, SHNUM_CLAMPED): never silently shorter.
  */
-#define KGENOME_ELF_MAX_SEGMENTS 64
-#define KGENOME_ELF_MAX_SECTIONS 128
+#define KGENOME_ELF_MAX_SEGMENTS 256
+#define KGENOME_ELF_MAX_SECTIONS 256
 
 /*
  * Section names are copied in rather than pooled, so comparing and printing both
@@ -311,12 +317,24 @@ struct kgenome_elf_info {
 
 	uint64_t anomalies;    /* KOF_ELF_ANOM_* */
 
-	struct kgenome_elf_seg seg[KGENOME_ELF_MAX_SEGMENTS];
-	struct kgenome_elf_sec sec[KGENOME_ELF_MAX_SECTIONS];
+	/*
+	 * THE TABLES, SUPPLIED BY THE CALLER (kgenome_elf_info_bind) and read-only to every reader. `seg` holds seg_count entries of a capacity
+	 * seg_cap, `sec` and the two arrays of its sections sec_count of sec_cap (sec_link and sec_info: below). The parse fills what it is given
+	 * and never allocates; a reader never reads past the count, and the count never passes the capacity. NOT covered by the parser's front
+	 * memset (it clears up to `seg`), so a bound table survives the parse; a struct assignment copies the POINTERS, not the tables - a copy of a
+	 * view is kgenome_elf_info_copy, into storage of its own.
+	 */
+	struct kgenome_elf_seg *seg;
+	struct kgenome_elf_sec *sec;
+	uint32_t seg_cap;
+	uint32_t sec_cap;
+	/* kgenome_tab_tag(this view), set by bind: proof that the pointers above were bound TO THIS VIEW. A struct nobody bound (stack garbage) or one
+	 * copied by assignment carries a tag that is not its own address's, and a parse reads that as "no tables" (every table empty, the cut said)
+	 * instead of writing through whatever the pointers hold. */
+	uint64_t tab_tag;
 
 	/*
-	 * e_flags, as the header said it (host order). APPENDED, after the two
-	 * arrays, so no field above moved; and not covered by the parser's front
+	 * e_flags, as the header said it (host order). APPENDED, after the tables, so no field above moved; and not covered by the parser's front
 	 * memset, so the parse assigns it on every path. What reads it: the byte
 	 * order of the CODE, which is not always the order of the DATA - an
 	 * ARM EABI object with EF_ARM_BE8 holds big-endian data and little-endian
@@ -339,8 +357,8 @@ struct kgenome_elf_info {
 	 * names and every relocation out of the analysis. kgenome_elf_symtab_of and
 	 * kgenome_elf_reloc_table read these two arrays.
 	 */
-	uint32_t sec_link[KGENOME_ELF_MAX_SECTIONS];
-	uint32_t sec_info[KGENOME_ELF_MAX_SECTIONS];
+	uint32_t *sec_link;
+	uint32_t *sec_info;
 
 	/*
 	 * WHAT THIS OBJECT IS (enum kgenome_elf_kind) AND WHERE IT STARTS. APPENDED (2026-11-23), decided ONCE by the parse

@@ -26,6 +26,7 @@
 #include <celllysis/nucleo.h>
 #include <phenotype/diag_private.h>
 #include "../../libkofeng/analyzers/genome_obj.h"
+#include "view_rel.h"
 
 static int fails;
 
@@ -181,7 +182,9 @@ static struct kgenome_diag_scan *scan(const uint8_t *b, uint64_t n,
 			struct kgenome_obj gobj;
 
 			kof_genome_obj(ctx, &gobj);
-			return kgenome_diag_scan_with(&gobj, b, n, KGENOME_DIAG_RUN_SYMBOL);
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with(&gobj, b, n, KGENOME_DIAG_RUN_SYMBOL);
+			view_rel(ctx, view);
+			return r_;
 		}
 	printf("  FAIL %s: the engine did not parse it\n", what);
 	fails++;
@@ -364,6 +367,7 @@ int main(void)
 						in.walk = wk;
 						CK(kgenome_diag_walk_ensure(wk, &gobj, b, n, 1));
 						s = kgenome_diag_scan_with_inputs(&gobj, b, n, KGENOME_DIAG_RUN_SYMBOL, &in);
+						view_rel(&ctx, view);
 						break;
 					}
 				CK(s != NULL);

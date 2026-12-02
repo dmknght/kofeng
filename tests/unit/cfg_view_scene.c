@@ -43,6 +43,7 @@
 #include "../../kofexamine/kv_graph.c"
 #include "../../kofexamine/kv_cfgbody.c"
 #include "../../libkofeng/analyzers/lineageview.h"
+#include "view_rel.h"
 
 /* A row as text: the Overview rows carry the colours of kv_cfgbody_text_attr as the Graph rows carry theirs; the pins below read the words. */
 static void plain(char *row)
@@ -412,6 +413,7 @@ static void obj_close(struct obj *o)
 {
 	kgenome_funcs_free(&o->fs);
 	free(o->sym);
+	view_rel(&o->ctx, o->view);
 	free(o->view);
 }
 

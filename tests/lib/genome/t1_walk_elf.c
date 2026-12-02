@@ -27,6 +27,7 @@
 #include <phenotype/fntab_build_private.h>
 #include <phenotype/diag_wrapper_private.h>
 #include <genotype/image/pe_image.h>
+#include "../../info_itab.h"
 
 static unsigned long g_ck;
 static int g_verbose;            /* argv[1]: print the walk's entries of an object that fails */
@@ -756,7 +757,9 @@ static void t_frame_ranges(void)
 {
 	static uint8_t t[0x40];
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_func v[1];
 	struct kgenome_func_range rng[3] = { { 2, 2, 0 }, { 0x20, 8, 0 }, { 0x1000, 4, 0 } };
@@ -769,7 +772,7 @@ static void t_frame_ranges(void)
 	memset(t, 0xcc, sizeof t);
 	memcpy(t, "\xe9\x1b\x00\x00\x00", 5);
 	memcpy(t + 0x20, "\x75\xf6\xe9\xd9\xff\xff\xff\xc3", 8);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.elf_data = 1;
 	memset(&o, 0, sizeof o);
 	o.format = KGENOME_FMT_ELF;
@@ -804,7 +807,7 @@ static void t_frame_ranges(void)
 	memset(t, 0xcc, sizeof t);
 	memcpy(t, "\xe8\x0b\x00\x00\x00\xcc\x90\xc3", 8);
 	t[0x10] = 0xc3;
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	o.format = KGENOME_FMT_PE;
 	o.file_header = &pi;
 	s.fs = NULL;

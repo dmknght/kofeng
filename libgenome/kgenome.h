@@ -61,6 +61,7 @@
 #include "genotype/image/section_flags.h"
 #include "genotype/image/offmap.h"
 #include "genotype/image/elf_types.h"
+#include "genotype/image/image_tabs.h"
 #include "genotype/image/elf_image.h"
 #include "genotype/image/elf_rebuild.h"
 #include "genotype/image/pe_types.h"

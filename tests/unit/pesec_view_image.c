@@ -31,6 +31,7 @@
 #include "../lib/genome/hk.h"
 #include <genotype/image/pe_image.h>
 #include <genotype/image/elf_image.h>
+#include "../info_itab.h"
 
 #define GROW  0x1400u           /* bytes of UTF-16 text (a view is made of an object of 4 KB and more) */
 
@@ -38,8 +39,9 @@ struct seen {
 	uint8_t  root_fmt, view_fmt;
 	uint32_t root_len, view_len_img;
 	const void *root_img;
-	uint8_t  view_img[sizeof(struct kgenome_elf_info) > sizeof(struct kgenome_pe_info)
-			  ? sizeof(struct kgenome_elf_info) : sizeof(struct kgenome_pe_info)];
+	/* the engine's view is valid for the callback and so are its tables: what is kept is a PACK of it (the view and its tables in one block) */
+	uint64_t view_img[(sizeof(struct kgenome_elf_info) + KGENOME_ELF_TABS_MAX_BYTES) / sizeof(uint64_t) + 1u];
+	uint64_t view_pack;
 	uint64_t view_entry, root_entry;
 	uint8_t *view;
 	uint64_t view_n;
@@ -62,8 +64,8 @@ static int on_object(const char *name, const void *bytes, uint64_t len, const st
 		S.view_fmt = r->image_fmt;
 		S.view_len_img = r->image_len;
 		S.view_entry = r->image_entry_off;
-		if (r->image && r->image_len <= sizeof S.view_img)
-			memcpy(S.view_img, r->image, r->image_len);
+		S.view_pack = !r->image ? 0u : r->image_fmt == KOF_FMT_PE ? kgenome_pe_info_pack(r->image, S.view_img, sizeof S.view_img)
+							       : kgenome_elf_info_pack(r->image, S.view_img, sizeof S.view_img);
 		free(S.view);
 		S.view = malloc(len);
 		if (S.view)
@@ -135,15 +137,18 @@ static void pe_case(struct kof_engine *eng)
 {
 	uint32_t n = make_pe(), i;
 	struct kgenome_pe_info parent, viewparse;
-	const struct kgenome_pe_info *pub = (const struct kgenome_pe_info *)S.view_img;
+	itab_pe(&parent);
+	itab_pe(&viewparse);
+	struct kgenome_pe_info pubv;
+	const struct kgenome_pe_info *pub = &pubv;
 	struct kgenome_obj o;
 	int moved = 0;
 
-	memset(&parent, 0, sizeof parent);
+	memset(&parent, 0, sizeof parent); itab_pe(&parent);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_pe_image_parse(kof_buf_make(PEB, n), &parent, &o));
+	CK(kgenome_pe_image_parse(kof_buf_make(PEB, n), itab_pe(&parent), &o));
 	scan(eng, PEB, n);
-	pub = (const struct kgenome_pe_info *)S.view_img;
+	CK(kgenome_pe_info_unpack(&pubv, S.view_img, S.view_pack));      /* read in place: the tables are the pack's */
 	printf("  PE: root image %d fmt %u len %u; views %u, view %llu of %u bytes, image fmt %u len %u entry 0x%llx\n", S.root_has,
 	       S.root_fmt, S.root_len, S.views, (unsigned long long)S.view_n, n, S.view_fmt, S.view_len_img,
 	       (unsigned long long)S.view_entry);
@@ -168,9 +173,9 @@ static void pe_case(struct kof_engine *eng)
 	}
 	CK(moved >= 1);
 	/* P */
-	memset(&viewparse, 0, sizeof viewparse);
+	memset(&viewparse, 0, sizeof viewparse); itab_pe(&viewparse);
 	memset(&o, 0, sizeof o);
-	if (S.view && kgenome_pe_image_parse(kof_buf_make(S.view, S.view_n), &viewparse, &o))
+	if (S.view && kgenome_pe_image_parse(kof_buf_make(S.view, S.view_n), itab_pe(&viewparse), &o))
 		CK(viewparse.sec[parent.sec_count - 1u].file_off != pub->sec[parent.sec_count - 1u].file_off);
 }
 
@@ -207,15 +212,19 @@ static void elf_case(struct kof_engine *eng)
 {
 	uint32_t n = make_elf(), i;
 	struct kgenome_elf_info parent, viewparse;
+	itab_elf(&parent);
+	itab_elf(&viewparse);
+	struct kgenome_elf_info pube;
 	const struct kgenome_elf_info *pub;
 	struct kgenome_obj o;
 	int moved = 0;
 
-	memset(&parent, 0, sizeof parent);
+	memset(&parent, 0, sizeof parent); itab_elf(&parent);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_elf_image_parse(kof_buf_make(ELB, n), &parent, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(ELB, n), itab_elf(&parent), &o));
 	scan(eng, ELB, n);
-	pub = (const struct kgenome_elf_info *)S.view_img;
+	CK(kgenome_elf_info_unpack(&pube, S.view_img, S.view_pack));
+	pub = &pube;
 	printf("  ELF: root image %d fmt %u len %u; views %u, view %llu of %u bytes, image fmt %u len %u entry 0x%llx\n", S.root_has,
 	       S.root_fmt, S.root_len, S.views, (unsigned long long)S.view_n, n, S.view_fmt, S.view_len_img,
 	       (unsigned long long)S.view_entry);
@@ -236,9 +245,9 @@ static void elf_case(struct kof_engine *eng)
 		moved += pub->sec[i].file_off != parent.sec[i].file_off;
 	}
 	CK(moved >= 1);
-	memset(&viewparse, 0, sizeof viewparse);
+	memset(&viewparse, 0, sizeof viewparse); itab_elf(&viewparse);
 	memset(&o, 0, sizeof o);
-	if (S.view && kgenome_elf_image_parse(kof_buf_make(S.view, S.view_n), &viewparse, &o))
+	if (S.view && kgenome_elf_image_parse(kof_buf_make(S.view, S.view_n), itab_elf(&viewparse), &o))
 		CK(viewparse.sec[parent.sec_count - 1u].file_off != pub->sec[parent.sec_count - 1u].file_off);
 }
 

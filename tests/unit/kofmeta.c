@@ -12,6 +12,7 @@
 #include <kofmod/pe.h>
 #include "../../libkofeng/detectors/linkage/kofmeta.h"
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
+#include "../info_itab.h"
 
 static int fails;
 
@@ -157,6 +158,7 @@ static void facts(void)
 static void elf_file(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static uint8_t bytes[0x200];
 	struct kof_obj_ctx ctx;
 	struct kof_meta_desc d;
@@ -164,7 +166,7 @@ static void elf_file(void)
 	uint64_t num;
 	unsigned i;
 
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&ctx, 0, sizeof ctx);
 	for (i = 0; i < 0x100; i++)
 		bytes[0x100 + i] = (uint8_t)i;           /* 256 distinct bytes: 8 bits a byte */
@@ -225,12 +227,13 @@ static void elf_file(void)
 static void pe_file(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kof_obj_ctx ctx;
 	struct kof_meta_desc d;
 	char w[8][64];
 	uint64_t num;
 
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	memset(&ctx, 0, sizeof ctx);
 	pi.valid = 1;
 	pi.machine = 0x8664;

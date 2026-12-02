@@ -15,6 +15,7 @@
 
 #include "../../lib/genome/hk.h"
 #include "../../lib/fuzz_drv.h"
+#include "../../info_itab.h"
 
 static void seeds(struct fz_corpus *c)
 {
@@ -42,6 +43,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	char text[KGENOME_DISASM_TEXT_MAX + 1u], again[KGENOME_DISASM_TEXT_MAX + 1u];
 	unsigned max = kgenome_disasm_max_len(arch), align = kgenome_disasm_align(arch), level = kgenome_disasm_level(arch);
 	struct kgenome_elf_info info;
+	itab_elf_fz(&info);
 	struct kgenome_obj obj;
 	uint64_t h = 0;
 
@@ -88,7 +90,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	h = ((uint64_t)a.status << 32) ^ ((uint64_t)a.len << 8) ^ a.flow ^ (a.has_target ? a.target : 0);
 
 	/* the questions asked of an object whose header is the bytes: documented answers whatever they hold */
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf_fz(&info);
 	memset(&obj, 0, sizeof obj);
 	for (k = 0; k < n && k < 8u; k++)
 		info.entry_addr = (info.entry_addr << 8) | in[k];

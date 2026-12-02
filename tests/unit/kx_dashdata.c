@@ -38,6 +38,7 @@
 #include <genotype/image/offmap.h>
 
 #include "../../kofexamine/kv_dashdata.c"
+#include "../info_itab.h"
 
 static struct object OB;
 static struct kof_parser FMT;
@@ -59,12 +60,13 @@ static uint64_t rd(const uint8_t *p, unsigned n, int be)
 
 static void obj_elf(struct hk_elf *e)
 {
+	itab_elf(&EI);
 	struct kgenome_obj o;
 
 	memset(&OB, 0, sizeof OB);
-	memset(&EI, 0, sizeof EI);
+	memset(&EI, 0, sizeof EI); itab_elf(&EI);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_elf_image_parse(kof_buf_make(e->b, e->n), &EI, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(e->b, e->n), itab_elf(&EI), &o));
 	OB.buf = kof_buf_make(e->b, e->n);
 	OB.fmt = &FMT;
 	OB.info = &EI;
@@ -76,13 +78,14 @@ static void obj_elf(struct hk_elf *e)
 
 static void obj_pe(int plus)
 {
+	itab_pe(&PI);
 	struct kgenome_obj o;
 
 	hk_pe(&P, plus);
 	memset(&OB, 0, sizeof OB);
-	memset(&PI, 0, sizeof PI);
+	memset(&PI, 0, sizeof PI); itab_pe(&PI);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &PI, &o));
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&PI), &o));
 	OB.buf = kof_buf_make(P.b, P.n);
 	OB.fmt = &FMT;
 	OB.info = &PI;
@@ -225,6 +228,7 @@ static void header_hostile(void)
 
 static void header_pe_rows(void)
 {
+	itab_pe(&PI);
 	int plus;
 
 	char rva_pfx[32], fo_pfx[32], so_pfx[32];
@@ -478,6 +482,7 @@ static void layout_elf_shapes(void)
 
 static void layout_hostile(void)
 {
+	itab_elf(&EI);
 	struct dash_table t;
 	char c[DASH_COLS][DASH_CELL];
 
@@ -537,6 +542,7 @@ static void layout_hostile(void)
 
 static void layout_pe(void)
 {
+	itab_pe(&PI);
 	int plus;
 
 	for (plus = 0; plus < 2; plus++) {
@@ -570,6 +576,8 @@ static void layout_pe(void)
  * parse of the view's bytes (the parent's offsets) would differ from the one asserted. */
 static void layout_view(void)
 {
+	itab_pe(&PI);
+	itab_elf(&EI);
 	static const uint64_t from[2] = { 0, 0x400 }, to[2] = { 0, 0x380 };
 	struct kgenome_offmap m;
 	struct dash_table t, sg;
@@ -969,6 +977,7 @@ static void perm_text(char *out, unsigned p)
 /* Infected data: the library's rows spelled as cells, the engine's ranges on the entry, none, and outside every region. */
 static void infect_rows(void)
 {
+	itab_elf(&EI);
 	struct dash_table t;
 	char want[48];
 	int r, k;
@@ -1108,6 +1117,7 @@ static void rows_out_of_memory(void)
 /* Shellcode: the finder's row first and flagged, the variable in executable memory, the ranges; every cell against the bytes. */
 static void shell_rows(void)
 {
+	itab_pe(&PI);
 	struct dash_table t;
 	char want[48], perm[4];
 	uint8_t *s;
@@ -1398,12 +1408,13 @@ static void centi_core(void)
 
 static void obj_elf_over(uint8_t *buf, uint32_t n)
 {
+	itab_elf(&EI);
 	struct kgenome_obj o;
 
 	memset(&OB, 0, sizeof OB);
-	memset(&EI, 0, sizeof EI);
+	memset(&EI, 0, sizeof EI); itab_elf(&EI);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_elf_image_parse(kof_buf_make(buf, n), &EI, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(buf, n), itab_elf(&EI), &o));
 	OB.buf = kof_buf_make(buf, n);
 	OB.fmt = &FMT;
 	OB.info = &EI;
@@ -1412,6 +1423,8 @@ static void obj_elf_over(uint8_t *buf, uint32_t n)
 
 static void entropy_suite(void)
 {
+	itab_pe(&PI);
+	itab_elf(&EI);
 	enum { BIG = 3 << 19 };       /* 1.5 MiB: past the 1 MiB bound */
 	uint8_t *big = malloc((size_t)BIG + 16u);
 	uint32_t i, x = 12345u;

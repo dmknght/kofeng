@@ -47,6 +47,7 @@
 #include "../../libkofeng/kofeng.h"
 #include "../../libkofeng/kofcore/kofmod/kofsig.h"
 #include "../../libkofeng/analyzers/parsers/kofformat.h"
+#include "view_rel.h"
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
 #include "../../libkofeng/analyzers/genome_obj.h"
 
@@ -298,6 +299,7 @@ static void one_arch(const uint8_t *b, uint64_t n, const char *what, int region)
 		CK(kgenome_diag_scan_at(s, bind[2])->cap == KGENOME_NUCLEO_EXEC_REG);
 	}
 	kgenome_diag_scan_free(s);
+	view_rel(&ctx, view);
 }
 
 /*
@@ -371,6 +373,7 @@ static void unlinked_does_not_match(void)
 	 * them. */
 	CK(kof_diag_match(s, &dg, NULL, NULL) == 0);
 	kgenome_diag_scan_free(s);
+	view_rel(&ctx, view);
 }
 
 /*
@@ -446,6 +449,7 @@ static void unreadable_prot_is_not_zero(void)
 	/* ...and a diagnose that demands one does not match it. */
 	CK(kof_diag_match(s, &dg, NULL, NULL) == 0);
 	kgenome_diag_scan_free(s);
+	view_rel(&ctx, view);
 }
 
 
@@ -524,6 +528,7 @@ static void deep_in_a_big_segment(void)
 	CK(has_in(r, (uint16_t)ia, KGENOME_DIAG_ROLE_BUFFER));
 	CK(has_in(x, (uint16_t)ia, KGENOME_DIAG_ROLE_TARGET));
 	kgenome_diag_scan_free(s);
+	view_rel(&ctx, view);
 }
 
 
@@ -596,6 +601,7 @@ out:
 	kgenome_diag_scan_free(all);
 	kgenome_diag_scan_free(one);
 	kgenome_diag_scan_free(none);
+	view_rel(&ctx, view);
 }
 
 int main(void)

@@ -28,6 +28,7 @@
 
 #include "../../libkofeng/kofcore/kofplatform.h"
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_parse.h"
+#include "../info_itab.h"
 
 /* The anomalies that describe a file that was supposed to be loadable and is not. */
 static const struct {
@@ -52,6 +53,7 @@ static uint64_t n_rel, n_other;
 static void look(const char *path)
 {
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kof_obj_ctx ctx;
 	struct stat sb;
 	uint8_t *buf;
@@ -80,7 +82,7 @@ static void look(const char *path)
 	close(fd);
 
 	memset(&ctx, 0, sizeof ctx);
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	if (kgenome_elf_sniff(kof_buf_make(buf, n)) &&
 	    kof_elf_parse(kof_buf_make(buf, n), &info, &ctx) && info.valid) {
 		if (info.e_type == KGENOME_ELF_REL) {

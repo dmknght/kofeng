@@ -21,6 +21,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 /* ---- the constant map ------------------------------------------------------------------------- */
 
@@ -500,6 +501,7 @@ static void t_space_big_endian(void)
 {
 	static struct hk_elf e;
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_cell_space sp;
 	unsigned be;
@@ -507,8 +509,8 @@ static void t_space_big_endian(void)
 	for (be = 0; be < 2; be++) {
 		hk_elf(&e, 0, (int)be, 0);
 		hk_w(e.b + 18, 8, 2, (int)be);               /* EM_MIPS */
-		memset(&ei, 0, sizeof ei);
-		CK(kgenome_elf_image_parse(kof_buf_make(e.b, e.n), &ei, &o));
+		memset(&ei, 0, sizeof ei); itab_elf(&ei);
+		CK(kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&ei), &o));
 		o.file_header = &ei;
 		CK(ei.elf_data == (be ? KGENOME_ELFDATA_BE : KGENOME_ELFDATA_LE));
 		kgenome_cell_space_init(&sp, &o, e.b, e.n);
@@ -523,14 +525,15 @@ static int km_space_be(void *arg)
 {
 	static struct hk_elf e;
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_cell_space sp;
 
 	(void)arg;
 	hk_elf(&e, 0, 1, 0);
 	hk_w(e.b + 18, 8, 2, 1);
-	memset(&ei, 0, sizeof ei);
-	if (!kgenome_elf_image_parse(kof_buf_make(e.b, e.n), &ei, &o) || ei.elf_data != KGENOME_ELFDATA_BE)
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	if (!kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&ei), &o) || ei.elf_data != KGENOME_ELFDATA_BE)
 		return 2;
 	o.file_header = &ei;
 	kgenome_cell_space_init(&sp, &o, e.b, e.n);
@@ -1042,6 +1045,7 @@ static void t_true(void)
 	struct kgenome_true_all lib;
 	static struct hk_elf e;
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	kof_buf f;
 
@@ -1069,7 +1073,7 @@ static void t_true(void)
 	/* an ELF with no library strings: nothing is the library's */
 	hk_elf(&e, 1, 0, 0);
 	f = kof_buf_make(e.b, e.n);
-	CK(kgenome_elf_image_parse(f, &ei, &o));
+	CK(kgenome_elf_image_parse(f, itab_elf(&ei), &o));
 	kgenome_true_find_object(f, &ei, &lib);
 	CK(lib.n == 0);
 	kgenome_true_find_all(f, &ei, &lib);

@@ -45,6 +45,7 @@
 #include <phenotype/frame.h>
 
 #include "fntab_pe_kit.h"
+#include "../../info_itab.h"
 
 /* Same fixture shape as fntab_pe.c:t_coff (kept deliberately small and separate
  * rather than touching that file, per the merge-gate manifest for this package). */
@@ -52,6 +53,7 @@ static void t_coff_value_shndx(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_fntab_list l;
 	uint32_t t0;
 	static const struct csym sy[] = {
@@ -71,9 +73,9 @@ static void t_coff_value_shndx(void)
 	{
 		struct kgenome_obj obj;
 
-		memset(&info, 0, sizeof info);
+		memset(&info, 0, sizeof info); itab_pe(&info);
 		memset(&obj, 0, sizeof obj);
-		CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+		CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 	}
 
 	memset(&l, 0, sizeof l);

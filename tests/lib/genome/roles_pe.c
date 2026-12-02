@@ -23,6 +23,7 @@
 #include <stdlib.h>
 
 #include "aptgap_pe.h"
+#include "../../info_itab.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -42,7 +43,7 @@ static int scan_pe(struct scan *r, struct ap_pe *p)
 	 * made from metadata only, and an image that declares no function is one unpartitioned unit the static lineage does not solve */
 	if (!p->nrf && p->pc > 0x1000u)
 		ap_rf(p, 0x1000u, p->pc, ap_unwind(p, 0, 0, 0, 0));
-	if (!kgenome_pe_image_parse(kof_buf_make(p->b, p->n), &r->pi, &r->obj))
+	if (!kgenome_pe_image_parse(kof_buf_make(p->b, p->n), itab_pe(&r->pi), &r->obj))
 		return 0;
 	r->obj.file_header = &r->pi;
 	r->obj.obj_size = p->n;

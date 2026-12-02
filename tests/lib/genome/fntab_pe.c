@@ -66,6 +66,7 @@ static __attribute__((unused)) uint32_t n_trust(const struct kgenome_func_set *s
 	return k;
 }
 #include "pe32_switch_fixture.h"
+#include "../../info_itab.h"
 
 /* ---- fixtures: x86 code ------------------------------------------------------------------------------------------ */
 
@@ -283,7 +284,7 @@ static void t_stub_slots(void)
 	memset(c + 0x70, 0, 0x200 - 0x70);
 	pb_done(&p);
 	memset(&t, 0, sizeof t);
-	t.ok = kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &t.info, &t.obj);
+	t.ok = kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&t.info), &t.obj);
 	t.obj.file_header = &t.info;
 	CK(t.ok);
 	wk = kgenome_diag_walk_new();
@@ -336,6 +337,7 @@ static void t_lineage_sections_out_of_order(void)
 		for (ret = 0; ret < 2; ret++) {
 			struct pb p;
 			struct kgenome_pe_info pi;
+			itab_pe(&pi);
 			struct kgenome_obj o;
 			struct kgenome_diag_scan *sc;
 			const uint32_t main_rva = 0x3000, stop_rva = layout ? 0x1000u : 0x4000u, idata = 0x5000;
@@ -392,8 +394,8 @@ static void t_lineage_sections_out_of_order(void)
 				pb_dir(&p, KGENOME_PE_DIR_EXCEPTION, idata + 0x100u, sizeof rf);
 			}
 			pb_done(&p);
-			memset(&pi, 0, sizeof pi);
-			CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &pi, &o));
+			memset(&pi, 0, sizeof pi); itab_pe(&pi);
+			CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&pi), &o));
 			o.file_header = &pi;
 			sc = kgenome_diag_scan_with(&o, p.b, p.n, KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE);
 			CK(sc != NULL);
@@ -431,7 +433,7 @@ static void t_sigreturn_not_in_pe(void)
 	c[1 + sizeof stub] = 0xc3;
 	pb_done(&p);
 	memset(&t, 0, sizeof t);
-	t.ok = kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &t.info, &t.obj);
+	t.ok = kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&t.info), &t.obj);
 	t.obj.file_header = &t.info;
 	CK(t.ok);
 	wk = kgenome_diag_walk_new();
@@ -449,11 +451,12 @@ static void t_sigreturn_not_in_pe(void)
 static void t_code_bytes_union(void)
 {
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	static const struct { uint64_t off, len; } sec[3] = { { 0x400, 0x200 }, { 0x1000, 0x100 }, { 0x500, 0x200 } };
 	unsigned i;
 
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	memset(&o, 0, sizeof o);
 	pi.valid = 1;
 	pi.sec_count = 3;
@@ -503,7 +506,7 @@ static void t_stub_order(void)
 	memcpy(p.b + p.sec_tab, p.b + p.sec_tab + 40, 40);
 	memcpy(p.b + p.sec_tab + 40, hdr, 40);
 	memset(&t, 0, sizeof t);
-	t.ok = kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &t.info, &t.obj);
+	t.ok = kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&t.info), &t.obj);
 	t.obj.file_header = &t.info;
 	CK(t.ok);
 	wk = kgenome_diag_walk_new();

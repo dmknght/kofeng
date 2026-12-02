@@ -37,6 +37,7 @@
 #include "../../libkofeng/kofcore/kofplatform.h"
 #include "../../libkofeng/scanners/scan.h"
 #include <kofmod/pe.h>
+#include "../info_itab.h"
 
 #define HDR     0x400u
 #define TXT     0x1000u
@@ -99,6 +100,7 @@ static uint64_t addr_of(const char *name)
 {
 	static uint8_t f[F_LEN];
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu *e;
@@ -109,7 +111,7 @@ static uint64_t addr_of(const char *name)
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = 4;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), &pi, &o) || !pi.valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(&pi), &o) || !pi.valid)
 		return 0;
 	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = f, .n = F_LEN, .info = &pi, .bud = &bud });
 	if (e) {

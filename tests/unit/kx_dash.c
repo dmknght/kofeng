@@ -29,6 +29,7 @@
 #include "../../kofexamine/kv_dash_dialog.c"
 #include "../../kofexamine/kv_props_table.c"
 #include "../../kofexamine/kv_props_tab.c"
+#include "../info_itab.h"
 
 /* What the rest of the viewer answers the Nucleo page and the strip: the object in hand, and the explanation run of an object (the real one is
  * kv_collect.c's, a scan). The stub hands back the test's run and records which object it was asked about. */
@@ -147,6 +148,7 @@ static void block_render(void)
 /* The pages are drawn from the data: the layout page's tables and counts, the symbol page's filter line and table. */
 static void page_render(void)
 {
+	itab_elf(&EI);
 	static const char *const names[3] = { "puts", "main", "exit" };
 	static const int undef[3] = { 1, 0, 1 };
 	struct view *v = calloc(1, sizeof *v);
@@ -161,9 +163,9 @@ static void page_render(void)
 	g_rows = 50;
 	hk_elf(&E, 1, 0, 0);
 	memset(&OB, 0, sizeof OB);
-	memset(&EI, 0, sizeof EI);
+	memset(&EI, 0, sizeof EI); itab_elf(&EI);
 	memset(&o, 0, sizeof o);
-	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), &EI, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(E.b, E.n), itab_elf(&EI), &o));
 	OB.buf = kof_buf_make(E.b, E.n);
 	OB.fmt = &FMT;
 	OB.info = &EI;
@@ -491,13 +493,14 @@ static void obj_of(struct object *o, struct hk_elf *e)
 {
 	struct kgenome_obj g;
 	static struct kgenome_elf_info info[2];
+	itab_elf(&info[0]); itab_elf(&info[1]);
 	static unsigned k;
 	struct kgenome_elf_info *i = &info[k++ & 1u];
 
 	memset(o, 0, sizeof *o);
 	memset(i, 0, sizeof *i);
 	memset(&g, 0, sizeof g);
-	CK(kgenome_elf_image_parse(kof_buf_make(e->b, e->n), i, &g));
+	CK(kgenome_elf_image_parse(kof_buf_make(e->b, e->n), itab_elf(i), &g));
 	o->buf = kof_buf_make(e->b, e->n);
 	o->fmt = &FMT;
 	o->info = i;

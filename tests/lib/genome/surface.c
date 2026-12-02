@@ -25,6 +25,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "../../info_itab.h"
 
 static int fails;
 
@@ -102,6 +103,7 @@ static void image_and_sweeps(void)
 	/* mov eax,60 ; xor edi,edi ; syscall */
 	static const uint8_t code[] = { 0xb8, 0x3c, 0, 0, 0, 0x31, 0xff, 0x0f, 0x05 };
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj obj;
 	struct kgenome_true_result tr;
 	struct kgenome_true_all ta;
@@ -112,10 +114,10 @@ static void image_and_sweeps(void)
 
 	buf.p = file;
 	buf.n = len;
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&obj, 0, sizeof obj);
 	CK(kgenome_elf_sniff(buf));
-	CK(kgenome_elf_image_parse(buf, &info, &obj));
+	CK(kgenome_elf_image_parse(buf, itab_elf(&info), &obj));
 	CK(info.valid);
 	CK(info.seg_count == 1);
 	CK(obj.arch == KGENOME_ARCH_X86_64);
@@ -154,6 +156,7 @@ static void formats_refuse_garbage(void)
 {
 	static uint8_t junk[256];
 	struct kgenome_pe_info pe;
+	itab_pe(&pe);
 	struct kgenome_obj obj;
 	struct kgenome_clr_meta meta;
 	struct kgenome_sec_decl sec[4];
@@ -166,11 +169,11 @@ static void formats_refuse_garbage(void)
 		junk[i] = (uint8_t)(i * 29u + 3u);
 	buf.p = junk;
 	buf.n = sizeof junk;
-	memset(&pe, 0, sizeof pe);
+	memset(&pe, 0, sizeof pe); itab_pe(&pe);
 	memset(&obj, 0, sizeof obj);
 	memset(&meta, 0, sizeof meta);
 	memset(&dir, 0, sizeof dir);
-	CK(!kgenome_pe_image_parse(buf, &pe, &obj));
+	CK(!kgenome_pe_image_parse(buf, itab_pe(&pe), &obj));
 	CK(!kgenome_clr_read(buf, 0, no_rva, NULL, &meta));
 	CK(kgenome_pe_layout_of(buf, sec, 4, &entry, &base, &dir) == 0u);
 }

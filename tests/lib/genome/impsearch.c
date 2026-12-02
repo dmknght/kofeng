@@ -15,6 +15,7 @@
 
 #include "hk.h"
 #include "callnames_img.h"
+#include "../../info_itab.h"
 
 static void rule(const char *const *names, uint32_t n, struct kgenome_impsearch *s)
 {
@@ -133,6 +134,7 @@ static void t_pe(int plus)
 {
 	static struct hk_pe P;
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_pe_imptab t;
 	struct kgenome_impsearch_req rq;
@@ -141,7 +143,7 @@ static void t_pe(int plus)
 	const char *names[3] = { n0, n1, n2 };
 
 	hk_pe(&P, plus);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	kgenome_pe_imptab_build(kof_buf_make(P.b, P.n), &pi, &t);
 	memset(&rq, 0, sizeof rq);
 	rq.file = kof_buf_make(P.b, P.n);
@@ -177,6 +179,7 @@ static void t_elf(void)
 {
 	static uint8_t b[CI_ELF_SIZE];
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_impsearch_req rq;
 	struct kgenome_impsearch S, R, E;
@@ -193,7 +196,7 @@ static void t_elf(void)
 	ci_w(b + 152, 11, 8);
 	ci_w(b + 160, 11, 8);
 	memcpy(b + 0x6e0, "/lib/ld.so", 11);
-	CK(kgenome_elf_image_parse(kof_buf_make(b, sizeof b), &ei, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(b, sizeof b), itab_elf(&ei), &o));
 	memset(&rq, 0, sizeof rq);
 	rq.file = kof_buf_make(b, sizeof b);
 	rq.elf = &ei;
@@ -211,7 +214,7 @@ static void t_elf(void)
 	kgenome_impsearch_free(&S, &lg);
 	/* the same bytes with no PT_INTERP: a static object - NONE, not an empty set; UNKNOWN, not NO */
 	ci_w(b + 56, 1, 2);
-	CK(kgenome_elf_image_parse(kof_buf_make(b, sizeof b), &ei, &o));
+	CK(kgenome_elf_image_parse(kof_buf_make(b, sizeof b), itab_elf(&ei), &o));
 	rq.lg = NULL;
 	CK(kgenome_impsearch_make(&rq, &S) == KGENOME_OK && S.state == KGENOME_IMPSEARCH_NONE && S.n == 0);
 	rule(NULL, 0, &E);

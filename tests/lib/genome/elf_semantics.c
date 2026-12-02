@@ -6,22 +6,26 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 static struct kgenome_elf_info I;
 
 static void reset(void)
 {
-	memset(&I, 0, sizeof I);
+	itab_elf(&I);
+	memset(&I, 0, sizeof I); itab_elf(&I);
 	I.valid = 1;
 }
 
 static void seg(uint32_t t)
 {
+	itab_elf(&I);
 	I.seg[I.seg_count++].type = t;
 }
 
 static void sec(const char *name, uint32_t type, uint64_t flags, uint64_t addr, uint64_t size)
 {
+	itab_elf(&I);
 	struct kgenome_elf_sec *s = &I.sec[I.sec_count++];
 
 	snprintf(s->name, sizeof s->name, "%s", name);
@@ -33,6 +37,7 @@ static void sec(const char *name, uint32_t type, uint64_t flags, uint64_t addr, 
 
 static void shape(void)
 {
+	itab_elf(&I);
 	struct kgenome_elf_shape s;
 
 	reset(); seg(1);
@@ -75,6 +80,7 @@ static void shape(void)
 
 static void entry(void)
 {
+	itab_elf(&I);
 	uint32_t i = 99;
 	uint64_t d = 99;
 

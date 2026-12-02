@@ -15,6 +15,7 @@
 
 #include "hk.h"
 #include "lineage_img.h"
+#include "../../info_itab.h"
 
 struct lg_link {
 	uint32_t child, parent;
@@ -183,11 +184,11 @@ static LA_UNUSED int lg_scan(struct lg_scan *sc, const struct lg_img *g, int tar
 
 	memset(sc, 0, sizeof *sc);
 	if (pe) {
-		if (!kgenome_pe_image_parse(kof_buf_make(g->b, g->n), &sc->pi, &sc->obj))
+		if (!kgenome_pe_image_parse(kof_buf_make(g->b, g->n), itab_pe(&sc->pi), &sc->obj))
 			return 0;
 		sc->obj.file_header = &sc->pi;
 	} else {
-		if (!kgenome_elf_image_parse(kof_buf_make(g->b, g->n), &sc->ei, &sc->obj))
+		if (!kgenome_elf_image_parse(kof_buf_make(g->b, g->n), itab_elf(&sc->ei), &sc->obj))
 			return 0;
 		sc->obj.file_header = &sc->ei;
 	}

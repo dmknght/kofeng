@@ -26,6 +26,7 @@
  * usage: diag_properties
  */
 #include "../../fuzz/diag/diag_seed.h"
+#include "../../info_itab.h"
 
 static uint64_t mix(uint64_t h, uint64_t v)
 {
@@ -113,7 +114,9 @@ static uint64_t nodes_seen;
 static uint64_t bin_sig(const uint8_t *img, size_t n, int pe, int et_rel)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_diag_scan *s;
 	struct kgenome_diag_inputs in;
@@ -122,9 +125,9 @@ static uint64_t bin_sig(const uint8_t *img, size_t n, int pe, int et_rel)
 
 	(void)et_rel;
 	memset(&o, 0, sizeof o);
-	memset(&ei, 0, sizeof ei);
-	memset(&pi, 0, sizeof pi);
-	if (pe ? !kgenome_pe_image_parse(kof_buf_make(img, n), &pi, &o) : !kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &o))
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	if (pe ? !kgenome_pe_image_parse(kof_buf_make(img, n), itab_pe(&pi), &o) : !kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &o))
 		return 2;
 	o.file_header = pe ? (const void *)&pi : (const void *)&ei;
 	kgenome_budget_default(&bud, n, kgenome_diag_code_bytes(&o, n));
@@ -307,6 +310,7 @@ static void p2(void)
 		unsigned p[4], k;
 		size_t n;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_diag_scan *s;
 		uint32_t cnt;
@@ -337,8 +341,8 @@ static void p2(void)
 		}
 		n = ds_elf64(img, &code, 0x3e);
 		memset(&o, 0, sizeof o);
-		memset(&ei, 0, sizeof ei);
-		CK(kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &o));
+		memset(&ei, 0, sizeof ei); itab_elf(&ei);
+		CK(kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &o));
 		o.file_header = &ei;
 		s = kgenome_diag_scan_with(&o, img, n, KGENOME_DIAG_RUN_SYSCALL);
 		CK(s != NULL);
@@ -399,6 +403,7 @@ static void p3_p4(void)
 
 	for (i = 0; i < DS_NPROG; i++) {
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		size_t n;
 		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
@@ -412,8 +417,8 @@ static void p3_p4(void)
 		ds_prog(&code, i);
 		n = ds_elf64(img, &code, 0x3e);
 		memset(&o, 0, sizeof o);
-		memset(&ei, 0, sizeof ei);
-		CK(kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &o));
+		memset(&ei, 0, sizeof ei); itab_elf(&ei);
+		CK(kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &o));
 		o.file_header = &ei;
 		memset(&f1, 0, sizeof f1);
 		memset(&f2, 0, sizeof f2);
@@ -459,6 +464,7 @@ static void p3_p4(void)
 static uint64_t walk_sig(const uint8_t *img, size_t n, int cap, uint32_t *nodes, int *had_trace)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_diag_scan *s;
 	struct kgenome_diag_inputs in;
@@ -467,9 +473,9 @@ static uint64_t walk_sig(const uint8_t *img, size_t n, int cap, uint32_t *nodes,
 	uint64_t h = 1;
 
 	memset(&o, 0, sizeof o);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&f, 0, sizeof f);
-	if (!wk || !kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &o)) {
+	if (!wk || !kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &o)) {
 		kgenome_diag_walk_free(wk);
 		return 2;
 	}

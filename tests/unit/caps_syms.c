@@ -44,6 +44,7 @@
 #include "../../libkofeng/kofcore/kofmod/elf.h"
 #include <celllysis/trueline.h>
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_parse.h"
+#include "view_rel.h"
 
 static unsigned char view[1u << 22];
 static uint8_t img[1u << 23];
@@ -54,6 +55,9 @@ static int parse_img(uint64_t len)
 	const struct kof_parser *pl;
 	uint32_t np, i;
 	kof_buf buf;
+	static struct view_held held;
+
+	view_held_drop(&held, view);
 
 	memset(view, 0, sizeof view);
 	memset(&ctx, 0, sizeof ctx);
@@ -62,8 +66,10 @@ static int parse_img(uint64_t len)
 	pl = kof_parser_list(&np);
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) &&
-		    pl[i].parse && pl[i].parse(buf, view, &ctx))
+		    pl[i].parse && pl[i].parse(buf, view, &ctx)) {
+			view_held_set(&held, &ctx);
 			return 1;
+		}
 	return 0;
 }
 

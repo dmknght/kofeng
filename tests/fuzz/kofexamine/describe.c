@@ -16,6 +16,7 @@
 
 #include "../../../kofexamine/kofinspect_private.h"
 #include "../../lib/fuzz_drv.h"
+#include "../../info_itab.h"
 
 struct lines {
 	unsigned n, bad;
@@ -138,7 +139,9 @@ static int tool_run(struct fz_ctx *c, const uint8_t *in, size_t n)
 {
 	static const struct kof_inspect_style st = { "<I>", "<L>", "<W>", "</>" };
 	static struct kgenome_elf_info el;
+	itab_elf_fz(&el);
 	static struct kgenome_pe_info pe;
+	itab_pe_fz(&pe);
 	struct kof_obj_ctx ctx;
 	struct lines l;
 	uint64_t off = 0, size = 0;
@@ -157,7 +160,7 @@ static int tool_run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	memset(&ctx, 0, sizeof ctx);
 
 	/* an ELF description: names, sizes and counts from the bytes; the name arrays are terminated as the parser leaves them */
-	memset(&el, 0, sizeof el);
+	memset(&el, 0, sizeof el); itab_elf_fz(&el);
 	el.sec_count = in[16] < 8 ? in[16] : (uint32_t)in[16] * 0x01010101u;
 	el.seg_count = in[17] < 8 ? in[17] : (uint32_t)in[17] * 0x01010101u;
 	for (i = 0; i < 4; i++) {
@@ -179,7 +182,7 @@ static int tool_run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	fz_digest(c, l.h ^ l.n);
 
 	/* a PE description, and the CLR block */
-	memset(&pe, 0, sizeof pe);
+	memset(&pe, 0, sizeof pe); itab_pe_fz(&pe);
 	pe.linker_major = in[19]; pe.linker_minor = in[20];
 	pe.clr_len = (flags & 8) ? 72u : 0u; pe.clr_major = in[21]; pe.clr_minor = in[22]; pe.clr_flags = in[23];
 	for (i = 0; i < sizeof pe.clr_version - 1u; i++)

@@ -32,6 +32,7 @@
 #include <kgenome.h>
 #include <genotype/image/fntab.h>
 #include <genotype/image/elf_image.h>
+#include "../../info_itab.h"
 
 static int fails;
 static unsigned long checks;
@@ -45,7 +46,7 @@ static int parse(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei, stru
 {
 	memset(ei, 0, sizeof *ei);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), ei, o))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(ei), o))
 		return 0;
 	o->file_header = ei;
 	return 1;
@@ -186,6 +187,7 @@ static void t_section_lies_segment_does_not(void)
 		{ "evil_fn", EBASE + FAKE_OFF, 8, 2 },
 	};
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	uint32_t n;
@@ -219,6 +221,7 @@ static void t_segment_edge(void)
 		{ "edge_out_fn", EBASE + SEG0_LEN,      1, 2 },   /* first byte of segment 1 / .fake_text */
 	};
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	uint32_t n;
@@ -248,6 +251,7 @@ static void t_no_segment_at_all(void)
 		{ "orphan_fn", FAR_VA, 8, 2 },     /* shndx 2: SHF_EXECINSTR is set, VA is not covered by anything */
 	};
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	uint32_t n;

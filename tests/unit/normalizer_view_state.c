@@ -32,6 +32,8 @@
 #include "../../libkofeng/scanners/objsrc.h"
 #include "../../libkofeng/kofcore/kofmod/elf.h"
 #include "../../libkofeng/kofcore/kofmod/pe.h"
+#include "../info_itab.h"
+#include "view_rel.h"
 
 /* ---- bit maps -------------------------------------------------------------------- */
 
@@ -118,12 +120,17 @@ static int parse_ctx(const uint8_t *b, uint64_t n, struct kof_obj_ctx *ctx)
 	const struct kof_parser *pl;
 	uint32_t np, i;
 
+	static struct view_held held;
+
+	view_held_drop(&held, view_buf);
 	memset(ctx, 0, sizeof *ctx);
 	pl = kof_parser_list(&np);
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(kof_buf_make(b, n)) && pl[i].parse &&
-		    pl[i].parse(kof_buf_make(b, n), view_buf, ctx))
+		    pl[i].parse(kof_buf_make(b, n), view_buf, ctx)) {
+			view_held_set(&held, ctx);
 			return 1;
+		}
 	return 0;
 }
 
@@ -231,7 +238,9 @@ static void keep_of_real_objects(void)
 static void keep_exec_edges(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kof_obj_ctx ctx;
 	struct kof_src_region r[3];
 	uint8_t keep[1u << 8];
@@ -264,7 +273,8 @@ static void keep_exec_edges(void)
 		     "byte %u", i);
 	/* no section table: the whole of CODE stays as it was */
 	{
-		struct kgenome_elf_info none = ei;
+		struct kgenome_elf_info none;
+		itab_elf_copy(&none, &ei);
 
 		none.sec_count = 0;
 		memset(keep, 0xff, sizeof keep);
@@ -277,7 +287,8 @@ static void keep_exec_edges(void)
 	}
 	/* a section that cannot be placed gives nothing back, one of size 2^64-1 is clipped */
 	{
-		struct kgenome_elf_info hs = ei;
+		struct kgenome_elf_info hs;
+		itab_elf_copy(&hs, &ei);
 		unsigned k;
 
 		for (k = 0; k < hs.sec_count && k < KGENOME_ELF_MAX_SECTIONS; k++) {
@@ -291,7 +302,7 @@ static void keep_exec_edges(void)
 		sx_norm_keep_exec(keep, n, &hs, r, 1);
 		for (i = 176; i < 339u; i++)
 			NCKF(!bit(keep, i), "byte %u of a code region whose section is past the object", i);
-		hs = ei;
+		itab_elf_copy(&hs, &ei);
 		for (k = 0; k < hs.sec_count && k < KGENOME_ELF_MAX_SECTIONS; k++)
 			if (kgenome_elf_sec_is_code(&hs.sec[k]))
 				hs.sec[k].file_size = UINT64_MAX;
@@ -306,7 +317,8 @@ static void keep_exec_edges(void)
 	 * program rewrites at run time is not an instruction stream only, so it is narrowed like
 	 * any other data instead of kept whole). */
 	{
-		struct kgenome_elf_info hs = ei;
+		struct kgenome_elf_info hs;
+		itab_elf_copy(&hs, &ei);
 		unsigned k;
 
 		for (k = 0; k < hs.sec_count && k < KGENOME_ELF_MAX_SECTIONS; k++)
@@ -331,7 +343,8 @@ static void keep_exec_edges(void)
 	for (i = 0; i < n; i++)
 		NCKF(bit(keep, i) == !(i >= at.code_off && i < at.code_off + 512u), "pe byte %u", i);
 	{
-		struct kgenome_pe_info hp = pi;
+		struct kgenome_pe_info hp;
+		itab_pe_copy(&hp, &pi);
 		unsigned k;
 
 		for (k = 0; k < hp.sec_count && k < KGENOME_PE_MAX_SECTIONS; k++)
@@ -369,15 +382,26 @@ static void keep_exec_edges(void)
 
 /* ---- what a source carries ------------------------------------------------------------- */
 
+/* a heap block of its own for a declaration to take */
+static void *memdup_own(const void *p, size_t n)
+{
+	void *q = malloc(n);
+
+	if (q)
+		memcpy(q, p, n);
+	return q;
+}
+
 static void source_declarations(void)
 {
 	struct kof_objsrc *s = kof_src_heap(malloc(64), 64), *none = NULL;
 	uint8_t info[48], syms[32];
 	struct kof_src_desc d, *got;
 	const struct kof_src_desc *g2;
-	struct kof_src_region reg[3];
+	struct kof_src_region *reg;
 	const struct kof_src_region *rp = NULL;
-	struct kgenome_func fn[2], *fp;
+	struct kgenome_func_set fs;
+	struct kgenome_func *fp;
 	uint32_t n;
 	uint8_t st = 9, sf = 9;
 	const uint8_t *sp;
@@ -403,13 +427,24 @@ static void source_declarations(void)
 	kof_src_declare_fmt(none, 3);
 	kof_src_declare_entry(none, 3);
 	kof_src_declare_lang(none, 1, 2);
-	kof_src_declare_syms(none, syms, 4);
-	kof_src_declare_funcs(none, fn, 1);
+	{
+		uint8_t *ts = malloc(4);
+		struct kgenome_func_set tf;
+
+		memset(&tf, 0, sizeof tf);
+		tf.v = malloc(sizeof *tf.v);
+		tf.n = 1;
+		kof_src_declare_syms(none, &ts, 4);
+		kof_src_declare_funcs(none, &tf);
+		CK(ts != NULL && tf.v != NULL && tf.n == 1u);   /* a NULL source takes nothing: the caller still owns both */
+		free(ts);
+		free(tf.v);
+	}
 	kof_src_label(none, (const uint8_t *)"x", 1);
 	CK(kof_src_desc_of(none) == NULL && kof_src_kind_of(none) == 0 && kof_src_entry_of(none) == KOF_ENTRY_NONE);
 	CK(kof_src_label_of(none)[0] == 0 && kof_src_buf(none).p == NULL);
 
-	/* a description is COPIED: the caller's struct and its info may change after */
+	/* a description is TAKEN (2026-12-02): the block is the source's and `info` of the struct is NULL after; the caller's own bytes may change */
 	for (i = 0; i < sizeof info; i++)
 		info[i] = (uint8_t)(i * 3u + 1u);
 	memset(&d, 0, sizeof d);
@@ -417,9 +452,10 @@ static void source_declarations(void)
 	d.arch = 5;
 	d.subtype = 2;
 	d.entry_off = 0x1234;
-	d.info = info;
+	d.info = memdup_own(info, sizeof info);
 	d.info_len = sizeof info;
 	kof_src_declare_desc(s, &d);
+	CK(d.info == NULL);
 	got = (struct kof_src_desc *)(void *)(uintptr_t)kof_src_desc_of(s);
 	CK(got != NULL && got->fmt == KOF_FMT_ELF && got->arch == 5 && got->subtype == 2);
 	CK(got && got->entry_off == 0x1234u && got->info_len == sizeof info);
@@ -428,6 +464,7 @@ static void source_declarations(void)
 	CK(got && ((const uint8_t *)got->info)[0] == 1u);
 	/* a second declaration REPLACES it, a malformed one is ignored */
 	d.entry_off = 99;
+	d.info = memdup_own(info, 16);
 	d.info_len = 16;
 	kof_src_declare_desc(s, &d);
 	g2 = kof_src_desc_of(s);
@@ -435,59 +472,87 @@ static void source_declarations(void)
 	d.info = NULL;
 	kof_src_declare_desc(s, &d);
 	CK(kof_src_desc_of(s) && kof_src_desc_of(s)->entry_off == 99u);
-	d.info = info;
+	d.info = info;       /* a stack block with no length: nothing is taken, nothing freed */
 	d.info_len = 0;
 	kof_src_declare_desc(s, &d);
 	CK(kof_src_desc_of(s)->entry_off == 99u);
 	kof_src_declare_desc(s, NULL);
 	CK(kof_src_desc_of(s)->entry_off == 99u);
 
-	/* regions: copied, whatever their number, with the vocabulary they are in */
+	/* regions: TAKEN, whatever their number, with the vocabulary they are in */
+	reg = malloc(3 * sizeof *reg);
+	CK(reg != NULL);
+	if (!reg)
+		return;
 	for (i = 0; i < 3u; i++) {
 		reg[i].mask = 1u << (i + 1u);
 		reg[i].off = 10u * i;
 		reg[i].len = 5u;
 	}
-	kof_src_declare_regions(s, KOF_FMT_PE, reg, 3);
-	reg[0].off = 777;
+	kof_src_declare_regions(s, KOF_FMT_PE, &reg, 3);
+	CK(reg == NULL);                        /* the source owns it now: no second copy */
 	n = kof_src_regions_of(s, &rp);
 	CK(n == 3 && rp && rp[0].off == 0 && rp[2].off == 20u && kof_src_region_fmt_of(s) == KOF_FMT_PE);
 	{
-		struct kof_src_region many[40];
+		struct kof_src_region *many = malloc(40 * sizeof *many), *mine;
 
-		for (i = 0; i < 40u; i++) {
-			many[i].mask = 2u;
-			many[i].off = i;
-			many[i].len = 1;
+		CK(many != NULL);
+		if (many) {
+			mine = many;
+			for (i = 0; i < 40u; i++) {
+				many[i].mask = 2u;
+				many[i].off = i;
+				many[i].len = 1;
+			}
+			/* a table is as long as the producer's: it used to be clipped to sixteen, silently, and the
+			 * extents past them were not in the view (norm_defect_engine N3) */
+			kof_src_declare_regions(s, KOF_FMT_ELF, &many, 40);
+			CK(many == NULL);
+			CK(kof_src_regions_of(s, &rp) == 40u && rp[39].off == 39u && rp[0].off == 0u);
+			(void)mine;     /* the shrink to n may move it; the address is not part of the contract */
 		}
-		/* a table is as long as the producer's: it used to be clipped to sixteen, silently, and the
-		 * extents past them were not in the view (norm_defect_engine N3) */
-		CK(kof_src_declare_regions(s, KOF_FMT_ELF, many, 40) == 1);
-		CK(kof_src_regions_of(s, &rp) == 40u && rp[39].off == 39u && rp[0].off == 0u);
-		CK(kof_src_declare_regions(s, KOF_FMT_PE, NULL, 3) == 1);       /* no table: unchanged */
+		kof_src_declare_regions(s, KOF_FMT_PE, NULL, 3);        /* no table: unchanged */
 		CK(kof_src_regions_of(s, NULL) == 40u && kof_src_region_fmt_of(s) == KOF_FMT_ELF);
 	}
 
-	/* symbols and functions: copied, replaced, refused when empty */
-	for (i = 0; i < sizeof syms; i++)
-		syms[i] = (uint8_t)i;
-	kof_src_declare_syms(s, syms, sizeof syms);
-	syms[0] = 0xff;
-	sp = kof_src_syms_of(s, &n);
-	CK(sp && n == sizeof syms && sp[0] == 0 && sp[31] == 31u);
-	kof_src_declare_syms(s, syms, 0);
-	kof_src_declare_syms(s, NULL, 8);
-	CK(kof_src_syms_of(s, &n) == sp && n == sizeof syms);
-	kof_src_declare_syms(s, syms, 16);
-	CK(kof_src_syms_of(s, &n) && n == 16u);
-	memset(fn, 0, sizeof fn);
-	fn[0].off = 5; fn[0].len = 9; fn[1].off = 50; fn[1].len = 20; fn[1].shndx = 3;
-	kof_src_declare_funcs(s, fn, 2);
-	fn[0].off = 0;
+	/* symbols and functions: taken, replaced, nothing taken when empty */
+	{
+		uint8_t *sy = malloc(sizeof syms);
+
+		CK(sy != NULL);
+		if (!sy)
+			return;
+		for (i = 0; i < sizeof syms; i++)
+			sy[i] = (uint8_t)i;
+		kof_src_declare_syms(s, &sy, sizeof syms);
+		CK(sy == NULL);
+		sp = kof_src_syms_of(s, &n);
+		CK(sp && n == sizeof syms && sp[0] == 0 && sp[31] == 31u);
+		sy = malloc(sizeof syms);
+		CK(sy != NULL);
+		if (!sy)
+			return;
+		kof_src_declare_syms(s, &sy, 0);                /* n 0: nothing taken, the caller keeps it */
+		CK(sy != NULL);
+		kof_src_declare_syms(s, NULL, 8);
+		CK(kof_src_syms_of(s, &n) == sp && n == sizeof syms);
+		kof_src_declare_syms(s, &sy, 16);
+		CK(sy == NULL && kof_src_syms_of(s, &n) && n == 16u);
+	}
+	memset(&fs, 0, sizeof fs);
+	fs.v = calloc(2, sizeof *fs.v);
+	CK(fs.v != NULL);
+	if (!fs.v)
+		return;
+	fs.n = 2;
+	fs.v[0].off = 5; fs.v[0].len = 9; fs.v[1].off = 50; fs.v[1].len = 20; fs.v[1].shndx = 3;
+	fp = fs.v;
+	kof_src_declare_funcs(s, &fs);
+	CK(fs.v == NULL && fs.n == 0);          /* the source holds the set's table; the rest of the set stays the caller's */
 	fp = (struct kgenome_func *)(void *)(uintptr_t)kof_src_funcs_of(s, &n);
 	CK(fp && n == 2u && fp[0].off == 5u && fp[1].shndx == 3u);
-	kof_src_declare_funcs(s, fn, 0);
-	kof_src_declare_funcs(s, NULL, 2);
+	kof_src_declare_funcs(s, &fs);                  /* an empty set takes nothing */
+	kof_src_declare_funcs(s, NULL);
 	CK(kof_src_funcs_of(s, &n) == fp && n == 2u);
 
 	/* kind, format, language, entry */
@@ -555,7 +620,7 @@ static struct kof_objsrc *normalised_child(int with_desc, uint32_t level)
 	if (with_desc) {
 		memset(&d, 0, sizeof d);
 		d.fmt = KOF_FMT_ELF;
-		d.info = info;
+		d.info = memdup_own(info, sizeof info);
 		d.info_len = sizeof info;
 		kof_src_declare_desc(k, &d);
 	}

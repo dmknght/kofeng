@@ -46,7 +46,7 @@
 /* struct kgenome_starts, carried by the view below. */
 #include <genotype/image/image_starts.h>
 
-#define KGENOME_PE_INFO_VERSION 1
+#define KGENOME_PE_INFO_VERSION 2
 
 /*
  * WHICH LAYOUT THE BYTES ARE IN, and it is the caller who says.
@@ -214,11 +214,17 @@ enum {
  * hiding: the corpus available here is eight files, where ELF's numbers came from
  * 556. Observed section counts run 3 to 7, which says nothing about the tail.
  *
- * 96 is used because it is the Windows loader's own limit on the number of
+ * 96 was used because it is the Windows loader's own limit on the number of
  * sections in an image, so a clamp there cannot truncate a file that would load.
- * A bound taken from the format beats a bound guessed from a small sample.
+ *
+ * THE TABLE IS THE CALLER'S AND SIZED TO THE FILE (2026-12-02): `sec` and its capacity `sec_cap` are supplied before the parse
+ * (kgenome_pe_info_bind) and kgenome_pe_tabs_need says how many the file can fill. 256 is a DENIAL-OF-SERVICE BOUND and nothing
+ * else (owner, 2026-12-02): the loader refuses an image past 96, but a file the loader refuses is still a file to be scanned (an object file
+ * keeps thousands), and what the bound limits is what every later reader of the table pays. A header states the count in 16 bits, so the
+ * parse is bounded by min(65535, file size / 40) whatever this says. A table declared past it, or past the caller's capacity, is CUT and
+ * KGENOME_PE_ANOM_NSEC_CLAMPED says so.
  */
-#define KGENOME_PE_MAX_SECTIONS 96
+#define KGENOME_PE_MAX_SECTIONS 256
 
 /*
  * A section name is eight bytes in an image, and is not required to be NUL
@@ -547,7 +553,14 @@ struct kgenome_pe_info {
 	uint32_t sec_count;
 	uint32_t _pad1;
 	struct kgenome_pe_dir dir[KGENOME_PE_DIR_COUNT];
-	struct kgenome_pe_sec sec[KGENOME_PE_MAX_SECTIONS];
+	/* THE SECTION TABLE, SUPPLIED BY THE CALLER (kgenome_pe_info_bind): sec_count entries of a capacity sec_cap, read-only to a reader. A caller-owned
+	 * field like `layout` below: saved across the parse's wipe, never set by it. A struct assignment copies the POINTER, not the table: a copy of a
+	 * view is kgenome_pe_info_copy, into storage of its own. */
+	struct kgenome_pe_sec *sec;
+	uint32_t sec_cap;
+	uint32_t _pad_sec;
+	/* kgenome_tab_tag(this view), set by bind: proof the pointer above was bound TO THIS VIEW (see kgenome_elf_info.tab_tag) */
+	uint64_t tab_tag;
 
 	/*
 	 * enum kgenome_pe_layout. INPUT: set by the caller before the parse runs,

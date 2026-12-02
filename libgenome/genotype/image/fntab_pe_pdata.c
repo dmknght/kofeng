@@ -225,7 +225,7 @@ void kgenome_fntab_pdata(kof_buf file, const struct kgenome_pe_info *p, struct k
 				int mapped = 0;
 
 				/* only a parent in a code section that the file holds no byte of is an orphan; a parent RVA in no section is a bad record (refused) */
-				for (k = 0; k < p->nsec && k < KGENOME_PE_MAX_SECTIONS; k++)
+				for (k = 0; k < p->sec_count && k < KGENOME_PE_MAX_SECTIONS; k++)
 					if (kgenome_pe_sec_is_code(p, &p->sec[k]) && pb >= p->sec[k].mem_rva && pb - p->sec[k].mem_rva < p->sec[k].mem_size &&
 					    pb - p->sec[k].mem_rva >= p->sec[k].file_size)
 						mapped = 1;

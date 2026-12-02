@@ -72,6 +72,9 @@ void oc_pend_clear(struct kof_scanner *sc)
 	sc->pend.n_syms = 0;
 	kgenome_funcs_free(&sc->pend.funcs);
 	sc->pend.n_fixed = 0;
+	if (sc->pend.desc_set)
+		free(sc->pend.desc.info);       /* a description no child took */
+	sc->pend.desc.info = NULL;
 	sc->pend.desc_set = 0;
 	sc->pend.derived_by = NULL;
 	sc->pend.superseded = 0;
@@ -333,8 +336,10 @@ static void kid_declare_cipher(struct kof_scanner *sc, struct kof_objsrc *kid)
 	const uint64_t n = kof_src_buf(kid).n;
 
 	if (sc->pend.cipher_emu) {
-		if (sc->emu.n_cipher && !kof_src_declare_cipher(kid, sc->emu.cipher, sc->emu.n_cipher))
-			oc_scan_limit(sc);
+		if (sc->emu.n_cipher) {
+			kof_src_declare_cipher(kid, &sc->emu.cipher, sc->emu.n_cipher);
+			sc->emu.n_cipher = 0;
+		}
 		sc->obj.emu.cipher_decrypted += sc->emu.cipher_done;
 		sc->pend.cipher_emu = 0;
 		return;
@@ -350,7 +355,7 @@ static void kid_declare_cipher(struct kof_scanner *sc, struct kof_objsrc *kid)
 			return;
 		v = malloc((size_t)k * sizeof *v);
 		if (!v) {
-			oc_scan_limit(sc);
+			oc_scan_limit(sc);      /* a table not made is said, never dropped */
 			return;
 		}
 		for (i = 0, k = 0; i < sc->pend.n_sec; i++) {
@@ -362,9 +367,8 @@ static void kid_declare_cipher(struct kof_scanner *sc, struct kof_objsrc *kid)
 			v[k].len = d->vsize < n - d->rva ? d->vsize : n - d->rva;
 			k++;
 		}
-		if (!kof_src_declare_cipher(kid, v, k))
-			oc_scan_limit(sc);
-		free(v);
+		kof_src_declare_cipher(kid, &v, k);
+		free(v);        /* NULL when the child took it */
 	}
 }
 
@@ -499,32 +503,35 @@ if (sc->pend.fmt) {
 if (!sc->pend.n_rgn && sc->pend.n_sec && sc->pend.image)
 	decl_sec_to_regions(sc, sc->pend.as_fmt ? sc->pend.as_fmt
 						: sc->pend.img_fmt);
+/* THE CHILD TAKES THE TABLES (kof_src_declare_*): the pending buffer is the child's from here, so what the scanner kept for it is
+ * given up with it (cap 0, the kept charge back) and the next producer grows a new one. */
 if (sc->pend.n_rgn) {
-	if (!kof_src_declare_regions(kid, sc->pend.rgn_fmt, sc->pend.rgn,
-				     sc->pend.n_rgn))
-		oc_scan_limit(sc);      /* the child carries no table: said, not dropped */
+	kof_src_declare_regions(kid, sc->pend.rgn_fmt, &sc->pend.rgn, sc->pend.n_rgn);
+	sc->pend.rgn_cap = 0;
 	sc->pend.n_rgn = 0;
 	sc->pend.rgn_fmt = 0;
 }
 kid_declare_cipher(sc, kid);
 if (sc->pend.n_syms) {
-	if (!kof_src_declare_syms(kid, sc->pend.syms, sc->pend.n_syms))
-		oc_scan_limit(sc);      /* the child carries no symbols: said, not dropped (engine_defect2 E2) */
+	kof_src_declare_syms(kid, &sc->pend.syms, sc->pend.n_syms);
+	if (!sc->pend.syms) {
+		/* the buffer left the scanner (the child owns it now, charged with its record in kid_charge): the scanner's kept charge goes back */
+		oc_kept_give(sc, sc->pend.syms_cap);
+		sc->pend.syms_cap = 0;
+	}
 	sc->pend.n_syms = 0;
 }
 if (sc->pend.funcs.n) {
-	if (!kof_src_declare_funcs(kid, sc->pend.funcs.v, sc->pend.funcs.n))
-		oc_scan_limit(sc);      /* the child carries no functions: said, not dropped */
+	kof_src_declare_funcs(kid, &sc->pend.funcs);
 	kgenome_funcs_free(&sc->pend.funcs);
 }
 if (sc->pend.n_fixed) {
-	if (!kof_src_declare_fixed(kid, sc->pend.fixed, sc->pend.n_fixed))
-		oc_scan_limit(sc);      /* the child carries no fixed units: said, not dropped */
+	kof_src_declare_fixed(kid, &sc->pend.fixed, sc->pend.n_fixed);
+	sc->pend.fixed_cap = 0;
 	sc->pend.n_fixed = 0;
 }
 if (sc->pend.desc_set) {
-	if (!kof_src_declare_desc(kid, &sc->pend.desc))
-		oc_scan_limit(sc);      /* the child carries no image description, and is raw: said */
+	kof_src_declare_desc(kid, &sc->pend.desc);      /* the child takes the block: pend.desc.info is NULL after */
 	sc->pend.desc_set = 0;
 }
 /*
@@ -728,7 +735,16 @@ uint64_t oc_kid_cost(void)
 static int kid_charge(struct kof_scanner *sc, struct kof_objsrc *kid)
 {
 	uint64_t cost = oc_kid_cost();
+	const uint64_t tables = kof_src_tables_cost(kid);
 
+	/* THE TABLES THE CHILD OWNS ARE CHARGED WITH ITS RECORD (UNCHARGED-TABLES, 2026-12-02): a ledger that cannot hold them
+	 * drops them, said (Limit), and the child still arrives - the one a record that does not fit is refused for. */
+	if (tables && cost + tables > oc_scan_room(sc)) {
+		kof_src_drop_tables(kid);
+		OC_LIMIT(sc, "the child's tables over the ledger, it arrives without them");
+	} else {
+		cost += tables;
+	}
 	if (cost > oc_scan_room(sc))
 		return 0;
 	scan_charge(sc, cost);

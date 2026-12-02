@@ -37,13 +37,21 @@ static int kof_parser_never_sniffs(kof_buf b);
  */
 static int elf_parse_thunk(kof_buf b, void *v, struct kof_obj_ctx *c)
 {
-	return kof_elf_parse(b, (struct kgenome_elf_info *)v, c);
+	return kof_elf_view_parse(b, (struct kof_elf_view *)v, c);
 }
 
 static int pe_parse_thunk(kof_buf b, void *v, struct kof_obj_ctx *c)
 {
-	return kof_pe_parse(b, (struct kgenome_pe_info *)v, c);
+	return kof_pe_view_parse(b, (struct kof_pe_view *)v, c);
 }
+
+/* The handles of the ELF and PE views (kof_view_ops): the account and the release of the table block; they have no rows to walk (`next` is NULL: oc_view_next answers none, as for any format without a table). */
+static struct kof_view_mem *elf_view_mem(void *v) { return &((struct kof_elf_view *)v)->mem; }
+static void elf_view_release(void *v) { kof_elf_view_release((struct kof_elf_view *)v); }
+static struct kof_view_mem *pe_view_mem(void *v) { return &((struct kof_pe_view *)v)->mem; }
+static void pe_view_release(void *v) { kof_pe_view_release((struct kof_pe_view *)v); }
+static uint32_t elf_view_refused(const void *v) { return ((const struct kof_elf_view *)v)->refused; }
+static uint32_t pe_view_refused(const void *v) { return ((const struct kof_pe_view *)v)->refused; }
 
 static int gzip_parse_thunk(kof_buf b, void *v, struct kof_obj_ctx *c)
 {
@@ -391,6 +399,8 @@ const struct kof_view_ops *kof_view_ops_of(uint8_t format)
 						    kof_docole_row };
 	static const struct kof_view_ops rar = { kof_rar_mem, rar_release_thunk, kof_rar_row };
 	static const struct kof_view_ops sz = { kof_7z_mem, sevenzip_release_thunk, kof_7z_row };
+	static const struct kof_view_ops elf = { elf_view_mem, elf_view_release, NULL, (uint32_t)sizeof(struct kgenome_elf_info), elf_view_refused };
+	static const struct kof_view_ops pe = { pe_view_mem, pe_view_release, NULL, (uint32_t)sizeof(struct kgenome_pe_info), pe_view_refused };
 
 	switch (format) {
 	case KOF_FMT_ZIP: case KOF_FMT_DOCZIP: return &zip;
@@ -403,6 +413,8 @@ const struct kof_view_ops *kof_view_ops_of(uint8_t format)
 	case KOF_FMT_DOCOLE:                   return &docole;
 	case KOF_FMT_RAR:                      return &rar;
 	case KOF_FMT_7Z:                       return &sz;
+	case KOF_FMT_ELF:                      return &elf;
+	case KOF_FMT_PE:                       return &pe;
 	default:                               return NULL;
 	}
 }
@@ -627,12 +639,12 @@ static const char *kof_parser_no_region_name(uint32_t bit)
 }
 
 static const struct kof_parser formats[] = {
-	{ KOF_FMT_ELF, (uint32_t)sizeof(struct kgenome_elf_info),
+	{ KOF_FMT_ELF, (uint32_t)sizeof(struct kof_elf_view),
 	  kgenome_elf_sniff, elf_parse_thunk,
 	  kof_elf_region_bits, KOF_ELF_REGION_COUNT,
 	  kof_elf_region_name, kof_elf_anomaly_name, anom_elf,
 	  embed_elf, 0u },
-	{ KOF_FMT_PE, (uint32_t)sizeof(struct kgenome_pe_info),
+	{ KOF_FMT_PE, (uint32_t)sizeof(struct kof_pe_view),
 	  kgenome_pe_sniff, pe_parse_thunk,
 	  kof_pe_region_bits, KOF_PE_REGION_COUNT,
 	  kof_pe_region_name, kof_pe_anomaly_name, anom_pe,

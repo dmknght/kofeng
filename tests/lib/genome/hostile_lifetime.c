@@ -35,6 +35,7 @@
 #include <pthread.h>
 
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 /* ---- 1: the free rules ---------------------------------------------------------------------------- */
 
@@ -69,6 +70,7 @@ static int free_twice_imptab(void *arg)
 {
 	static struct hk_pe pe;
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_pe_imptab t;
 	kof_buf f;
@@ -76,7 +78,7 @@ static int free_twice_imptab(void *arg)
 	(void)arg;
 	hk_pe(&pe, 0);
 	f = kof_buf_make(pe.b, pe.n);
-	if (!kgenome_pe_image_parse(f, &pi, &o))
+	if (!kgenome_pe_image_parse(f, itab_pe(&pi), &o))
 		return 2;
 	kgenome_pe_imptab_build(f, &pi, &t);
 	if (!t.v)
@@ -94,6 +96,7 @@ static int free_twice_relocs(void *arg)
 {
 	static struct hk_elf e;
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_elf_relocs rt;
 	kof_buf f;
@@ -101,7 +104,7 @@ static int free_twice_relocs(void *arg)
 	(void)arg;
 	hk_elf(&e, 1, 0, 1);
 	f = kof_buf_make(e.b, e.n);
-	if (!kgenome_elf_image_parse(f, &ei, &o))
+	if (!kgenome_elf_image_parse(f, itab_elf(&ei), &o))
 		return 2;
 	if (kgenome_elf_reloc_table(f, &ei, KGENOME_ELF_RELOC_CODE | KGENOME_ELF_RELOC_DATA, &rt) == 0)
 		return 3;
@@ -324,7 +327,7 @@ struct nt { const char *name; hk_case_fn fn; };
 #define NT(name, expr) static int name(void *a) { \
 	static struct hk_elf e; static struct kgenome_elf_info ei; struct kgenome_obj o; \
 	struct kgenome_diag_scan *s; \
-	(void)a; hk_elf(&e, 1, 0, 0); kgenome_elf_image_parse(kof_buf_make(e.b, e.n), &ei, &o); o.file_header = &ei; \
+	(void)a; hk_elf(&e, 1, 0, 0); kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&ei), &o); o.file_header = &ei; \
 	s = kgenome_diag_scan(&o, e.b, e.n); (void)s; (void)(expr); return 0; }
 
 NT(d_ran,      kgenome_diag_scan_ran(NULL))
@@ -448,7 +451,7 @@ static uint64_t workload(unsigned which)
 		struct kgenome_diag_scan *s;
 
 		hk_elf(&e, (int)(i & 1u), 0, (int)(i >> 1));
-		kgenome_elf_image_parse(kof_buf_make(e.b, e.n), &ei, &o);
+		kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&ei), &o);
 		o.file_header = &ei;
 		kgenome_funcs_build(KGENOME_FMT_ELF, e.b, e.n, &ei, &fs);
 		h = mix(h, fs.n);
@@ -462,7 +465,7 @@ static uint64_t workload(unsigned which)
 			kgenome_diag_scan_free(s);
 		}
 		hk_pe(&pe, (int)(i & 1u));
-		kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), &pi, &o);
+		kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &o);
 		h = mix(h, pi.anomalies);
 		{
 			enum kgenome_status st;

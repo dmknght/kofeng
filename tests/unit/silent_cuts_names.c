@@ -17,6 +17,7 @@
 #include <genotype/image/pe_image.h>
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_sym.h"
 #include "../../libkofeng/kofcore/kofmod/kofsym.h"
+#include "../info_itab.h"
 
 static struct hk_pe P;
 
@@ -40,14 +41,15 @@ int main(int argc, char **argv)
 {
 	static uint8_t blk[1u << 16];
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	uint32_t n, cut = 9;
 	uint8_t *at;
 
 	hk_args(argc, argv);
 	hk_pe(&P, 1);
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	n = kof_pe_syms(kof_buf_make(P.b, P.n), &pi, blk, sizeof blk);
 	CK(find(blk, n, "ExitProcess", &cut) != NULL && cut == 0u);     /* the control */
 	CK(find(blk, n, "MessageBoxA", &cut) != NULL && cut == 0u);
@@ -57,8 +59,8 @@ int main(int argc, char **argv)
 	CK(at != NULL);
 	if (at)
 		memcpy(at, "api-ms-win-core-synch-l1-2-0.dll", 33);
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	n = kof_pe_syms(kof_buf_make(P.b, P.n), &pi, blk, sizeof blk);
 	CK(find(blk, n, "MessageBoxA", &cut) != NULL);
 	CK(cut == 1u);                                                  /* before: 0, the cut was silent */

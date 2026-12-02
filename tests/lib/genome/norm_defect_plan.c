@@ -15,6 +15,7 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 static uint64_t moved;
 
@@ -94,13 +95,14 @@ struct built {
 static int plan_of(const uint8_t *b, uint32_t n, struct built *r)
 {
 	struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj g;
 	struct kgenome_endian_plan pl;
 	uint32_t i;
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&g, 0, sizeof g);
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), &info, &g))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(&info), &g))
 		return 0;
 	g.file_header = &info;
 	moved = 0;

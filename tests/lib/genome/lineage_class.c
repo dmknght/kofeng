@@ -12,6 +12,7 @@
 #include <kofcmp.h>
 #include "lineage_check.h"
 #include <phenotype/diag_lineage_private.h>
+#include "../../info_itab.h"
 
 static unsigned class_of_image(const struct lg_img *g, int target)
 {
@@ -20,10 +21,10 @@ static unsigned class_of_image(const struct lg_img *g, int target)
 
 	memset(&sc, 0, sizeof sc);
 	if (target >= LG_T_PE64) {
-		CK(kgenome_pe_image_parse(kof_buf_make(g->b, g->n), &sc.pi, &sc.obj));
+		CK(kgenome_pe_image_parse(kof_buf_make(g->b, g->n), itab_pe(&sc.pi), &sc.obj));
 		sc.obj.file_header = &sc.pi;
 	} else {
-		CK(kgenome_elf_image_parse(kof_buf_make(g->b, g->n), &sc.ei, &sc.obj));
+		CK(kgenome_elf_image_parse(kof_buf_make(g->b, g->n), itab_elf(&sc.ei), &sc.obj));
 		sc.obj.file_header = &sc.ei;
 	}
 	c = kgenome_diag_class_of(&sc.obj);
@@ -60,13 +61,15 @@ static void t_crafted(void)
 {
 	struct kgenome_obj o;
 	struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kgenome_pe_info p;
+	itab_pe(&p);
 
 	memset(&o, 0, sizeof o);
 	CK(kgenome_diag_class_of(&o) == 0u);                     /* nothing parsed */
 	CK(kgenome_diag_class_of(NULL) == 0u);
 	/* an ELF: relocatable, no segment of type PT_INTERP, no symbol table, 32-bit x86 */
-	memset(&e, 0, sizeof e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	e.valid = 1;
 	e.e_type = KGENOME_ELF_REL; e.kind = KGENOME_ELF_K_REL;
 	o.format = KGENOME_FMT_ELF;
@@ -96,7 +99,7 @@ static void t_crafted(void)
 	e.sec[1].type = KGENOME_ELF_SHT_SYMTAB;
 	CK(kgenome_diag_class_of(&o) & KGENOME_CLASS_SYMBOLS);
 	/* a PE: managed code, a debug directory */
-	memset(&p, 0, sizeof p);
+	memset(&p, 0, sizeof p); itab_pe(&p);
 	p.valid = 1;
 	o.format = KGENOME_FMT_PE;
 	o.arch = KGENOME_ARCH_X86;
@@ -245,12 +248,13 @@ static void t_noret_rule(void)
 	struct kgenome_func v[NX];
 	struct kgenome_func_set fs;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj obj;
 	struct kgenome_lineage L;
 	unsigned i;
 
 	memset(code, 0xcc, sizeof code);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.elf_data = 1;
 	ei.e_type = KGENOME_ELF_REL; ei.kind = KGENOME_ELF_K_REL;                         /* no address map: a function's address is its offset */
 	memset(&obj, 0, sizeof obj);

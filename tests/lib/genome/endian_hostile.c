@@ -23,6 +23,7 @@
 #include <kgenome.h>
 
 #include "endian_kit.h"
+#include "../../info_itab.h"
 
 static struct hk_gb G;
 static unsigned runs, bad;
@@ -64,7 +65,7 @@ static void one(const uint8_t *src, uint32_t len, const struct parsed *descr, co
 	runs++;
 	if (!use) {
 		memset(&own, 0, sizeof own);
-		if (!kgenome_elf_image_parse(kof_buf_make(p, len), &own.info, &own.g))
+		if (!kgenome_elf_image_parse(kof_buf_make(p, len), itab_elf(&own.info), &own.g))
 			return;
 		own.g.file_header = &own.info;
 		use = &own;
@@ -109,7 +110,7 @@ static int truncation(void *arg)
 
 		ek_build(&e, pick[a], 1, 1);
 		memset(&whole, 0, sizeof whole);
-		CK(kgenome_elf_image_parse(kof_buf_make(e.b, e.n), &whole.info, &whole.g));
+		CK(kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&whole.info), &whole.g));
 		whole.g.file_header = &whole.info;
 		for (n = 0; n <= e.n; n++) {
 			one(e.b, n, NULL, "cut");

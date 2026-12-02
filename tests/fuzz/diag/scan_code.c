@@ -8,6 +8,7 @@
  * stager, a clobbering call, a stack mprotect, a value in a stack slot, syscall bytes inside an immediate) in each wrapper.
  */
 #include "diag_seed.h"
+#include "../../info_itab.h"
 
 /* Wrap code bytes in an image that parses: the first byte picks the wrapper. NULL when there are too few bytes or the image does not parse. */
 struct diag_st *diag_wrap_code(struct fz_ctx *c, const uint8_t *in, size_t n, const uint8_t **img_out, size_t *total_out)
@@ -51,12 +52,12 @@ struct diag_st *diag_wrap_code(struct fz_ctx *c, const uint8_t *in, size_t n, co
 		break;
 	}
 	if (kind == 4) {
-		if (!kgenome_pe_image_parse(kof_buf_make(img, total), &st.pi, &st.obj))
+		if (!kgenome_pe_image_parse(kof_buf_make(img, total), itab_pe_fz(&st.pi), &st.obj))
 			return NULL;
 		st.obj.file_header = &st.pi;
 		st.is_pe = 1;
 	} else {
-		if (!kgenome_elf_image_parse(kof_buf_make(img, total), &st.ei, &st.obj))
+		if (!kgenome_elf_image_parse(kof_buf_make(img, total), itab_elf_fz(&st.ei), &st.obj))
 			return NULL;
 		st.obj.file_header = &st.ei;
 		st.is_elf = 1;

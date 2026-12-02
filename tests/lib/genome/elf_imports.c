@@ -18,6 +18,7 @@
 #include <kgenome.h>
 #include <genotype/image/elf_image.h>
 #include <genotype/image/elf_types.h>
+#include "../../info_itab.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -115,7 +116,7 @@ static int eparse(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei, str
 {
 	memset(ei, 0, sizeof *ei);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), ei, o))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(ei), o))
 		return 0;
 	o->file_header = ei;
 	return 1;
@@ -138,6 +139,7 @@ static void on_import(void *user, uint64_t slot, uint64_t nameoff, uint32_t type
 static uint32_t run(const struct eimp *e, enum kgenome_status *st)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	uint32_t r;
 
@@ -166,6 +168,7 @@ int main(void)
 	/* NULL safety: no crash, 0 reported */
 	{
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 
 		eimp_build(&e);
@@ -270,6 +273,7 @@ int main(void)
 		eimp_build(&e);
 		for (cut = 0; cut <= e.n; cut += 7u) {
 			struct kgenome_elf_info ei;
+			itab_elf(&ei);
 			struct kgenome_obj o;
 
 			n_hits = 0;

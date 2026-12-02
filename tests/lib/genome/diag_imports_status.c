@@ -13,20 +13,22 @@
 #include <phenotype/diag_private.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 static struct hk_pe P;
 static struct kgenome_pe_info pi;
 
 static enum kgenome_status status_with(enum kgenome_status given, int pass_table)
 {
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_pe_imptab tab;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
 	enum kgenome_status st;
 
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o));
 	o.file_header = &pi;
 	memset(&tab, 0, sizeof tab);
 	tab.status = given;

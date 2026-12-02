@@ -539,20 +539,17 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 			/* A normalised view: its producer mapped them over - see
 			 * kgenome_funcs_remap. */
 			uint32_t n = 0;
-			const struct kgenome_func *d = kof_src_funcs_of(sc->cur.src, &n);
+			/* KNOWN DEFECT SCRIPT-FUNCS (2026-12-02, R) [sev M]: the function table has THREE producers and no common owner: the script lex (oc_script_parts, objctx_script_parts.c, table AND islands, own per object), the binary walk (kgenome_diag_funcs_with_walk), and a view's table carried from its parent (kgenome_funcs_remap, only `if (ctx->file_header)` in scan_norm.c norm_send_child).
+				 * Root cause: scripts were bolted on beside the binary path (the first branch needs !sc->cur.prod), so a SCRIPT VIEW (prod set) falls to this branch, where only a binary parent ever declared a table: by this reading a script view has NO functions and no islands, and nothing lexes it again. Not run: read only.
+				 * Trigger: any normalised view of a script (functions = 0 for the block feed / similarity units that read it). Effect: unknown, unmeasured. Reproducer: none yet; a script with N functions, scanned with a block rule loaded, then read oc_funcs() on the view.
+				 * Fix: when the script logic is improved, decide ONE owner for "the table and islands of an object" (the source, declared by whoever lexed or walked) and make this branch a read of it; then check the view of a script against this note. */
+				const struct kgenome_func *d = kof_src_funcs_of(sc->cur.src, &n);
 
+			/* THE SOURCE OWNS THE TABLE and the object reads it where it is: `view` is a set over the source's block, never
+			 * freed here (the free sites see only `funcs`). It was copied from the source into this set (malloc + memcpy). */
 			if (d && n) {
-				/* KNOWN DEFECT COPY-FUNCS (2026-12-02, R) [sev L]: the view's function table is a THIRD copy of one fact: kgenome_funcs_remap makes it, kof_src_declare_funcs copies it into the source
-				 * (objsrc.c), and this malloc+memcpy copies it again into sc->obj.sym.funcs. Root cause: the table has an owner (the source, which outlives the object's pipeline) but the reader owns a
-				 * copy because sc->obj.sym.funcs is freed with kgenome_funcs_free. Trigger: every normalised view of an ELF/PE with a function table. Effect: n * sizeof(struct kgenome_func) per view, twice over.
-				 * Reproducer: none (read; size follows the function count). Fix: let sc->obj.sym.funcs borrow the source's table (a borrowed flag the free honours) instead of copying. */
-				sc->obj.sym.funcs.v = malloc(n * sizeof *sc->obj.sym.funcs.v);
-				if (sc->obj.sym.funcs.v) {
-					memcpy(sc->obj.sym.funcs.v, d, n * sizeof *d);
-					sc->obj.sym.funcs.n = n;
-				} else {
-					sc->obj.sym.funcs.status = KGENOME_NOMEM;
-				}
+				sc->obj.sym.view.v = (struct kgenome_func *)(void *)(uintptr_t)d;
+				sc->obj.sym.view.n = n;
 			}
 		}
 		/* The set feeds the plague units and the view's remap, and a set a limit
@@ -560,7 +557,7 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 		 * functions: the object says so. */
 		oc_status_said(sc, sc->obj.sym.funcs.status);
 	}
-	return &sc->obj.sym.funcs;
+	return sc->obj.sym.view.v ? &sc->obj.sym.view : &sc->obj.sym.funcs;
 }
 
 const struct kgenome_func_set *oc_funcs(const struct kof_obj_ctx *ctx)

@@ -67,8 +67,8 @@ struct norm_work {
 	/* A table of the boundary work could not be allocated: the view's places are not all
 	 * carried through the collapse, and norm_declare says so on the object. */
 	int cut;
-	/* The parent's info struct, copied; its offsets are carried through the
-	 * table once the collapse has run. `img` is NULL for a parent with none. */
+	/* The parent's description carried through the collapse and PACKED (sx_norm_img): handed to the child, which takes it; `img` is NULL for a
+	 * parent with none, and after the child has it. */
 	uint8_t *img;
 	uint32_t img_len;
 	uint64_t entry_off;
@@ -703,8 +703,8 @@ static void mark_visit(void *user, uint64_t *off, uint64_t *len)
 }
 
 /*
- * THE PLACES THE COLLAPSE IS ASKED ABOUT, sorted and unique, and the copy of
- * the parent's description whose offsets they are.
+ * THE PLACES THE COLLAPSE IS ASKED ABOUT, sorted and unique, and the offsets of
+ * the parent's description among them.
  *
  * AND THE COLLAPSE, WHICH IS THE ONLY PASS THAT MOVES ANYTHING - so it is the
  * only one that has to report where things went. What is asked: every region's
@@ -747,18 +747,12 @@ static void norm_marks_build(struct norm_work *w, struct kof_obj_ctx *ctx,
 		}
 	}
 	if (ctx->file_header && (ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE)) {
-		w->img_len = ctx->format == KOF_FMT_PE ? (uint32_t)sizeof(struct kgenome_pe_info)
-						       : (uint32_t)sizeof(struct kgenome_elf_info);
-		w->img = malloc(w->img_len);
-		if (!w->img)
-			w->cut = 1;     /* the view is declared without its image description */
-		if (w->img) {
-			memcpy(w->img, ctx->file_header, w->img_len);
-			if (ctx->format == KOF_FMT_PE)
-				kgenome_pe_info_offsets((struct kgenome_pe_info *)w->img, mark_visit, &ask);
-			else
-				kgenome_elf_info_offsets((struct kgenome_elf_info *)w->img, mark_visit, &ask);
-		}
+		/* Every offset of the parent's description is a place the collapse is asked about. mark_visit writes nothing, so the parent's own view
+		 * is walked and not a copy of it (the walk takes a mutable view because the remap uses the same one). */
+		if (ctx->format == KOF_FMT_PE)
+			kgenome_pe_info_offsets((struct kgenome_pe_info *)(void *)(uintptr_t)ctx->file_header, mark_visit, &ask);
+		else
+			kgenome_elf_info_offsets((struct kgenome_elf_info *)(void *)(uintptr_t)ctx->file_header, mark_visit, &ask);
 	}
 	/* w->mk is NULL when no mark was made, and qsort's first argument is declared nonnull even for 0 elements (UBSAN, FM-A3) */
 	if (w->n_mark > 1u)
@@ -933,12 +927,10 @@ static void norm_view_describe(struct norm_work *w, struct kof_obj_ctx *ctx)
 	}
 	if (w->entry_off != KGENOME_NA && w->entry_off != KGENOME_BROKEN)
 		w->entry_off = kgenome_offmap_at(&m, w->entry_off);
-	if (w->img) {
-		if (ctx->format == KOF_FMT_PE)
-			kgenome_pe_info_remap((struct kgenome_pe_info *)w->img, &m);
-		else
-			kgenome_elf_info_remap((struct kgenome_elf_info *)w->img, &m);
-		sx_endian_describe(&w->en, w->img);
+	if (ctx->file_header && (ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE)) {
+		w->img = sx_norm_img(ctx, &w->en, &m, &w->img_len);
+		if (!w->img)
+			w->cut = 1;     /* the view is declared without its image description */
 	}
 	norm_free_keep(w);
 }
@@ -1121,8 +1113,12 @@ static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * and the parse is not run. A view with no description (nothing could be
 	 * copied) is raw, which is what it always was without regions.
 	 */
-	if (w->img)
-		oc_rebuild_desc(ctx, ctx->format, ctx->arch, ctx->subtype, w->entry_off, w->img, w->img_len);
+	if (w->img) {
+		void *own = w->img;     /* the child takes the pack: NULL after, and w->img with it */
+
+		oc_rebuild_desc(ctx, ctx->format, ctx->arch, ctx->subtype, w->entry_off, &own, w->img_len);
+		w->img = own;
+	}
 	/*
 	 * AND NO LANGUAGE. This stage renders only an ELF or a PE (norm_wanted), and what such a view
 	 * is - format, architecture, subtype - is the description above. A declared language is the
@@ -1319,7 +1315,7 @@ static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		 * object is marked as one whose view was lost. */
 		oc_scan_limit(sc);
 	}
-	oc_scan_release(sc, funcs_charged);     /* the child took its copy, or none was made */
+	oc_scan_release(sc, funcs_charged);     /* the child took the table (it is its own now, uncharged as its copy was), or none was made */
 }
 
 static void norm_emit_work(struct kof_scanner *sc, struct kof_obj_ctx *ctx,

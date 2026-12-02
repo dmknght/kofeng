@@ -20,6 +20,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_sym.h"
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_sym.h"
 #include "../../libkofeng/kofcore/kofmod/elf.h"
+#include "../info_itab.h"
 
 static uint8_t blk_a[4096], blk_b[4096], big[KOF_SYM_MAX_BYTES];
 
@@ -139,6 +140,7 @@ static void elf(const char *path)
 	uint64_t n = 0;
 	uint8_t *b = slurp_file(path, &n);
 	struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kof_obj_ctx ctx;
 	kof_buf f;
 	uint32_t decl, len, cnt, len2;
@@ -147,7 +149,7 @@ static void elf(const char *path)
 	CK(b != NULL, "fixture %s", path);
 	if (!b)
 		return;
-	memset(&e, 0, sizeof e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	memset(&ctx, 0, sizeof ctx);
 	f = kof_buf_make(b, n);
 	CK(kof_elf_parse(f, &e, &ctx) == 1, "the fixture parses");
@@ -166,7 +168,7 @@ static void elf(const char *path)
 
 	/* no parse, no symbols */
 	CK(kof_elf_syms_declared(f, NULL) == 0u, "declared: no parse is 0");
-	memset(&e, 0, sizeof e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	CK(kof_elf_syms_declared(f, &e) == 0u, "declared: a view that is not valid is 0");
 	CK(kof_elf_syms_declared(kof_buf_make(b, 16), &e) == 0u, "declared: nothing to read is 0");
 	len = kof_elf_syms(kof_buf_make(NULL, 0), NULL, small, sizeof small);

@@ -20,6 +20,7 @@
 #include "lineage_check.h"
 
 #include <phenotype/diag_lineage_private.h>
+#include "../../info_itab.h"
 
 static struct lg_img g;
 static struct lg_cg c;
@@ -167,7 +168,7 @@ static void t_budget(void)
 		if (p.bad || !lg_codegen(&c, &p, &r, LG_T_ELF64) || !lg_build(&g, &c, &r, 1))
 			continue;
 		memset(&sc, 0, sizeof sc);
-		CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), &sc.ei, &sc.obj));
+		CK(kgenome_elf_image_parse(kof_buf_make(g.b, g.n), itab_elf(&sc.ei), &sc.obj));
 		sc.obj.file_header = &sc.ei;
 		memset(&in, 0, sizeof in);
 		in.lineage_stages = KGENOME_LINEAGE_S_ALL;

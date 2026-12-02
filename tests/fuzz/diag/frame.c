@@ -19,6 +19,7 @@
 #include <phenotype/frame.h>
 #include <genotype/image/funcs.h>
 #include <genotype/image/offmap.h>
+#include "../../info_itab.h"
 
 static void seeds(struct fz_corpus *c)
 {
@@ -83,6 +84,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	static const struct { unsigned arch; int be; } isa[6] = { { KGENOME_ARCH_X86_64, 0 }, { KGENOME_ARCH_X86, 0 }, { KGENOME_ARCH_ARM, 0 },
 		{ KGENOME_ARCH_ARM64, 0 }, { KGENOME_ARCH_MIPS, 0 }, { KGENOME_ARCH_MIPS, 1 } };
 	struct kgenome_elf_info ei;
+	itab_elf_fz(&ei);
 	struct kgenome_obj obj;
 	struct kgenome_frame_src s;
 	struct kgenome_func v[16];
@@ -99,7 +101,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	nf = 1u + in[1] % 15u;
 	code = in + 2;
 	len = n - 2u;
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf_fz(&ei);
 	ei.elf_data = isa[a].be ? KGENOME_ELFDATA_BE : 1;
 	memset(&obj, 0, sizeof obj);
 	obj.format = KGENOME_FMT_ELF;

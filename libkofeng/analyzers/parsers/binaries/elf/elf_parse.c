@@ -139,6 +139,46 @@ int kof_elf_parse(kof_buf file, struct kgenome_elf_info *info,
 	return ok;
 }
 
+void kof_elf_view_release(struct kof_elf_view *v)
+{
+	free(v->tabs);
+	v->tabs = NULL;
+	memset(&v->mem, 0, sizeof v->mem);
+	v->refused = 0;
+	/* the view's tables are gone with the block: nothing may read them until the next parse binds a block */
+	kgenome_elf_info_bind(&v->info, NULL, 0, 0);
+	v->info.seg_count = v->info.sec_count = 0;
+}
+
+int kof_elf_view_parse(kof_buf file, struct kof_elf_view *v, struct kof_obj_ctx *ctx)
+{
+	const uint64_t room = v->mem.room;      /* IN, set by the host (view_arm); 0 is a caller that keeps no account */
+	uint32_t ns, nc;
+
+	kof_elf_view_release(v);
+	v->mem.room = room;
+	kgenome_elf_tabs_need(file, &ns, &nc);
+	if (room && kgenome_elf_tabs_bytes(ns, nc) > room) {
+		/* the ledger cannot hold the file's tables: each takes half of what it has, the parse cuts the rest and says so (SHNUM/PHNUM_CLAMPED) */
+		const uint32_t cs = (uint32_t)(room / 2u / sizeof(struct kgenome_elf_seg));
+		const uint32_t cc = (uint32_t)(room / 2u / (sizeof(struct kgenome_elf_sec) + 2u * sizeof(uint32_t)));
+
+		v->refused = (ns > cs ? ns - cs : 0u) + (nc > cc ? nc - cc : 0u);
+		ns = ns < cs ? ns : cs;
+		nc = nc < cc ? nc : cc;
+	}
+	if (ns || nc) {
+		v->tabs = malloc((size_t)kgenome_elf_tabs_bytes(ns, nc));
+		if (!v->tabs) {
+			v->refused += ns + nc;
+			ns = nc = 0;    /* refused: the tables read empty and the parse says it cut them */
+		}
+	}
+	kgenome_elf_info_bind(&v->info, v->tabs, ns, nc);
+	v->mem.held = v->tabs ? kgenome_elf_tabs_bytes(ns, nc) : 0u;
+	return kof_elf_parse(file, &v->info, ctx);
+}
+
 /* ---- names, for tools ------------------------------------------------------- */
 
 

@@ -18,6 +18,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "../../info_itab.h"
 
 static int fails;
 
@@ -96,11 +97,12 @@ static struct kgenome_elf_info info;
 
 static uint64_t build(unsigned n_calls, struct kgenome_obj *obj)
 {
+	itab_elf(&info);
 	static const uint8_t one[] = { 0xbf, 0, 0, 0, 0, 0xb8, 9, 0, 0, 0, 0x0f, 0x05 };
 	uint64_t at = 0x100, i;
 
 	memset(image, 0, sizeof image);
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_elf(&info);
 	for (i = 0; i < n_calls; i++) {
 		memcpy(image + at, one, sizeof one);
 		image[at + 1] = (uint8_t)i;

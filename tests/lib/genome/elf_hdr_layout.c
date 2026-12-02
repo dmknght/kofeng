@@ -14,6 +14,7 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 static struct hk_elf E;
 
@@ -31,7 +32,7 @@ static int parse(kof_buf f, struct kgenome_elf_info *i, struct kgenome_obj *o)
 {
 	memset(i, 0, sizeof *i);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_elf_image_parse(f, i, o))
+	if (!kgenome_elf_image_parse(f, itab_elf(i), o))
 		return 0;
 	o->file_header = i;
 	return 1;
@@ -77,6 +78,7 @@ static void shapes(void)
 		for (be = 0; be < 2; be++)
 			for (rel = 0; rel < 2; rel++) {
 				static struct kgenome_elf_info info;
+				itab_elf(&info);
 				struct kgenome_obj obj;
 				kof_buf f;
 				uint32_t i;
@@ -119,6 +121,7 @@ static void cuts(void)
 
 	for (is64 = 0; is64 < 2; is64++) {
 		static struct kgenome_elf_info info;
+		itab_elf(&info);
 		struct kgenome_obj obj;
 		kof_buf f;
 		uint64_t a = 77, b = 78;
@@ -161,6 +164,7 @@ static void cuts(void)
 static void invalid_and_wrapping(void)
 {
 	static struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj obj;
 	kof_buf f;
 	uint64_t a = 77, b = 78;
@@ -188,6 +192,7 @@ static void invalid_and_wrapping(void)
 static void clamped(void)
 {
 	static struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj obj;
 	kof_buf f;
 	uint64_t a = 77, b = 78;

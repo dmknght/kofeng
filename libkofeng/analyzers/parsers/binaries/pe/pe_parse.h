@@ -35,6 +35,20 @@ int kof_pe_parse(kof_buf file, struct kgenome_pe_info *info,
 		 struct kof_obj_ctx *ctx);
 
 /*
+ * THE VIEW THE PARSER TABLE MAKES, as for ELF (elf_parse.h): the lib's view first, the account of its section table, and the block the parse
+ * allocated to the entries the file can fill. kof_pe_parse itself fills the table it is GIVEN (kgenome_pe_info_bind). Never copy by assignment.
+ */
+#include <range.h>
+struct kof_pe_view {
+	struct kgenome_pe_info info;
+	struct kof_view_mem    mem;
+	void                  *tabs;
+	uint32_t               refused;        /* entries the ledger or the allocator would not hold (the object says Limit: view_charge) */
+};
+int kof_pe_view_parse(kof_buf file, struct kof_pe_view *v, struct kof_obj_ctx *ctx);
+void kof_pe_view_release(struct kof_pe_view *v);
+
+/*
  * Names for the region bits and the anomaly bits.
  *
  * A region's name is its enum identifier, spelled out. It ends up as a filename

@@ -413,7 +413,7 @@ int oc_emu_v2_begin(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struc
 	uint32_t i, n = 0, cap;
 
 	oc_emu_v2_end(sc);
-	cap = ctx->format == KOF_FMT_PE ? kof_pe(ctx)->nsec : kof_elf(ctx)->seg_count;
+	cap = ctx->format == KOF_FMT_PE ? kof_pe(ctx)->sec_count : kof_elf(ctx)->seg_count;
 	sc->emu.v2.layout = calloc((size_t)cap + 1u, sizeof *sc->emu.v2.layout);
 	if (!sc->emu.v2.layout) {
 		oc_scan_limit(sc);
@@ -422,7 +422,7 @@ int oc_emu_v2_begin(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struc
 	if (ctx->format == KOF_FMT_PE) {
 		const struct kgenome_pe_info *pi = kof_pe(ctx);
 
-		for (i = 0; i < pi->nsec && i < KGENOME_PE_MAX_SECTIONS; i++) {
+		for (i = 0; i < pi->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++) {
 			const uint64_t sz = pi->sec[i].mem_size > pi->sec[i].file_size ? pi->sec[i].mem_size : pi->sec[i].file_size;
 
 			sc->emu.v2.layout[n].lo = pi->sec[i].mem_rva;
@@ -642,7 +642,7 @@ static uint64_t rb_up(uint64_t v, uint64_t a) { return (v + a - 1u) & ~(a - 1u);
 static uint8_t *rb_build_pe(struct rb *r, const struct kgenome_pe_info *pi, const struct rb_lay *L, kof_buf b,
 			    uint64_t base, uint64_t *out_n, uint64_t *copied)
 {
-	const uint32_t nsec = pi->nsec;
+	const uint32_t nsec = pi->sec_count;   /* what the table holds: nsec is the header's count after clamping, and sec[] is filled only up to sec_count (a smaller caller cap, a table cut by the file end) */
 	const uint64_t fa = pi->file_align >= 16u && !(pi->file_align & (pi->file_align - 1u)) && pi->file_align <= 0x10000u
 			    ? pi->file_align : 0x200u;
 	const uint64_t sa = pi->section_align >= 16u && !(pi->section_align & (pi->section_align - 1u)) ? pi->section_align
@@ -1001,7 +1001,8 @@ uint8_t *oc_emu_image_extras(const struct kof_obj_ctx *ctx, struct kof_scanner *
 	struct rb_lay *L = NULL;
 	struct kgenome_pe_info *pinfo = NULL;
 	struct kgenome_obj *obj = NULL;
-	uint32_t nl = 0;
+	void *tab = NULL;       /* the section table the parse of the image fills: the caller's, sized to what the image holds */
+	uint32_t nl = 0, nsec = 0;
 	uint64_t table_bytes = 0, copied = 0;
 	uint8_t *o = NULL;
 	int ok;
@@ -1015,7 +1016,11 @@ uint8_t *oc_emu_image_extras(const struct kof_obj_ctx *ctx, struct kof_scanner *
 		r.tail = NULL;
 		pinfo = calloc(1, sizeof *pinfo);
 		obj = calloc(1, sizeof *obj);
-		ok = pinfo && obj && kgenome_pe_image_parse(img, pinfo, obj) && pinfo->valid &&
+		kgenome_pe_tabs_need(img, &nsec);
+		tab = malloc((size_t)kgenome_pe_tabs_bytes(nsec) + 1u);
+		if (pinfo && tab)
+			kgenome_pe_info_bind(pinfo, tab, nsec);
+		ok = pinfo && tab && obj && kgenome_pe_image_parse(img, pinfo, obj) && pinfo->valid &&
 		     (o = rb_build_pe(&r, pinfo, L, img, base, out_n, &copied)) != NULL;
 	}
 	if (!ok)
@@ -1030,6 +1035,7 @@ uint8_t *oc_emu_image_extras(const struct kof_obj_ctx *ctx, struct kof_scanner *
 	sc->st.emu_decl_dropped += r.dropped;
 	if (table_bytes)
 		oc_scan_release(sc, table_bytes);
+	free(tab);
 	free(pinfo);
 	free(obj);
 	free(L);

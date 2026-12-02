@@ -13,6 +13,7 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../../info_itab.h"
 
 #define BASE_SZ 0x40u
 
@@ -41,6 +42,7 @@ static void mem_branch(struct kgenome_cell_insn *in, unsigned op, uint64_t va, u
 static void kinds_and_sections(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_cell_plt p;
 	struct kgenome_cell_plt_site site;
 	struct kgenome_cell_insn in;
@@ -77,7 +79,7 @@ static void kinds_and_sections(void)
 	CK(kgenome_cell_plt_at(&p, &in, &site) == KGENOME_CELL_PLT_NONE);
 
 	/* a section table: the entry is in .text, .plt is the other executable section */
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	ei.valid = 1;
 	ei.sec_count = 2;
 	ei.entry_addr = 0x1010;

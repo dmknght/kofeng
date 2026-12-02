@@ -28,6 +28,7 @@
 #include <genotype/image/pe_image.h>
 
 #include "fntab_pe_kit.h"
+#include "../../info_itab.h"
 
 /* A COFF symbol table with REAL names: `name[i]` inline when it is 8 bytes or fewer,
  * otherwise through the string table that follows the records. All at section 1
@@ -94,6 +95,7 @@ static void t_names_inline_and_strtab(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit h;
 	static const char *nm[2] = { "calc", "a_mingw_generated_helper_name" };
@@ -108,9 +110,9 @@ static void t_names_inline_and_strtab(void)
 	pb_syms_named(&p, nm, val, 2);
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, collect, &h, &n_bad);
@@ -128,6 +130,7 @@ static void t_hostile_section_out_of_range(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit h;
 	static const char *nm[1] = { "calc" };
@@ -142,9 +145,9 @@ static void t_hostile_section_out_of_range(void)
 	w(p.b + coff_off + 12, 99, 2);    /* SectionNumber 99: the file has one section */
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, collect, &h, &n_bad);
 	CK(h.n == 0u && n_bad == 1u);
@@ -158,6 +161,7 @@ static void t_hostile_count_past_file(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit h;
 	static const char *nm[1] = { "calc" };
@@ -173,9 +177,9 @@ static void t_hostile_count_past_file(void)
 	(void)coff_off;
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, collect, &h, &n_bad);
 	CK(h.n == 1u && !strcmp(h.names[0], "calc"));
@@ -190,6 +194,7 @@ static void t_hostile_strtab_offset_past_end(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit h;
 	static const char *nm[1] = { "a_mingw_generated_helper_name" };
@@ -204,9 +209,9 @@ static void t_hostile_strtab_offset_past_end(void)
 	w(p.b + coff_off + 4, 0xffffu, 4);   /* the long-name offset: far past the string table's real size */
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, collect, &h, &n_bad);
 	/* the symbol is still reported, with no name */
@@ -221,6 +226,7 @@ static void t_hostile_truncated_mid_record(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit h;
 	static const char *nm[2] = { "calc", "helper2" };
@@ -237,9 +243,9 @@ static void t_hostile_truncated_mid_record(void)
 	pb_done(&p);
 
 	cut = kof_buf_make(p.b, coff_off + 18u + 9u);  /* nine bytes into the second record */
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(cut, &info, &obj));
+	CK(kgenome_pe_image_parse(cut, itab_pe(&info), &obj));
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(cut, &info, collect, &h, &n_bad);
 	/* only the whole record survives a cut mid-record */
@@ -255,6 +261,7 @@ static void t_hostile_corrupt_aux_count(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit h;
 	static const char *nm[1] = { "calc" };
@@ -269,9 +276,9 @@ static void t_hostile_corrupt_aux_count(void)
 	p.b[coff_off + 17] = 200;   /* NumberOfAuxSymbols: absurd, no such records follow */
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, collect, &h, &n_bad);
 	/* the symbol survives a bogus aux count */
@@ -318,6 +325,7 @@ static void t_hostile_multiple_aux_records(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit2 h;
 	uint32_t coff_off, n_bad = 1, t0;
@@ -343,9 +351,9 @@ static void t_hostile_multiple_aux_records(void)
 	w(p.b + p.n - 4u, 4, 4);        /* the string table: just its own 4-byte size, empty */
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, collect2, &h, &n_bad);
 	CK(n_bad == 0u && h.n == 2u);
@@ -369,6 +377,7 @@ static void t_hostile_aux_count_swallows_next_symbol(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct hit2 h;
 	uint32_t coff_off, n_bad = 0, t0;
@@ -397,9 +406,9 @@ static void t_hostile_aux_count_swallows_next_symbol(void)
 	w(p.b + p.n - 4u, 4, 4);
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 	memset(&h, 0, sizeof h);
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, collect2, &h, &n_bad);
 	/* "calc" and "tail" are found; "helper" - a real record the bogus count swallowed - is not;
@@ -417,6 +426,7 @@ static void t_null_and_no_table(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	uint32_t n_bad = 77;
 
@@ -425,9 +435,9 @@ static void t_null_and_no_table(void)
 	pb_entry(&p, 0);
 	pb_done(&p);    /* no symbol table at all: PointerToSymbolTable/NumberOfSymbols stay 0 */
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 
 	kgenome_pe_coff_syms(kof_buf_make(p.b, p.n), &info, NULL, NULL, &n_bad);
 	/* a NULL callback: nothing is walked, n_bad is reset and not left stale */

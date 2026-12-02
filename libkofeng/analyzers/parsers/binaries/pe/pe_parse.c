@@ -143,6 +143,42 @@ int kof_pe_parse(kof_buf file, struct kgenome_pe_info *info, struct kof_obj_ctx 
 	return ok;
 }
 
+void kof_pe_view_release(struct kof_pe_view *v)
+{
+	free(v->tabs);
+	v->tabs = NULL;
+	memset(&v->mem, 0, sizeof v->mem);
+	v->refused = 0;
+	kgenome_pe_info_bind(&v->info, NULL, 0);
+	v->info.sec_count = 0;
+}
+
+int kof_pe_view_parse(kof_buf file, struct kof_pe_view *v, struct kof_obj_ctx *ctx)
+{
+	const uint64_t room = v->mem.room;      /* IN, set by the host (view_arm); 0 is a caller that keeps no account */
+	uint32_t n;
+
+	kof_pe_view_release(v);
+	v->mem.room = room;
+	kgenome_pe_tabs_need(file, &n);
+	if (room && kgenome_pe_tabs_bytes(n) > room) {
+		const uint32_t cs = (uint32_t)(room / sizeof(struct kgenome_pe_sec));
+
+		v->refused = n - cs;
+		n = cs;         /* the ledger cannot hold them all: the parse cuts the rest and says so (NSEC_CLAMPED) */
+	}
+	if (n) {
+		v->tabs = malloc((size_t)kgenome_pe_tabs_bytes(n));
+		if (!v->tabs) {
+			v->refused += n;
+			n = 0;          /* refused: the table reads empty and the parse says it cut it */
+		}
+	}
+	kgenome_pe_info_bind(&v->info, v->tabs, n);
+	v->mem.held = v->tabs ? kgenome_pe_tabs_bytes(n) : 0u;
+	return kof_pe_parse(file, &v->info, ctx);
+}
+
 /* ---- names, for tools ------------------------------------------------------- */
 
 

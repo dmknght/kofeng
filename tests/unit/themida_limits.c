@@ -39,6 +39,7 @@
 #include "../../libkofeng/scanners/scan.h"
 #include <kofmod/emu_harvest.h>
 #include <phenotype/emu_unpack.h>
+#include "../info_itab.h"
 
 static int failures;
 static char root[256];
@@ -196,6 +197,7 @@ static int stubs_of(uint64_t *va_alloc, uint64_t *va_prot)
 {
 	static uint8_t f[PE_HDR + PE_LEN];
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_report rep;
@@ -205,7 +207,7 @@ static int stubs_of(uint64_t *va_alloc, uint64_t *va_prot)
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = 10;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, n), &pi, &o))
+	if (!kgenome_pe_image_parse(kof_buf_make(f, n), itab_pe(&pi), &o))
 		return 0;
 	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = n, .info = &pi, .bud = &bud, .rep = &rep });

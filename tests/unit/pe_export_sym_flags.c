@@ -36,6 +36,7 @@
 #include <genotype/image/pe_image.h>
 #include "../lib/genome/fntab_pe_kit.h"
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_sym.h"
+#include "../info_itab.h"
 
 static const uint8_t *find_rec(const uint8_t *b, uint32_t n, const char *needle)
 {
@@ -60,6 +61,7 @@ static void t_export_forwarder_and_data_sym(void)
 {
 	struct pb p;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	static uint8_t blk[8192];
 	uint32_t x, n;
@@ -91,9 +93,9 @@ static void t_export_forwarder_and_data_sym(void)
 	pb_dir(&p, KGENOME_PE_DIR_EXPORT, 0x3000, 0x100);
 	pb_done(&p);
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), &info, &obj));
+	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 
 	n = kof_pe_syms(kof_buf_make(p.b, p.n), &info, blk, sizeof blk);
 	CK(n >= KOF_SYM_HDRLEN && kof_sym_count(blk, n) == 3u);

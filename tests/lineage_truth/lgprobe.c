@@ -28,6 +28,7 @@
 #include <phenotype/diag_private.h>
 #include <phenotype/diag_lineage.h>
 #include <celllysis/nucleo.h>
+#include "../info_itab.h"
 
 static const char *role_word(unsigned r)
 {
@@ -55,7 +56,9 @@ static const char *why_word(unsigned bit)
 int main(int argc, char **argv)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	int quiet = 0;
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
@@ -93,11 +96,11 @@ int main(int argc, char **argv)
 		return 3;
 	fclose(f);
 	memset(&obj, 0, sizeof obj);
-	if (kgenome_elf_image_parse(kof_buf_make(b, (uint64_t)n), &ei, &obj)) {
+	if (kgenome_elf_image_parse(kof_buf_make(b, (uint64_t)n), itab_elf(&ei), &obj)) {
 		obj.file_header = &ei;
 	} else {
 		memset(&obj, 0, sizeof obj);
-		if (!kgenome_pe_image_parse(kof_buf_make(b, (uint64_t)n), &pi, &obj)) {
+		if (!kgenome_pe_image_parse(kof_buf_make(b, (uint64_t)n), itab_pe(&pi), &obj)) {
 			printf("%s not parsed\n", argv[1]);
 			return 4;
 		}

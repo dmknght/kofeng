@@ -32,6 +32,7 @@ static __attribute__((unused)) uint32_t n_derived(const struct kgenome_func_set 
 }
 
 #include <genotype/image/pe_types.h>
+#include "../../info_itab.h"
 
 /* ---- the allocation wrap: fail the Nth allocation ----------------------------------------------------------------------------- */
 
@@ -75,10 +76,11 @@ static struct kgenome_elf_info EI;          /* big: kept static */
 
 static void t_eh_locate(void)
 {
+	itab_elf(&EI);
 	uint32_t idx = 99;
 	const uint32_t SHT_X64 = 0x70000001u;
 
-	memset(&EI, 0, sizeof EI);
+	memset(&EI, 0, sizeof EI); itab_elf(&EI);
 	EI.valid = 1;
 	EI.sec_count = 6;
 	/* slot 0 is the null section and is never read */
@@ -100,7 +102,7 @@ static void t_eh_locate(void)
 	EI.sec[1].file_size = 0;
 	CK(kgenome_fntab_eh_section(&EI, &idx) && idx == 3);
 	/* sec_count beyond the table's size is clamped, never read past */
-	memset(&EI, 0, sizeof EI);
+	memset(&EI, 0, sizeof EI); itab_elf(&EI);
 	EI.valid = 1; EI.sec_count = 0xffffffffu;
 	CK(!kgenome_fntab_eh_section(&EI, &idx));
 	strcpy(EI.sec[KGENOME_ELF_MAX_SECTIONS - 1].name, ".eh_frame"); EI.sec[KGENOME_ELF_MAX_SECTIONS - 1].type = KGENOME_ELF_SHT_PROGBITS;
@@ -108,7 +110,7 @@ static void t_eh_locate(void)
 	CK(kgenome_fntab_eh_section(&EI, &idx) && idx == KGENOME_ELF_MAX_SECTIONS - 1);
 
 	/* the segment */
-	memset(&EI, 0, sizeof EI);
+	memset(&EI, 0, sizeof EI); itab_elf(&EI);
 	EI.valid = 1; EI.seg_count = 3;
 	CK(!kgenome_fntab_eh_segment(&EI, &idx));
 	EI.seg[1].type = 0x6474e550u; EI.seg[1].file_size = 11;
@@ -302,6 +304,7 @@ static void t_symtab_oracle(void)
 		struct elf_in in;
 		struct symcase sc;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_fntab_list l;
 		uint32_t n;
@@ -346,6 +349,8 @@ static void t_symtab_edges(void)
 	struct sym sy[3] = { { "a", 0x400000u + TEXT_OFF, 8, 0x12, 1 }, { "z", 0x400000u + TEXT_OFF + 0x10, 0, 0x12, 1 }, { "b", 0x400000u + TEXT_OFF + 0x20, 8, 0x12, 1 } };
 	struct elf_in in;
 	struct kgenome_elf_info ei, e2;
+	itab_elf(&ei);
+	itab_elf(&e2);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	uint32_t n, k;
@@ -362,7 +367,7 @@ static void t_symtab_edges(void)
 	/* NULL file, NULL info, invalid info: nothing, no crash */
 	kgenome_fntab_symtab(kof_buf_make(NULL, 0), &ei, 0, &l); CK(l.n == 0);
 	kgenome_fntab_symtab(kof_buf_make(B, n), NULL, 0, &l); CK(l.n == 0);
-	e2 = ei; e2.valid = 0; kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0);
+	itab_elf_copy(&e2, &ei); e2.valid = 0; kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0);
 	/* the .dynsym asked of a file that has none */
 	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 1, &l); CK(l.n == 0);
 	/* the file cut inside the symbol table: what the reader refuses is not read */
@@ -373,9 +378,9 @@ static void t_symtab_edges(void)
 		kgenome_fntab_list_free(&l);
 	}
 	/* the section of a size-0 symbol claims more than the file: the end is the file's */
-	e2 = ei; e2.sec[1].file_size = 0x1000000u;
+	itab_elf_copy(&e2, &ei); e2.sec[1].file_size = 0x1000000u;
 	sy[2].size = 0; n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	e2 = ei; e2.sec[1].file_size = 0x1000000u;
+	itab_elf_copy(&e2, &ei); e2.sec[1].file_size = 0x1000000u;
 	memset(&l, 0, sizeof l);
 	kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
 	CK(l.n == 3);
@@ -695,6 +700,7 @@ static void t_with_walk_cases(void)
 	struct sym nof[2] = { { "d", 0x400000u + 0x1000u, 4, 0x11, 1 }, { "e", 0, 0, 0x12, 0 } };
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs, fs2;
 	struct kgenome_diag_walk *wk;
@@ -783,7 +789,8 @@ static void t_with_walk_cases(void)
 	CK(fs.n == 0 && fs.v == NULL && fs.status == KGENOME_BAD_INPUT);
 	{
 		struct kgenome_obj z = o;
-		struct kgenome_elf_info e2 = ei;
+		struct kgenome_elf_info e2;
+		itab_elf_copy(&e2, &ei);
 
 		z.file_header = NULL;
 		memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&z, B, n, NULL, &fs);
@@ -797,6 +804,8 @@ static void t_with_walk_cases(void)
 		/* a PE: x86 -> PE_WALK (A2); x64 with an exception directory that points nowhere -> the retry, PE_WALK; any other machine -> PE_NONE (P_NO_TABLE) */
 		{
 			struct kgenome_pe_info *pe = calloc(1, sizeof *pe);
+			if (pe)
+				itab_pe(pe);
 			struct kgenome_obj po;
 
 			memset(&po, 0, sizeof po);
@@ -904,6 +913,7 @@ static void t_extent_matrix(void)
 				for (ent = 0; ent < 9; ent++) {
 					struct elf_in in;
 					struct kgenome_elf_info ei;
+					itab_elf(&ei);
 					struct kgenome_obj o;
 					struct lay l;
 					uint32_t n;
@@ -955,6 +965,8 @@ static void t_code_bytes_union(void)
 	static uint8_t TX[0x100];
 	struct elf_in in;
 	struct kgenome_elf_info *ei = malloc(sizeof *ei), *e0 = malloc(sizeof *e0);
+	if (ei)
+		itab_elf(ei);
 	struct kgenome_obj o;
 	unsigned iter, k;
 	uint32_t n;
@@ -996,7 +1008,7 @@ static void t_code_bytes_union(void)
 	CK(kgenome_diag_code_bytes(NULL, 77) == 77);
 	o.file_header = e0;
 	CK(kgenome_diag_code_bytes(&o, 0) == 0);
-	{ struct kgenome_elf_info bad = *e0; bad.valid = 0; o.file_header = &bad; CK(kgenome_diag_code_bytes(&o, 500) == 500); }
+	{ struct kgenome_elf_info bad; itab_elf_copy(&bad, e0); bad.valid = 0; o.file_header = &bad; CK(kgenome_diag_code_bytes(&o, 500) == 500); }
 	o.file_header = NULL; CK(kgenome_diag_code_bytes(&o, 500) == 500);
 	o.format = 0; CK(kgenome_diag_code_bytes(&o, 500) == 500);
 	/* an extent index past the segment table answers nothing */
@@ -1023,6 +1035,8 @@ static void t_code_bytes_union(void)
 static void t_extent_pe(void)
 {
 	struct kgenome_pe_info *pe = calloc(1, sizeof *pe);
+	if (pe)
+		itab_pe(pe);
 	struct kgenome_obj po;
 	uint64_t at = 99;
 
@@ -1077,6 +1091,7 @@ static void t_walk_pads_nomem(void)
 	static uint8_t TX[0x100];
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	uint32_t n;
 	unsigned k, hit = 0, hard = 0, soft, tab_hard;
@@ -1122,6 +1137,7 @@ static void t_walk_first_alloc(void)
 	for (variant = 0; variant < 4; variant++) {
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		uint32_t n;
 		unsigned k, hit = 0;
@@ -1156,6 +1172,7 @@ static void t_walk_unknown_arch(void)
 	static uint8_t TX[0x100];
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
@@ -1188,10 +1205,14 @@ static void t_funcs_build_wrappers(void)
 	struct sym sy[2] = { { "a", va, 8, 0x12, 1 }, { "b", va + 0x10, 8, 0x12, 1 } };
 	struct elf_in in;
 	struct kgenome_elf_info ei, e2;
+	itab_elf(&ei);
+	itab_elf(&e2);
 	struct kgenome_obj o;
 	struct kgenome_func_set fs;
 	uint32_t n, k;
 	struct kgenome_pe_info *pe = calloc(1, sizeof *pe);
+	if (pe)
+		itab_pe(pe);
 
 	memset(&in, 0, sizeof in);
 	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.sections = 1; in.sym = sy; in.nsym = 2;
@@ -1215,12 +1236,12 @@ static void t_funcs_build_wrappers(void)
 	if (k < ei.sec_count) {
 		struct kgenome_fntab_list l;
 
-		e2 = ei; e2.sec[k].file_size += 24u * 1000u;
+		itab_elf_copy(&e2, &ei); e2.sec[k].file_size += 24u * 1000u;
 		memset(&l, 0, sizeof l);
 		kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
 		CK(l.n <= 2);
 		kgenome_fntab_list_free(&l);
-		e2 = ei; e2.sec[k].file_size = 24u * 2u;      /* two records of three: the last symbol is not read */
+		itab_elf_copy(&e2, &ei); e2.sec[k].file_size = 24u * 2u;      /* two records of three: the last symbol is not read */
 		memset(&l, 0, sizeof l);
 		kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
 		CK(l.n == 1);
@@ -1230,15 +1251,17 @@ static void t_funcs_build_wrappers(void)
 	{
 		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
 		struct kgenome_obj z = o;
-		struct kgenome_elf_info bad = ei;
+		struct kgenome_elf_info bad;
+		itab_elf_copy(&bad, &ei);
 
 		CK(!kgenome_diag_walk_ensure(NULL, &o, B, n, 1));
 		bad.valid = 0; z.file_header = &bad; CK(!kgenome_diag_walk_ensure(wk, &z, B, n, 1));
 		z = o; z.file_header = NULL; CK(!kgenome_diag_walk_ensure(wk, &z, B, n, 1));
 		{
 			struct kgenome_pe_info badpe;
+			itab_pe(&badpe);
 
-			memset(&badpe, 0, sizeof badpe);                  /* a PE header that is not valid (an ELF's info read as a PE's is no test of anything) */
+			memset(&badpe, 0, sizeof badpe);                  /* a PE header that is not valid (an ELF's info read as a PE's is no test of anything) */ itab_pe(&badpe);
 			z = o; z.format = KGENOME_FMT_PE; z.file_header = &badpe; CK(!kgenome_diag_walk_ensure(wk, &z, B, n, 1));
 		}
 		kgenome_diag_walk_free(wk);
@@ -1311,6 +1334,8 @@ static void t_symtab_round2(void)
 	struct sym sy[1] = { { "a", va, 8, 0x12, 1 } };
 	struct elf_in in;
 	struct kgenome_elf_info ei, e2;
+	itab_elf(&ei);
+	itab_elf(&e2);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	uint32_t n, k;
@@ -1321,7 +1346,7 @@ static void t_symtab_round2(void)
 	/* the section index of the symbol is AT the count: not a section of the object (the symbol names the section string table, planted executable; the symbols are in .symtab, index 4) */
 	sy[0].shndx = 6;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	e2 = ei; e2.sec[6].flags = KGENOME_ELF_SHF_EXEC; e2.sec_count = 6;
+	itab_elf_copy(&e2, &ei); e2.sec[6].flags = KGENOME_ELF_SHF_EXEC; e2.sec_count = 6;
 	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
 	e2.sec_count = 7;                                              /* one more: the section is in the object, and executable here: the symbol is found */
 	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 1); kgenome_fntab_list_free(&l);
@@ -1334,23 +1359,22 @@ static void t_symtab_round2(void)
 		for (j = 0; j < 3; j++) {
 			sy[0].shndx = (uint16_t)idx[j];
 			n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-			e2 = ei; e2.sec_count = 300; e2.sec[KGENOME_ELF_MAX_SECTIONS - 1].flags = KGENOME_ELF_SHF_EXEC;
+			itab_elf_copy(&e2, &ei); e2.sec_count = 300; e2.sec[KGENOME_ELF_MAX_SECTIONS - 1].flags = KGENOME_ELF_SHF_EXEC;
 			memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
 			CK(l.n == (j == 0 ? 1u : 0u));                 /* 127 is the last slot: read; 128 and 129 are past the table: never */
 			kgenome_fntab_list_free(&l);
 		}
 		sy[0].shndx = 1;
 	}
-	/* the section index 128: one past the table. The slot after sec[] is the next member of the info (planted here as an executable section): it is not a section */
+	/* the section index MAX: one past the table. The bytes after sec[] in the caller's block are the sh_link array (planted here as an executable section): it is not a section */
 	{
 		struct kgenome_elf_sec fake;
-		_Static_assert(offsetof(struct kgenome_elf_info, e_flags) == offsetof(struct kgenome_elf_info, sec) + sizeof ((struct kgenome_elf_info *)0)->sec, "e_flags follows sec[]");
-		_Static_assert(sizeof (struct kgenome_elf_sec) <= 4u + 2u * 4u * KGENOME_ELF_MAX_SECTIONS, "a section fits in what follows sec[]");
+		_Static_assert(sizeof (struct kgenome_elf_sec) <= 2u * 4u * KGENOME_ELF_MAX_SECTIONS, "a section fits in what follows sec[] (sh_link, sh_info)");
 		sy[0].shndx = KGENOME_ELF_MAX_SECTIONS;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-		e2 = ei; e2.sec_count = 300;
+		itab_elf_copy(&e2, &ei); e2.sec_count = 300;
 		memset(&fake, 0, sizeof fake); fake.flags = KGENOME_ELF_SHF_EXEC;
-		memcpy((char *)&e2 + offsetof(struct kgenome_elf_info, e_flags), &fake, sizeof fake);
+		memcpy(e2.sec + KGENOME_ELF_MAX_SECTIONS, &fake, sizeof fake);
 		memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
 		sy[0].shndx = 1;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
@@ -1359,10 +1383,10 @@ static void t_symtab_round2(void)
 	for (k = 0; k < 3; k++) {
 		sy[0].value = n - 1u + k; sy[0].size = 0;                  /* n is the size of the file with this layout; the values do not change it */
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-		e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = 0;
+		itab_elf_copy(&e2, &ei); e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = 0;
 		sy[0].value = (uint64_t)n - 1u + k;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-		e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = 0;
+		itab_elf_copy(&e2, &ei); e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = 0;
 		memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
 		CK(l.n == (k < 2 ? 1u : 0u));                              /* value n-1: in the file; n: the end, size 0: kept; n+1: past it */
 		kgenome_fntab_list_free(&l);
@@ -1371,7 +1395,7 @@ static void t_symtab_round2(void)
 	/* ET_REL with value = file size exactly and size 0 (the row above, k = 1, is it) and a size 1 there: no byte */
 	sy[0].value = 0; sy[0].size = 1;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	e2 = ei; e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = n;     /* the section starts at the end: one byte is not in the file */
+	itab_elf_copy(&e2, &ei); e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = n;     /* the section starts at the end: one byte is not in the file */
 	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
 	sy[0].value = va; sy[0].size = 8;
 }
@@ -1383,6 +1407,7 @@ static void t_symtab_256(void)
 	static struct sym sy[256];
 	struct elf_in in;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_fntab_list l;
 	unsigned i, cnt;
@@ -1406,6 +1431,9 @@ static void t_extent_round2(void)
 	static uint8_t TX[0x100];
 	struct elf_in in;
 	struct kgenome_elf_info ei, e2, ref;
+	itab_elf(&ei);
+	itab_elf(&e2);
+	itab_elf(&ref);
 	struct kgenome_obj o, o2, oref;
 	struct lay l;
 	uint32_t n, nref;
@@ -1420,18 +1448,18 @@ static void t_extent_round2(void)
 	at = 0; have = kgenome_diag_extent(&oref, 0, nref, &at);
 
 	/* a section table whose count excludes the code section: the sections at and beyond the count are not read */
-	e2 = ei; e2.sec_count = 1; o2 = o; o2.file_header = &e2;
+	itab_elf_copy(&e2, &ei); e2.sec_count = 1; o2 = o; o2.file_header = &e2;
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(have2 == have && at2 == at);
 	e2.sec_count = 0xffffffffu;                          /* a claim past the table: clamped; the real sections then rule */
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(have2 == 0x40 && at2 == TEXT_OFF);
 	/* a code section that begins exactly at the segment's end is not inside it */
-	e2 = ei; e2.sec[1].file_off = seg_end; o2 = o; o2.file_header = &e2;
+	itab_elf_copy(&e2, &ei); e2.sec[1].file_off = seg_end; o2 = o; o2.file_header = &e2;
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(have2 == have && at2 == at);
 	/* a code section that begins exactly where the headers end: it is the first, the extent is its bytes */
-	e2 = ei; e2.sec[1].file_off = hdr; e2.sec[1].file_size = 0x40; o2 = o; o2.file_header = &e2; o2.entry_off = hdr + 0x20;
+	itab_elf_copy(&e2, &ei); e2.sec[1].file_off = hdr; e2.sec[1].file_size = 0x40; o2 = o; o2.file_header = &e2; o2.entry_off = hdr + 0x20;
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == hdr && have2 == 0x40);
 	/* the entry exactly at the end of the headers, with a section after it: the extent begins at the entry */
@@ -1439,14 +1467,14 @@ static void t_extent_round2(void)
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == hdr);
 	/* the entry exactly at the segment's end: outside it, so not the start and not a hidden code */
-	e2 = ei; o2 = o; o2.file_header = &e2; o2.entry_off = seg_end;
+	itab_elf_copy(&e2, &ei); o2 = o; o2.file_header = &e2; o2.entry_off = seg_end;
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == TEXT_OFF && have2 == 0x40);
 	o2.entry_off = seg_end - 1u;                         /* the last byte of the segment: inside, after the last code section: the table hides it, the segment stands */
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == TEXT_OFF && have2 == seg_end - TEXT_OFF);
 	/* the same planted section at the segment's end, the entry OUTSIDE the segment: nothing in the segment names a start, the extent is the segment past the headers */
-	e2 = ei; e2.sec[1].file_off = seg_end; o2 = o; o2.file_header = &e2; o2.entry_off = 0;
+	itab_elf_copy(&e2, &ei); e2.sec[1].file_off = seg_end; o2 = o; o2.file_header = &e2; o2.entry_off = 0;
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == hdr && have2 == seg_end - hdr);
 	/* no section table, the entry exactly at the segment's end: not inside it (the start stays after the headers); one byte before: it is the start */
@@ -1458,19 +1486,19 @@ static void t_extent_round2(void)
 	oref.entry_off = hdr; at2 = 0; have2 = kgenome_diag_extent(&oref, 0, nref, &at2);
 	CK(at2 == hdr && have2 == seg_end - hdr);
 	/* the entry exactly at the end of the headers, the section table naming .text later: the entry is before the first section, so it is the start */
-	e2 = ei; o2 = o; o2.file_header = &e2; o2.entry_off = hdr;
+	itab_elf_copy(&e2, &ei); o2 = o; o2.file_header = &e2; o2.entry_off = hdr;
 	at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == hdr && have2 == TEXT_OFF + 0x40 - hdr);
 	/* two executable sections, the second ends exactly at the segment's end: the table does not end the code before it */
-	e2 = ei; e2.sec[2].type = KGENOME_ELF_SHT_PROGBITS; e2.sec[2].flags = KGENOME_ELF_SHF_EXEC; e2.sec[2].file_off = TEXT_OFF + 0x40; e2.sec[2].file_size = seg_end - (TEXT_OFF + 0x40);
+	itab_elf_copy(&e2, &ei); e2.sec[2].type = KGENOME_ELF_SHT_PROGBITS; e2.sec[2].flags = KGENOME_ELF_SHF_EXEC; e2.sec[2].file_off = TEXT_OFF + 0x40; e2.sec[2].file_size = seg_end - (TEXT_OFF + 0x40);
 	o2 = o; o2.file_header = &e2; at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == TEXT_OFF && have2 == seg_end - TEXT_OFF);
 	/* a code section of size 0 names no byte: it ends nothing */
-	e2 = ei; e2.sec[2].type = KGENOME_ELF_SHT_PROGBITS; e2.sec[2].flags = KGENOME_ELF_SHF_EXEC; e2.sec[2].file_off = 0x160; e2.sec[2].file_size = 0;
+	itab_elf_copy(&e2, &ei); e2.sec[2].type = KGENOME_ELF_SHT_PROGBITS; e2.sec[2].flags = KGENOME_ELF_SHF_EXEC; e2.sec[2].file_off = 0x160; e2.sec[2].file_size = 0;
 	o2 = o; o2.file_header = &e2; at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == TEXT_OFF && have2 == 0x40);
 	/* a code section that does not fit the segment is not trusted to end it */
-	e2 = ei; e2.sec[2].type = KGENOME_ELF_SHT_PROGBITS; e2.sec[2].flags = KGENOME_ELF_SHF_EXEC; e2.sec[2].file_off = 0x160; e2.sec[2].file_size = 0x1000;
+	itab_elf_copy(&e2, &ei); e2.sec[2].type = KGENOME_ELF_SHT_PROGBITS; e2.sec[2].flags = KGENOME_ELF_SHF_EXEC; e2.sec[2].file_off = 0x160; e2.sec[2].file_size = 0x1000;
 	o2 = o; o2.file_header = &e2; at2 = 0; have2 = kgenome_diag_extent(&o2, 0, n, &at2);
 	CK(at2 == TEXT_OFF && have2 == 0x40);
 	/* an executable segment AT the count, planted: not an extent; the table then drops a start that lies only in it */
@@ -1478,11 +1506,12 @@ static void t_extent_round2(void)
 		struct kgenome_func_set fs;
 		static struct sym z[1];
 		static struct kgenome_elf_info pe2;
+		itab_elf(&pe2);
 
 		z[0].name = "p"; z[0].value = 0x400000u + 0x150; z[0].size = 0; z[0].info = 0x12; z[0].shndx = 1;     /* a size-0 symbol in the .rodata bytes, past the code extent */
 		in.sym = z; in.nsym = 1;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-		pe2 = ei; pe2.seg[pe2.seg_count].type = KGENOME_ELF_PT_LOAD; pe2.seg[pe2.seg_count].perm = KGENOME_PERM_X;
+		itab_elf_copy(&pe2, &ei); pe2.seg[pe2.seg_count].type = KGENOME_ELF_PT_LOAD; pe2.seg[pe2.seg_count].perm = KGENOME_PERM_X;
 		pe2.seg[pe2.seg_count].file_off = 0x140; pe2.seg[pe2.seg_count].file_size = 0x30;
 		o2 = o; o2.file_header = &pe2;
 		kgenome_diag_funcs_with_walk(&o2, B, n, NULL, &fs);
@@ -1545,6 +1574,7 @@ static void t_walk_first_alloc_strict(void)
 	for (variant = 0; variant < 4; variant++) {
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_diag_walk *whole = kgenome_diag_walk_new();
 		uint32_t n;
@@ -1622,6 +1652,7 @@ static void t_walk_call_got_hlt(void)
 	for (c64 = 0; c64 < 2; c64++) {
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_func_set fs;
 		const struct kgenome_func *f;
@@ -1659,6 +1690,7 @@ static void t_walk_short_stretch(void)
 	for (v = 0; v < 4; v++) {
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_func_set fs;
 		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
@@ -1698,6 +1730,7 @@ static void t_walk_phdr_words(void)
 	for (secs = 0; secs < 2; secs++) {
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_func_set fs;
 		struct rnd_fde_arg fa;
@@ -1746,6 +1779,7 @@ static void t_table_property(void)
 		struct symcase sc;
 		struct rnd_fde_arg fa;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_func_set fs;
 		struct kgenome_fntab_extent ext[KGENOME_ELF_MAX_SECTIONS];
@@ -1791,7 +1825,10 @@ static void t_table_property(void)
 
 			CK(f->len > 0 && f->off + f->len <= n);
 			if (f->trust == KGENOME_FN_TRUST_DERIVED)
-				CK(f->end_source == KGENOME_FN_E_REACH && (f->source & (KGENOME_FN_S_DERIVED_SEED | KGENOME_FN_S_DERIVED_CALL | KGENOME_FN_S_DERIVED_JUMP)));
+				/* an entry is also a block a CODE POINTER names (POINTED, no seed needed: fntab_derive.c is_entry, emit): its source is POINTER alone. The invariant
+				 * lacked it, and the walk of this ELF (ARM, one segment) reaches such a block only on some random streams: the stream moves with the table bound
+				 * (MAX 128 or 256), and the base with its bound at 256 fails the same row, 1464490 checks, 2 failures. */
+				CK(f->end_source == KGENOME_FN_E_REACH && (f->source & (KGENOME_FN_S_DERIVED_SEED | KGENOME_FN_S_DERIVED_CALL | KGENOME_FN_S_DERIVED_JUMP | KGENOME_FN_S_POINTER)));
 			else
 				CK(f->trust == KGENOME_FN_TRUST_NONE && f->source == KGENOME_FN_S_UNDECLARED);
 			if (i)

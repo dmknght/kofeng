@@ -16,6 +16,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 static struct hk_gb G;
 
@@ -58,6 +59,7 @@ static void t_header(void)
 		uint8_t file[0x2000];
 		struct kgenome_sec_decl s;
 		struct kgenome_elf_info info;
+		itab_elf(&info);
 		struct kgenome_obj o;
 		uint64_t got;
 		uint8_t *out;
@@ -72,8 +74,8 @@ static void t_header(void)
 		/* the parse of what it wrote, in a file padded to the image size */
 		memset(file, 0, sizeof file);
 		memcpy(file, out, (size_t)need);
-		memset(&info, 0, sizeof info);
-		CK(kgenome_elf_image_parse(kof_buf_make(file, sizeof file), &info, &o) == 1);
+		memset(&info, 0, sizeof info); itab_elf(&info);
+		CK(kgenome_elf_image_parse(kof_buf_make(file, sizeof file), itab_elf(&info), &o) == 1);
 		CK(info.valid && info.elf_class == (is64 ? KGENOME_ELFCLASS_64 : KGENOME_ELFCLASS_32));
 		CK(info.elf_data == KGENOME_ELFDATA_LE && info.e_type == KGENOME_ELF_EXEC && info.e_machine == 62);
 		CK(info.entry_addr == 0x401000u);
@@ -84,8 +86,8 @@ static void t_header(void)
 		/* no entry: the object is ET_DYN with a zero entry, which is what a carved blob honestly is */
 		got = write_req(file, need, (int)is64, 3, 0x1000, &s, 1, 0x1000, 0, 0x2000);
 		CK(got == need);
-		memset(&info, 0, sizeof info);
-		CK(kgenome_elf_image_parse(kof_buf_make(file, sizeof file), &info, &o) == 1);
+		memset(&info, 0, sizeof info); itab_elf(&info);
+		CK(kgenome_elf_image_parse(kof_buf_make(file, sizeof file), itab_elf(&info), &o) == 1);
 		CK(info.e_type == KGENOME_ELF_DYN && info.entry_addr == 0 && info.e_machine == 3);
 		CK(!(info.anomalies & KGENOME_ELF_ANOM_ENTRY_ZERO));
 

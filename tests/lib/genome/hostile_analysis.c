@@ -41,6 +41,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 static struct hk_gb G;
 static volatile uint64_t *shared_seed;
@@ -718,6 +719,8 @@ static int fam_spans(void *arg)
 {
 	struct hk_rng r = { 0x42ull + (uintptr_t)arg };
 	static struct kgenome_elf_info whole, cut;
+	itab_elf(&whole);
+	itab_elf(&cut);
 	struct kgenome_obj o;
 	unsigned c, n, k, it;
 	uint64_t ex[HK_NEXTREME];
@@ -725,8 +728,8 @@ static int fam_spans(void *arg)
 
 	for (c = 0; c < 4; c++) {
 		build_libelf((int)(c & 1u), (int)(c >> 1));
-		memset(&whole, 0, sizeof whole);
-		kgenome_elf_image_parse(kof_buf_make(lib_img, lib_n), &whole, &o);
+		memset(&whole, 0, sizeof whole); itab_elf(&whole);
+		kgenome_elf_image_parse(kof_buf_make(lib_img, lib_n), itab_elf(&whole), &o);
 		/* the marker tier finds the table in the intact object (ET_EXEC) */
 		if (!(c >> 1)) {
 			static struct kgenome_true_result res;
@@ -738,8 +741,8 @@ static int fam_spans(void *arg)
 
 			if (shared_seed)
 				*shared_seed = (uint64_t)c << 32 | n;
-			memset(&cut, 0, sizeof cut);
-			kgenome_elf_image_parse(kof_buf_make(p, n), &cut, &o);
+			memset(&cut, 0, sizeof cut); itab_elf(&cut);
+			kgenome_elf_image_parse(kof_buf_make(p, n), itab_elf(&cut), &o);
 			walk_spans(p, n, &cut);
 			walk_spans(p, n, &whole);                /* a stale description of the whole file */
 		}
@@ -753,8 +756,8 @@ static int fam_spans(void *arg)
 				for (x = 0; x < HK_NEXTREME; x++) {
 					memcpy(w, lib_img, lib_n);
 					hk_w(w + k, ex[x], wd, 0);
-					memset(&cut, 0, sizeof cut);
-					kgenome_elf_image_parse(kof_buf_make(gb_put(&G, w, lib_n), lib_n), &cut, &o);
+					memset(&cut, 0, sizeof cut); itab_elf(&cut);
+					kgenome_elf_image_parse(kof_buf_make(gb_put(&G, w, lib_n), lib_n), itab_elf(&cut), &o);
 					walk_spans(gb_put(&G, w, lib_n), lib_n, &cut);
 				}
 			}
@@ -763,8 +766,8 @@ static int fam_spans(void *arg)
 			memcpy(w, lib_img, lib_n);
 			for (k = 1u + hk_below(&r, 6); k; k--)
 				w[hk_below(&r, lib_n)] = (uint8_t)hk_next(&r);
-			memset(&cut, 0, sizeof cut);
-			kgenome_elf_image_parse(kof_buf_make(gb_put(&G, w, lib_n), lib_n), &cut, &o);
+			memset(&cut, 0, sizeof cut); itab_elf(&cut);
+			kgenome_elf_image_parse(kof_buf_make(gb_put(&G, w, lib_n), lib_n), itab_elf(&cut), &o);
 			walk_spans(gb_put(&G, w, lib_n), lib_n, &cut);
 		}
 	}

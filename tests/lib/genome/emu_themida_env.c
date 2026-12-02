@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <kgenome.h>
+#include "../../info_itab.h"
 
 #define BASE   0x0000000140000000ull
 #define SEC    0x1000u
@@ -138,7 +139,7 @@ static struct kgenome_emu *run(uint8_t *f, size_t n, struct kgenome_pe_info *pi,
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, n), pi, &o) || !pi->valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, n), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = n, .info = pi, .bud = &bud, .rep = &rep });
@@ -148,6 +149,7 @@ static struct kgenome_emu *run(uint8_t *f, size_t n, struct kgenome_pe_info *pi,
 static void env_pages_are_not_payload(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	size_t n = 0;
 	uint8_t *f = build(&n, 0, 0, 0);
 	struct kgenome_emu *e = f ? run(f, n, &pi, 10) : NULL;
@@ -201,6 +203,7 @@ static uint32_t dir_of(const uint8_t *out, uint64_t olen, unsigned d, uint32_t *
 static void header_dirs_hostile(int how, const char *what)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	size_t n = 0;
 	uint8_t *f = build(&n, 0, 0, how), *out = NULL;
 	struct kgenome_emu *e = f ? run(f, n, &pi, 100000) : NULL;
@@ -223,6 +226,7 @@ static void header_dirs_hostile(int how, const char *what)
 static void header_dirs_from_memory(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	size_t n = 0;
 	uint8_t *f = build(&n, 0, 0, 1), *out = NULL;
 	struct kgenome_emu *e = f ? run(f, n, &pi, 100000) : NULL;
@@ -257,6 +261,7 @@ static void header_dirs_from_memory(void)
 static void unmodelled_call_is_named(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	size_t n = 0;
 	uint8_t *f = build(&n, 0, 0, 0);
 	struct kgenome_emu *e = f ? run(f, n, &pi, 10) : NULL;

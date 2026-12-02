@@ -35,6 +35,7 @@
 #define VMP_SRC "../../bases/unp/vmprotect_pe.c"
 #endif
 #include VMP_SRC
+#include "../info_itab.h"
 
 #define EXPECT 0xdd204d45d0c83fe4ull
 
@@ -223,7 +224,7 @@ static uint64_t pos_props, pos_table, ref_reads, new_reads, ord_find_calls, ord_
 static uint64_t one(uint64_t n, unsigned family, uint64_t h)
 {
 	uint8_t *b = malloc(n + 16);
-	struct kof_pe_info *pe = calloc(1, sizeof *pe);
+	struct kof_pe_info *pe = calloc(1, sizeof *pe);   /* its section table is the caller's: bound below, to this view */
 	struct kof_obj_ctx ctx;
 	struct vmp_tab t_ref, t_new;
 	uint32_t want[VMP_MAX_BLK], n_want = 0, k, i;
@@ -231,6 +232,7 @@ static uint64_t one(uint64_t n, unsigned family, uint64_t h)
 	int r_ref, r_new;
 
 	/* The sections: some hollow, some with bytes, one with a raw size over its virtual size. */
+	itab_pe(pe);
 	pe->valid = 1;
 	pe->sec_count = 1u + rnd() % 6u;
 	for (i = 0; i < pe->sec_count; i++) {

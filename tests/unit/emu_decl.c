@@ -23,6 +23,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_parse.h"
 #include <phenotype/emu_unpack.h>
 #include "../../libkofeng/kofeng.h"
+#include "../info_itab.h"
 
 #define BASE      0x0000000140000000ull
 #define HDR_LEN   0x400u
@@ -119,12 +120,13 @@ static struct kgenome_emu *run(unsigned char *f, size_t len,
 			   const struct kgenome_emu_decl *decl)
 {
 	static struct kgenome_pe_info info;
+	itab_pe(&info);
 	static struct kof_obj_ctx ctx;
 	struct kgenome_emu_unp_report rep;
 
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
-	if (!kof_pe_parse(kof_buf_make(f, len), &info, &ctx) || !info.valid)
+	if (!kof_pe_parse(kof_buf_make(f, len), itab_pe(&info), &ctx) || !info.valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 			.file = f,

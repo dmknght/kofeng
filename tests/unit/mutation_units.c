@@ -22,6 +22,7 @@
 #include "../../libkofeng/kofcore/kofmod/script.h"
 #include <celllysis/script_funcs.h>
 #include <textual/textual.h>
+#include "../info_itab.h"
 
 static int failures;
 
@@ -208,11 +209,12 @@ static void pe_functions(void)
 {
 	static uint8_t file[0x1400];
 	static struct kgenome_pe_info p;
+	itab_pe(&p);
 	struct kgenome_func_set fs;
 	uint8_t *t = file + 0x200 + 0x800;      /* the table, at RVA 0x1800 */
 
 	memset(file, 0x90, sizeof file);
-	memset(&p, 0, sizeof p);
+	memset(&p, 0, sizeof p); itab_pe(&p);
 	p.valid = 1; p.pe32_plus = 1; p.machine = 0x8664u;
 	p.sec_count = 1;
 	p.sec[0].mem_rva = 0x1000; p.sec[0].mem_size = 0x1000;

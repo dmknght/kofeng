@@ -11,6 +11,8 @@
 #include "objctx_int.h"
 #include "../kofcore/kofmod/kofsym.h"
 #include "../analyzers/parsers/kofformat.h"
+#include "../analyzers/parsers/binaries/elf/elf_parse.h"
+#include "../analyzers/parsers/binaries/pe/pe_parse.h"
 #include "../kofcore/kofmod/elf.h"
 #include "../kofcore/kofmod/pe.h"
 #include <stdlib.h>
@@ -192,6 +194,32 @@ uint32_t sx_declared_resolve_scan(const struct kof_obj_ctx *ctx,
  * bytes), or when the view struct cannot be had - an object that is then raw,
  * which is the honest answer for one that cannot be described.
  */
+/* An ELF's or a PE's description is a PACK (kgenome_*_info_pack): the view and its tables in one block, which is the source's. The view is that
+ * block read in place - the header is copied into the scanner's view buffer, the tables are NOT: its pointers point into the source's block, which
+ * outlives the object's scan, and nothing writes through them. */
+static int inherit_binary(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const struct kof_src_desc *d, const struct kof_parser *p)
+{
+	void *v = sc->cache.view[d->fmt];
+	int ok;
+
+	if (!v) {
+		v = sc->cache.view[d->fmt] = oc_keep_take(sc, p->view_size, 0);      /* the scanner's, charged once (MEM-2) */
+		if (!v) {
+			/* raw is the answer for an object that cannot be described, and it is SAID */
+			OC_LIMIT(sc, "image view not allocated, the object stays raw");
+			return 0;
+		}
+	}
+	memset(v, 0, p->view_size);     /* a block the last object left was given back with it (sx_views_release) */
+	ok = d->fmt == KOF_FMT_PE ? kgenome_pe_info_unpack(&((struct kof_pe_view *)v)->info, d->info, d->info_len)
+				  : kgenome_elf_info_unpack(&((struct kof_elf_view *)v)->info, d->info, d->info_len);
+	if (!ok) {
+		OC_LIMIT(sc, "image description is not a pack, the object stays raw");
+		return 0;
+	}
+	return 1;
+}
+
 int sx_inherit_image(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 {
 	const struct kof_src_desc *d = kof_src_desc_of(sc->cur.src);
@@ -200,22 +228,26 @@ int sx_inherit_image(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 	if (!d || d->fmt >= KOF_TARGET_COUNT)
 		return 0;
 	p = kof_parser_of(d->fmt);
-	if (!p || d->info_len > p->view_size)
+	if (!p)
 		return 0;
-	/* A view that owns tables cannot be adopted from bytes: it holds pointers. The image of a
-	 * container is not one that a transform could have produced, and the object stays raw. */
-	if (kof_view_ops_of(d->fmt))
-		return 0;
-	if (!sc->cache.view[d->fmt]) {
-		sc->cache.view[d->fmt] = oc_keep_take(sc, p->view_size, 0);      /* the scanner's, charged once (MEM-2) */
-		if (!sc->cache.view[d->fmt]) {
-			/* raw is the answer for an object that cannot be described, and it is SAID */
-			OC_LIMIT(sc, "image view not allocated, the object stays raw");
+	if (d->fmt == KOF_FMT_ELF || d->fmt == KOF_FMT_PE) {
+		if (!inherit_binary(sc, ctx, d, p))
 			return 0;
+	} else {
+		/* A view of flat fields (a script island's) is its description's bytes. A container's view owns tables and holds pointers: it cannot
+		 * be adopted from bytes, and the object stays raw. */
+		if (d->info_len > p->view_size || kof_view_ops_of(d->fmt))
+			return 0;
+		if (!sc->cache.view[d->fmt]) {
+			sc->cache.view[d->fmt] = oc_keep_take(sc, p->view_size, 0);      /* the scanner's, charged once (MEM-2) */
+			if (!sc->cache.view[d->fmt]) {
+				OC_LIMIT(sc, "image view not allocated, the object stays raw");
+				return 0;
+			}
 		}
+		memset(sc->cache.view[d->fmt], 0, p->view_size);
+		memcpy(sc->cache.view[d->fmt], d->info, d->info_len);
 	}
-	memset(sc->cache.view[d->fmt], 0, p->view_size);
-	memcpy(sc->cache.view[d->fmt], d->info, d->info_len);
 	ctx->format = d->fmt;
 	ctx->arch = d->arch;
 	ctx->subtype = d->subtype;
@@ -283,6 +315,8 @@ static void view_charge(struct kof_scanner *sc, uint8_t fmt, void *view)
 	if (!o)
 		return;
 	held = o->mem(view)->held;
+	if (o->refused && o->refused(view))
+		OC_LIMIT(sc, "the ledger or the allocator refused some of the view's tables: the table is cut");
 	if (held) {
 		scan_charge(sc, held);
 		sc->cache.view_held += held;
@@ -301,7 +335,7 @@ const void *oc_view_next(const struct kof_obj_ctx *ctx, uint32_t *cursor)
 	const void *row;
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
-	if (!o || !ctx->file_header || !cursor)
+	if (!o || !o->next || !ctx->file_header || !cursor)
 		return NULL;
 	row = o->next((void *)(uintptr_t)ctx->file_header, cursor);
 	if (sc)
@@ -488,10 +522,15 @@ void sx_identify(struct kof_scanner *sc, kof_buf buf, struct kof_obj_ctx *ctx,
 		 * holds (the declared view exists for the fields a parse does NOT compute: a PE's
 		 * layout), so there is nothing to supply.
 		 */
-		if (as_view && as_view_len && !kof_view_ops_of(as_format) &&
-		    as_view_len <= p->view_size)
-			memcpy(sc->cache.view[as_format], as_view,
-			       as_view_len);
+		{
+			/* what a caller may preset: the whole view, or - for a view that owns a block - the part its ops name (`supplied`: a PE's layout
+			 * and origin; the parse rebinds the block over what the caller wrote where the pointers are, so nothing of it is freed) */
+			const struct kof_view_ops *vo = kof_view_ops_of(as_format);
+			const uint32_t may = vo ? vo->supplied : p->view_size;
+
+			if (as_view && as_view_len && as_view_len <= may)
+				memcpy(sc->cache.view[as_format], as_view, as_view_len);
+		}
 		/*
 		 * The parse sets ctx->format itself when it succeeds -
 		 * every collector does, and one row even chooses

@@ -204,6 +204,16 @@ struct obj {
 	void *view;
 };
 
+/* the engine's view of an ELF or a PE owns its section table (kof_view_ops): given back with the view */
+static void view_drop(const struct kof_obj_ctx *c, void *v)
+{
+	const struct kof_view_ops *o = c ? kof_view_ops_of(c->format) : NULL;
+
+	if (o && v)
+		o->release(v);
+	free(v);
+}
+
 static int parse(struct obj *o, uint8_t fmt, const uint8_t *b, size_t n)
 {
 	const struct kof_parser *p = kof_parser_of(fmt);
@@ -502,15 +512,13 @@ static void groups(void)
 	OKF(r.miss == KOF_MM_NO_FIELD, "said: no field (%u)", r.miss);
 }
 
-/* WHAT THE DESCRIPTION CUT is said (an ELF of 200 section headers keeps 128, METAENG-D2), and a request it cannot take is no. */
-static void tables(void)
+/* WHAT THE DESCRIPTION CUT is said, and a request it cannot take is no. The section table is the caller's and sized to the file, up to
+ * KGENOME_ELF_MAX_SECTIONS (256, a denial-of-service bound; it was 128 and METAENG-D2): an ELF of 200 section headers is whole, and one of more than 256
+ * keeps 256 and says so (KOF_MM_CUT). */
+#define TAB_N_MAX (KGENOME_ELF_MAX_SECTIONS + 44u)
+static void sections_elf(uint8_t *big, size_t cap, unsigned n, unsigned late)
 {
-	static uint8_t big[0x200 + 200u * 64u + 0x100];
-	struct obj o;
-	struct kof_meta_query_res r;
-	int h;
-
-	memset(big, 0, sizeof big);
+	memset(big, 0, cap);
 	memcpy(big, "\177ELF\2\1\1", 7);
 	put16(big, 16, 2);
 	put16(big, 18, 62);
@@ -518,22 +526,38 @@ static void tables(void)
 	put64(big, 40, 0x200);
 	put16(big, 52, 64);
 	put16(big, 58, 64);
-	put16(big, 60, 200);
-	put16(big, 62, 199);
-	memcpy(big + 0x200 + 200u * 64u, "\0.late\0.shstrtab", 17);
-	put32(big, 0x200 + 150u * 64u, 1);
-	put32(big, 0x200 + 150u * 64u + 4u, 1);
-	put32(big, 0x200 + 199u * 64u, 7);
-	put32(big, 0x200 + 199u * 64u + 4u, 3);
-	put64(big, 0x200 + 199u * 64u + 24u, 0x200 + 200u * 64u);
-	put64(big, 0x200 + 199u * 64u + 32u, 17);
+	put16(big, 60, (uint16_t)n);
+	put16(big, 62, (uint16_t)(n - 1u));
+	memcpy(big + 0x200 + (size_t)n * 64u, "\0.late\0.shstrtab", 17);
+	put32(big, 0x200 + (size_t)late * 64u, 1);
+	put32(big, 0x200 + (size_t)late * 64u + 4u, 1);
+	put32(big, 0x200 + (size_t)(n - 1u) * 64u, 7);
+	put32(big, 0x200 + (size_t)(n - 1u) * 64u + 4u, 3);
+	put64(big, 0x200 + (size_t)(n - 1u) * 64u + 24u, 0x200 + (uint64_t)n * 64u);
+	put64(big, 0x200 + (size_t)(n - 1u) * 64u + 32u, 17);
+}
+
+static void tables(void)
+{
+	static uint8_t big[0x200 + TAB_N_MAX * 64u + 0x100];
+	struct obj o;
+	struct kof_meta_query_res r;
+	int h;
+
+	/* 200 headers, the late section at 150: all of it is in the table */
+	sections_elf(big, sizeof big, 200u, 150u);
 	OKF(parse(&o, KOF_FMT_ELF, big, sizeof big), "an ELF of 200 section headers parses");
-	/* KNOWN DEFECT METAENG-D2 (2026-11-29, M): this row pins it, green until fixed. */
 	h = ask(&o, big, sizeof big, "elf_section, name, is, \".late\"", &r);
-	OKF(h == 0 && r.miss == KOF_MM_CUT, "a section past the description's table: false and CUT (%d, %u)", h, r.miss);
+	OKF(h == 1 && r.miss == KOF_MM_NONE, "a section at 150 of 200: found, nothing cut (%d, %u)", h, r.miss);
+	view_drop(&o.ctx, o.view);
+	/* 300 headers, the late section at 280 (past the bound): false and CUT, and none is not answered over a cut table */
+	sections_elf(big, sizeof big, TAB_N_MAX, 280u);
+	OKF(parse(&o, KOF_FMT_ELF, big, sizeof big), "an ELF of 300 section headers parses");
+	h = ask(&o, big, sizeof big, "elf_section, name, is, \".late\"", &r);
+	OKF(h == 0 && r.miss == KOF_MM_CUT, "a section past the table's bound: false and CUT (%d, %u)", h, r.miss);
 	h = ask(&o, big, sizeof big, "elf_section, type, is, none", &r);
 	OKF(h == 0, "none is not answered over a cut table (%d)", h);
-	free(o.view);
+	view_drop(&o.ctx, o.view);
 	OKF(kof_meta_query(NULL, &r) == 0 && r.miss == KOF_MM_NO_OBJECT && kof_meta_query(NULL, NULL) == 0, "no request");
 }
 
@@ -1143,8 +1167,8 @@ int main(void)
 		snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
 		(void)system(cmd);
 	}
-	free(E.view);
-	free(P.view);
+	view_drop(&E.ctx, E.view);
+	view_drop(&P.ctx, P.view);
 	printf("diag_metablock: %d failure(s)\n", failures);
 	return failures != 0;
 }

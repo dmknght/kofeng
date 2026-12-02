@@ -18,6 +18,7 @@
 #include <genotype/image/elf_image.h>
 #include <phenotype/diag_private.h>
 #include <celllysis/nucleo.h>
+#include "../info_itab.h"
 
 static uint8_t img[1u << 16];
 
@@ -41,6 +42,7 @@ static void direct_cb(void *user, uint64_t at, uint64_t target, const char *name
 int main(void)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj obj;
 	struct kgenome_diag_scan *s;
 	const struct kgenome_diag_rcall *a, *b;
@@ -49,8 +51,8 @@ int main(void)
 	uint32_t na = 0, nb = 0, i;
 	uint64_t len = cf_kmod(img, sizeof img, 4, 0);
 
-	memset(&ei, 0, sizeof ei);
-	CK(kgenome_elf_image_parse(kof_buf_make(img, len), &ei, &obj));
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	CK(kgenome_elf_image_parse(kof_buf_make(img, len), itab_elf(&ei), &obj));
 	obj.file_header = &ei;
 
 	s = kgenome_diag_scan_with(&obj, img, len, KGENOME_DIAG_RUN_ALL);
@@ -83,6 +85,7 @@ int main(void)
 
 	{
 		struct kgenome_elf_info e2;
+		itab_elf(&e2);
 		struct kgenome_obj o2;
 		uint8_t plain[64];
 		struct kgenome_diag_scan *s2;
@@ -90,7 +93,7 @@ int main(void)
 
 		memset(plain, 0, sizeof plain);
 		memcpy(plain, "\177ELF\2\1\1", 7);
-		memset(&e2, 0, sizeof e2);
+		memset(&e2, 0, sizeof e2); itab_elf(&e2);
 		memset(&o2, 0, sizeof o2);
 		s2 = kgenome_diag_scan_with(&o2, plain, sizeof plain, KGENOME_DIAG_RUN_DEFAULT);
 		if (s2) {

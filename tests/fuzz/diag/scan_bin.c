@@ -20,6 +20,7 @@
  *     the same input, which the driver makes first in the same process (the signature is kept in a static, no allocation).
  */
 #include "diag_seed.h"
+#include "../../info_itab.h"
 
 static struct diag_st S;
 
@@ -126,14 +127,14 @@ void *diag_parse_bin(struct fz_ctx *c, const uint8_t *in, size_t n)
 	(void)c;
 	memset(&S, 0, sizeof S);
 	if (n >= 4 && !memcmp(in, "\177ELF", 4)) {
-		if (!kgenome_elf_image_parse(f, &S.ei, &S.obj))
+		if (!kgenome_elf_image_parse(f, itab_elf_fz(&S.ei), &S.obj))
 			return NULL;
 		S.obj.file_header = &S.ei;
 		S.is_elf = 1;
 		return &S;
 	}
 	if (n >= 2 && in[0] == 'M' && in[1] == 'Z') {
-		if (!kgenome_pe_image_parse(f, &S.pi, &S.obj))
+		if (!kgenome_pe_image_parse(f, itab_pe_fz(&S.pi), &S.obj))
 			return NULL;
 		S.obj.file_header = &S.pi;
 		S.is_pe = 1;

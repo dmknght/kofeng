@@ -37,6 +37,7 @@
 #include <celllysis/celllysis.h>
 #include <celllysis/space.h>
 #include "../../libkofeng/analyzers/genome_obj.h"
+#include "../info_itab.h"
 
 /* The cursor takes an address space; the engine builds one from the object. */
 static int nx(struct kgenome_cell_cur *k, const struct kof_obj_ctx *ctx,
@@ -84,6 +85,7 @@ int main(void)
 	};
 	uint8_t buf[0x800];
 	struct kgenome_pe_info pe;
+	itab_pe(&pe);
 	struct kof_obj_ctx ctx;
 	struct kgenome_cell_cur k;
 	struct kgenome_cell_insn in;
@@ -94,7 +96,7 @@ int main(void)
 	memcpy(buf + CODE_OFF, code, sizeof code);
 
 	/* Just enough of a PE for offsets and addresses to translate. */
-	memset(&pe, 0, sizeof pe);
+	memset(&pe, 0, sizeof pe); itab_pe(&pe);
 	pe.valid = 1;
 	pe.image_base = BASE;
 	pe.sec_count = 1;

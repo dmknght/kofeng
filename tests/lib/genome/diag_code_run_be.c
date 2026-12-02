@@ -20,6 +20,7 @@
 
 #include <phenotype/diag_scan.h>
 #include <genotype/image/obj.h>
+#include "../../info_itab.h"
 
 struct got {
 	struct kgenome_cell_insn *v;
@@ -47,10 +48,11 @@ static const struct isa_t ISA_ARM_BE = { KGENOME_ARCH_ARM, 1, "arm-be" };
 static void run(unsigned arch, int be, uint32_t e_flags, const uint8_t *code, uint32_t len, uint64_t va, struct got *g)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj obj;
 
 	memset(g, 0, sizeof *g);
-	memset(&ei, 0, sizeof ei);
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
 	memset(&obj, 0, sizeof obj);
 	ei.elf_data = be ? KGENOME_ELFDATA_BE : 1;
 	ei.e_flags = e_flags;

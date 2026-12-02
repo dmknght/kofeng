@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include <kgenome.h>
+#include "../../info_itab.h"
 
 static int failures;
 
@@ -64,20 +65,21 @@ int main(void)
 {
 	static uint8_t f[SIZE];
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	unsigned c;
 
 	build(f, 0);
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(f, SIZE), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(f, SIZE), itab_pe(&pi), &o));
 	CK(pi.clr_len != 0);
 	c = kgenome_diag_class_of(&o);
 	printf("  mixed-mode  class 0x%x\n", c);
 	CK(!(c & KGENOME_CLASS_MANAGED));        /* RED before: any CLI header said managed */
 
 	build(f, 1);
-	memset(&pi, 0, sizeof pi);
-	CK(kgenome_pe_image_parse(kof_buf_make(f, SIZE), &pi, &o));
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	CK(kgenome_pe_image_parse(kof_buf_make(f, SIZE), itab_pe(&pi), &o));
 	c = kgenome_diag_class_of(&o);
 	printf("  il-only     class 0x%x\n", c);
 	CK((c & KGENOME_CLASS_MANAGED) != 0);

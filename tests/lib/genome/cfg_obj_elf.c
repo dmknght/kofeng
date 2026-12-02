@@ -8,6 +8,7 @@
 #include <celllysis/cfg.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>
+#include "../../info_itab.h"
 
 /* DISABLED by the owner 2026-11-16: these rows exercise the block layer's seeding (kgenome_fntab_blocks, phenotype/fntab_blocks.c), a function finder from decoded code;
  * the partition is made from metadata only and fntab_blocks.c is in #if 0. To re-enable: take this #if 0 out, the one in main and the one in fntab_blocks.c. */
@@ -29,6 +30,7 @@ static void t_elf_seeds(void)
 		struct sym s[4] = { { "s", va, 11, 0x12, 1 }, { "a", va + 0x10, 6, 0x12, 1 }, { "b", va + 0x20, 8, 0x12, 1 }, { "c", va + 0x30, 6, 0x12, 1 } };
 		struct elf_in in;
 		struct kgenome_elf_info ei;
+		itab_elf(&ei);
 		struct kgenome_obj o;
 		struct kgenome_fntab_blocks_req rq;
 		struct kgenome_cfg_obj g;

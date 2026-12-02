@@ -16,6 +16,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 static struct hk_elf E;
 static struct hk_pe  P;
@@ -24,7 +25,7 @@ static int parse_elf(struct hk_elf *e, struct kgenome_elf_info *i, struct kgenom
 {
 	memset(i, 0, sizeof *i);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), i, o))
+	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), itab_elf(i), o))
 		return 0;
 	o->file_header = i;
 	return 1;
@@ -34,7 +35,7 @@ static int parse_pe(struct hk_pe *p, struct kgenome_pe_info *i, struct kgenome_o
 {
 	memset(i, 0, sizeof *i);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_pe_image_parse(kof_buf_make(p->b, p->n), i, o))
+	if (!kgenome_pe_image_parse(kof_buf_make(p->b, p->n), itab_pe(i), o))
 		return 0;
 	o->file_header = i;
 	return 1;
@@ -45,7 +46,9 @@ static int parse_pe(struct hk_pe *p, struct kgenome_pe_info *i, struct kgenome_o
 static void t_image_addr(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj eo, po, none;
 	struct kgenome_image_seg g;
 
@@ -175,7 +178,11 @@ static void vis_fn(void *u, uint64_t *off, uint64_t *len)
 static void t_info_offsets(void)
 {
 	static struct kgenome_elf_info ei, ei2;
+	itab_elf(&ei);
+	itab_elf(&ei2);
 	static struct kgenome_pe_info pi, pi2;
+	itab_pe(&pi);
+	itab_pe(&pi2);
 	struct kgenome_obj o;
 	struct vis v;
 	uint64_t from0[1] = { 0 }, to0[1] = { 0x10 };
@@ -200,7 +207,7 @@ static void t_info_offsets(void)
 	 * and an extent keeps its length */
 	shift.from = from0; shift.to = to0; shift.n = 1;
 	shift.from_end = E.n; shift.to_end = E.n + 0x10u;
-	ei2 = ei;
+	itab_elf_copy(&ei2, &ei);
 	kgenome_elf_info_remap(&ei2, &shift);
 	CK(ei2.phoff == ei.phoff + 0x10u);
 	CK(ei2.shoff == ei.shoff + 0x10u);
@@ -212,7 +219,7 @@ static void t_info_offsets(void)
 	CK(ei2.phnum == ei.phnum && ei2.e_machine == ei.e_machine);
 
 	shift.from_end = P.n; shift.to_end = P.n + 0x10u;
-	pi2 = pi;
+	itab_pe_copy(&pi2, &pi);
 	kgenome_pe_info_remap(&pi2, &shift);
 	CK(pi2.lfanew == pi.lfanew + 0x10u);
 	CK(pi2.sec[0].file_off == pi.sec[0].file_off + 0x10u);
@@ -226,13 +233,13 @@ static void t_info_offsets(void)
 	{
 		uint64_t f[2] = { 0, 100 }, t[2] = { 0, 100 };
 		struct kgenome_offmap id = { f, t, 2, E.n, E.n };
-		ei2 = ei;
+		itab_elf_copy(&ei2, &ei);
 		kgenome_elf_info_remap(&ei2, &id);
 		CK(ei2.phoff == ei.phoff && ei2.shoff == ei.shoff);
 		CK(ei2.sec[2].file_off == ei.sec[2].file_off && ei2.sec[2].file_size == ei.sec[2].file_size);
 	}
 	/* the sentinels survive a remap */
-	ei2 = ei;
+	itab_elf_copy(&ei2, &ei);
 	ei2.phoff = KGENOME_NA;
 	ei2.shoff = KGENOME_BROKEN;
 	shift.from_end = E.n; shift.to_end = E.n + 0x10u;
@@ -245,6 +252,7 @@ static void t_info_offsets(void)
 static void t_elf_small(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	uint64_t off = 99;
 	struct kgenome_elf_seg g;
@@ -316,6 +324,7 @@ static void t_elf_small(void)
 static void t_elf_symbols(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_elf_symtab t;
 	struct kgenome_elf_symbol s;
@@ -377,6 +386,7 @@ static void t_elf_symbols(void)
 static int symbol_wrap_case(void *arg)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_elf_symtab t;
 	struct kgenome_elf_symbol s;
@@ -410,6 +420,7 @@ static void t_symbol_index_wrap(void)
 static void t_reloc_in(void)
 {
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_elf_relocs rt;
 	const struct kgenome_elf_reloc *r;
@@ -445,6 +456,7 @@ static void t_reloc_in(void)
 static void t_pe_small(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	uint64_t off = 77;
 	kof_buf f;
@@ -554,9 +566,11 @@ static void t_pe_sec_is_code_overlap(void)
 {
 	static struct hk_pe lp;
 	static struct kgenome_pe_info lpi;
+	itab_pe(&lpi);
 	struct kgenome_obj lo;
 	struct kgenome_pe_sec s, rs;
 	struct kgenome_pe_info q;
+	itab_pe(&q);
 
 	hk_pe(&lp, 1);
 	CK(parse_pe(&lp, &lpi, &lo));
@@ -565,7 +579,7 @@ static void t_pe_sec_is_code_overlap(void)
 	CK((s.perm & KGENOME_PE_PERM_X) != 0 && s.file_off == 0x200 && s.file_size == 0x200);
 	CK(!(rs.perm & KGENOME_PE_PERM_X));
 
-	q = lpi;
+	itab_pe_copy(&q, &lpi);
 	q.n_dirs = KGENOME_PE_DIR_SECURITY + 1u;
 
 	/* resource directory strictly inside the section: excluded, whole section */

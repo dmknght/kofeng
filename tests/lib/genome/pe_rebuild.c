@@ -35,6 +35,7 @@
 #include <kofmod/pe.h>
 
 #include <genotype/image/pe_rebuild.h>
+#include "../../info_itab.h"
 
 static int failures;
 
@@ -207,6 +208,8 @@ static void check_roundtrip(void)
 	n = kgenome_pe_layout_of(kof_buf_make(img, img_len), decl, DECL_MAX,
 			     &entry, &base, dir);
 	pe = calloc(1, sizeof *pe);
+	if (pe)
+		itab_pe(pe);
 	out = calloc(1, (size_t)FIRST_RVA);
 	if (!n || !pe || !out) {
 		fail("roundtrip", "setup");
@@ -356,6 +359,8 @@ static void check_hostile(void)
 		struct kgenome_sec_decl decl[DECL_MAX];
 		struct kgenome_dir_decl dir[16];
 		struct kgenome_pe_info *pe = calloc(1, sizeof *pe);
+		if (pe)
+			itab_pe(pe);
 		uint8_t small[64];
 
 		if (!img || !pe) {
@@ -390,6 +395,8 @@ static void check_pad_directory(void)
 	struct kgenome_sec_decl decl[3];
 	struct kgenome_dir_decl none[16];
 	struct kgenome_pe_info *pe = calloc(1, sizeof *pe);
+	if (pe)
+		itab_pe(pe);
 	uint8_t *out = calloc(1, 0x1000);
 	uint64_t wrote;
 	uint32_t at;

@@ -22,6 +22,7 @@
 #include "../../libkofeng/analyzers/genome_obj.h"
 #include "../lib/genome/hk.h"
 #include "../lib/genome/callnames_img.h"
+#include "../info_itab.h"
 
 static uint8_t E[CI_ELF_SIZE];
 
@@ -59,6 +60,7 @@ static const char *note(const struct kof_codenotes *n, uint64_t at, unsigned kin
 static void t_elf(void)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kof_obj_ctx ctx;
 	struct kgenome_callnames t;
@@ -69,8 +71,8 @@ static void t_elf(void)
 	unsigned cap;
 
 	ci_elf(E);
-	memset(&ei, 0, sizeof ei);
-	CK(kgenome_elf_image_parse(d, &ei, &o));
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	CK(kgenome_elf_image_parse(d, itab_elf(&ei), &o));
 	o.file_header = &ei;
 	ctx_of(&ctx, &o);
 	CK(kof_callnames_applicable(&ctx));
@@ -128,6 +130,7 @@ static void t_pe(int plus)
 {
 	struct hk_pe P;
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kof_obj_ctx ctx;
 	struct kgenome_callnames t;
@@ -135,9 +138,9 @@ static void t_pe(int plus)
 
 	hk_pe(&P, plus);
 	ci_pe_code(&P);
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	dd = kof_buf_make(P.b, P.n);
-	CK(kgenome_pe_image_parse(dd, &pi, &o));
+	CK(kgenome_pe_image_parse(dd, itab_pe(&pi), &o));
 	o.file_header = &pi;
 	ctx_of(&ctx, &o);
 	CK(kof_callnames_build(&ctx, dd, NULL, &t) == 1 && t.status == KGENOME_OK);
@@ -155,6 +158,7 @@ static int dump(const char *path)
 	uint8_t *b;
 	long n;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kof_obj_ctx ctx;
 	struct kgenome_callnames t;
@@ -180,8 +184,8 @@ static int dump(const char *path)
 	}
 	fclose(f);
 	d = kof_buf_make(b, (uint64_t)n);
-	memset(&ei, 0, sizeof ei);
-	if (!kgenome_elf_image_parse(d, &ei, &o)) {
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	if (!kgenome_elf_image_parse(d, itab_elf(&ei), &o)) {
 		puts("NOTELF");
 		free(b);
 		return 0;

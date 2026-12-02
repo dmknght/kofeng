@@ -776,7 +776,9 @@ struct kof_result {
 	 * format being image_fmt) and its entry's file offset (KGENOME_NA when it has none). For a normalised view it is the
 	 * parent's description moved through the view's own boundary table (kgenome_pe_info_remap / kgenome_elf_info_remap,
 	 * scan_norm.c), never a parse of the view's bytes, whose header still describes the parent. Valid for the duration of
-	 * the callback, as syms is: a host copies it. NULL, 0 and KOF_FMT_UNKNOWN for every other object, and for a view the
+	 * the callback, as syms is, AND ITS TABLES WITH IT (seg, sec, sec_link, sec_info, or sec: pointers into a block the engine
+	 * frees at the end of the object): a host that keeps it keeps kgenome_elf_info_pack / kgenome_pe_info_pack of it, not the bytes
+	 * (image_len) alone. NULL, 0 and KOF_FMT_UNKNOWN for every other object, and for a view the
 	 * engine could not carry one for (the copy was refused by memory).
 	 */
 	const void *image;

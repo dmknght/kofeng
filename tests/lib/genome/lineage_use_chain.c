@@ -26,6 +26,7 @@
 
 #include <kgenome.h>
 #include <phenotype/diag_private.h>
+#include "../../info_itab.h"
 
 enum { R_RAX = 0, R_RDI, R_RBX };
 enum { S_TAIL = 0, S_JOIN, S_HIDDEN };
@@ -181,6 +182,7 @@ static void one(unsigned nstore, int reg, int shape)
 	static const char *rn[] = { "rax", "rdi", "rbx" };
 	static struct kmod k;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
@@ -190,7 +192,7 @@ static void one(unsigned nstore, int reg, int shape)
 	snprintf(tag, sizeof tag, "N=%u via %s %s", nstore, rn[reg], shape == S_TAIL ? "tail-jmp" : "join-call");
 	build(&k, nstore, reg, shape);
 	memset(&obj, 0, sizeof obj);
-	if (!kgenome_elf_image_parse(kof_buf_make(k.b, k.n), &ei, &obj)) {
+	if (!kgenome_elf_image_parse(kof_buf_make(k.b, k.n), itab_elf(&ei), &obj)) {
 		printf("  FAIL %s: not parsed\n", tag);
 		hk_fails++;
 		return;
@@ -292,6 +294,7 @@ static void hidden(void)
 {
 	static struct kmod k;
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
@@ -300,7 +303,7 @@ static void hidden(void)
 
 	build(&k, 2, R_RAX, S_HIDDEN);
 	memset(&obj, 0, sizeof obj);
-	if (!kgenome_elf_image_parse(kof_buf_make(k.b, k.n), &ei, &obj)) {
+	if (!kgenome_elf_image_parse(kof_buf_make(k.b, k.n), itab_elf(&ei), &obj)) {
 		printf("  FAIL hidden: not parsed\n");
 		hk_fails++;
 		return;

@@ -33,6 +33,7 @@
 #include <string.h>
 #include <kgenome.h>
 #include <genotype/image/pe_rebuild.h>
+#include "../../info_itab.h"
 
 #define HDR     0x400u
 #define TXT     0x1000u
@@ -104,7 +105,7 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
-	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), pi, &o) || !pi->valid)
+	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
 	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 		.file = f, .n = F_LEN, .info = pi, .bud = &bud, .rep = &rep, .oep = prog, .n_oep = 2 });
@@ -120,6 +121,7 @@ static int image(struct kgenome_emu *e, const struct kgenome_pe_info *pi, uint64
 static uint64_t addr_of(unsigned bits, const char *name)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(bits, 0);
 	struct kgenome_emu *e;
 	uint64_t a = 0;
@@ -176,6 +178,7 @@ static const char *bound(const uint8_t *out, uint64_t olen, uint32_t slot, const
 static void iat_and_sites(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t va = addr_of(64, "VirtualAlloc"), vp = addr_of(64, "VirtualProtect");
 	const uint64_t sl = addr_of(64, "Sleep"), ex = addr_of(64, "ExitProcess"), gt = addr_of(64, "GetTickCount");
 	const uint64_t k32 = kgenome_emu_win_mod_base(KGENOME_EMU_WIN_MOD_K32, 64);
@@ -260,6 +263,7 @@ static void iat_and_sites(void)
 static void iat_spent(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t va = addr_of(64, "VirtualAlloc"), vp = addr_of(64, "VirtualProtect"), gt = addr_of(64, "GetTickCount");
 	uint8_t *f = pe_new(64, 0), *c, *out = NULL;
 	struct kgenome_emu *e;
@@ -299,6 +303,7 @@ static uint32_t entry_of(const uint8_t *out) { return r32(out + r32(out + 0x3c) 
 static void oep_call(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	uint8_t *f = pe_new(64, 0), *c, *out = NULL;
 	struct kgenome_emu *e;
 	uint64_t olen = 0;
@@ -341,6 +346,7 @@ static unsigned jmp_abs32(uint8_t *c, uint32_t va) { c[0] = 0xB8; w32(c + 1, va)
 static void dll9(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	static const uint8_t r9[11] = { 0x8B, 0xFF, 0x55, 0x8B, 0xEC, 0x83, 0x7D, 0x0C, 0x01, 0x75, 0x05 };
 	uint8_t *f = pe_new(32, 1), *c, *out = NULL;
 	struct kgenome_emu *e;
@@ -370,6 +376,7 @@ static void dll9(void)
 static void msvc6(void)
 {
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	const uint64_t gv = addr_of(32, "GetVersion"), gt = addr_of(32, "GetTickCount");
 	const uint32_t oep = TXT + 0x100u, st = oep - 46u;
 	uint8_t *f = pe_new(32, 0), *c, *out = NULL;

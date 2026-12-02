@@ -754,6 +754,13 @@ static void scan_tree_body(struct walk *w, struct kof_objsrc *root, const char *
 		tree_scan_object(w, &cur, &res);
 		tree_mark_refused(w, &sk, &cur, &res);
 		tree_report(w, &cur, &res);
+		/*
+		 * AND WHAT THE FILE SIZED IS GIVEN BACK, now that the host has seen the object: the tables of its parsed view (zip, pdf, and the section
+		 * and segment tables of an ELF or a PE) and the extent buffers that grew for it. Nothing reads either after the callback - the children are
+		 * already collected, and the next object parses its own - so holding them would charge the ledger, for the rest of the tree, for the
+		 * structure of an object that is finished. (It was at the end of the pipeline, before the callback; a published image must outlive it.)
+		 */
+		sx_views_release(w->sc);
 		tree_take_kids(w, &sk, &cur);
 		kof_scan_kids_reset(w->sc);
 

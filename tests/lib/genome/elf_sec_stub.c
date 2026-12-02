@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include <genotype/image/elf_image.h>
+#include "../../info_itab.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -33,7 +34,8 @@ static struct kgenome_elf_info e;
 
 static void layout(const char *body_name, const char *stub_name, uint64_t entry)
 {
-	memset(&e, 0, sizeof e);
+	itab_elf(&e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	e.valid = 1;
 	e.sec_count = 5;
 	e.entry_addr = entry;
@@ -46,6 +48,7 @@ static void layout(const char *body_name, const char *stub_name, uint64_t entry)
 
 int main(void)
 {
+	itab_elf(&e);
 	/* the ordinary shape: entry in .text, .init and .plt are stubs */
 	layout(".text", ".init", 0x1100);
 	CK(!kgenome_elf_sec_is_stub(&e, 3));

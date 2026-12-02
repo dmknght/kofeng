@@ -41,6 +41,7 @@
 #include <celllysis/xref.h>
 #include <celllysis/trueline.h>
 #include <genotype/image/elf_rebuild.h>
+#include "../info_itab.h"
 
 #define BIG   0x1122334455667788ull
 
@@ -419,6 +420,7 @@ typedef void (*anyfn)(void);
 static void aliases(void)
 {
 	struct kgenome_pe_info pe;
+	itab_pe(&pe);
 	uint8_t a[128], b[128];
 	unsigned i;
 
@@ -445,7 +447,7 @@ static void aliases(void)
 	   "the mutation mix is the lib's, and it mixes");
 
 	/* a PE info with no sections: nothing is mapped, no rva has an offset, in either spelling */
-	memset(&pe, 0, sizeof pe);
+	memset(&pe, 0, sizeof pe); itab_pe(&pe);
 	CK(kof_pe_is_mapped(&pe) == kgenome_pe_is_mapped(&pe), "kof_pe_is_mapped");
 	CK(kof_pe_rva_to_off(&pe, 0x1000) == kgenome_pe_rva_to_off(&pe, 0x1000), "kof_pe_rva_to_off");
 

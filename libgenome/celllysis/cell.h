@@ -289,7 +289,7 @@ enum kgenome_cell_plt_kind {
 	KGENOME_CELL_PLT_SLOT
 };
 
-#define KGENOME_CELL_PLT_SECTIONS 128u          /* the most sections it remembers; the same bound as KGENOME_ELF_MAX_SECTIONS */
+#define KGENOME_CELL_PLT_SECTIONS 256u          /* the most sections it remembers; the same bound as KGENOME_ELF_MAX_SECTIONS (asserted in cell_slot.c) */
 
 struct kgenome_cell_plt {
 	const uint8_t *base;

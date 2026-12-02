@@ -55,6 +55,7 @@ void *__wrap_calloc(size_t a, size_t b) { return refuse() ? NULL : __real_calloc
 void *__wrap_realloc(void *p, size_t n) { return refuse() ? NULL : __real_realloc(p, n); }
 
 #include <phenotype/frame.h>
+#include "../../info_itab.h"
 
 struct run_out {
 	struct lg_links links;
@@ -69,7 +70,9 @@ struct run_out {
 static int scan_one(const struct lg_img *g, int target, unsigned stages, int how, uint64_t budget, struct run_out *out)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
@@ -84,11 +87,11 @@ static int scan_one(const struct lg_img *g, int target, unsigned stages, int how
 	memset(out, 0, sizeof *out);
 	memset(&fs, 0, sizeof fs);
 	if (pe) {
-		if (!kgenome_pe_image_parse(kof_buf_make(g->b, g->n), &pi, &obj))
+		if (!kgenome_pe_image_parse(kof_buf_make(g->b, g->n), itab_pe(&pi), &obj))
 			return 0;
 		obj.file_header = &pi;
 	} else {
-		if (!kgenome_elf_image_parse(kof_buf_make(g->b, g->n), &ei, &obj))
+		if (!kgenome_elf_image_parse(kof_buf_make(g->b, g->n), itab_elf(&ei), &obj))
 			return 0;
 		obj.file_header = &ei;
 	}
@@ -402,6 +405,7 @@ static void t_wide_hostile(void)
 static int raw_scan(const struct rawelf *e, uint32_t *links, enum kgenome_status *st)
 {
 	struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *ds;
@@ -409,7 +413,7 @@ static int raw_scan(const struct rawelf *e, uint32_t *links, enum kgenome_status
 
 	memset(&o, 0, sizeof o);
 	memset(&in, 0, sizeof in);
-	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), &ei, &o))
+	if (!kgenome_elf_image_parse(kof_buf_make(e->b, e->n), itab_elf(&ei), &o))
 		return 0;
 	o.file_header = &ei;
 	alloc_seen = 0;

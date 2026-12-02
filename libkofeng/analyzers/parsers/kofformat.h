@@ -112,6 +112,15 @@ struct kof_view_ops {
 	struct kof_view_mem *(*mem)(void *view);
 	void (*release)(void *view);
 	const void *(*next)(void *view, uint32_t *cursor);
+	/*
+	 * The bytes at the start of the view a CALLER may preset before the parse (kof_scan_option.as_view: a PE's layout and origin, the fields the parse
+	 * does not compute), 0 for a view whose first bytes are pointers the parse lets go of. ELF and PE have a view that owns a table block and
+	 * still take a preset: their parse rebinds the block before it reads, so what the caller wrote over the pointers is overwritten, not freed.
+	 * Appended: the positional initialisers of the container rows leave it 0.
+	 */
+	uint32_t supplied;
+	/* How many entries of the view's tables the host could not hold (the ledger's room or an allocation refused them): the object says Limit. NULL for a view that cannot be cut by the host. */
+	uint32_t (*refused)(const void *view);
 };
 
 /* The handles for a format's view, or NULL when its view owns no memory. */

@@ -28,6 +28,7 @@
 #include <phenotype/emu_unpack.h>
 #include <phenotype/emu_run_private.h>   /* the table and KGENOME_EMU_TEXT_MAX */
 #include "hk.h"
+#include "../../info_itab.h"
 
 #define CODE  0x400000ull
 #define DATA  0x600000ull
@@ -192,6 +193,7 @@ static void elf_stack(int is64)
 	};
 	static struct hk_elf el;
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_report rep;
@@ -203,8 +205,8 @@ static void elf_stack(int is64)
 	hk_elf(&el, is64, 0, 0);
 	memcpy(el.b + el.text, is64 ? c64 : c32, is64 ? sizeof c64 : sizeof c32);
 	memset(&o, 0, sizeof o);
-	memset(&ei, 0, sizeof ei);
-	CK(kgenome_elf_image_parse(kof_buf_make(el.b, el.n), &ei, &o));
+	memset(&ei, 0, sizeof ei); itab_elf(&ei);
+	CK(kgenome_elf_image_parse(kof_buf_make(el.b, el.n), itab_elf(&ei), &o));
 	kgenome_budget_default(&bud, el.n, el.n);
 	e = kgenome_emu_unp_run(el.b, el.n, &ei, &bud, &rep);
 	CK(e != NULL);

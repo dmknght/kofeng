@@ -21,6 +21,7 @@
 #include <celllysis/decode.h>
 
 #include "endian_kit.h"
+#include "../../info_itab.h"
 
 static int same_insn(const struct kgenome_cell_insn *a, const struct kgenome_cell_insn *b)
 {
@@ -68,7 +69,7 @@ struct parsed {
 static int parse(const uint8_t *b, uint32_t n, struct parsed *p)
 {
 	memset(p, 0, sizeof *p);
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), &p->info, &p->g))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(&p->info), &p->g))
 		return 0;
 	p->g.file_header = &p->info;
 	return 1;

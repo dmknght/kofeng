@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../info_itab.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -127,6 +128,7 @@ static void t_producers(void)
 	enum { N = 6000 };
 	static uint8_t f[N];
 	struct kgenome_elf_info e;
+	itab_elf(&e);
 	struct kgenome_obj o;
 	kof_buf buf;
 	uint64_t at;
@@ -145,9 +147,9 @@ static void t_producers(void)
 	for (i = 0; i < 3u; i++)
 		memcpy(f + 0x400u + i * 0x300u, text[i], strlen(text[i]));
 	buf = kof_buf_make(f, N);
-	memset(&e, 0, sizeof e);
+	memset(&e, 0, sizeof e); itab_elf(&e);
 	memset(&o, 0, sizeof o);
-	if (!kgenome_elf_image_parse(buf, &e, &o) || !e.valid) {
+	if (!kgenome_elf_image_parse(buf, itab_elf(&e), &o) || !e.valid) {
 		printf("  (the hand-made ELF did not parse; producer lists not read)\n");
 		return;
 	}

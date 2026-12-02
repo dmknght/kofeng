@@ -234,7 +234,7 @@ static unsigned mid_rows(struct view *v, uint32_t bi, struct mid_row *rows, unsi
 	if (!b || !kof_meta_attr_takes_id(b->cl.attr) || cap < 2u)
 		return 0;
 	have = draft_mblock_id_count(&v->ed, b->group);
-	objects = meta_desc(v, &d) ? kof_meta_count(&d, b->cl.attr, NULL) : 0u;
+	objects = meta_desc(v, &d) ? kof_meta_count(&d, b->cl.attr, NULL, NULL) : 0u;
 	/* the leaf's own ID is ticked, as a list value is (CH_MVAL) */
 	rows[n].kind = MID_SET;
 	rows[n].num = 0;
@@ -285,6 +285,6 @@ static void ch_take_mid(struct view *v)
 		return;
 	}
 	if (draft_mblock_id_set(&v->ed, bi, rows[c->sel].num,
-				meta_desc(v, &d) ? kof_meta_count(&d, v->ed.dr.mb[bi].cl.attr, NULL) : 0u) < 0)
+				meta_desc(v, &d) ? kof_meta_count(&d, v->ed.dr.mb[bi].cl.attr, NULL, NULL) : 0u) < 0)
 		say_err(&v->ed, "%s", "the group has no object left for another ID");
 }

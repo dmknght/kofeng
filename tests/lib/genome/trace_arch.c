@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../info_itab.h"
 
 static int fails;
 
@@ -126,7 +127,7 @@ static int obj_open(struct obj *x, uint8_t *b, uint64_t n, const struct isa *isa
 	memset(&x->ei, 0, sizeof x->ei);
 	x->b = b;
 	x->n = n;
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), &x->ei, &x->o))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(&x->ei), &x->o))
 		return 0;
 	x->o.file_header = &x->ei;
 	return x->o.arch == isa->arch;
@@ -381,6 +382,7 @@ static void t_walk_edges(void)
 	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
 	struct kgenome_obj other;
 	struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_diag_code_run_stats st;
 	struct col c;
 	const struct isa *mips = &ISA[4];
@@ -391,7 +393,7 @@ static void t_walk_edges(void)
 	other = x.o;
 	other.format = 0;                                          /* a payload with no header */
 	CK(!kgenome_diag_walk_ensure(wk, &other, x.b, x.n, 1));
-	memset(&pi, 0, sizeof pi);
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	pi.valid = 1;
 	other = x.o;
 	other.format = KGENOME_FMT_PE;

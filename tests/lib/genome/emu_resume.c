@@ -15,6 +15,7 @@
 #include <phenotype/emu.h>
 #include <phenotype/emu_unpack.h>
 #include "hk.h"
+#include "../../info_itab.h"
 
 static void make_pe(struct hk_pe *pe, uint32_t laps)
 {
@@ -78,13 +79,14 @@ int main(void)
 {
 	static struct hk_pe pe;
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_emu_unp_report r1, r2;
 	struct kgenome_emu_unp_kept k;
 	struct kgenome_emu *fresh, *carried;
 
 	make_pe(&pe, 100000u);                  /* 4 x 100000 + 2 instructions */
-	CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), &pi, &o));
+	CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &o));
 
 	/* 1. carried on to the end: the same stop, count and rip as one machine run to the end */
 	fresh = run(&pe, &pi, 2000000u, 0, 0, 0, NULL, &r1);
@@ -172,7 +174,7 @@ int main(void)
 		};
 
 		memcpy(pe.b + pe.text_off, ex, sizeof ex);
-		CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), &pi, &o));
+		CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &o));
 		keep_first(&pe, &pi, 16000u, 0, &k);
 		CK(k.em && k.rep.stop == KGENOME_EMU_STOP_EXIT);
 		carried = run(&pe, &pi, 2000000u, 0, 0, 0, &k, &r2);

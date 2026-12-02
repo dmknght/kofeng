@@ -12,6 +12,7 @@
 #define KGENOME_IMAGE_PE_IMAGE_H
 
 #include <genotype/image/pe_types.h>
+#include <genotype/image/image_tabs.h>   /* the table a parse fills: kgenome_pe_info_bind, _tabs_need, _copy, _pack */
 #include <genotype/image/obj.h>
 #include <kofcore.h>
 #include "../../kgenome_status.h"

@@ -16,6 +16,7 @@
 #include "../../lib/genome/hk.h"
 #include "../../lib/fuzz_drv.h"
 #include "infect_check.h"
+#include "../../info_itab.h"
 
 static struct fz_field fld[2][40];
 static struct fz_map map[2];
@@ -182,7 +183,7 @@ static void *parse(struct fz_ctx *c, const uint8_t *in, size_t n)
 
 	memset(&state, 0, sizeof state);
 	(void)kgenome_pe_sniff(f);
-	if (!kgenome_pe_image_parse(f, &state.info, &state.obj)) {
+	if (!kgenome_pe_image_parse(f, itab_pe_fz(&state.info), &state.obj)) {
 		fz_digest(c, 0xdead);
 		return NULL;
 	}

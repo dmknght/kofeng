@@ -28,6 +28,7 @@
  */
 #include "adv_kit.h"
 #include <celllysis/capability_ids.h>
+#include "../../info_itab.h"
 
 #define RO_VA   (ADV_BASE + 0x2000u)
 #define DATA_VA (ADV_BASE + 0x2000u)
@@ -583,6 +584,7 @@ static void e4(int plus)
 	struct as a;
 	struct pe_spec s;
 	struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj obj;
 	struct kgenome_diag_scan *sc;
 	uint8_t *img;
@@ -629,9 +631,9 @@ static void e4(int plus)
 	s.text_n = a.n;
 	s.entry_rva = PE_TEXT_RVA;
 	img = pe_write(&s, &n);
-	memset(&info, 0, sizeof info);
+	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&obj, 0, sizeof obj);
-	CKR(kgenome_pe_image_parse(kof_buf_make(img, n), &info, &obj), "%s parse", plus ? "PE32+" : "PE32");
+	CKR(kgenome_pe_image_parse(kof_buf_make(img, n), itab_pe(&info), &obj), "%s parse", plus ? "PE32+" : "PE32");
 	obj.file_header = &info;
 	obj.obj_size = n;
 	sc = kgenome_diag_scan_with(&obj, img, n, KGENOME_DIAG_RUN_APIHASH);

@@ -225,6 +225,10 @@ void sx_norm_keep_exec(uint8_t *keep, uint64_t n, const struct kgenome_elf_info 
 		       const struct kof_src_region *r, uint32_t nr);
 void sx_norm_keep_exec_pe(uint8_t *keep, uint64_t n, const struct kgenome_pe_info *e,
 			  const struct kof_src_region *r, uint32_t nr);
+struct sx_endian;
+struct kgenome_offmap;
+/* The image description of a view, packed (scan_norm_img.c): a malloc'd block the child takes, NULL when memory was refused. */
+void *sx_norm_img(const struct kof_obj_ctx *ctx, const struct sx_endian *en, const struct kgenome_offmap *m, uint32_t *len);
 uint32_t sx_norm_syms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint8_t *out,
 		      uint32_t cap);
 

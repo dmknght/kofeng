@@ -16,6 +16,7 @@
 #include <genotype/image/elf_image.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>
+#include "../../info_itab.h"
 
 static int fails;
 static unsigned long checks;            /* assertions executed */
@@ -192,7 +193,7 @@ static int parse(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei, stru
 {
 	memset(ei, 0, sizeof *ei);
 	memset(o, 0, sizeof *o);
-	if (!kgenome_elf_image_parse(kof_buf_make(b, n), ei, o))
+	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(ei), o))
 		return 0;
 	o->file_header = ei;
 	return 1;

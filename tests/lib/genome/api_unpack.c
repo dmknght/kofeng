@@ -17,6 +17,7 @@
 
 #include "hk.h"
 #include "../../unit/known_miss.h"
+#include "../../info_itab.h"
 
 static struct hk_gb G;
 
@@ -34,6 +35,7 @@ static void t_elf_build(void)
 {
 	static struct hk_elf e;
 	static struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj o;
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_budget bud;
@@ -43,8 +45,8 @@ static void t_elf_build(void)
 	hk_elf(&e, 1, 0, 0);
 	put_exit_stub(&e);
 	f = kof_buf_make(e.b, e.n);
-	memset(&info, 0, sizeof info);
-	CK(kgenome_elf_image_parse(f, &info, &o));
+	memset(&info, 0, sizeof info); itab_elf(&info);
+	CK(kgenome_elf_image_parse(f, itab_elf(&info), &o));
 	kgenome_budget_default(&bud, e.n, e.n);
 
 	/* build: the file mapped where it says, started at its entry, not run */
@@ -105,7 +107,8 @@ static void t_elf_build(void)
 	CK(kgenome_emu_unp_build(e.b, 0, &info, &bud, &rep) == NULL && rep.insn == 0);
 	CK(kgenome_emu_unp_build(e.b, e.n, NULL, &bud, &rep) == NULL);
 	{
-		struct kgenome_elf_info bad = info;
+		struct kgenome_elf_info bad;
+		itab_elf_copy(&bad, &info);
 		bad.valid = 0;
 		CK(kgenome_emu_unp_build(e.b, e.n, &bad, &bud, &rep) == NULL);
 		CK(kgenome_emu_unp_run(e.b, e.n, &bad, &bud, NULL) == NULL);
@@ -120,13 +123,14 @@ static void t_elf_build(void)
 		/* an ELF32 is run as i386 code: the width comes from the file */
 		static struct hk_elf e32;
 		static struct kgenome_elf_info i32;
+		itab_elf(&i32);
 		struct kgenome_obj o32;
 		static const uint8_t exit32[] = { 0x31, 0xdb, 0xb8, 1, 0, 0, 0, 0xcd, 0x80 };
 
 		hk_elf(&e32, 0, 0, 0);
 		memcpy(e32.b + e32.text, exit32, sizeof exit32);
-		memset(&i32, 0, sizeof i32);
-		CK(kgenome_elf_image_parse(kof_buf_make(e32.b, e32.n), &i32, &o32));
+		memset(&i32, 0, sizeof i32); itab_elf(&i32);
+		CK(kgenome_elf_image_parse(kof_buf_make(e32.b, e32.n), itab_elf(&i32), &o32));
 		kgenome_budget_default(&bud, e32.n, e32.n);
 		em = kgenome_emu_unp_run(e32.b, e32.n, &i32, &bud, &rep);
 		CK(em != NULL && rep.stop == KGENOME_EMU_STOP_EXIT);
@@ -139,14 +143,16 @@ static void t_gates(void)
 	static struct hk_elf e;
 	static struct hk_pe pe;
 	static struct kgenome_elf_info ei;
+	itab_elf(&ei);
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj eo, po;
 	enum kgenome_emu_unp_why w;
 
 	hk_elf(&e, 1, 0, 0);
 	hk_pe(&pe, 1);
-	CK(kgenome_elf_image_parse(kof_buf_make(e.b, e.n), &ei, &eo));
-	CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), &pi, &po));
+	CK(kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&ei), &eo));
+	CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &po));
 	eo.file_header = &ei;
 	po.file_header = &pi;
 	/* a plain small object is not a packer: whatever the answer, it is one of the documented ones */
@@ -167,6 +173,8 @@ static void t_pe_run_and_image(void)
 {
 	static struct hk_pe pe;
 	static struct kgenome_pe_info pi, out_pi;
+	itab_pe(&pi);
+	itab_pe(&out_pi);
 	struct kgenome_obj o;
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu_unp_pe_req rq;
@@ -179,8 +187,8 @@ static void t_pe_run_and_image(void)
 	for (plus = 0; plus < 2; plus++) {
 		hk_pe(&pe, plus);
 		/* mov eax, 7 ; ... ; ret into the void - the stub ends in a fault, which is an answer */
-		memset(&pi, 0, sizeof pi);
-		CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), &pi, &o));
+		memset(&pi, 0, sizeof pi); itab_pe(&pi);
+		CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &o));
 		kgenome_budget_default(&bud, pe.n, pe.n);
 		memset(&rq, 0, sizeof rq);
 		rq.file = pe.b;
@@ -199,8 +207,8 @@ static void t_pe_run_and_image(void)
 			if (img) {
 				struct kgenome_obj o2;
 				CK(img_n > pe.lfanew && !memcmp(img, "MZ", 2));
-				memset(&out_pi, 0, sizeof out_pi);
-				CK(kgenome_pe_image_parse(kof_buf_make(img, img_n), &out_pi, &o2) == 1 && out_pi.valid);
+				memset(&out_pi, 0, sizeof out_pi); itab_pe(&out_pi);
+				CK(kgenome_pe_image_parse(kof_buf_make(img, img_n), itab_pe(&out_pi), &o2) == 1 && out_pi.valid);
 				CK(out_pi.sec_count >= 1 && out_pi.pe32_plus == pi.pe32_plus);
 				free(img);
 			}
@@ -228,10 +236,11 @@ static void t_pe_run_and_image(void)
 			CK(kgenome_emu_unp_pe_image(em, &pi, base, 1u << 20, NULL, &img_n) == 0);
 			CK(kgenome_emu_unp_pe_image(em, &pi, base, 1u << 20, &img, NULL) == 0);
 			{
-				struct kgenome_pe_info none = pi;
+				struct kgenome_pe_info none;
+				itab_pe_copy(&none, &pi);
 				none.valid = 0;
 				CK(kgenome_emu_unp_pe_image(em, &none, base, 1u << 20, &img, &img_n) == 0);
-				none = pi;
+				itab_pe_copy(&none, &pi);
 				none.sec_count = 0;
 				CK(kgenome_emu_unp_pe_image(em, &none, base, 1u << 20, &img, &img_n) == 0);
 			}
@@ -272,6 +281,7 @@ static int decl_case(void *arg)
 	unsigned which = (unsigned)(uintptr_t)arg;
 	static struct hk_pe pe;
 	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_pe_req rq;
@@ -281,8 +291,8 @@ static int decl_case(void *arg)
 	struct kgenome_emu_unp_report rep;
 
 	hk_pe(&pe, 1);
-	memset(&pi, 0, sizeof pi);
-	if (!kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), &pi, &o))
+	memset(&pi, 0, sizeof pi); itab_pe(&pi);
+	if (!kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &o))
 		return 2;
 	kgenome_budget_default(&bud, pe.n, pe.n);
 	bud.max_insn = 5000;
@@ -327,6 +337,7 @@ static int fam_elf_run(void *arg)
 {
 	static struct hk_elf e;
 	static struct kgenome_elf_info info;
+	itab_elf(&info);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_report rep;
@@ -344,8 +355,8 @@ static int fam_elf_run(void *arg)
 			const uint8_t *p = gb_put(&G, e.b, n);
 			struct kgenome_emu *em;
 
-			memset(&info, 0, sizeof info);
-			(void)kgenome_elf_image_parse(kof_buf_make(p, n), &info, &o);
+			memset(&info, 0, sizeof info); itab_elf(&info);
+			(void)kgenome_elf_image_parse(kof_buf_make(p, n), itab_elf(&info), &o);
 			kgenome_budget_default(&bud, n, n);
 			bud.max_insn = 20000;
 			bud.max_bytes = 1u << 24;
@@ -368,8 +379,8 @@ static int fam_elf_run(void *arg)
 
 					memcpy(w, e.b, e.n);
 					hk_w(w + k, ex[x], wd, 0);
-					memset(&info, 0, sizeof info);
-					(void)kgenome_elf_image_parse(kof_buf_make(gb_put(&G, w, e.n), e.n), &info, &o);
+					memset(&info, 0, sizeof info); itab_elf(&info);
+					(void)kgenome_elf_image_parse(kof_buf_make(gb_put(&G, w, e.n), e.n), itab_elf(&info), &o);
 					kgenome_budget_default(&bud, e.n, e.n);
 					bud.max_insn = 5000;
 					bud.max_bytes = 1u << 24;
@@ -390,6 +401,7 @@ static int fam_pe_run(void *arg)
 {
 	static struct hk_pe pe;
 	static struct kgenome_pe_info info;
+	itab_pe(&info);
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_report rep;
@@ -406,8 +418,8 @@ static int fam_pe_run(void *arg)
 			uint8_t *img = NULL;
 			uint64_t img_n = 0;
 
-			memset(&info, 0, sizeof info);
-			(void)kgenome_pe_image_parse(kof_buf_make(p, n), &info, &o);
+			memset(&info, 0, sizeof info); itab_pe(&info);
+			(void)kgenome_pe_image_parse(kof_buf_make(p, n), itab_pe(&info), &o);
 			kgenome_budget_default(&bud, n, n);
 			bud.max_insn = 20000;
 			bud.max_bytes = 1u << 24;
@@ -459,8 +471,8 @@ static int fam_pe_run(void *arg)
 
 						memcpy(w, pe.b, pe.n);
 						hk_w(w + offs[k], ex[x], wd, 0);
-						memset(&info, 0, sizeof info);
-						(void)kgenome_pe_image_parse(kof_buf_make(gb_put(&G, w, pe.n), pe.n), &info, &o);
+						memset(&info, 0, sizeof info); itab_pe(&info);
+						(void)kgenome_pe_image_parse(kof_buf_make(gb_put(&G, w, pe.n), pe.n), itab_pe(&info), &o);
 						kgenome_budget_default(&bud, pe.n, pe.n);
 						bud.max_insn = 5000;
 						bud.max_bytes = 1u << 24;
