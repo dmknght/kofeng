@@ -166,6 +166,63 @@ static void null_matrix(void)
 	CK(kdb_variant_name(NULL, 1, out, 0) == 0 && kdb_tag_name(NULL, 1, out, 0) == 0, "variant/tag cap 0");
 }
 
+/* ---- NULL into the scan API (owner 2026-12-02: a NULL reaching an API is an engine defect; the answer is the documented one, never a crash) ------- */
+
+static int null_cb_calls;
+static int null_cb(const char *name, const void *bytes, uint64_t len, const struct kof_result *r, void *user)
+{
+	(void)name; (void)bytes; (void)len; (void)r; (void)user;
+	null_cb_calls++;
+	return 0;
+}
+
+static void scan_null_args(void)
+{
+	char dir[400];
+	kof_engine *e;
+	kof_scanner *sc;
+	uint8_t obj[BLK];
+	struct kof_spill_provider sp;
+	int rc;
+
+	snprintf(dir, sizeof dir, "%s/db1", root);
+	e = keng_open(dir);
+	if (!e) {
+		CK(0, "no engine for the NULL scan arguments");
+		return;
+	}
+	sc = kscan_new(e);
+	make_bytes(obj, seed_of(5u, 0u));
+	/* kscan_bytes: no scanner, no bytes, no length are KOF_ERR_ARG; no name, no option, no callback are a scan */
+	CK(kscan_bytes(NULL, obj, BLK, "n", NULL, null_cb, NULL) == KOF_ERR_ARG, "kscan_bytes(NULL scanner)");
+	CK(kscan_bytes(sc, NULL, BLK, "n", NULL, null_cb, NULL) == KOF_ERR_ARG, "kscan_bytes(NULL bytes, n > 0)");
+	CK(kscan_bytes(sc, NULL, 0u, "n", NULL, null_cb, NULL) == KOF_ERR_ARG, "kscan_bytes(NULL bytes, n 0)");
+	CK(kscan_bytes(sc, obj, 0u, "n", NULL, null_cb, NULL) == KOF_ERR_ARG, "kscan_bytes(n 0)");
+	null_cb_calls = 0;
+	rc = kscan_bytes(sc, obj, BLK, NULL, NULL, null_cb, NULL);
+	CK(rc >= 1 && null_cb_calls >= 1, "kscan_bytes with no name and no option: %d", rc);
+	rc = kscan_bytes(sc, obj, BLK, "n", NULL, NULL, NULL);
+	CK(rc >= 1, "kscan_bytes with no callback: %d", rc);
+	/* kscan_path: no path */
+	CK(kscan_path(sc, NULL, NULL, null_cb, NULL) == KOF_ERR_ARG, "kscan_path(NULL path)");
+	CK(kscan_path(NULL, NULL, NULL, NULL, NULL) == KOF_ERR_ARG, "kscan_path(NULL, NULL)");
+	/* the spill provider: no scanner, no provider (the provider is taken off), a provider with no function */
+	kscan_set_spill(NULL, NULL);
+	kscan_set_spill(NULL, &sp);
+	kscan_set_spill(sc, NULL);
+	memset(&sp, 0, sizeof sp);
+	kscan_set_spill(sc, &sp);
+	kscan_set_spill(sc, NULL);
+	rc = kscan_bytes(sc, obj, BLK, "after", NULL, NULL, NULL);
+	CK(rc >= 1, "a scan after the provider was set empty and taken off: %d", rc);
+	/* explain and the detect readers */
+	CK(kscan_explain(NULL, obj, BLK, "n", NULL) == NULL, "kscan_explain(NULL scanner)");
+	kdet_run_free(NULL);
+	CK(kdet_run_count(NULL) == 0u && kdet_run_at(NULL, 0u) == NULL && kdet_run_find(NULL, "x") == NULL && kdet_run_verdict(NULL) == NULL, "kdet_run_* of NULL");
+	kscan_free(sc);
+	keng_close(e);
+}
+
 /* ---- the engine's states ------------------------------------------------------------------------------ */
 
 /* The ids of the diagnoses are hashes of their names (kof_diag_id32_), so they are read where the engine lists them: the report of a scan. */
@@ -809,6 +866,7 @@ int main(void)
 	}
 	null_matrix();
 	engine_edges();
+	scan_null_args();
 	memory_and_catalog();
 	compose_names();
 	compose_verdicts();

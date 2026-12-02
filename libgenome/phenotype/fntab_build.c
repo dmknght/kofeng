@@ -195,10 +195,6 @@ uint32_t kgenome_fntab_undeclared_fill(struct kgenome_func_set *out, const struc
 		}
 	}
 	if (n_gap) {
-		/* KNOWN DEFECT FM-A7 (2026-12-02, M) [sev L]: (leak measured; its owner is Inference) 48 B per case leaked from this growth of out->v in
-		 * kgenome_fntab_undeclared_fill (LeakSanitizer, tests/lib/genome/fntab_cov.c t_with_walk_cases 810-821): a table filled here is not
-		 * freed on that path. Trigger: kgenome_diag_funcs_with_walk with gaps to declare. Effect: a leak per call. Reproducer: make
-		 * run-build/test/asan_libtest_genome_fntab_cov. Fix: find whether the test or the walk owns the table and free it there. */
 		nv = realloc(out->v, ((size_t)out->n + n_gap) * sizeof *nv);
 		if (!nv) {
 			out->status = KGENOME_NOMEM;

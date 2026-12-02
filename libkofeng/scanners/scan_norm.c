@@ -496,6 +496,10 @@ static void norm_decode(struct kof_scanner *sc, struct norm_work *w, kof_buf buf
 	 * Before the collapse, because the collapse is what moves bytes and the
 	 * decode has to happen while offsets still mean what the bitmap says.
 	 */
+	/* KNOWN DEFECT COPY-NORM (2026-12-02, M) [sev M]: sx_norm_emit copies the WHOLE object (norm_alloc malloc + this memcpy) and decodes it in place, then discards the copy when nothing changed.
+	 * Root cause: the design predates the owner's new norm design (2026-12-02): except scripts, a binary is normalised only over the DATA regions determined to be used, so a whole-object working copy is the wrong shape.
+	 * Trigger: any binary object, changed or not. Effect: one object-sized buffer beside the input (gdb 11.7 MB: 11.67 MB sx_norm_emit live with 11.67 MB kof_src_file, ~16% of the heap peak; python3.14 7.5 MB, libcrypto 6.3 MB).
+	 * Reproducer: LD_PRELOAD heap shim (D:\kofeng_fixbugs\NOTE_STATE_2026-12-02.md, section 8) over kofscanner --heur 2. Fix: decode only the used data regions (a work buffer per region, or copy-on-first-write), keep script objects whole. */
 	memcpy(w->tmp, buf.p, (size_t)buf.n);
 	/*
 	 * DECRYPT, THEN NORM (owner, 2026-11-19: "ý tôi là đoạn norm sẽ là decrypt -> norm thì tổng hợp luôn" - the
@@ -756,11 +760,9 @@ static void norm_marks_build(struct norm_work *w, struct kof_obj_ctx *ctx,
 				kgenome_elf_info_offsets((struct kgenome_elf_info *)w->img, mark_visit, &ask);
 		}
 	}
-	/* KNOWN DEFECT FM-A3 (2026-12-02, M) [sev M]: NULL argument: norm_marks_build passes w->mk == NULL to qsort when no mark was made
-	 * (n_mark 0); the first argument is declared nonnull. Trigger: a normalised view whose image description gives no offset to mark.
-	 * Effect: UBSAN "null pointer passed as argument 1", undefined behaviour. Reproducer: make run-build/test/asan_mem_cap.
-	 * Fix: `if (w->n_mark > 1u)` around the qsort. */
-	qsort(w->mk, w->n_mark, sizeof *w->mk, kof_cmp_u64);
+	/* w->mk is NULL when no mark was made, and qsort's first argument is declared nonnull even for 0 elements (UBSAN, FM-A3) */
+	if (w->n_mark > 1u)
+		qsort(w->mk, w->n_mark, sizeof *w->mk, kof_cmp_u64);
 	for (a = b = 0; a < w->n_mark; a++)
 		if (!b || w->mk[a] != w->mk[b - 1u])
 			w->mk[b++] = w->mk[a];

@@ -618,6 +618,10 @@ int oc_rebuild_derive(const struct kof_obj_ctx *ctx)
 	 * module that derives is editing an object it has already been given
 	 * whole, so the memory was there to begin with.
 	 */
+	/* KNOWN DEFECT COPY-DERIVE (2026-12-02, R) [sev M]: a derived child starts as a full private copy of the base object (this malloc + memcpy) although a module typically patches a few ranges.
+	 * Root cause: no copy-on-write: kof_rebuild_poke edits the sink's flat buffer, so the base must be duplicated first (HANDOFF: oc_rebuild_derive still copies the parent).
+	 * Trigger: every derived child (oc_rebuild_derive). Effect: one object-sized buffer per derived child on top of the parent, for as long as the child lives.
+	 * Reproducer: none committed (read). Fix: keep the base borrowed and the pokes as a patch list (offset, bytes) applied when the bytes are read or at close, as scan_norm_patch.c already does for norm. */
 	mem = malloc((size_t)b.n);
 	if (!mem) {
 		oc_scan_broken(sc, KOF_BROKEN_LIMIT);

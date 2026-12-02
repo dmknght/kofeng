@@ -101,6 +101,9 @@ static int parity8(uint64_t v)
  * wrong and the failure surfaces somewhere else entirely.
  */
 #ifdef KGENOME_EMU_HOST_DSHIFT   /* emu_x86_private.h: where the x86 files that call this see it too */
+/* KNOWN DEFECT EMU-HOSTDEP (2026-12-02, M) [sev M]: the emulator's answer for a 16-bit SHLD/SHRD count past 16 comes from running the instruction on the HOST (inline asm), so the same sample emulates differently, or stops `unsupported`, on a non-x86-64 host.
+ * Trigger: any x86 guest using that corner (VMProtect keys) on aarch64. Effect: scan/emulate results and the engine's exported symbol set depend on the build host (docs/api_surface.txt lists kgenome_emu_host_dshift16, which an aarch64 build does not define: `api_surface.py verify` is STALE on HEAD there).
+ * Reproducer: tools/api_surface.py verify on an aarch64 build (and tests/lib/genome/emu_dshift_host.c, which only runs on x86-64). Fix: model the corner in software from a table measured on x86-64 silicon, so the answer no longer depends on the host (owner rule: evidence must not drift between build variants). */
 uint16_t kgenome_emu_host_dshift16(uint16_t dst, uint16_t src, uint8_t cnt,
 			      int left, uint64_t *fl)
 {

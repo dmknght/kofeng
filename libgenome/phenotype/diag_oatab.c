@@ -44,15 +44,15 @@ static int slot_empty(const uint8_t *p, size_t elem)
 	return 1;
 }
 
-/* KNOWN DEFECT FM-A5 (2026-12-02, M) [sev L]: kgenome_oatab_rehash calls calloc(nc, elem) with no check that nc * elem fits: the test's
- * `refused` row asks 2^31 * 2^40, which ASAN reports as calloc-overflow and aborts (glibc answers NULL, the release build survives).
- * Trigger: a caller-supplied element size or count past size_t. Effect: abort under a sanitiser; an unbounded request otherwise.
- * Reproducer: make run-build/test/asan_libtest_genome_diag_oatab. Fix: refuse when elem && nc > SIZE_MAX / elem before calloc. */
 int kgenome_oatab_rehash(void **tab, uint32_t *cap, uint32_t nc, size_t elem, kgenome_oatab_hash_fn hash, void *ctx, uint64_t *work)
 {
-	uint8_t *nv = calloc(nc, elem), *old = *tab;
+	uint8_t *nv, *old = *tab;
 	uint32_t k, m;
 
+	/* a count and a size whose product does not fit is refused here, not left to calloc: a sanitiser aborts on it (FM-A5) */
+	if (elem && nc > SIZE_MAX / elem)
+		return 0;
+	nv = calloc(nc, elem);
 	if (!nv)
 		return 0;
 	for (k = 0; k < *cap; k++) {

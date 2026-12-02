@@ -256,6 +256,22 @@ static void engine(void)
 	CK(count_fds() == fds && entries(dir) == 0);
 	s = scan_sig(sc, scratch, &g);
 	CK(s.h == ref.h && s.incomplete == 0 && g.big_same);            /* the disk freed: whole again */
+#ifndef KOF_BASE
+	/* THE OBJECT CAP FOLLOWS THE DISK, NOT THE RESIDENT CEILING: with a provider the 1.5 MiB child is bigger than half of a 2.5 MiB ceiling
+	 * (the clamp for an entry that stays in memory) and still goes whole to the host's file; RED before objctx_child.c let the disk account lift the cap
+	 * (the entry was cut over the object cap, Limit). */
+	{
+		struct kof_scan_option opt = opt_of(scratch);
+		struct e2e r;
+
+		opt.max_resident_bytes = 2560u << 10;
+		memset(&r, 0, sizeof r);
+		(void)kscan_bytes(sc, zipb, zlen, "zip", &opt, e2e_on_object, &r);
+		mf_sig_of(&r, &s);
+		CK(s.h == ref.h && s.incomplete == 0);
+		CK(sc->spill.disk_held == 0);
+	}
+#endif
 	kscan_free(sc);
 	kscan_free(heap);
 	kof_spill_dir_close(d);

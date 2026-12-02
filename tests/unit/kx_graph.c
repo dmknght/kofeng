@@ -831,7 +831,7 @@ static void bounds(void)
 static void big(void)
 {
 	enum { N = 200000 };
-	struct kv_graph_edge *e = malloc((size_t)N * 2u * sizeof *e);
+	struct kv_graph_edge *e = calloc((size_t)N * 2u, sizeof *e);   /* label NULL = none (kv_graph_edge.label): malloc left it garbage (FM-A6) */
 	struct kv_graph_in in;
 	struct kv_graph g;
 	uint32_t i, ne = 0;

@@ -270,12 +270,10 @@ static uint8_t *rb_build_elf(struct kof_scanner *sc, const struct kof_obj_ctx *c
 	uint32_t i, n_ex = 0, oldsh = 0;
 	uint8_t *o;
 
-	/* KNOWN DEFECT FM-A1 (2026-12-02, M) [sev M]: NULL argument: rb_build_elf passes r->pc == NULL to qsort when no patch was recorded
-	 * (n_pc 0); qsort's first argument is declared nonnull, so the call is undefined behaviour even for 0 elements. Trigger: an ELF rebuild
-	 * with no patched range. Effect: UBSAN "null pointer passed as argument 1" (a compiler may drop the later NULL checks). Reproducer:
-	 * make run-build/test/asan_emu_routine_v2 (also asan_kx_unppin). Fix: `if (r->n_pc > 1u)` around this qsort and rb_build_pe's (same table). */
 	(void)sc;
-	qsort(r->pc, r->n_pc, sizeof *r->pc, rb_cmp);
+	/* r->pc is NULL while no patch was recorded, and qsort's first argument is declared nonnull even for 0 elements (UBSAN, FM-A1) */
+	if (r->n_pc > 1u)
+		qsort(r->pc, r->n_pc, sizeof *r->pc, rb_cmp);
 	for (i = 0; i < r->n_x; i++)
 		if (!r->x[i].file) {
 			ex_bytes += r->x[i].hi - r->x[i].lo;
@@ -663,7 +661,8 @@ static uint8_t *rb_build_pe(struct rb *r, const struct kgenome_pe_info *pi, cons
 			r->unknown += r->x[i].hi - r->x[i].lo;
 		nx = 0xffffu - nsec;
 	}
-	qsort(r->x, r->n_x, sizeof *r->x, rb_x_cmp);
+	if (r->n_x > 1u)   /* r->x is NULL with no extra range (FM-A1) */
+		qsort(r->x, r->n_x, sizeof *r->x, rb_x_cmp);
 	for (i = 0; i < nsec; i++) {
 		const struct kgenome_pe_sec *ps = &pi->sec[i];
 
@@ -717,7 +716,8 @@ static uint8_t *rb_build_pe(struct rb *r, const struct kgenome_pe_info *pi, cons
 	if (!o)
 		goto out;
 	/* 4. the old file, segment by segment, the overlays in it; each byte once */
-	qsort(r->pc, r->n_pc, sizeof *r->pc, rb_cmp);
+	if (r->n_pc > 1u)   /* r->pc is NULL with no patch: qsort's argument is nonnull (FM-A1) */
+		qsort(r->pc, r->n_pc, sizeof *r->pc, rb_cmp);
 	{
 		uint64_t a = 0;
 

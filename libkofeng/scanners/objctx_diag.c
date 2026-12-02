@@ -542,6 +542,10 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 			const struct kgenome_func *d = kof_src_funcs_of(sc->cur.src, &n);
 
 			if (d && n) {
+				/* KNOWN DEFECT COPY-FUNCS (2026-12-02, R) [sev L]: the view's function table is a THIRD copy of one fact: kgenome_funcs_remap makes it, kof_src_declare_funcs copies it into the source
+				 * (objsrc.c), and this malloc+memcpy copies it again into sc->obj.sym.funcs. Root cause: the table has an owner (the source, which outlives the object's pipeline) but the reader owns a
+				 * copy because sc->obj.sym.funcs is freed with kgenome_funcs_free. Trigger: every normalised view of an ELF/PE with a function table. Effect: n * sizeof(struct kgenome_func) per view, twice over.
+				 * Reproducer: none (read; size follows the function count). Fix: let sc->obj.sym.funcs borrow the source's table (a borrowed flag the free honours) instead of copying. */
 				sc->obj.sym.funcs.v = malloc(n * sizeof *sc->obj.sym.funcs.v);
 				if (sc->obj.sym.funcs.v) {
 					memcpy(sc->obj.sym.funcs.v, d, n * sizeof *d);

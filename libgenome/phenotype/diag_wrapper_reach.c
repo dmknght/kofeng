@@ -1028,7 +1028,6 @@ struct dspan {
 struct dspans {
 	struct dspan v[DSPAN_MAX];
 	uint32_t n, last;               /* `last`: the interval the record before went into */
-	uint64_t short_bytes;           /* what the records kept in read order dropped (4 an offset, 8 a delta): the most the store may add back */
 };
 
 /* Record that the place `at` (of `len` bytes) has `delta`. 0 when the intervals are too many: no trace is kept (said by `capped`). */
@@ -1180,7 +1179,6 @@ static int ord_rank(const struct reach *z, uint64_t lo, uint64_t hi, uint32_t *p
 		if (rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_DELTA)
 			memcpy(&run_delta, rec + 7u + ((rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_AT) ? 4u : 0u), 8);
 		run_end = (uint64_t)at + rec[3];
-		ds->short_bytes += ((rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_AT) ? 0u : 4u) + ((rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_DELTA) ? 0u : 8u);
 		if (at < lo || at >= hi || at < wk->starts_lo || !dspan_add(ds, at, rec[3], run_delta))
 			break;
 		r = start_rank_of(wk, &k, at);
@@ -1230,6 +1228,10 @@ static void trace_build(struct reach *z, const struct kgenome_fntab_extent *seg,
 		c->wk->capped = 1;      /* the bitmap was refused: no trace, said */
 		return;
 	}
+	/* KNOWN DEFECT COPY-TRACE (2026-12-02, M) [sev M]: the records exist twice while the trace is built: the read-order chunks (z->tmp) and the address-order trace c->wk->tr that trace_store fills from them (perm, 4 B a record, is the small third).
+	 * Root cause: the descent reads in path order and the trace must be in address order, so the records are packed, ranked and COPIED; a record's place in the trace needs the sizes of all the records below it, so the chunks cannot be given back one by one.
+	 * Trigger: any ELF/PE the tier-1 walk reaches. Effect: python3.14 chunks 18.9 MB + trace 20.9 MB (+ perm 3.3 MB) live together, 22% of an 86.6 MB heap peak (libcrypto 15.7 + 16.6, 18%). Reproducer: LD_PRELOAD heap shim over kofscanner --heur 2 (NOTE_STATE_2026-12-02.md s.8).
+	 * Fix: produce the records into per-address-page buckets (explicit offset), emit and free a page at a time; or two passes (exact sizes by rank, then a read-order placement that frees each chunk). Allocator note: freed 1 MiB chunks return to the OS only if they were mmapped. */
 	perm_bytes = (uint64_t)(z->n_pos ? z->n_pos : 1u) * sizeof *perm;
 	if (!scratch_charge(z, perm_bytes))
 		return;
@@ -1238,18 +1240,18 @@ static void trace_build(struct reach *z, const struct kgenome_fntab_extent *seg,
 		return;
 	}
 	ds.n = ds.last = 0;
-	ds.short_bytes = 0;
 	if (!ord_rank(z, seg[0].at, seg[n_seg - 1u].at + seg[n_seg - 1u].len, perm, &ds)) {
 		c->wk->capped = 1;
 		free(perm);
 		scratch_release(z, perm_bytes);
 		return;
 	}
-	/* THE TRACE'S SIZE, BOUNDED, before its one allocation: the records as kept, plus the offset and the delta each one dropped in read order (the store
-	 * may have to write them back in address order: ord_rank counts them), so the one allocation is never outgrown; what is not used is given back below.
-	 * (An exact pass over the records in address order was measured: +12% of the table's build time on 20 files, for a bound that is at most 12 bytes a
-	 * record over and lives only until the store ends.) */
-	c->tr_need = z->n_tmp + ds.short_bytes;
+	/* THE TRACE'S SIZE, before its one allocation: the records as kept, plus the offset (4) and the delta (8) a record says again at the first of each index stride
+	 * and of each segment. A record that follows the one before it in read order says neither, and in address order the record before it is that same one (an
+	 * instruction starts once), so the store writes nothing back for it; a record that says them in read order loses them where its predecessor ends at it. The old bound
+	 * added 12 bytes for EVERY record that said neither: 30.4 MB of the ledger for the 20.9 MB python3.14's trace holds (M). A stream where two instructions overlap
+	 * outgrows this and the store's own growth takes over (trace_store), so the bound is a first allocation and never a limit. */
+	c->tr_need = z->n_tmp + 12u * ((uint64_t)z->n_pos / KGENOME_DIAG_WRAPPER_TRACE_EVERY + n_seg + 1u);
 	for (i = 0; i < n_seg; i++) {
 		struct kgenome_diag_wrapper_seg *g = &c->wk->tseg[i];
 

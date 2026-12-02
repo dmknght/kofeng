@@ -809,20 +809,20 @@ static void t_with_walk_cases(void)
 			po.arch = KGENOME_ARCH_X86;                                    /* (the parser sets it from the machine; the walk admits x86 / x64 by it) */
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
 			/* FLIP 2026-11-30 (owner: PE uses the tier-1 walk too): x86 is PE_WALK; no entry, nothing seeds: the code extent is NONE units (P_UNDECLARED), said OK */
-			CK(fs.ccase == KGENOME_FNTAB_C_PE_WALK && fs.status == KGENOME_OK && n_decl(&fs) == 0 && (fs.partial & KGENOME_FNTAB_P_UNDECLARED));
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_WALK && fs.status == KGENOME_OK && n_decl(&fs) == 0 && (fs.partial & KGENOME_FNTAB_P_UNDECLARED)); kgenome_funcs_free(&fs);
 			pe->machine = 0x8664; pe->pe32_plus = 1; pe->dir[KGENOME_PE_DIR_EXCEPTION].rva = 0x7fff0000u; pe->dir[KGENOME_PE_DIR_EXCEPTION].size = 24;
 			po.arch = KGENOME_ARCH_X86_64;
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_PE_WALK && fs.status == KGENOME_OK && n_decl(&fs) == 0);           /* FLIP 2026-11-30: .pdata is no source; a directory that points nowhere seeds nothing */
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_WALK && fs.status == KGENOME_OK && n_decl(&fs) == 0);           /* FLIP 2026-11-30: .pdata is no source; a directory that points nowhere seeds nothing */ kgenome_funcs_free(&fs);
 			pe->machine = 0x1c0; po.arch = 0;                              /* ARM: the walk does not decode this machine's PE (TODO(owner) in fntab_pe_select.c: NONE units) */
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_PE_NONE && (fs.partial & KGENOME_FNTAB_P_NO_TABLE) && fs.state == KGENOME_FNTAB_PARTIAL && n_decl(&fs) == 0);
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_NONE && (fs.partial & KGENOME_FNTAB_P_NO_TABLE) && fs.state == KGENOME_FNTAB_PARTIAL && n_decl(&fs) == 0); kgenome_funcs_free(&fs);
 			pe->machine = 0x1c4;                                           /* Thumb-2: FLIP 2026-11-30 (its packed exception table is no source any more): the same as ARM */
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_PE_NONE && (fs.partial & KGENOME_FNTAB_P_NO_TABLE) && fs.state == KGENOME_FNTAB_PARTIAL && n_decl(&fs) == 0);
+			CK(fs.ccase == KGENOME_FNTAB_C_PE_NONE && (fs.partial & KGENOME_FNTAB_P_NO_TABLE) && fs.state == KGENOME_FNTAB_PARTIAL && n_decl(&fs) == 0); kgenome_funcs_free(&fs);
 			pe->valid = 0;
 			memset(&fs, 0xaa, sizeof fs); kgenome_diag_funcs_with_walk(&po, B, n, NULL, &fs);
-			CK(fs.ccase == KGENOME_FNTAB_C_NONE && fs.n == 0);
+			CK(fs.ccase == KGENOME_FNTAB_C_NONE && fs.n == 0); kgenome_funcs_free(&fs);
 			free(pe);
 		}
 	}

@@ -1057,8 +1057,13 @@ void kof_scan_budget(struct kof_scanner *sc, uint64_t obj_size,
 	sc->ledger.obj_cap = opt->max_object_bytes ? opt->max_object_bytes : KOF_OBJ_CAP;
 	{
 		const uint64_t half = sc->ledger.resident_max / 2;
-		const uint64_t room = half > oc_kid_cost() ? half - oc_kid_cost() : 0u;
+		uint64_t room = half > oc_kid_cost() ? half - oc_kid_cost() : 0u;
 
+		/* A HOST'S DISK IS NOT THE RESIDENT CEILING (FIX-MEM 4): bytes in the provider's file are charged to its disk account, so an entry that goes
+		 * to disk may be as big as that account leaves. The half-ceiling clamp is for an entry that stays in memory, and the sink still refuses one
+		 * that does (oc_scan_room). Measured: a 40 MB member with --max-resident 64 MiB was cut Limit with the provider set (obj_cap 33,553,736). */
+		if (sc->spill.hosted && sc->spill.disk_max && oc_spill_room(sc) > room)
+			room = oc_spill_room(sc);
 		if (sc->ledger.obj_cap > room)
 			sc->ledger.obj_cap = room;
 	}

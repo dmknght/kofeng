@@ -45,7 +45,7 @@ DUPVAR_OUT ?= $(BUILD)/dupvar
 DUPVAR_SRC := libkofeng libgenome libuncoat kofexamine ksigbuilder kofscanner libkoforbit kofwatcher
 DUPVAR_INC := -Ilibkofeng -Ilibkofeng/kofcore -Ilibkofeng/analyzers -Ilibgenome -Ilibgenome/genotype -Ilibuncoat \
               -Ilibkoforbit/antarc -Ilibkoforbit/ca -Ilibkoforbit/chan -Ilibkoforbit/evt -Ilibkoforbit/fridge \
-              -Ilibkoforbit/mon -Ilibkoforbit/proc -Ilibkoforbit/report -Ilibkoforbit/walk \
+              -Ilibkoforbit/mon -Ilibkoforbit/proc -Ilibkoforbit/report -Ilibkoforbit/spill -Ilibkoforbit/walk \
               -Ikofwatcher -Ikofexamine -Iksigbuilder -Ikofscanner
 DUPVAR_FLAGS := -std=c11 -DKOF_DEBUG=0 -DKOF_PACK_BUILD=$(KOF_BUILD_STAMP)u -DKOFENG_BUILD=$(KOF_BUILD_STAMP)u $(DUPVAR_INC)
 .PHONY: dupvar-dump dupvar dupvar-test

@@ -366,6 +366,7 @@ int main(int argc, char **argv)
 	static struct kgenome_diag_hit hit[160];
 	struct kgenome_diag_scan s;
 
+	memset(&s, 0, sizeof s);
 	for (r = 0; r < cases; r++) {
 		uint32_t n = 1u + rnd() % 150u, i, nn = 1u + rnd() % 6u, k;
 		struct kof_diag_node node[6];
@@ -398,6 +399,9 @@ int main(int argc, char **argv)
 				h->in[k].kind = (uint8_t)(rnd() & 1u);
 			}
 		}
+		/* the flow graph a join built for the last case: kgenome_diag_scan_free frees it, a hand-made scan has to (FM-A4) */
+		free(s.adj_head);
+		free(s.adj_edge);
 		memset(&s, 0, sizeof s);
 		s.hit = hit;
 		s.n_hit = n;
@@ -494,6 +498,8 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
+	free(s.adj_head);   /* the last case's flow graph (FM-A4) */
+	free(s.adj_edge);
 	/* the cases must exercise what the index is for, whatever number was asked: a run that found next to nothing proves nothing */
 	CK(found > (unsigned long)cases / 40u);
 	CK(deep > (unsigned long)cases / 160u);

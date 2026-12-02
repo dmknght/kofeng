@@ -213,6 +213,10 @@ int oc_kid_merge(struct kof_scanner *sc, uint32_t at, struct kof_objsrc *kid, ui
 		oc_scan_limit(sc);
 		return OC_MERGE_INTO;
 	}
+	/* KNOWN DEFECT COPY-MERGE (2026-12-02, R) [sev M]: merging a later push into an existing child allocates a new buffer of the merged size and copies the old bytes into it, so the old and the new
+	 * object are alive together until kof_src_rebytes replaces the old. Root cause: the old bytes are heap-owned by the child (or a spill) and could be grown in place, but the code always builds a fresh one.
+	 * Trigger: a module pushing a child whose name an earlier push made (OC_MERGE_INTO). Effect: peak of old + merged (about 2x the child) charged to the ledger, per merge.
+	 * Reproducer: none committed (read; the mem_cap stress does not merge). Fix: realloc the old buffer when it is a heap block the child owns (kof_src_rebytes with the grown pointer), copy only the new range. */
 	memcpy(b, ob.p, (size_t)ob.n);
 	if (off > ob.n)
 		memset(b + ob.n, 0, (size_t)(off - ob.n));

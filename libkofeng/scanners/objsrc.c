@@ -955,6 +955,10 @@ int kof_src_declare_funcs(struct kof_objsrc *s, const struct kgenome_func *v,
 
 	if (!s || !v || !n)
 		return 1;
+	/* KNOWN DEFECT COPY-DECLARE (2026-12-02, R) [sev L]: every kof_src_declare_* (regions, funcs, fixed, cipher, syms, desc) copies a table the producer already holds in the scanner's pend/work area.
+	 * Root cause: the producer's buffer is the scanner's scratch (rebuilt for the next object), so the source cannot borrow it, and the producer builds it only to hand it over; ownership is never MOVED.
+	 * Trigger: every normalised or unpacked child that declares a table. Effect: one extra copy of each table per child (n * element size), at the time both exist; the funcs copy is then copied again (COPY-FUNCS).
+	 * Reproducer: none (read). Fix: build the table directly in the allocation the source will own (declare takes the pointer, the scratch is not reused), or hand the buffer over and drop the scratch. */
 	own = malloc((size_t)n * sizeof *own);
 	if (!own) {
 		KOF_TRACE("[src] declare_funcs: %u-entry table could not be allocated, view arrives without them\n",
