@@ -1484,7 +1484,7 @@ void kgenome_script_funcs(const struct kgenome_script_funcs_req *req, struct kge
 	memset(out, 0, sizeof *out);
 	if (!req->in || !req->n || req->n > 0xffffffffu)
 		return;
-	if (!kgenome_script_text_make(req->lang, req->flags, req->in, req->n, &t)) {
+	if (!kgenome_script_text_make(req->lang, req->flags, req->in, req->n, &t, NULL)) {
 		/* a language with no lexer row has no table at all (C_NONE, as kgenome_funcs_build answers a format it has no
 		 * case for); one whose lex could not be afforded is short for want of memory */
 		if (kgenome_textual_lang_known(req->lang))

@@ -597,7 +597,8 @@ static int c_budget(void)
 	CK(kscan_path(sc, p, &o, snap_cb, NULL) >= 1, "scanned");
 	CK(snap_g.used_in_root >= base + BIG, "while the root is scanned its %u bytes are held by the engine", BIG);
 	CK(snap_g.root_len == BIG && snap_g.root_broken == KOF_BROKEN_NONE, "whole and clean");
-	CK(used_now() == base, "and given back when the file is done (%llu before, %llu after)", (unsigned long long)base,
+	/* FLIP (FIX-MEM 3): what the last object's products still hold stays charged to the engine until the next object (sc->ledger.resident); the FILE's charge is back */
+	CK(used_now() - sc->ledger.resident == base, "and given back when the file is done (%llu before, %llu after)", (unsigned long long)base,
 	   (unsigned long long)used_now());
 	kscan_free(sc);
 	return he_fails != 0;
@@ -791,7 +792,8 @@ static int c_spill(void)
 	   "spill: all %u bytes, whole (%llu, broken %u)", HUGE_FILE, (unsigned long long)snap_g.root_len, snap_g.root_broken);
 	CK(sm.writes >= HUGE_FILE / (1u << 20) && sm.written == HUGE_FILE, "spill: the file went through the spill file (%llu bytes)",
 	   (unsigned long long)sm.written);
-	CK(used_now() == base, "spill: nothing left charged");
+	/* FLIP (FIX-MEM 3): what the last object's products still hold stays charged to the engine until the next object (sc->ledger.resident); the FILE's charge is back */
+	CK(used_now() - sc->ledger.resident == base, "spill: nothing left charged");
 
 	/* the disk fills part-way: what was written is held, and it is a LIMIT */
 	memset(&sm, 0, sizeof sm);
@@ -845,7 +847,8 @@ static int c_spill(void)
 		CK(kscan_stats(sc)->spill_ram >= 1, "RAM scratch: spill_ram counts");
 	}
 	kof_scan_spill_hook(sc, NULL);
-	CK(used_now() == base, "nothing left charged");
+	/* FLIP (FIX-MEM 3): what the last object's products still hold stays charged to the engine until the next object (sc->ledger.resident); the FILE's charge is back */
+	CK(used_now() - sc->ledger.resident == base, "nothing left charged");
 	kscan_free(sc);
 	CK(keng_set_memory_cap(eng, cap_before), "the ceiling is restored");
 	return he_fails != 0;

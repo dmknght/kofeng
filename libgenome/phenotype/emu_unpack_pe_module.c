@@ -70,6 +70,9 @@ static int exp_cmp(const void *x, const void *y)
 	return strcmp(((const struct exp_ent *)x)->name, ((const struct exp_ent *)y)->name);
 }
 
+/* KNOWN DEFECT EMU-NTSTUB (2026-12-01, M) [sev L]: kgenome_emu_unp_build_module_pe writes every export stub as `mov eax, trap; int 0x80; ret n`, ntdll's Nt* too.
+ * Trigger: a stub that reads the first bytes of ntdll!NtQueryInformationProcess. Effect: b8 .. cd 80 where Windows has 4c 8b d1 b8 (x64) / b8 .. ba (i386): an emulator check that reads the stub sees one.
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_anti.c row EMU-E7. Fix: write the Nt* exports in the real syscall-stub shape, trapping at the syscall instruction */
 int kgenome_emu_unp_build_module_pe(struct kgenome_emu *e, unsigned bits, unsigned mi)
 {
 	uint64_t base = kgenome_emu_win_mod_base(mi, bits);

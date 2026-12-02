@@ -108,9 +108,9 @@ CASE(lzmat_produced_null, kuncoat_lzmat_decode(g_in, 8, g_out, 8, NULL))
 CASE(aspack_in_null, kuncoat_aspack_decode(NULL, 8, g_out, 8, &p))
 CASE(aspack_out_null, kuncoat_aspack_decode(g_in, 8, NULL, 8, &p))
 CASE(aspack_produced_null, kuncoat_aspack_decode(g_in, 8, g_out, 8, NULL))
-CASE(rar3_in_null, kuncoat_rar3_decode(NULL, 8, g_out, 8, NULL, 0, &p))
-CASE(rar3_out_null, kuncoat_rar3_decode(g_in, 8, NULL, 8, NULL, 0, &p))
-CASE(rar3_produced_null, kuncoat_rar3_decode(g_in, 8, g_out, 8, NULL, 0, NULL))
+CASE(rar3_in_null, kuncoat_rar3_decode(NULL, 8, g_out, 8, NULL, 0, &p, NULL))
+CASE(rar3_out_null, kuncoat_rar3_decode(g_in, 8, NULL, 8, NULL, 0, &p, NULL))
+CASE(rar3_produced_null, kuncoat_rar3_decode(g_in, 8, g_out, 8, NULL, 0, NULL, NULL))
 CASE(rar5_in_null, kuncoat_rar5_decode(NULL, 8, g_out, 8, NULL, 0, &p))
 CASE(rar5_out_null, kuncoat_rar5_decode(g_in, 8, NULL, 8, NULL, 0, &p))
 CASE(rar5_produced_null, kuncoat_rar5_decode(g_in, 8, g_out, 8, NULL, 0, NULL))
@@ -192,7 +192,7 @@ static int overlap_all(void *arg)
 			base[i] = (uint8_t)(hv_rng32(&rs) % 4u ? 0 : hv_rng32(&rs));
 		base[0] &= 0x7F;
 		hv_at(2000, off);
-		CK(hv_status_ok(kuncoat_rar3_decode(base, total, base + off, 1500, base + 1500, 1000, &p)) && p <= 1500);
+		CK(hv_status_ok(kuncoat_rar3_decode(base, total, base + off, 1500, base + 1500, 1000, &p, NULL)) && p <= 1500);
 		CK(hv_status_ok(kuncoat_rar5_decode(base, total, base + off, 1500, base + 1500, 1000, &p)) && p <= 1500);
 	}
 	return hv_fails != 0;

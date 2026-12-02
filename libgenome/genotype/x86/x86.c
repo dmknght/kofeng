@@ -661,6 +661,9 @@ int decode_fast(struct kgenome_x86_insn *I, const uint8_t *p, size_t n, const in
 	}
 }
 
+/* KNOWN DEFECT ADV-A3b (2026-12-01, M) [sev M]: kgenome_x86_decode() accepts D6 (SALC) in 64-bit mode as a valid 1-byte instruction; the CPU raises #UD there.
+ * Trigger: D6 on the path of an x86-64 object. Effect: the path goes on past an instruction that faults and its callee becomes a function.
+ * Reproducer: tests/lib/genome/adv_decode.c row ADV-A3b. Fix: mark the opcodes invalid in 64-bit mode (SALC and the rest of that set) in the table generator and refuse them when mode64. */
 enum kgenome_status kgenome_x86_decode(struct kgenome_x86_insn *out, const uint8_t *p, size_t n,
 			     int mode)
 {

@@ -458,6 +458,10 @@ void kgenome_diag_walk_trim(struct kgenome_diag_walk *);
  * this cap or by the ledger: a cache that was cut, the answer unchanged. */
 void kgenome_diag_walk_set_cap(struct kgenome_diag_walk *, uint64_t trace_bytes);
 uint32_t kgenome_diag_walk_capped(const struct kgenome_diag_walk *);
+/* THE HOLDER'S LEDGER FOR THE WALK'S WHOLE LIFE (T1-D1B, 2026-12-01): every byte the walk holds or works with (its descent, its trace, its bitmap) is
+ * charged to `lg` from now on, whoever reads the walk; a diagnose scan handed this walk charges none of it to its own ledger. The ledger's limit is the
+ * walk's allowance: a descent past it is cut OVER_BUDGET (said on the ledger and in the function table's state). NULL lets go (what was charged is given back). */
+void kgenome_diag_walk_hold_ledger(struct kgenome_diag_walk *, struct kgenome_ledger *lg);
 /*
  * THE WALK'S DECODE AS THE DECODE SOURCE OF A CURSOR (celllysis's kgenome_cell_space.held). A cursor over
  * the object the walk decoded - the same bytes, the same size, the same architecture - is answered with
@@ -870,6 +874,9 @@ uint32_t kgenome_diag_scan_refused(const struct kgenome_diag_scan *);
 /* Bytes charged to the scan's ledger now (the most it held: *peak). A caller
  * charges its own scan for them. */
 uint64_t kgenome_diag_scan_bytes(const struct kgenome_diag_scan *, uint64_t *peak);
+/* Whose account the scan's ledger tells (kgenome_budget.led_account; NULL: nobody), from now on; the answer is what the scan holds now, which the
+ * caller charges when it takes the scan into its account and gives back when it lets it go (a scan moved to a product, handed on, freed). */
+uint64_t kgenome_diag_scan_account(struct kgenome_diag_scan *, void (*fn)(void *user, uint64_t n, int give), void *user);
 /* The executable bytes of an object - the `code_bytes` of its budget. */
 uint64_t kgenome_diag_code_bytes(const struct kgenome_obj *obj, uint64_t size);
 /* THIN WRAPPER, kept for the callers that only ask "did a limit fire": non-zero

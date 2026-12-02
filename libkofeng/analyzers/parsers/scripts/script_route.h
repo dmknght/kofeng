@@ -34,6 +34,8 @@
 
 #include <stdint.h>
 
+struct kgenome_ledger;
+
 /* enum kgenome_textual_lang_id for a KOF_SCRIPT_* kind, or KGENOME_TEXTUAL_LANG_NONE (0). */
 uint32_t kof_script_textual_lang(uint8_t kind);
 
@@ -71,7 +73,9 @@ void kof_script_mark_code(struct kof_obj_ctx *ctx);
  * code-from-the-first-byte is kof_script_from_code(ctx); `p`/`n` the object's bytes; `want` KGENOME_SCRIPT_PART_*.
  */
 struct kgenome_script_parts;
-void kof_script_parts_build(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n, uint32_t want, struct kgenome_script_parts *out);
+/* `led`: the ledger the lex's working text is charged to while it is made (the object's: objctx_script_parts.c; NULL for a tool). */
+void kof_script_parts_build(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n, uint32_t want, struct kgenome_script_parts *out,
+			    struct kgenome_ledger *led);
 
 /* The function table alone (kof_script_parts_build with no islands): the tools' table of names. */
 struct kgenome_func_set;

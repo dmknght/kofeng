@@ -1084,7 +1084,7 @@ static void client_layer(const struct kgenome_script_text *t, struct kgenome_scr
 		struct kgenome_script_island e;
 		uint32_t k;
 
-		if (!kgenome_script_text_make(w.v[r].lang, KGENOME_TEXTUAL_FRAGMENT, t->p + w.v[r].off, w.v[r].len, &ct)) {
+		if (!kgenome_script_text_make(w.v[r].lang, KGENOME_TEXTUAL_FRAGMENT, t->p + w.v[r].off, w.v[r].len, &ct, t->led)) {
 			s->status = KGENOME_NOMEM;
 			break;
 		}
@@ -1150,10 +1150,12 @@ void kgenome_script_parts(const struct kgenome_script_parts_req *rq, struct kgen
 	memset(out, 0, sizeof *out);
 	if (!rq->in || !rq->n || rq->n > 0xffffffffu)
 		return;
-	if (!kgenome_script_text_make(rq->lang, rq->flags, rq->in, rq->n, &t)) {
+	if (!kgenome_script_text_make(rq->lang, rq->flags, rq->in, rq->n, &t, rq->led)) {
 		if (kgenome_textual_lang_known(rq->lang)) {
-			out->funcs.status = KGENOME_NOMEM;
-			out->isl.status = KGENOME_NOMEM;
+			const enum kgenome_status st = rq->led && rq->led->status == KGENOME_OVER_BUDGET ? KGENOME_OVER_BUDGET : KGENOME_NOMEM;
+
+			out->funcs.status = st;
+			out->isl.status = st;
 		}
 		return;
 	}

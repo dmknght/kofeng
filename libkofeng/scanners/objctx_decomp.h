@@ -230,4 +230,8 @@ uint8_t *oc_entry_join(struct kof_scanner *sc, kof_buf b,
 		       const struct kof_range *ext, uint32_t n,
 		       uint64_t *total);
 
+/* The working memory a decoder declares (uncoat_io.h struct kuncoat_mem), out of the scanner's ledger (objctx_decomp_buf.c). */
+void *oc_dec_mem_take(void *user, uint64_t bytes);
+void oc_dec_mem_give(void *user, void *p, uint64_t bytes);
+
 #endif /* KOF_OBJCTX_DECOMP_H */

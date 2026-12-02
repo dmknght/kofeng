@@ -143,6 +143,9 @@ static int pe_map_image(struct kgenome_emu *e, const uint8_t *img, uint64_t n,
 }
 
 /* Step 2: the entry point, or the reason there is none (rep->refused). 0: refuse. */
+/* KNOWN DEFECT EMU-TLSRUN (2026-12-01, M) [sev M]: pe_entry_point starts the run at the image's first start point; the loader does not call the TLS callbacks before the entry.
+ * Trigger: a PE whose TLS callback sets a marker the entry reads. Effect: marker 0: code a real loader runs first is never run.
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_loader.c row EMU-H2. Fix: run the declared TLS callbacks (DLL_PROCESS_ATTACH) as calls before the entry, each bounded by the run */
 static int pe_entry_point(const struct kgenome_pe_info *info, uint64_t base,
 			  struct kgenome_emu_unp_map *m, struct kgenome_emu_unp_report *rep,
 			  uint64_t *out)

@@ -207,7 +207,8 @@ static void gating(kof_scanner *sc, kof_scanner *script_only)
 
 /* A big-endian object of `extra` bytes more than the kit makes, the added bytes all non-zero so
  * the normaliser has nothing to collapse in them; with or without its UTF-16 string. */
-static uint8_t ov_be[4u << 20], ov_le[4u << 20];
+/* 12 MiB (MEM-2, 2026-12-02: a scanner is charged what it holds, 1.5 MB, so the least cap leaves a view more room than 4 MiB of object needs) */
+static uint8_t ov_be[12u << 20], ov_le[12u << 20];
 
 static void blank_wide(struct ek_obj *e)
 {
@@ -253,7 +254,7 @@ static void limits(const char *db)
 			ov_be[i] = ov_le[i] = (uint8_t)(1u | (z >> 16));
 		}
 	}
-	for (n = be.n; sc && n <= sizeof ov_be; n += 32768u) {
+	for (n = be.n; sc && n <= sizeof ov_be; n += 98304u) {
 		if (!scan(sc, ov_le, n, &sl, 0) || sl.parent_broken != 0)
 			continue;       /* too big for the object itself: nothing to compare */
 		(void)scan(sc, ov_be, n, &s, 0);

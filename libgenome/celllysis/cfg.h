@@ -211,11 +211,14 @@ struct kgenome_cfg_block {
 	uint8_t  switch_capped;         /* REACH_INDIRECT: 1 = resolution stopped at the cost cap, not at an invalid entry (see above) */
 };
 
-/* The caller's allocator. NULL `alloc` = malloc and NULL `release` = free. `release` is told the size it was asked for. */
+/* The caller's allocator. NULL `alloc` = malloc and NULL `release` = free. `release` is told the size it was asked for. `resize` (APPENDED, MEM-1,
+ * 2026-12-02; NULL: none) grows a block in place where the allocator can (a large block is remapped, not copied): a table that doubles then holds
+ * its old and new size at once and copies its contents only when the caller has no `resize` - the descent's tables did both, up to 92 MB a table. */
 struct kgenome_cfg_mem {
 	void *(*alloc)(void *user, size_t n);
 	void  (*release)(void *user, void *p, size_t n);
 	void  *user;
+	void *(*resize)(void *user, void *p, size_t old, size_t n);
 };
 
 /* ONE allocation through the caller's allocator (NULL callbacks: malloc / free); NULL when refused. `release` is told the size asked for. The one implementation:

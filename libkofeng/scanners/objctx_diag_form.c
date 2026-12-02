@@ -795,13 +795,11 @@ void oc_diag_forms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, int sim, str
 		(void)oc_diag_form_ask(sc, ctx, i);
 		/* Asked, so the object was EXAMINED: a clean answer from a form is a clean object, not one nothing looked at
 		 * (the scanner's "no module targets this format"). */
-		/* KNOWN DEFECT S5-1 (2026-11-30, M) [sev L]: oc_diag_forms adds a form that ran to sc->st.ran but never to st.considered.
-		 * Trigger: any object a form diagnose is asked about (release db, every ELF). Effect: kof_stats breaks ran + skipped == considered;
-		 * kofscanner --stats prints "NOTE: ran + skipped is 8, not 0" (/usr/bin/ls). Reproducer: tests/unit/s5_scan_findings.c (green until fixed).
-		 * Fix: count the ask in st.considered too, or keep forms in a counter of their own that ksn_print_stats reads beside the modules. */
+		/* A form that ran was considered (S5-1, fixed 2026-12-01: it counted in `ran` only, and ran + skipped == considered,
+		 * the identity kofscanner --stats checks, broke on every object a form was asked about). */
 		if (out && ((unsigned)(sc->diag.fdone[i >> 3] >> (i & 7u)) & 1u)) {
 			out->examined++;
-			sc->st.ran++;
+			sc->st.ran++;           /* (considered is derived from ran and the refusals: kof_scan_stats) */
 		}
 	}
 }

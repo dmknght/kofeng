@@ -73,7 +73,7 @@ fixtures: | $(TEST)
 # chan_ring drives chan_posix.c - shm_open, fork and a SIGSEGV it expects to
 # see. The Windows backend is the same contract over CreateFileMapping and
 # is a test of its own to write, not a define away.
-UNIT_SKIP_WINDOWS := antarc_fan antarc_walk antarc_pev msf_xor ko_anomalies ca_model ca_rules ca_lx ca_win ca_procscan ca_self ca_writer \
+UNIT_SKIP_WINDOWS := antarc_fan antarc_walk antarc_pev antarc_spill msf_xor ko_anomalies ca_model ca_rules ca_lx ca_win ca_procscan ca_self ca_writer \
                      chan_ring
 include mk/tests_orbit.mk
 include mk/tests_kx.mk
@@ -143,7 +143,7 @@ ASAN_LIB := $(TEST)/libkofeng-asan.a
 # in the test rather than a missing DLL.
 # parse_once counts calls into the lib by wrapping them at link time (see tests/unit/parse_once.c);
 # the production code carries no counter for it.
-UNIT_LIBS_parse_once := -Wl,--wrap=kgenome_elf_image_parse -Wl,--wrap=kgenome_pe_image_parse -Wl,--wrap=kgenome_true_find_object -Wl,--wrap=kof_exe_norm_masked -Wl,--wrap=kgenome_elf_symtab_of -Wl,--wrap=kofpix_sweep -Wl,--wrap=kof_exe_decode_ex -Wl,--wrap=kof_exe_decode_would_change -Wl,--wrap=kof_script_sniff -Wl,--wrap=kof_script_sniff_keep -Wl,--wrap=kof_script_parse -Wl,--wrap=kof_script_parse_keep
+UNIT_LIBS_parse_once := -Wl,--wrap=kgenome_elf_image_parse -Wl,--wrap=kgenome_pe_image_parse -Wl,--wrap=kgenome_true_find_object -Wl,--wrap=kof_exe_norm_masked -Wl,--wrap=kgenome_elf_symtab_of -Wl,--wrap=kofpix_sweep -Wl,--wrap=kof_exe_decode_ex -Wl,--wrap=kof_exe_decode_spans -Wl,--wrap=kof_exe_decode_would_change -Wl,--wrap=kof_script_sniff -Wl,--wrap=kof_script_sniff_keep -Wl,--wrap=kof_script_parse -Wl,--wrap=kof_script_parse_keep
 # diag_graph_bin counts work and NULL arguments at link time, with no counter or hook in the production code:
 # how many times the wrapper fixpoint asked whether a function could come out differently (C1), and every
 # mem*/qsort call that was handed a NULL pointer, whatever the length (U1: memcmp(NULL, NULL, 0)).
@@ -419,6 +419,9 @@ UT_SRC_antarc_walk := $(UT_SRC_antarc_fan)
 UT_INC_antarc_fan  := $(ANTARC_INC)
 UT_INC_antarc_pev  := $(ANTARC_INC)
 UT_INC_antarc_walk := $(ANTARC_INC)
+# the spill place alone (FIX-MEM 4): one source, the engine it hands its provider to is the unit's own
+UT_SRC_antarc_spill := libkoforbit/antarc/aspill.c
+UT_LIB_antarc_spill := yes
 
 # The string codings are an API rather than a dialog - see kofinspect.h - and are
 # linked against kofinspect.c and codec_ui.c alone: nothing in them touches the
@@ -569,7 +572,7 @@ $(foreach t,$(CA_TESTS),$(eval UT_INC_$(t) := $$(CA_TEST_INC)))
 $(foreach t,$(CA_TESTS),$(eval UT_LIB_$(t) := yes))
 $(foreach t,$(CA_TESTS),$(eval UT_DEP_$(t) := $$(SDK_HDR)))
 
-UNIT_EXTRA := antarc_fan antarc_pev antarc_walk codec_forms kofscfind cond_expr diag_write diag_save diag_form_generate diag_head cfg_sig_gen blk_table_grow decl_table_grow pattern_audit \
+UNIT_EXTRA := antarc_fan antarc_pev antarc_walk antarc_spill codec_forms kofscfind cond_expr diag_write diag_save diag_form_generate diag_head cfg_sig_gen blk_table_grow decl_table_grow pattern_audit \
               out_clip fidset fridge proc_rule \
               chan_ring report_model grille_host api_engine_modhelpers code_notes callnames scan_modctx
 UNIT_EXTRA += $(ORBIT_TESTS) $(KX_TESTS) $(CA_TESTS)
@@ -683,3 +686,90 @@ check-tool-logic:
 	@$(KOF_NEED_PYTHON)$(PYTHON) -I tests/tool_logic_check.py .
 
 .PHONY: check-tool-logic
+
+# THE ADVERSARIAL EMULATOR ROWS (tests/lib/genome/emu_adv/, tests/unit/emu_adv/; the owner's list of 2026-12-01, OWNER_EMU_LIST.md). Built and run only by
+# their own targets, NOT by `make unit`: the owner said "chưa chạy. chỉ sinh test" - they join `make unit` (each file's known-failure list filled, as
+# tests/lib/genome/adv_*.c do) once the owner has had them run. `make emu-adv` builds them; `make unit-emu-adv` builds and runs them (-k style: every
+# binary runs, the target fails at the end when one failed). The lib files link libkgenome.a alone, the unit files the engine (kofeng/CLAUDE.md 12).
+EMU_ADV_LIB_SRC  := $(wildcard tests/lib/genome/emu_adv/*.c)
+EMU_ADV_UNIT_SRC := $(wildcard tests/unit/emu_adv/*.c)
+EMU_ADV_BIN := $(patsubst tests/lib/genome/emu_adv/%.c,$(TEST)/emuadv_lib_%$(EXE),$(EMU_ADV_LIB_SRC)) \
+               $(patsubst tests/unit/emu_adv/%.c,$(TEST)/emuadv_unit_%$(EXE),$(EMU_ADV_UNIT_SRC))
+
+$(TEST)/emuadv_lib_%$(EXE): tests/lib/genome/emu_adv/%.c $(KGENOME_LIB) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) $< $(KGENOME_LIB) -o $@ $(LDFLAGS)
+
+$(TEST)/emuadv_unit_%$(EXE): tests/unit/emu_adv/%.c $(LIB) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) $< $(LIB) -o $@ $(LDFLAGS)
+
+EMU_ADV_RUN := $(addprefix run-,$(EMU_ADV_BIN))
+
+$(EMU_ADV_RUN): run-%: % | test-sigs
+	$(info == $(notdir $*))
+	@$(call EXEC,$*)
+
+emu-adv: $(EMU_ADV_BIN)
+
+unit-emu-adv: test-sigs $(EMU_ADV_RUN)
+	$(info all $(words $(EMU_ADV_BIN)) emulator adversarial test(s) passed)
+	@$(NOOP)
+
+.PHONY: emu-adv unit-emu-adv $(EMU_ADV_RUN)
+
+# THE OWNER'S TEST PLAN ROWS (PLAN-<part>.<n>; /mnt/games/kofeng-test-plan-pipeline-uncoat-script.txt, 2026-12-01): only the rows no existing test asserts,
+# in tests/lib/uncoat/plan/ (one lib: libkuncoat.a alone). Built and run by their own targets, NOT by `make unit` (the owner: "chưa chạy. chỉ sinh test").
+# The rows that need kgenome alone are in tests/lib/genome/plan/, the ones that need the engine and the test database in tests/unit/plan/ (CLAUDE.md 12).
+PLAN_UNCOAT_SRC := $(wildcard tests/lib/uncoat/plan/*.c)
+PLAN_GENOME_SRC := $(wildcard tests/lib/genome/plan/*.c)
+PLAN_UNIT_SRC   := $(wildcard tests/unit/plan/*.c)
+PLAN_BIN := $(patsubst tests/lib/uncoat/plan/%.c,$(TEST)/plan_uncoat_%$(EXE),$(PLAN_UNCOAT_SRC)) \
+            $(patsubst tests/lib/genome/plan/%.c,$(TEST)/plan_genome_%$(EXE),$(PLAN_GENOME_SRC)) \
+            $(patsubst tests/unit/plan/%.c,$(TEST)/plan_unit_%$(EXE),$(PLAN_UNIT_SRC))
+PLAN_RUN := $(addprefix run-,$(PLAN_BIN))
+
+$(TEST)/plan_uncoat_%$(EXE): tests/lib/uncoat/plan/%.c $(KUNCOAT_LIB) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) $< $(KUNCOAT_LIB) -o $@ $(LDFLAGS)
+
+$(TEST)/plan_genome_%$(EXE): tests/lib/genome/plan/%.c $(KGENOME_LIB) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) $< $(KGENOME_LIB) -o $@ $(LDFLAGS)
+
+$(TEST)/plan_unit_%$(EXE): tests/unit/plan/%.c $(LIB) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) $< $(LIB) -o $@ $(LDFLAGS)
+
+$(PLAN_RUN): run-%: % | test-sigs
+	$(info == $(notdir $*))
+	@$(call EXEC,$*)
+
+plan: $(PLAN_BIN)
+
+unit-plan: $(PLAN_RUN)
+	$(info all $(words $(PLAN_BIN)) plan test(s) passed)
+	@$(NOOP)
+
+.PHONY: plan unit-plan $(PLAN_RUN)
+
+# THE SECOND PLAN'S ROWS (PLAN2-<part>.<n>; /mnt/games/kofeng-test-plan-phan-con-thieu.txt, 2026-12-01): the same shape and the same rule as PLAN above (only the
+# rows no existing test asserts; built and run by their own targets, NOT by `make unit`). kgenome alone in tests/lib/genome/plan2/, the engine in tests/unit/plan2/.
+PLAN2_GENOME_SRC := $(wildcard tests/lib/genome/plan2/*.c)
+PLAN2_UNIT_SRC   := $(wildcard tests/unit/plan2/*.c)
+PLAN2_BIN := $(patsubst tests/lib/genome/plan2/%.c,$(TEST)/plan2_genome_%$(EXE),$(PLAN2_GENOME_SRC)) \
+             $(patsubst tests/unit/plan2/%.c,$(TEST)/plan2_unit_%$(EXE),$(PLAN2_UNIT_SRC))
+PLAN2_RUN := $(addprefix run-,$(PLAN2_BIN))
+
+$(TEST)/plan2_genome_%$(EXE): tests/lib/genome/plan2/%.c $(KGENOME_LIB) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) $< $(KGENOME_LIB) -o $@ $(LDFLAGS)
+
+$(TEST)/plan2_unit_%$(EXE): tests/unit/plan2/%.c $(LIB) $(STAMP) | $(TEST)
+	$(CC) $(CFLAGS) $(DEPTO) $< $(LIB) -o $@ $(LDFLAGS)
+
+$(PLAN2_RUN): run-%: % | test-sigs
+	$(info == $(notdir $*))
+	@$(call EXEC,$*)
+
+plan2: $(PLAN2_BIN)
+
+unit-plan2: $(PLAN2_RUN)
+	$(info all $(words $(PLAN2_BIN)) plan2 test(s) passed)
+	@$(NOOP)
+
+.PHONY: plan2 unit-plan2 $(PLAN2_RUN)

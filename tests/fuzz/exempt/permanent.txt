@@ -17,3 +17,9 @@ kgenome_elf_kind_interp	pure predicate over one kind value; every value in tests
 kgenome_elf_kind_pic	pure predicate over one kind value; every value in tests/lib/genome/kind_starts.c
 kgenome_elf_kind_program	pure predicate over one kind value; every value in tests/lib/genome/kind_starts.c
 kgenome_pe_kind_managed	pure predicate over one kind value; every value through the PE matrix in tests/lib/genome/kind_starts.c
+kof_spill_dir_open	not byte-drivable: it takes a directory path and checks the filesystem (link, owner, sticky, RAM, writable); tests/unit/antarc_spill.c makes each hostile directory
+kof_spill_dir_why	takes no bytes: an enum value to a constant string
+kof_spill_dir_free	takes no bytes: the free space read when the directory was opened
+kof_spill_dir_file	not byte-drivable: makes an unnamed file in a checked directory; tests/unit/antarc_spill.c checks the file (owner, mode, no link) and a path swapped for a link
+kof_spill_dir_space	not byte-drivable: asks the filesystem of a descriptor for its free space
+kof_spill_dir_close	takes no bytes: closes the directory handle and frees it

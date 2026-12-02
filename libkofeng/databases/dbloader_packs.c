@@ -452,10 +452,7 @@ static void diag_form_regions(struct kof_engine *e, const struct kof_diag *d)
 	uint32_t k;
 
 	for (k = 0; d->form && k < d->form->n_block; k++)
-		/* KNOWN DEFECT DF-8 (2026-10-30, M) [sev H]: a block of region KOF_SCAN_ALL adds only the bit ALL to scan_mask, so sx_regions_present resolves no region of the parse (cause read, R).
-		 * Trigger: a pack whose similarity blocks are all region ALL, on a PE or ELF. Effect: kof_scan_mutation_feed credits no unit, the block scores 0 even in .data; it scores once another block names a PE region; Raw is fine. kofregion.h says ALL means the same for every input.
-		 * Reproducer: /mnt/games/normtest/fix_detacc2_fmt/defects/df_repro.c (prints "DF-8 REPRODUCED").
-		 * Fix: when a block's mask has ALL, add every region of the parse that region_in_all covers (the format is known when the object is opened), or resolve them for ALL in sx_regions_present. */
+		/* (ALL adds one bit here; the regions it stands for are the object's parse's, resolved per object: sx_regions_of_all - DF-8) */
 		e->scan_mask |= d->form->block[k].mask;
 }
 

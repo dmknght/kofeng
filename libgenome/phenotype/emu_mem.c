@@ -372,6 +372,9 @@ int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n
 	 * Only the first page, and only where the guest mapped nothing: a guest
 	 * that genuinely mapped page zero is reading its own memory.
 	 */
+	/* KNOWN DEFECT EMU-NULLREAD (2026-12-01, M) [sev L]: kgenome_emu_mem_rd answers a read of the unmapped null page with zeros (null_reads counted) instead of a fault.
+	 * Trigger: mov eax, [0]. Effect: stop exit, the run goes on with 0 where a real process takes an access violation / SIGSEGV.
+	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B7. Fix: fault the read and let the dispatcher deliver it; keep null_reads as the count of such faults */
 	if (va < KGENOME_EMU_PAGE && (uint64_t)n <= KGENOME_EMU_PAGE - va &&
 	    !kgenome_emu_page_lookup(e, va)) {
 		e->null_reads++;
@@ -418,6 +421,9 @@ int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n
 	return 1;
 }
 
+/* KNOWN DEFECT EMU-MEMPERM (2026-12-01, M) [sev M]: kgenome_emu_mem_wr checks no page protection and writes byte by byte: a write to an R or RX page succeeds, and one across into an unmapped page writes its first bytes before it faults.
+ * Trigger: a 4-byte store across a page end into an unmapped / read-only page; a store into an RX page; mprotect RWX then exec. Effect: stop exit instead of FAULT, the first page changed (44 33), 0xcc written over 0xbb.
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c rows EMU-B1, EMU-B2. Fix: check every page of [va, va+n) for presence and write permission before the first byte is stored */
 int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n)
 {
 	const uint8_t *s = src;

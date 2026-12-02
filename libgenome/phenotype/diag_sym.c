@@ -121,7 +121,8 @@ struct relsite {
 struct relgather {
 	struct relsite *site;
 	uint32_t        n, cap_n;
-	int             oom;
+	int             oom, refused;
+	struct kgenome_ledger *led;     /* the scan's: the sites are charged as they grow and given back at the route's end (RP-L1) */
 };
 
 
@@ -139,9 +140,16 @@ static void gather(struct relgather *g, const struct kgenome_diag_rcall *rc)
 		return;
 	if (g->n == g->cap_n) {
 		uint32_t nc = kgenome_grow_cap(g->cap_n, 64u);
-		struct relsite *ns = nc ? realloc(g->site, (size_t)nc * sizeof *ns) : NULL;
+		const uint64_t more = (uint64_t)(nc - g->cap_n) * sizeof *g->site;
+		struct relsite *ns;
 
+		if (!nc || !kgenome_ledger_charge(g->led, more)) {
+			g->refused = 1;         /* the scan's ceiling: OVER_BUDGET, not NOMEM */
+			return;
+		}
+		ns = realloc(g->site, (size_t)nc * sizeof *ns);
 		if (!ns) {
+			kgenome_ledger_release(g->led, more);
 			g->oom = 1;
 			return;
 		}
@@ -218,6 +226,7 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 	const struct kgenome_elf_info *ei;
 	struct sym_join *pj = NULL;
 	uint32_t i, j;
+	uint64_t held = 0;      /* what this route charged for node_of, by_at and pj */
 
 	/* A PE has an import table and not a relocation table; its half of this
 	 * route is in diag_pe.c. */
@@ -245,6 +254,7 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 		return;
 
 	memset(&g, 0, sizeof g);
+	g.led = &s->led;
 	/* The object's relocations - one table, read by every route - see
 	 * struct kgenome_elf_relocs. The call sites are the records of it flagged
 	 * `call`, and kgenome_elf_reloc_in answers only for a CODE relocation with
@@ -258,12 +268,18 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 			gather(&g, &rc[k]);
 	}
 	sites = g.site;
-	if (g.oom) {
+	if (g.oom || g.refused) {
 		s->halt = 1;
-		kgenome_diag_note(s, KGENOME_NOMEM);
+		kgenome_diag_note(s, g.oom ? KGENOME_NOMEM : KGENOME_OVER_BUDGET);
 	}
 	if (!g.n)
 		goto out;
+	if (!kgenome_ledger_charge(&s->led, (uint64_t)g.n * (sizeof *node_of + sizeof *by_at))) {
+		s->halt = 1;
+		kgenome_diag_note(s, KGENOME_OVER_BUDGET);
+		goto out;
+	}
+	held = (uint64_t)g.n * (sizeof *node_of + sizeof *by_at);
 	node_of = malloc((size_t)g.n * sizeof *node_of);
 	by_at = malloc((size_t)g.n * sizeof *by_at);
 	if (!node_of || !by_at) {
@@ -331,9 +347,18 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 	kgenome_diag_callees_init(&ce, &sp, obj->arch, 0, size);
 	/* NULL is a valid, safe degraded state: every jcc then takes the demote fallback below,
 	 * same as before this fix - reported once, not a crash and not a silent wrong answer. */
-	pj = malloc((size_t)SYM_JOIN_MAX * sizeof *pj);
-	if (!pj)
-		kgenome_diag_note(s, KGENOME_NOMEM);
+	{
+		const uint64_t pjb = (uint64_t)SYM_JOIN_MAX * sizeof *pj;
+		const int room = kgenome_ledger_charge(&s->led, pjb);
+
+		pj = room ? malloc((size_t)pjb) : NULL;
+		if (pj)
+			held += pjb;
+		else if (room)
+			kgenome_ledger_release(&s->led, pjb);
+		if (!pj)
+			kgenome_diag_note(s, room ? KGENOME_NOMEM : KGENOME_OVER_BUDGET);
+	}
 	for (j = 0; j < fg->n; j++) {
 		struct kgenome_cell_cur k;
 		struct kgenome_cell_insn in;
@@ -527,6 +552,7 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 		}
 	}
 out:
+	kgenome_ledger_release(&s->led, held + (uint64_t)g.cap_n * sizeof *g.site);       /* what this route charged */
 	free(sites);
 	free(node_of);
 	free(by_at);

@@ -362,12 +362,15 @@ struct kof_engine *kof_db_load_opt(const char *path, const struct kof_db_load_op
 		}
 	}
 indexed:
+	KOF_MEM_TRACE("db load: similarity index %s, %llu bytes, %u key(s)", e->mutation ? "built" : "none", (unsigned long long)e->mutation_bytes,
+		      (unsigned)e->mutation_keys);
 
 	/*
 	 * The pattern tables, one per pack. None is not a failure: a database that will be searched
 	 * one marker at a time, which is what this engine did before these existed.
 	 */
 	attach_pattern(e, opt);
+	KOF_MEM_TRACE("db load: pattern tables attached%s", "");
 
 	/*
 	 * WHAT THE LOAD TOUCHED IS GIVEN BACK. Validating a pack and copying its tables into the engine read every
@@ -384,7 +387,7 @@ indexed:
 	}
 
 	/* [mem] what this load made and keeps: built ONCE per engine (a second line for one engine is a table built twice). */
-	KOF_TRACE("[mem] engine loaded: %u diagnose(s) (%u form(s)), form blocks %u (dblk cap %u = %zu bytes), hashes %u (dpool cap %u = %zu bytes), string arenas %u, similarity set %s (%llu bytes, %u key(s))\n",
+	KOF_MEM_TRACE("engine loaded: %u diagnose(s) (%u form(s)), form blocks %u (dblk cap %u = %zu bytes), hashes %u (dpool cap %u = %zu bytes), string arenas %u, similarity set %s (%llu bytes, %u key(s))",
 		  (unsigned)e->n_diag, (unsigned)e->n_form, (unsigned)e->n_dblk, (unsigned)e->cap_dblk, (size_t)e->cap_dblk * sizeof *e->dblk,
 		  (unsigned)e->n_dpool, (unsigned)e->cap_dpool, (size_t)e->cap_dpool * sizeof *e->dpool, (unsigned)e->n_diag_arena,
 		  e->mutation ? "built" : "none", (unsigned long long)e->mutation_bytes, (unsigned)e->mutation_keys);

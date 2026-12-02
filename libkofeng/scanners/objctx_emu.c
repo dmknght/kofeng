@@ -299,6 +299,9 @@ void oc_emu_kept_drop(struct kof_scanner *sc)
  * `commit` says the run is starting (the run counts toward the floor runs); a probe
  * (oc_emu_run, before it counts the ask) does not.
  */
+/* KNOWN DEFECT EMU-FLOOR (2026-12-01, M) [sev M]: emu_grant gives each of the tree's first KOF_SCAN_EMU_FLOOR_RUNS runs the floor (EMU_INSN_MIN) even past the host's max_emu_insn.
+ * Trigger: kof_scan_option.max_emu_insn 5000000, a zip of 100 spinning PEs. Effect: the tree runs 83886080 instructions (5 floors), 16x the host's bound.
+ * Reproducer: tests/unit/emu_adv/emu_adv_tree.c row EMU-I1. Fix: the floor never above what the host set (min(floor, host max)), or the owner decides the floor wins */
 static uint64_t emu_grant(struct kof_scanner *sc, uint64_t own, int commit)
 {
 	const uint64_t left = sc->ledger.emu_insn_left;
@@ -1126,9 +1129,11 @@ uint32_t oc_emu_resume(const struct kof_obj_ctx *ctx)
 		kgenome_emu_snap_written(e);
 		kgenome_emu_set_max_insn(e, to < sc->obj.emu.full ? to : sc->obj.emu.full);
 	}
+	OC_MEM(sc, "emulator run begin insn %llu", (unsigned long long)kgenome_emu_insn_count(e));
 	KOF_TIME_BEGIN(KOF_T_EMU);
 	st = kgenome_emu_run(e);
 	KOF_TIME_END(KOF_T_EMU);
+	OC_MEM(sc, "emulator run end insn %llu stop %d", (unsigned long long)kgenome_emu_insn_count(e), (int)st);
 	if (st == KGENOME_EMU_STOP_BUDGET && sc->obj.emu.slice &&
 	    kgenome_emu_insn_count(e) < sc->obj.emu.full)
 		st = KGENOME_EMU_STOP_INSN;

@@ -935,6 +935,10 @@ static struct kgenome_diag_scan *scan_new(const uint8_t *base, uint64_t size, ui
 		if (s->bud.max_names > KGENOME_MAX_INDEX)
 			s->bud.max_names = KGENOME_MAX_INDEX;
 		kgenome_ledger_init(&s->led, s->bud.max_bytes);
+		if (b) {
+			s->led.account = b->led_account;
+			s->led.account_user = b->led_account_user;
+		}
 	}
 	s->base = base;
 	s->size = size;
@@ -1048,7 +1052,6 @@ const struct kgenome_diag_apihash_set *kgenome_diag_apihash(struct kgenome_diag_
 	if (!s)
 		return NULL;
 	if (!s->apihash && !s->apihash_done) {
-		s->own |= KGENOME_DIAG_OWN_APIHASH;
 		s->own_apihash = kgenome_diag_apihash_run(obj, s->base, s->size,
 						 kgenome_diag_imports(s, obj), &s->bud);
 		s->apihash = s->own_apihash;
@@ -1105,7 +1108,6 @@ const struct kgenome_func_set *kgenome_diag_funcs(struct kgenome_diag_scan *s,
 		if (obj && obj->file_header) {
 			struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
 
-			s->own |= KGENOME_DIAG_OWN_FUNCS;
 			if (!wk)
 				kgenome_diag_note(s, KGENOME_NOMEM);    /* the scan's walk could not be held: the table makes one of its own, said */
 			kgenome_diag_funcs_with_walk(obj, s->base, s->size, wk, &s->own_funcs);
@@ -1151,10 +1153,9 @@ struct kgenome_frame_cache *kgenome_diag_frames(struct kgenome_diag_scan *s)
 {
 	if (!s->frames) {
 		if (!s->own_frames)
-			s->own_frames = kgenome_frame_cache_new(&(const struct kgenome_cfg_mem){ frame_alloc, frame_release, s },
+			s->own_frames = kgenome_frame_cache_new(&(const struct kgenome_cfg_mem){ frame_alloc, frame_release, s, NULL },
 								kgenome_ledger_room(&s->led) / 4u);
 		s->frames = s->own_frames;
-		s->own |= KGENOME_DIAG_OWN_FRAMES;
 	}
 	return s->frames;
 }
@@ -1172,8 +1173,7 @@ const struct kgenome_elf_relocs *kgenome_diag_relocs(struct kgenome_diag_scan *s
 	if (kind == KGENOME_ELF_RELOC_DATA) {
 		if (!s->data_ready) {
 			if (ei && ei->valid) {
-				(void)kgenome_elf_reloc_table(f, ei, KGENOME_ELF_RELOC_DATA,
-							  &s->data_relocs);
+				(void)kgenome_elf_reloc_table_led(f, ei, KGENOME_ELF_RELOC_DATA, &s->data_relocs, &s->led);    /* charged to the scan (RP-L1) */
 				kgenome_diag_note(s, s->data_relocs.status);
 			}
 			s->data_ready = 1;
@@ -1182,9 +1182,7 @@ const struct kgenome_elf_relocs *kgenome_diag_relocs(struct kgenome_diag_scan *s
 	}
 	if (!s->relocs) {
 		if (ei && ei->valid) {
-			s->own |= KGENOME_DIAG_OWN_RELOCS;
-			(void)kgenome_elf_reloc_table(f, ei, KGENOME_ELF_RELOC_CODE,
-						  &s->own_relocs);
+			(void)kgenome_elf_reloc_table_led(f, ei, KGENOME_ELF_RELOC_CODE, &s->own_relocs, &s->led);    /* charged to the scan (RP-L1) */
 			kgenome_diag_note(s, s->own_relocs.status);
 		}
 		/* an empty table is still the answer, and is not asked for again */
@@ -1196,7 +1194,8 @@ const struct kgenome_elf_relocs *kgenome_diag_relocs(struct kgenome_diag_scan *s
 struct rcall_gather {
 	struct kgenome_diag_rcall *v;
 	uint32_t n, cap;
-	int oom;
+	int oom, refused;
+	struct kgenome_ledger *led;     /* the scan's: the list is charged as it grows (RP-L1), not after, by its count */
 };
 
 static void rcall_put(void *user, uint64_t at, uint64_t target, const char *name)
@@ -1206,9 +1205,17 @@ static void rcall_put(void *user, uint64_t at, uint64_t target, const char *name
 
 	if (g->n == g->cap) {
 		uint32_t nc = kgenome_grow_cap(g->cap, 64u);
-		struct kgenome_diag_rcall *nv = nc ? realloc(g->v, (size_t)nc * sizeof *nv) : NULL;
+		const uint64_t more = (uint64_t)(nc - g->cap) * sizeof *g->v;
+		struct kgenome_diag_rcall *nv;
 
+		if (nc && !kgenome_ledger_charge(g->led, more)) {
+			g->refused = 1;
+			return;
+		}
+		nv = nc ? realloc(g->v, (size_t)nc * sizeof *nv) : NULL;
 		if (!nv) {
+			if (nc)
+				kgenome_ledger_release(g->led, more);
 			g->oom = 1;
 			return;
 		}
@@ -1278,6 +1285,7 @@ const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan 
 		f.p = s->base;
 		f.n = s->size;
 		memset(&g, 0, sizeof g);
+		g.led = &s->led;
 		s->rcall_done = 1;
 		if (ei && ei->valid) {
 			kgenome_elf_relcalls(f, ei, kgenome_diag_relocs(s, obj, KGENOME_ELF_RELOC_CODE),
@@ -1285,9 +1293,9 @@ const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan 
 			/* a name cut at the symbol bound is a name not whole */
 			kgenome_diag_note(s, rst);
 		}
-		if (g.oom) {
+		if (g.oom || g.refused) {
 			s->halt = 1;
-			kgenome_diag_note(s, KGENOME_NOMEM);
+			kgenome_diag_note(s, g.oom ? KGENOME_NOMEM : KGENOME_OVER_BUDGET);
 		}
 		{
 			uint32_t i;
@@ -1297,7 +1305,6 @@ const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan 
 		}
 		s->rcall = g.v;
 		s->n_rcall = g.n;
-		(void)kgenome_ledger_charge(&s->led, (uint64_t)g.n * sizeof *g.v);
 	}
 	*n = s->n_rcall;
 	return s->rcall;
@@ -1309,9 +1316,27 @@ struct kgenome_diag_scan *kgenome_diag_scan(const struct kgenome_obj *obj,
 	return kgenome_diag_scan_with(obj, base, size, KGENOME_DIAG_RUN_DEFAULT);
 }
 
+/* WHAT THIS SCAN BUILT ITSELF, read from what it holds (DUP-3, fixed 2026-12-01: a bit set by hand before the build, beside the product the build
+ * filled, said "built" of a build that answered nothing). */
 unsigned kgenome_diag_scan_own(const struct kgenome_diag_scan *s)
 {
-	return s ? s->own : 0;
+	unsigned own = 0;
+
+	if (!s)
+		return 0;
+	if (s->own_apihash)
+		own |= KGENOME_DIAG_OWN_APIHASH;
+	if (!s->imports && s->own_imports.from.p)
+		own |= KGENOME_DIAG_OWN_IMPORTS;
+	if (s->relocs == &s->own_relocs)
+		own |= KGENOME_DIAG_OWN_RELOCS;
+	if (s->funcs == &s->own_funcs)
+		own |= KGENOME_DIAG_OWN_FUNCS;
+	if (s->own_walk)
+		own |= KGENOME_DIAG_OWN_WALK;
+	if (s->own_frames)
+		own |= KGENOME_DIAG_OWN_FRAMES;
+	return own;
 }
 
 unsigned kgenome_diag_scan_ran(const struct kgenome_diag_scan *s)
@@ -1347,6 +1372,15 @@ uint32_t kgenome_diag_scan_eval_cut(const struct kgenome_diag_scan *s)
 	return s ? s->eval_cut : 0u;
 }
 
+uint64_t kgenome_diag_scan_account(struct kgenome_diag_scan *s, void (*fn)(void *user, uint64_t n, int give), void *user)
+{
+	if (!s)
+		return 0;
+	s->led.account = fn;
+	s->led.account_user = user;
+	return s->led.used;
+}
+
 uint64_t kgenome_diag_scan_bytes(const struct kgenome_diag_scan *s, uint64_t *peak)
 {
 	if (peak)
@@ -1376,6 +1410,10 @@ void kgenome_diag_scan_free(struct kgenome_diag_scan *s)
 {
 	if (!s)
 		return;
+	/* what it holds leaves the account it was charged to, whoever frees it (kgenome_budget.led_account): the taker of a handed-on scan included */
+	if (s->led.account && s->led.used)
+		s->led.account(s->led.account_user, s->led.used, 1);
+	s->led.account = NULL;
 	free(s->str_tab);
 	free(s->str);
 	free(s->adj_head);

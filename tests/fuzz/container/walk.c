@@ -228,8 +228,6 @@ static const char *const dict[] = { "PK\003\004", "PK\001\002", "PK\005\006", "R
 				    "%PDF-1.", "endstream", "stream\n", "xref", "startxref", "\x60\xea", "-lh0-", "-lh5-", "ustar", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
 				    "../", "\x1f\x8b\x08", NULL };
 
-/* FZ_MAY_HIT_CAP: a RAR3 PPMd block asks for a 64 MiB arena and libuncoat callocs it without asking the scan's ledger (WP2-D12,
- * tests/unit/ctr_resources.c has it as a KM_CHECK): under this row's 24 MiB ceiling that is an allocation past the driver's caps. The hits are
- * counted in the summary line ("cap-hits") and are the only ones the flag hides. */
-FZ_ADAPTER(cw_walk, .name = "container/walk", .shape = FZ_REQ, .flags = FZ_MAY_HIT_CAP, .seeds = seeds, .dict = dict, .run = run,
+/* No FZ_MAY_HIT_CAP: the RAR3 PPMd arena is the scan's to give since WP2-D12 was fixed (2026-12-01), and is refused past its ledger. */
+FZ_ADAPTER(cw_walk, .name = "container/walk", .shape = FZ_REQ, .seeds = seeds, .dict = dict, .run = run,
 	   .steps_base = 200000, .steps_per_byte = 200, .backstop_s = 120);

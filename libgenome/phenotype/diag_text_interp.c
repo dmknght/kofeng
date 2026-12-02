@@ -69,6 +69,19 @@ static void set_count(struct kgenome_dtx *x, uint32_t first)
 	x->t[first].close = (uint8_t)(n & 0xffu);
 }
 
+/* The byte that escapes the next one in a string of this row: the backslash, or the row's own (powershell's backtick: DTX-PSH-1). */
+static uint8_t esc_of(const struct kgenome_dtx_lang *l)
+{
+	return l->str_esc ? l->str_esc : (uint8_t)'\\';
+}
+
+/* A byte of a name INSIDE A STRING: a name byte, and never a backslash - php's namespace backslash is code's, and in a string it ends the
+ * name ("$a\\x65" reads `a`: DTX-BS-1, fixed 2026-12-01). */
+static int str_identc(const struct kgenome_dtx *x, uint8_t c)
+{
+	return c != '\\' && kgenome_dtx_identc(x, c);
+}
+
 /* The code a "$" at `k` begins, in a string whose content ends at `to`: the end of what was read, `k` when it is nothing this reads. */
 static uint32_t dollar(struct kgenome_dtx *x, uint32_t k, uint32_t to)
 {
@@ -80,23 +93,23 @@ static uint32_t dollar(struct kgenome_dtx *x, uint32_t k, uint32_t to)
 		e = group_end(x, k + 1u, to, '(', ')');
 		return e && !(k + 2u < to && x->in[k + 2u] == '(') && nested(x, k, e) ? e : k;
 	}
-	/* KNOWN DEFECT DTX-PSH-2 (2026-11-22, M) [sev L]: dollar() reads `${name}` with name bytes only, and powershell's `${...}` names a variable by ANY bytes up to the `}` ("${a\b}", "${env:TEMP}").
-	 * Trigger: a psh string "${a\x65}" or "${a'}". Effect: no variable is read, so what flows through it is not linked.
-	 * Reproducer: tests/lib/genome/diag_text_interp_esc.c (rows pinned DTX-PSH-2). Fix: for a row whose braced name is free (a row flag), read to the `}`, a backtick escaping a brace. */
 	if (n == '{') {                                                         /* ${name} */
-		for (r = k + 2u; r < to && kgenome_dtx_identc(x, x->in[r]); r++)
-			;
+		/* powershell: ANY bytes to the `}`, its escape byte escaping one (DTX-PSH-2, fixed 2026-12-01: "${a\\b}", "${env:TEMP}") */
+		if (l->brace_any) {
+			for (r = k + 2u; r < to && x->in[r] != '}'; r++)
+				if (x->in[r] == esc_of(l) && r + 1u < to)
+					r++;
+		} else {
+			for (r = k + 2u; r < to && str_identc(x, x->in[r]); r++)
+				;
+		}
 		if (r == k + 2u || r >= to || x->in[r] != '}')
 			return k;
 		return kgenome_dtx_push(x, k + 2u, r - k - 2u, 'V', 0, 0, 0) ? r + 1u : k;
 	}
-	if (!kgenome_dtx_identc(x, n) || n == '\\')
+	if (!str_identc(x, n))
 		return k;
-	/* KNOWN DEFECT DTX-BS-1 (2026-11-22, R) [sev M]: the name of a variable interpolated in a string is read with kgenome_dtx_identc, which takes php's namespace backslash (ident_bs) as a name byte, so "$a\x65" reads variable `a\x65`; PHP ends the name at the backslash.
-	 * Trigger: a php string "...$name\xNN..." or "$name\n" (an escape right after an interpolated variable). Effect: the TEXT route links the wrong variable name (a value written to $a is not found).
-	 * Reproducer: /mnt/games/normtest/sniff_repro_samples/dtx_bs1_a.php through the TEXT route (seen in that run's token dump; not yet a unit test). The ${name} form above reads the same way.
-	 * Fix: inside a string, read the name without ident_bs (letters, digits, "_", bytes >= 0x80 only). */
-	for (r = k + 2u; r < to && kgenome_dtx_identc(x, x->in[r]); r++)
+	for (r = k + 2u; r < to && str_identc(x, x->in[r]); r++)
 		;
 	if (l->hash_key && r < to && (x->in[r] == '{' || x->in[r] == '[')) {    /* $h{key}, $a[0]: read as the code it is, so `$ENV{QUERY_STRING}` is the request */
 		e = group_end(x, r, to, (char)x->in[r], x->in[r] == '{' ? '}' : ']');
@@ -136,20 +149,26 @@ static int scan(struct kgenome_dtx *x, uint32_t from, uint32_t to)
 	const struct kgenome_dtx_lang *l = x->lang;
 	uint32_t k = from, e;
 
-	/* KNOWN DEFECT DTX-RB-1 (2026-11-22, M) [sev M]: scan()'s interp==2 branch reads only "#{expr}"; ruby also interpolates "#@ivar", "#@@cvar" and "#$gvar" without braces.
-	 * Trigger: a ruby string "x#@cmd" or "#$a". Effect: the variable is not read, so a value that flows through the string into a command is not linked.
-	 * Reproducer: tests/lib/genome/diag_text_interp_esc.c (rows pinned DTX-RB-1). Fix: in the interp==2 branch, a "#" followed by "@" or "$" and a name pushes that name (with its sigil) as a name token. */
 	while (k < to) {
 		uint8_t c = x->in[k];
 
-		/* KNOWN DEFECT DTX-PSH-1 (2026-11-22, M) [sev M]: scan() skips the byte after a backslash in every row, and powershell's escape is the backtick (a backslash is text there).
-		 * Trigger: a psh string "\$a" (reads no variable) or "`$a" (reads `a`, which is text). Effect: a variable after a path separator ("C:\$d") is lost, an escaped one is invented.
-		 * Reproducer: tests/lib/genome/diag_text_interp_esc.c (rows pinned DTX-PSH-1). Fix: the row names its string escape byte (psh "`"), and scan() skips after that byte only. */
-		if (c == '\\') {
+		if (c == esc_of(l)) {                   /* the row's escape (powershell's backtick, a backslash is text there: DTX-PSH-1, fixed 2026-12-01) */
 			k += 2u;
 		} else if (c == '$' && (l->interp == 1u || l->interp == 3u)) {
 			e = dollar(x, k, to);
 			k = e > k ? e : k + 1u;
+		} else if (c == '#' && l->interp == 2u && k + 1u < to && (x->in[k + 1u] == '@' || x->in[k + 1u] == '$')) {
+			/* ruby's "#@ivar", "#@@cvar", "#$gvar": the name with its sigil, no braces (DTX-RB-1, fixed 2026-12-01) */
+			uint32_t r = k + 2u;
+
+			if (x->in[k + 1u] == '@' && r < to && x->in[r] == '@')
+				r++;
+			e = r;
+			while (e < to && str_identc(x, x->in[e]))
+				e++;
+			if (e > r && !kgenome_dtx_push(x, k + 1u, e - k - 1u, 'V', 0, 0, 0))
+				return 0;
+			k = e > r ? e : k + 1u;
 		} else if (c == '#' && l->interp == 2u && k + 1u < to && x->in[k + 1u] == '{') {
 			e = group_end(x, k + 1u, to, '{', '}');
 			if (e && !nested(x, k + 2u, e - 1u))

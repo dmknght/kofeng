@@ -578,6 +578,33 @@ static void t_mod_reads(void)
 
 /* ---- syscall log, unknown syscalls, snapshots ---------------------------------------------------------------- */
 
+/* KNOWN DEFECT EMU-UNKSYS-1 (2026-12-01, R): pinned here. Ten distinct unknown system calls (0x7700 .. 0x7709): the list keeps the first
+ * KGENOME_EMU_UNKSYS (8), the 9th and 10th are dropped and nothing says so (no flag, no count): a cap that deletes evidence. The right answer: the
+ * list says it is cut (a count of the numbers dropped, or a flag), and this row then checks that. Green until fixed. */
+static void t_unksys_cap(void)
+{
+	uint8_t code[10u * 7u + 1u];
+	struct kgenome_emu *e;
+	uint32_t unk[KGENOME_EMU_UNKSYS + 4], i;
+
+	for (i = 0; i < 10u; i++) {
+		code[7u * i] = 0xb8;
+		code[7u * i + 1u] = (uint8_t)i;
+		code[7u * i + 2u] = 0x77;
+		code[7u * i + 3u] = 0;
+		code[7u * i + 4u] = 0;
+		code[7u * i + 5u] = 0x0f;
+		code[7u * i + 6u] = 0x05;
+	}
+	code[70] = 0xf4;
+	e = fresh(1000, 64);
+	kgenome_emu_map(e, CODE, code, sizeof code, 0x1000, KGENOME_EMU_R | KGENOME_EMU_X);
+	(void)kgenome_emu_run(e);
+	i = kgenome_emu_unknown_syscalls(e, unk, KGENOME_EMU_UNKSYS + 4);
+	CK(i == KGENOME_EMU_UNKSYS && unk[0] == 0x7700u && unk[KGENOME_EMU_UNKSYS - 1u] == 0x7707u);      /* the 9th (0x7708) and 10th are lost, unsaid */
+	kgenome_emu_free(e);
+}
+
 static void t_syscalls_and_snapshots(void)
 {
 	/* getpid ; an unknown number ; a store into DATA ; mprotect(DATA, 0x1000, R|X) ; hlt */
@@ -794,6 +821,7 @@ int main(int argc, char **argv)
 	t_win_events();
 	t_mod_reads();
 	t_syscalls_and_snapshots();
+	t_unksys_cap();
 	t_memory_api();
 	t_null_free();
 	printf("api_emu: %d failure(s), %u known\n", hk_fails, km_known());

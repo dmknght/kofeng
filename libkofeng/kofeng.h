@@ -519,6 +519,35 @@ void kscan_trim(kof_scanner *, unsigned flags);
 void kscan_on_debug(kof_scanner *, kof_on_debug, void *user);
 
 /*
+ * WHERE A PRODUCED OBJECT TOO BIG FOR MEMORY GOES, SAID BY THE HOST.
+ *
+ * Past 1 MiB a child being produced (what an unpacker, a decompressor or the emulator
+ * writes) and a root file too big for the heap go to an unnamed file instead of RAM. The
+ * engine reads no environment and knows no secure place on any platform, so a host that
+ * has one hands it over here: `open` answers a NEW read-write descriptor of a file that has
+ * no name, is readable by its owner only and is on a disk (not a RAM filesystem), or -1;
+ * `space`, when not NULL, answers the bytes the host still lets be written where `fd` is
+ * (0 when it cannot tell); `max_bytes` bounds what this scanner's spill files hold at once
+ * (0: the free space alone bounds it). The engine owns and closes every descriptor `open`
+ * answered.
+ *
+ * Bytes in a provider's file are charged to THAT bound, not to the scanner's memory: the
+ * provider has said the place is disk. A failed write or a reached bound drops the object
+ * whole and says so (KOF_BROKEN_LIMIT, kof_stats.spill_full), as before. The engine still
+ * asks the filesystem whether the descriptor is RAM and refuses it if so (spill_ram).
+ * NULL puts back the engine's own place (scratch_dir, then the platform's), whose bytes stay
+ * charged to memory. Between scans only; the struct is copied, `user` must outlive the
+ * scanner. libkoforbit implements one per platform (kof_spill_dir_*, spill/kofspill.h).
+ */
+struct kof_spill_provider {
+	int (*open)(void *user);
+	int (*space)(void *user, int fd, uint64_t *avail);
+	uint64_t max_bytes;
+	void *user;
+};
+void kscan_set_spill(kof_scanner *, const struct kof_spill_provider *);
+
+/*
  * Scan whatever `path` names.
  *
  * A file is one object. A directory is a container the engine walks, which is where it

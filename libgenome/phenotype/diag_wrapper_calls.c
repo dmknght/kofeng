@@ -422,7 +422,7 @@ static void piece_of(const struct kgenome_diag_wrapper_ctx *c, const struct kgen
  * the same rule the lineage stage keeps (kgenome_lineage_fn_get). TODO(owner): default applied 2026-11-17 = no links in a NONE unit; the
  * alternative is resetting at the walk's call targets inside it (the old rule, a second partition, with LE-D1's false links back there).
  */
-void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, unsigned seg, uint64_t off, uint64_t n)
+void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, uint64_t off, uint64_t n)
 {
 	const struct kgenome_func_set *fs = kgenome_diag_funcs(c->s, c->obj);
 	struct kgenome_diag_wrapper_isrc it;
@@ -433,8 +433,8 @@ void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, unsigned se
 	pc.hi = 0;                      /* (no piece yet: the first instruction asks) */
 	pc.in_fn = 0;
 	pc.cur = -1;
-	kgenome_diag_wrapper_frame_reset(&f);
-	kgenome_diag_wrapper_isrc_scan(&it, c, seg, off, n);
+	kgenome_diag_wrapper_frame_init(&f);
+	kgenome_diag_wrapper_isrc_scan(&it, c, off, n);
 	while (!c->s->halt && kgenome_diag_wrapper_isrc_next(&it, &in)) {
 		struct kgenome_diag_wrapper_summary *ws;
 
@@ -529,6 +529,7 @@ void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, unsigned se
 		}
 		kgenome_diag_wrapper_frame_step(c, &f, &in);
 	}
+	kgenome_diag_wrapper_frame_free(&f);
 }
 
 /* ---- the entry point ----------------------------------------------------- */

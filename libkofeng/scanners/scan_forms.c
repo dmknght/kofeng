@@ -124,7 +124,9 @@ void sx_script_score(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_
 	}
 	rq.isl = pl;
 	kgenome_budget_default(&kb, b.n, 0);
-	kb.max_bytes = oc_scan_room(sc);
+	kb.max_bytes = oc_lib_allow(oc_scan_room(sc));
+	kb.led_account = oc_ledger_account;     /* what the scoring scan holds is the scanner's as it is taken (RP-L1: it was bounded, not charged) */
+	kb.led_account_user = sc;
 	rq.budget = &kb;
 	/* KNOWN DEFECT OBF-LEX-1 (2026-11-23, M) [sev M]: the text is lexed again here (kgenome_diag_text_obf: kgenome_diag_scan_empty + its own lex) after the
 	 * island table's lex (oc_script_parts) and beside the TEXT route's (objctx_textscan.c): work done twice. Trigger: every script object. Effect: callgrind

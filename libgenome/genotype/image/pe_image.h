@@ -16,6 +16,8 @@
 #include <kofcore.h>
 #include "../../kgenome_status.h"
 
+struct kgenome_ledger;
+
 /*
  * The parse itself: the body of kof_pe_parse (pe_parse.h), which calls this
  * and then attaches the engine's region resolver. Same contract - see there.
@@ -152,9 +154,17 @@ struct kgenome_pe_imptab {
 	 * bytes and a table separately) asks kgenome_pe_imptab_is_of before trusting
 	 * an offset it would read from the wrong bytes. */
 	kof_buf from;
+	/* APPENDED. The ledger the table is charged to as it grows (kgenome_pe_imptab_build_led; NULL: none): a growth the
+	 * ledger refuses ends the walk with status KGENOME_OVER_BUDGET (the list is partial, said); kgenome_pe_imptab_free gives `held` back
+	 * (RP-L1, 2026-12-01). */
+	struct kgenome_ledger *led;
+	uint64_t held;
 };
 void kgenome_pe_imptab_build(kof_buf f, const struct kgenome_pe_info *p,
 			 struct kgenome_pe_imptab *t);
+/* The same, the table charged to `led` as it grows (kgenome_pe_imptab_free gives it back). */
+void kgenome_pe_imptab_build_led(kof_buf f, const struct kgenome_pe_info *p, struct kgenome_pe_imptab *t,
+				 struct kgenome_ledger *led);
 void kgenome_pe_imptab_free(struct kgenome_pe_imptab *t);
 /* Was `t` built from exactly this buffer? */
 int  kgenome_pe_imptab_is_of(const struct kgenome_pe_imptab *t, kof_buf f);

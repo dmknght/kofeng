@@ -220,7 +220,7 @@ static void script_cut_begin(const struct kof_obj_ctx *ctx, kof_buf b, struct sc
 		c->server_funcs = oc_funcs(ctx);
 		return;
 	}
-	kof_script_parts_build(ctx, b.p, b.n, KGENOME_SCRIPT_PART_ISLANDS | KGENOME_SCRIPT_PART_CLIENT, &c->own);
+	kof_script_parts_build(ctx, b.p, b.n, KGENOME_SCRIPT_PART_ISLANDS | KGENOME_SCRIPT_PART_CLIENT, &c->own, NULL);
 	if (c->own.isl.status == KGENOME_OK)
 		c->isl = &c->own.isl;
 	c->server_funcs = &c->own.funcs;
@@ -534,10 +534,7 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
 			if (m < (1u << 16))
 				continue;
 		}
-		/* KNOWN DEFECT DF-7 (2026-10-30, M) [sev H]: a region that is not in `present` is skipped here although ALL is credited from every region of the parse (the comment above says so); `present` holds only regions some block names (see DF-8).
-		 * Trigger: a PE with a block in its overlay (region ALL, even with another block naming PE_DATA). Effect: never fed, never scored; the same bytes in .data score. [cause Inference: the overlay bit is not in scan_mask, not run]
-		 * Reproducer: /mnt/games/normtest/fix_detacc2_fmt/defects/df_repro.c (prints "DF-7 REPRODUCED").
-		 * Fix: as DF-8, plus the regions a block of ALL is credited from must be resolved for the object, overlay and unclaimed tail included. */
+		/* (a region of the parse a block of ALL is credited from is present whenever such a block exists: st_facts resolves them, sx_regions_of_all - DF-7) */
 		if (!(present & m))
 			continue;
 		if (fp && is_region_of(fp, m) && region_in_all(fp, m, present))

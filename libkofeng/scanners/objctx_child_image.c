@@ -255,9 +255,7 @@ int oc_rebuild_import_at(const struct kof_obj_ctx *ctx, uint64_t rva)
 		uint64_t add = end - sc->sink.cap;
 		uint8_t *mem;
 
-		if (end > sc->ledger.obj_cap || add > sc->ledger.budget ||
-		    sc->ledger.resident > sc->ledger.resident_max ||
-		    add > sc->ledger.resident_max - sc->ledger.resident) {
+		if (end > sc->ledger.obj_cap || add > sc->ledger.budget || add > oc_scan_room(sc)) {
 			KOF_TRACE("[child] import table at rva=%llu: refused, growing by %llu byte(s) is over a ceiling\n",
 				  (unsigned long long)rva, (unsigned long long)add);
 			oc_scan_broken(sc, KOF_BROKEN_LIMIT);
@@ -545,9 +543,7 @@ int oc_rebuild_image(const struct kof_obj_ctx *ctx)
 		oc_scan_limit(sc);
 		return 0;
 	}
-	if (!span || span > sc->ledger.budget ||
-	    sc->ledger.resident > sc->ledger.resident_max ||
-	    span > sc->ledger.resident_max - sc->ledger.resident) {
+	if (!span || span > sc->ledger.budget || span > oc_scan_room(sc)) {
 		KOF_TRACE("[child] image: refused, %llu byte(s) of declared sections is over a ceiling (or none declared)\n",
 			  (unsigned long long)span);
 		oc_scan_broken(sc, KOF_BROKEN_LIMIT);
@@ -560,6 +556,8 @@ int oc_rebuild_image(const struct kof_obj_ctx *ctx)
 	}
 	KOF_TRACE("[child] image: %llu byte(s) laid out from %u section(s)\n",
 		  (unsigned long long)span, sc->pend.n_sec);
+	if (sc->sink.mem)
+		oc_scan_release(sc, sc->sink.cap);      /* an empty buffer it replaces is given back with its capacity (MEM-0) */
 	free(sc->sink.mem);
 	sc->sink.mem = mem;
 	sc->sink.cap = (size_t)span;
@@ -600,8 +598,7 @@ int oc_rebuild_derive(const struct kof_obj_ctx *ctx)
 	 * half a copy of an object is not a prefix of anything. */
 	if (b.n > sc->ledger.budget ||
 	    b.n > sc->ledger.obj_cap ||
-	    sc->ledger.resident > sc->ledger.resident_max ||
-	    b.n > sc->ledger.resident_max - sc->ledger.resident) {
+	    b.n > oc_scan_room(sc)) {
 		KOF_TRACE("[child] derive: refused, %llu byte(s) is over a ceiling\n", (unsigned long long)b.n);
 		oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 		return 0;
@@ -627,6 +624,8 @@ int oc_rebuild_derive(const struct kof_obj_ctx *ctx)
 		return 0;
 	}
 	memcpy(mem, b.p, (size_t)b.n);
+	if (sc->sink.mem)
+		oc_scan_release(sc, sc->sink.cap);      /* an empty buffer it replaces is given back with its capacity (MEM-0) */
 	free(sc->sink.mem);
 	sc->sink.mem = mem;
 	sc->sink.cap = (size_t)b.n;

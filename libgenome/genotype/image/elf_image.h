@@ -16,6 +16,8 @@
 #include <kofcore.h>
 #include "../../kgenome_status.h"
 
+struct kgenome_ledger;
+
 /*
  * p_type of the segment that MAPS, which is the only kind an address can be
  * resolved through.
@@ -275,6 +277,11 @@ struct kgenome_elf_relocs {
 	 * `n` is then zero and that is "could not build", not "no relocations". A
 	 * caller that folds the answer into a scan notes it (kgenome_diag_note). */
 	enum kgenome_status   status;
+	/* APPENDED. The ledger the table is charged to (kgenome_elf_reloc_table_led; NULL: none): the records are charged before they are
+	 * taken (refused: status KGENOME_OVER_BUDGET, no table) and given back by kgenome_elf_reloc_table_free (RP-L1, 2026-12-01). `held` is what
+	 * the table holds on it. */
+	struct kgenome_ledger *led;
+	uint64_t              held;
 };
 
 /*
@@ -294,6 +301,9 @@ struct kgenome_elf_relocs {
  * or no symbol table to name them by. */
 uint32_t kgenome_elf_reloc_table(kof_buf f, const struct kgenome_elf_info *p,
 			     unsigned want, struct kgenome_elf_relocs *out);
+/* The same, the records charged to `led` before they are taken (kgenome_elf_reloc_table_free gives them back). */
+uint32_t kgenome_elf_reloc_table_led(kof_buf f, const struct kgenome_elf_info *p, unsigned want, struct kgenome_elf_relocs *out,
+				     struct kgenome_ledger *led);
 void     kgenome_elf_reloc_table_free(struct kgenome_elf_relocs *t);
 
 /*

@@ -58,7 +58,9 @@ struct kgenome_diag_scan *oc_diag_scan_text(struct kof_scanner *sc, const struct
 	struct kgenome_diag_scan *held;
 
 	kgenome_budget_default(kb, b.n, 0);
-	kb->max_bytes = oc_scan_room(sc);
+	kb->max_bytes = oc_lib_allow(oc_scan_room(sc));
+	kb->led_account = oc_ledger_account;     /* what the scan holds is the scanner's, as it is taken (one carrier: the scan's ledger) */
+	kb->led_account_user = sc;
 	kof_prod_ran(sc, KOF_PROD_DIAG);
 	/* the constants stage walked this text already and kept its scan: the graph is the same whichever callbacks were set */
 	held = oc_text_take(sc, tq.lang, b);

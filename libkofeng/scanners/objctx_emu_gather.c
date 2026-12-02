@@ -890,6 +890,9 @@ static void emu_gather_regions(struct kof_scanner *sc,
  * here exactly as it would have been without the pause. Two copies of this
  * would be two answers to "what did the run produce".
  */
+/* KNOWN DEFECT EMU-GATHER (2026-12-01, Inference) [sev M]: an emulated run's products do not come back as children in rows J4-J6 (measured M); the sink is not traced, oc_emu_gather is where they would be made.
+ * Trigger: an ELF that decrypts a PE into the heap and exits; one payload written to 10 regions; a UPX-shaped decode-in-place stub (KOF_EMU_ONLY). Effect: no UNPACK child starting MZ; 0 children for 10 copies (no limit said); 0 images whose entry is the OEP.
+ * Reproducer: tests/unit/emu_adv/emu_adv_tree.c rows EMU-J4, EMU-J5, EMU-J6. Fix: trace one row through emu_gather_written / emu_gather_pe_image first, then decide */
 uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx,
 			   struct kof_scanner *sc, struct kgenome_emu *e,
 			   struct kgenome_emu_unp_report rep)

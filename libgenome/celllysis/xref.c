@@ -197,6 +197,9 @@ static void note(struct kgenome_xref *u, uint64_t va, uint32_t f, uint32_t rgn)
 			(uint64_t)1 << (rgn < USE_RGN ? rgn : USE_RGN - 1u);
 		return;
 	}
+	/* KNOWN DEFECT XREF-CAP-1 (2026-12-01, R) [sev M]: kgenome_xref remembers at most USE_MAX (512) addresses of code its caller cut at 8192 bytes: a cap on the result, not on the cost.
+	 * Trigger: code that names more than 512 distinct addresses. Effect: the addresses past 512 are dropped (`full` set): a cap deletes evidence (rule 4).
+	 * Reproducer: none yet (coordinator R). Fix: let the table grow under a byte budget the caller passes; bound the input, not the result */
 	if (u->n == USE_MAX) {
 		u->full = 1;
 		return;

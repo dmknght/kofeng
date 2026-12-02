@@ -840,6 +840,9 @@ unsigned kgenome_emu_win_export_argc(unsigned flat)
  *
  * Sets *mine to 0 for a name that is not one of these; the caller then answers it as unmodelled.
  */
+/* KNOWN DEFECT EMU-APIWRITE (2026-12-01, R) [sev M]: RtlMoveMemory and WriteProcessMemory are export names with no model here (emu_win_names.c lists them), so the copy is never made.
+ * Trigger: code copied through RtlMoveMemory / WriteProcessMemory (into its own process) and then called. Effect: the destination is not in the written set and the copied code does not run (fetch fault).
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B4. Fix: model both as a guest memory copy (kgenome_emu_mem_rd + kgenome_emu_mem_wr while running) */
 uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *stop_out, int *mine)
 {
 	const struct kgenome_emu_win_name *w = kgenome_emu_win_export_at(flat, NULL);

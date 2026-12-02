@@ -729,8 +729,7 @@ static int kid_charge(struct kof_scanner *sc, struct kof_objsrc *kid)
 {
 	uint64_t cost = oc_kid_cost();
 
-	if (sc->ledger.resident > sc->ledger.resident_max ||
-	    cost > sc->ledger.resident_max - sc->ledger.resident)
+	if (cost > oc_scan_room(sc))
 		return 0;
 	scan_charge(sc, cost);
 	kof_src_charge_record(kid, cost, oc_scan_release_cb, sc);
@@ -873,7 +872,11 @@ int oc_kid_push(struct kof_scanner *sc, struct kof_objsrc *kid)
  */
 void oc_scan_release(struct kof_scanner *sc, uint64_t produced)
 {
-	sc->ledger.resident = produced < sc->ledger.resident ? sc->ledger.resident - produced : 0;
+	const uint64_t back = produced < sc->ledger.resident ? produced : sc->ledger.resident;
+
+	sc->ledger.resident -= back;
+	if (sc->eng->budget && back)
+		kof_budget_release(sc->eng->budget, back);      /* and to the engine's count it was taken from (MEM-3) */
 }
 
 void oc_scan_release_cb(void *sc, uint64_t produced)
@@ -897,10 +900,20 @@ void oc_scan_release_cb(void *sc, uint64_t produced)
  * a mispaired release cannot wrap the count to near 2^64 and refuse every
  * allocation for the rest of the scan.
  */
+/*
+ * THE ROOM IS THE TREE'S CEILING AND THE ENGINE'S CAP, WHICHEVER IS LESS (MEM-3, 2026-12-02; owner: "memory đang fix cứng lượng dùng"). A tree took a
+ * fixed share of the engine when it began (128 MiB and its presence table, whatever the file) and its ceiling was divided by the scanners of a
+ * parallel walk, so four scanners had 32 MiB each with the engine's cap three quarters unused. Now nothing is reserved: every byte a tree charges
+ * is taken from the engine's count at the same moment (oc_scan_charge_) and given back with it (oc_scan_release), and what a tree may take is the
+ * smaller of its own ceiling (the host's allowance or 128 MiB: a bound of one tree) and what the engine has left. The cap still bounds the total.
+ * A refusal is the ordinary one: Limit, said by the caller.
+ */
 uint64_t oc_scan_room(const struct kof_scanner *sc)
 {
-	return sc->ledger.resident < sc->ledger.resident_max
-	     ? sc->ledger.resident_max - sc->ledger.resident : 0;
+	const uint64_t tree = sc->ledger.resident < sc->ledger.resident_max ? sc->ledger.resident_max - sc->ledger.resident : 0;
+	const uint64_t eng = sc->eng->budget ? kof_budget_room(sc->eng->budget) : UINT64_MAX;
+
+	return tree < eng ? tree : eng;
 }
 
 int oc_names_take(struct kof_scanner *sc, uint64_t n)
@@ -924,6 +937,14 @@ void oc_names_give_cb(void *sc, uint64_t n)
 
 void oc_scan_charge_(struct kof_scanner *sc, uint64_t n)
 {
+	/* taken from the engine's count too (MEM-3): the caller asked oc_scan_room first, so a race between scanners passes the cap by one
+	 * allocation at most, and the next room question of every scanner answers less */
+	if (sc->eng->budget && n && !kof_budget_charge(sc->eng->budget, n)) {
+		/* another scanner took the room between this one's question (oc_scan_room) and its charge: the bytes are held, so they are
+		 * counted (the engine's count passes the cap by them until they are given back) and the object says a bound fired */
+		kof_budget_charge_held(sc->eng->budget, n);
+		oc_scan_limit(sc);
+	}
 	sc->ledger.resident += n;
 	if (sc->ledger.resident > sc->st.peak_resident)
 		sc->st.peak_resident = sc->ledger.resident;
@@ -1076,7 +1097,15 @@ int oc_sink_spill(struct kof_scanner *sc)
 		if (!oc_spill_write(sc, sc->sink.mem, sc->sink.len))
 			return 0;
 		sc->sink.spilled += sc->sink.len;
+		oc_spill_charge(sc, sc->sink.len);  /* (counted as spilled bytes are: the buffer's capacity goes back below) */
 		sc->sink.len = 0;
+	}
+	if (sc->sink.mem && !sc->sink.fixed) {
+		/* the bytes are in the file: the buffer is not held any more (MEM-0: it stayed allocated and charged to the object's end) */
+		oc_scan_release(sc, sc->sink.cap);
+		free(sc->sink.mem);
+		sc->sink.mem = NULL;
+		sc->sink.cap = 0;
 	}
 	return 1;
 }
@@ -1118,12 +1147,15 @@ void oc_sink_reserve(struct kof_scanner *sc, uint64_t n)
 	uint8_t *m;
 
 	if (sc->sink.fixed || sc->sink.fd >= 0 || sc->sink.mem || sc->sink.len ||
-	    n <= SINK_SPILL || n > sc->ledger.obj_cap || oc_spill_peek(sc))
+	    n <= SINK_SPILL || n > sc->ledger.obj_cap || oc_spill_peek(sc) || n > oc_scan_room(sc))
 		return;
 	m = malloc((size_t)n);
 	if (m) {
+		/* THE CAPACITY IS WHAT IS HELD, so it is what is charged (MEM-0, 2026-12-02: the reservation was charged nothing until the bytes
+		 * were written into it, 64 MB held unseen while a view was copied in): the writes into it charge nothing more (oc_rebuild_write) */
 		sc->sink.mem = m;
 		sc->sink.cap = (size_t)n;
+		scan_charge(sc, n);
 	}
 }
 
@@ -1165,22 +1197,26 @@ void oc_entry_begin(struct kof_scanner *sc)
  * no longer owns `mem` and must not free it, and what it had charged for it is its to give back;
  * 0 when not, and then nothing has changed: the caller emits as before.
  */
-int oc_sink_adopt(struct kof_scanner *sc, uint8_t *mem, size_t cap, size_t n)
+int oc_sink_adopt(struct kof_scanner *sc, uint8_t *mem, size_t cap, size_t n, uint64_t held)
 {
+	/* `held`: what the caller has charged for `mem` already. It moves with the buffer, so the room asked for is the capacity less that (MEM-1,
+	 * 2026-12-02: the buffer's own charge was counted against it, so a view over half the room was refused and copied, twice its size held) */
+	const uint64_t more = cap > held ? cap - held : 0u;
+
 	if (!oc_can_produce(sc) || sc->sink.fixed || sc->sink.fd >= 0 || sc->sink.mem ||
 	    sc->sink.len || sc->sink.spilled || !n || n > cap)
 		return 0;
-	if (n > sc->ledger.budget || n > sc->ledger.obj_cap ||
-	    sc->ledger.resident > sc->ledger.resident_max ||
-	    n > sc->ledger.resident_max - sc->ledger.resident)
+	if (n > sc->ledger.budget || n > sc->ledger.obj_cap || more > oc_scan_room(sc))
 		return 0;
-	if (n > SINK_SPILL && oc_spill_peek(sc))
+	/* past the spill point a file, where one may be made, holds it (the emit path spills it); where none may, it stays here and the
+	 * reason is counted as the emit path counts it (oc_spill_usable: spill_unavailable / small / ram - suite_decomp_faults pins it) */
+	if (n > SINK_SPILL && oc_spill_usable(sc))
 		return 0;
 	sc->sink.mem = mem;
 	sc->sink.cap = cap;
 	sc->sink.len = n;
 	sc->ledger.budget -= n;
-	scan_charge(sc, n);
+	scan_charge(sc, more);          /* the sink holds the capacity: the caller's charge and this are it (the caller gives its own back to the sink) */
 	return 1;
 }
 
@@ -1312,8 +1348,8 @@ int oc_rebuild_write(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t 
 	{
 		int over_obj = sc->sink.len + sc->sink.spilled > sc->ledger.obj_cap ||
 			       n > sc->ledger.obj_cap - (sc->sink.len + sc->sink.spilled);
-		int over_res = sc->ledger.resident > sc->ledger.resident_max ||
-			       n > sc->ledger.resident_max - sc->ledger.resident;
+		/* in the host's file the bound is its disk account, not memory (FIX-MEM 4) */
+		int over_res = sc->sink.fd >= 0 && sc->spill.hosted ? n > oc_spill_room(sc) : n > oc_scan_room(sc);
 
 		if (over_obj || over_res) {
 			/* In memory because no file was an option: the ceiling is the answer
@@ -1369,16 +1405,24 @@ int oc_rebuild_write(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t 
 				}
 				nc *= 2;
 			}
+			/* the capacity is what is held, asked before it is taken (MEM-0) */
+			if (nc - sc->sink.cap > oc_scan_room(sc)) {
+				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
+				return 0;
+			}
 			nb = realloc(sc->sink.mem, nc);
 			if (!nb) {
 				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 				return 0;
 			}
+			scan_charge(sc, nc - sc->sink.cap);
 			sc->sink.mem = nb;
 			sc->sink.cap = nc;
 		}
 		memcpy(sc->sink.mem + sc->sink.len, bytes, n);
 		sc->sink.len += n;
+		sc->ledger.budget -= n;
+		return 1;       /* (charged as capacity, above) */
 	}
 
 	/*
@@ -1389,7 +1433,7 @@ int oc_rebuild_write(const struct kof_obj_ctx *ctx, const void *bytes, uint32_t 
 	 * itself over a long scan is a limit nobody can predict.
 	 */
 	sc->ledger.budget -= n;
-	scan_charge(sc, n);
+	oc_spill_charge(sc, n);
 
 	return 1;
 }

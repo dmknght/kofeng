@@ -5,6 +5,7 @@
  * files share.
  */
 #include "diag_wrapper_private.h"
+#include <kofdebug.h>
 #include <celllysis/cfg_private.h>      /* kgenome_cfg_isa_of: delay slots */
 
 /* ---- pass A: call targets and syscall sites -------------------------------- */
@@ -102,6 +103,23 @@ static uint8_t *put_vz(uint8_t *p, int64_t v)
 	return p;
 }
 
+/* The `starts` bitmap given back: its pages (diag_wrapper_reach.c starts_set made them through this allocator) and its directory. */
+void kgenome_diag_walk_starts_free(struct kgenome_diag_walk *wk)
+{
+	const struct kgenome_cfg_mem wm = { kgenome_diag_wrapper_walk_alloc, kgenome_diag_wrapper_walk_release, wk, kgenome_diag_wrapper_walk_resize };
+	uint64_t p;
+
+	if (!wk->starts.blk)
+		return;
+	for (p = kgenome_cfg_pdir_next(&wk->starts, 0); p < wk->starts.n_pages; p = kgenome_cfg_pdir_next(&wk->starts, p + 1u)) {
+		const uint64_t left = wk->starts_n - p * KGENOME_DIAG_STARTS_PAGE;
+
+		kgenome_diag_wrapper_walk_release(wk, kgenome_cfg_pdir_get(&wk->starts, p), (size_t)(left < KGENOME_DIAG_STARTS_PAGE ? left : KGENOME_DIAG_STARTS_PAGE));
+	}
+	kgenome_cfg_pdir_free(&wk->starts, &wm);
+	wk->starts_ok = 0;
+}
+
 /* Charge the trace's growth to the scan's ledger when a scan holds the walk -
  * SOFT (kgenome_ledger_try): the trace is a cache, and a refusal only means the
  * code is decoded again, the answer unchanged. 0 = do not grow it. */
@@ -120,6 +138,8 @@ void *kgenome_diag_wrapper_walk_alloc(void *user, size_t n)
 	struct kgenome_diag_walk *wk = user;
 	void *p;
 
+	if (wk->lg && kgenome_ledger_room(wk->lg) < n && wk->yield)
+		wk->yield(wk->yield_user);      /* the trace's records give their room back to the descent before it is refused */
 	if (wk->lg && !kgenome_ledger_charge(wk->lg, n))
 		return NULL;
 	p = malloc(n ? n : 1u);
@@ -132,6 +152,30 @@ void *kgenome_diag_wrapper_walk_alloc(void *user, size_t n)
 		wk->g_charged += n;
 	wk->g_bytes += n;
 	return p;
+}
+
+/* A block of the walk's grown in place (kgenome_cfg_mem.resize, MEM-1): the growth charged first, as an allocation is; NULL when refused (the block
+ * is unchanged). */
+void *kgenome_diag_wrapper_walk_resize(void *user, void *p, size_t old, size_t n)
+{
+	struct kgenome_diag_walk *wk = user;
+	const size_t more = n > old ? n - old : 0u;
+	void *q;
+
+	if (wk->lg && more && kgenome_ledger_room(wk->lg) < more && wk->yield)
+		wk->yield(wk->yield_user);
+	if (wk->lg && more && !kgenome_ledger_charge(wk->lg, more))
+		return NULL;
+	q = realloc(p, n ? n : 1u);
+	if (!q) {
+		if (wk->lg && more)
+			kgenome_ledger_release(wk->lg, more);
+		return NULL;
+	}
+	if (wk->lg)
+		wk->g_charged += more;
+	wk->g_bytes += more;
+	return q;
 }
 
 void kgenome_diag_wrapper_walk_release(void *user, void *p, size_t n)
@@ -352,7 +396,21 @@ as_is:
 /* CONSOLIDATION DEC-1 (2026-10-30, M): KEEP (will be the single reader of instructions in address order, serving the trace where held; 5 callers:
  * codemap, diag_elfimp, objctx xref feed, lineage, callnames, the PE route, the signing of a function). The trace holds every architecture (tests/lib/genome/trace_arch.c).
  * Better logic here than the others: one bounded run with stats (from_trace/decoded/skipped). Prove with: trace_arch.c (trace vs decoder, field for field). */
+static void code_run(const struct kgenome_diag_code_req *rq);
+
+/* The trace is read here record by record through pointers into it, and the observer may charge the ledger the walk is on (a lineage, a sweep): the
+ * ledger's eviction (walk_evict) must not free the trace under the reader. `busy` holds it while a run reads (T1-D1B, 2026-12-01: an eviction in the
+ * middle of a run left the reader on freed records - lineage_frame looped in kgenome_diag_code_run). */
 void kgenome_diag_code_run(const struct kgenome_diag_code_req *rq)
+{
+	if (rq && rq->wk)
+		rq->wk->busy++;
+	code_run(rq);
+	if (rq && rq->wk)
+		rq->wk->busy--;
+}
+
+static void code_run(const struct kgenome_diag_code_req *rq)
 {
 	struct kgenome_diag_walk *wk = rq->wk;
 	const struct kgenome_obj *obj = rq->obj;
@@ -530,16 +588,16 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	uint32_t runs = wk->runs;
 	const uint64_t cap_bytes = wk->cap_bytes;
 	const uint32_t capped = wk->capped;
+	const int held = wk->held;
 
 	kgenome_diag_wrapper_walk_drop_trace(wk);
 	if (wk->g) {
-		kgenome_cfg_obj_free(wk->g, &(const struct kgenome_cfg_mem){ kgenome_diag_wrapper_walk_alloc, kgenome_diag_wrapper_walk_release, wk });
+		kgenome_cfg_obj_free(wk->g, &(const struct kgenome_cfg_mem){ kgenome_diag_wrapper_walk_alloc, kgenome_diag_wrapper_walk_release, wk, kgenome_diag_wrapper_walk_resize });
 		free(wk->g);
 	}
 	if (lg && wk->g_charged)
 		kgenome_ledger_release(lg, wk->g_charged);      /* (what the release above did not give back: nothing, when every byte went through it) */
-	if (wk->starts)
-		kgenome_diag_wrapper_walk_release(wk, wk->starts, (size_t)(wk->starts_n ? wk->starts_n : 1u));
+	kgenome_diag_walk_starts_free(wk);
 	free(wk->tgt);
 	free(wk->site);
 	free(wk->thk);
@@ -548,6 +606,7 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	wk->runs = runs;                /* nor how many times it has been made */
 	wk->cap_bytes = cap_bytes;      /* nor what its caller allows it */
 	wk->capped = capped;
+	wk->held = held;
 }
 
 /*
@@ -556,10 +615,29 @@ static void walk_reset(struct kgenome_diag_walk *wk)
  * as it grows); unbound - the scan is freed, and the walk goes on to the next
  * reader in the object's life - nothing refers to a ledger that is gone.
  */
-void kgenome_diag_walk_bind(struct kgenome_diag_walk *wk, struct kgenome_ledger *lg)
+/* The ledger's eviction: the trace is a cache, given back (with its charge) when an answer charged to the same ledger needs the room. */
+static void walk_evict(void *user)
+{
+	struct kgenome_diag_walk *wk = user;
+
+	if (!wk->busy && (wk->tr || wk->ix)) {
+		kgenome_diag_wrapper_walk_drop_trace(wk);
+		wk->capped = 1;         /* said: the readers decode again */
+	}
+}
+
+static void walk_bind(struct kgenome_diag_walk *wk, struct kgenome_ledger *lg)
 {
 	if (!wk || wk->lg == lg)
 		return;
+	if (wk->lg && wk->lg->evict_user == wk) {
+		wk->lg->evict = NULL;
+		wk->lg->evict_user = NULL;
+	}
+	if (lg && !lg->evict) {
+		lg->evict = walk_evict;
+		lg->evict_user = wk;
+	}
 	if (wk->lg)
 		kgenome_ledger_release(wk->lg, wk->lg_charged + wk->g_charged);
 	wk->lg = lg;
@@ -576,11 +654,30 @@ void kgenome_diag_walk_bind(struct kgenome_diag_walk *wk, struct kgenome_ledger 
 	}
 }
 
+/* A scan's bind: a walk its holder keeps on a ledger of its own is not moved to the scan's (it is charged once, to the holder). */
+void kgenome_diag_walk_bind(struct kgenome_diag_walk *wk, struct kgenome_ledger *lg)
+{
+	if (wk && !wk->held)
+		walk_bind(wk, lg);
+}
+
+void kgenome_diag_walk_hold_ledger(struct kgenome_diag_walk *wk, struct kgenome_ledger *lg)
+{
+	if (!wk)
+		return;
+	walk_bind(wk, lg);
+	wk->held = lg != NULL;
+}
+
 void kgenome_diag_walk_free(struct kgenome_diag_walk *wk)
 {
 	if (!wk)
 		return;
 	walk_reset(wk);
+	if (wk->lg && wk->lg->evict_user == wk) {      /* the ledger outlives the walk: it must not ask a freed walk to evict */
+		wk->lg->evict = NULL;
+		wk->lg->evict_user = NULL;
+	}
 	free(wk);
 }
 
@@ -658,6 +755,9 @@ int kgenome_diag_walk_ensure(struct kgenome_diag_walk *wk, const struct kgenome_
 	}
 	kgenome_diag_wrapper_tgt_unique(&c);
 	wk->built = 1;
+	KOF_MEM_TRACE("walk made: size %llu insn %llu trace %llu bytes, ledger used %llu peak %llu", (unsigned long long)size,
+		      (unsigned long long)(wk->g ? wk->g->n_insn : 0u), (unsigned long long)wk->n_tr, (unsigned long long)(wk->lg ? wk->lg->used : 0u),
+		      (unsigned long long)(wk->lg ? wk->lg->peak : 0u));
 	return 1;
 }
 
@@ -694,7 +794,6 @@ struct kgenome_diag_walk *kgenome_diag_scan_walk(struct kgenome_diag_scan *s)
 {
 	if (!s->walk) {
 		s->own_walk = kgenome_diag_walk_new();
-		s->own |= KGENOME_DIAG_OWN_WALK;
 		s->walk = s->own_walk;
 		kgenome_diag_walk_bind(s->walk, &s->led);
 	}

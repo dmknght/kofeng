@@ -48,6 +48,7 @@
 #include "caps_e2e.h"
 #include "known_miss.h"
 #include "../../libkofeng/scanners/scan.h"
+#include "../../libkofeng/scanners/objctx_int.h"
 
 static uint8_t img[1u << 21];
 static uint8_t code[1u << 20];
@@ -183,8 +184,9 @@ static void status_direct(void)
 	charged = g ? kgenome_diag_scan_bytes(g, &peak) : 0;
 	CK(charged > 0);
 	sc->obj.diag.graph = g;
-	sc->obj.diag.charged = charged;
-	sc->ledger.resident = charged + 100u;          /* the graph's bytes and something else */
+	/* the graph's bytes are the scanner's through the graph's own ledger (its account, as the engine's scan sets it), and something else */
+	(void)kgenome_diag_scan_account(g, oc_ledger_account, sc);
+	sc->ledger.resident = charged + 100u;
 	sc->obj.diag.ask = 1;                          /* the analysis was demanded (BE-5: otherwise a budget status says nothing) */
 	CK(kof_scan_diag_status(&ctx) == KGENOME_OVER_BUDGET);
 	CK(kof_scan_incomplete(&ctx) == 1);
@@ -194,7 +196,7 @@ static void status_direct(void)
 
 	/* the drop frees the graph and gives back EXACTLY what was charged */
 	kof_scan_diag_drop(sc);
-	CK(sc->obj.diag.graph == NULL && sc->obj.diag.charged == 0);
+	CK(sc->obj.diag.graph == NULL);
 	CK(sc->ledger.resident == 100u);
 	CK(kof_scan_diag_status(&ctx) == KGENOME_OK);
 	CK(kof_scan_incomplete(&ctx) == 0);
@@ -294,9 +296,102 @@ static void ledger(void)
 	}
 }
 
+/*
+ * THE WALK IS THE SCANNER'S MEMORY TOO (T1-D1B, 2026-12-01). The function table is the walk's first reader (funcs_of), and the walk was then held on no
+ * ledger: its descent and trace were outside the ceiling, so the scan's peak did not show them and a ceiling below them cut nothing. The fixture is
+ * 20000 small functions called from the entry (no system call: the diagnose graph is small, the walk is what the object costs). W is the walk's own
+ * peak, made by the lib on a ledger of its own. Through the engine: with a roomy ceiling the scan's peak is at least W (the walk is charged); with a ceiling
+ * of half of W the walk is cut and the object says Limit, the peak never past the ceiling. RED before: the peak was below W (the walk was not charged) and
+ * the half-W ceiling cut nothing. Missed before: (a) every ledger test drove the diagnose scan, whose own ledger bound the walk; none built the table
+ * first.
+ */
+#define CKW(c, ...) do { if (!(c)) { printf("  FAIL %s:%d  ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+static uint64_t build_funcs(unsigned k)
+{
+	unsigned n = 0, i;
+
+	for (i = 0; i < k; i++) {               /* call f_i, then the functions; each f_i: push rbp; mov rbp, rsp; nop; pop rbp; ret */
+		const int32_t d = (int32_t)(5u * k + 1u + 8u * i) - (int32_t)(5u * i + 5u);
+
+		code[n++] = 0xe8;
+		memcpy(code + n, &d, 4);
+		n += 4;
+	}
+	code[n++] = 0xc3;
+	for (i = 0; i < k; i++) {
+		memcpy(code + n, "\x55\x48\x89\xe5\x90\x5d\xc3\xcc", 8);
+		n += 8;
+	}
+	return cf_elf64(img, sizeof img, code, n);
+}
+
+static void walk_ledger(void)
+{
+	const unsigned K = 20000u;
+	const uint64_t len = build_funcs(K);
+	const struct kof_parser *pl;
+	struct kof_obj_ctx ctx;
+	static unsigned char view[1u << 22];
+	uint64_t w = 0;
+	uint32_t np, i;
+	kof_buf buf;
+	struct kof_scan_option opt;
+	struct e2e r;
+	kof_scanner *sc;
+
+	if (!e2e_eng)
+		return;
+	buf.p = img;
+	buf.n = len;
+	memset(view, 0, sizeof view);
+	memset(&ctx, 0, sizeof ctx);
+	pl = kof_parser_list(&np);
+	for (i = 0; i < np; i++)
+		if (pl[i].sniff && pl[i].sniff(buf) && pl[i].parse && pl[i].parse(buf, view, &ctx)) {
+			struct kgenome_obj gobj;
+			struct kgenome_func_set fs;
+			struct kgenome_ledger lg;
+			struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+
+			kof_genome_obj(&ctx, &gobj);
+			kgenome_ledger_init(&lg, 1ull << 30);
+			kgenome_diag_walk_hold_ledger(wk, &lg);
+			memset(&fs, 0, sizeof fs);
+			kgenome_diag_funcs_with_walk(&gobj, img, len, wk, &fs);
+			w = lg.peak;
+			CKW(fs.n > K, "the fixture's table: %u functions", fs.n);
+			kgenome_funcs_free(&fs);
+			kgenome_diag_walk_free(wk);
+			CK(lg.used == 0);
+			break;
+		}
+	CKW(w > 1u << 20, "the walk's own peak %llu", (unsigned long long)w);
+	/* a roomy ceiling: the walk is charged, the object whole */
+	sc = kscan_new(e2e_eng);
+	memset(&opt, 0, sizeof opt);
+	opt.max_produced_bytes = 64u << 20;
+	opt.max_resident_bytes = 256u << 20;
+	opt.max_object_bytes = 64u << 20;
+	memset(&r, 0, sizeof r);
+	(void)kscan_bytes(sc, img, len, "walk", &opt, e2e_on_object, &r);
+	CKW(r.n > 0 && r.o[0].broken == 0 && kscan_stats(sc)->peak_resident >= w, "roomy: broken %u, peak %llu, the walk's own %llu",
+	    r.n ? r.o[0].broken : 99u, (unsigned long long)kscan_stats(sc)->peak_resident, (unsigned long long)w);
+	kscan_free(sc);
+	/* half of what the walk needs: cut, said, never past the ceiling */
+	sc = kscan_new(e2e_eng);
+	opt.max_resident_bytes = w / 2u;
+	memset(&r, 0, sizeof r);
+	(void)kscan_bytes(sc, img, len, "walk", &opt, e2e_on_object, &r);
+	CKW(r.n > 0 && r.o[0].broken == KOF_BROKEN_LIMIT && kscan_stats(sc)->peak_resident <= w / 2u, "half: broken %u, peak %llu of %llu",
+	    r.n ? r.o[0].broken : 99u, (unsigned long long)kscan_stats(sc)->peak_resident, (unsigned long long)(w / 2u));
+	kscan_free(sc);
+}
+
 int main(void)
 {
 	ledger();
+	walk_ledger();
 	status_direct();
 	printf("diag ledger e2e: %u known miss(es) recorded, %s\n", km_known(),
 	       fails || km_failed() ? "FAILED" : "ok");

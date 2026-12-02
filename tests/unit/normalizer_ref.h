@@ -503,6 +503,12 @@ static void nr_note_add(struct nr_notes *t, uint64_t off, uint64_t len)
 {
 	if (!t)
 		return;
+	/* a stretch that meets the last one extends it (S5-4, 2026-12-01: kof_exe_dec_note) */
+	if (t->n && off >= t->v[t->n - 1u].off && off <= t->v[t->n - 1u].off + t->v[t->n - 1u].len) {
+		if (off + len > t->v[t->n - 1u].off + t->v[t->n - 1u].len)
+			t->v[t->n - 1u].len = off + len - t->v[t->n - 1u].off;
+		return;
+	}
 	if (t->n == t->cap) {
 		t->cap = t->cap ? 2u * t->cap : 64u;
 		t->v = realloc(t->v, t->cap * sizeof *t->v);

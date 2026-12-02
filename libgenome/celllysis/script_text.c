@@ -68,6 +68,7 @@ struct mark_ctx {
 	uint32_t n_strs, cap_strs;
 	int collect;
 	int oom;        /* growing strs[] failed: collection stopped, reported via KGENOME_FNTAB_P_EVAL_SKIP */
+	struct kgenome_ledger *led;     /* strs[] is charged to it as it grows (NULL: none) */
 };
 
 static int mark_code_sink(void *user, const struct kgenome_textual_span *sp)
@@ -82,8 +83,12 @@ static int mark_code_sink(void *user, const struct kgenome_textual_span *sp)
 	if (m->collect && sp->kind == KGENOME_TEXTUAL_STRING && to <= m->n) {
 		if (m->n_strs == m->cap_strs) {
 			uint32_t nc = kgenome_grow_cap(m->cap_strs, 16u);
-			struct str_lit *ns = nc ? realloc(m->strs, (size_t)nc * sizeof *ns) : NULL;
+			const uint64_t more = (uint64_t)(nc - m->cap_strs) * sizeof *m->strs;
+			const int room = nc && (!m->led || kgenome_ledger_charge(m->led, more));   /* refused: the ledger says OVER_BUDGET */
+			struct str_lit *ns = room ? realloc(m->strs, (size_t)nc * sizeof *ns) : NULL;
 
+			if (!ns && room && m->led)
+				kgenome_ledger_release(m->led, more);   /* charged, not made */
 			if (!ns) {
 				m->oom = 1;
 				m->collect = 0;         /* give up on islands, not on the base scan: the
@@ -422,7 +427,8 @@ struct paren_tab {
 	uint32_t n;
 };
 
-static int paren_tab_build(struct paren_tab *pt, const uint8_t *p, const uint8_t *code, uint64_t n)
+/* `led` (NULL: none) is charged the two tables and the stack before they are taken; the stack is given back when it is freed. */
+static int paren_tab_build(struct paren_tab *pt, const uint8_t *p, const uint8_t *code, uint64_t n, struct kgenome_ledger *led)
 {
 	uint32_t *stack, depth = 0, cap = 0;
 	uint64_t i;
@@ -432,6 +438,8 @@ static int paren_tab_build(struct paren_tab *pt, const uint8_t *p, const uint8_t
 		cap += code[i] && p[i] == '(';
 	if (!cap)
 		return 1;
+	if (led && !kgenome_ledger_charge(led, 3u * (uint64_t)cap * sizeof *stack))
+		return 0;
 	pt->open = malloc((size_t)cap * sizeof *pt->open);
 	pt->close = malloc((size_t)cap * sizeof *pt->close);
 	stack = malloc((size_t)cap * sizeof *stack);
@@ -440,6 +448,8 @@ static int paren_tab_build(struct paren_tab *pt, const uint8_t *p, const uint8_t
 		free(pt->close);
 		free(stack);
 		memset(pt, 0, sizeof *pt);
+		if (led)
+			kgenome_ledger_release(led, 3u * (uint64_t)cap * sizeof *stack);
 		return 0;
 	}
 	for (i = 0; i < n; i++) {
@@ -454,6 +464,8 @@ static int paren_tab_build(struct paren_tab *pt, const uint8_t *p, const uint8_t
 		}
 	}
 	free(stack);
+	if (led)
+		kgenome_ledger_release(led, (uint64_t)cap * sizeof *stack);
 	return 1;
 }
 
@@ -494,7 +506,8 @@ static int text_sink(void *user, const struct kgenome_textual_span *sp)
 	return mark_code_sink(user, sp);
 }
 
-int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, uint64_t n, struct kgenome_script_text *out)
+int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, uint64_t n, struct kgenome_script_text *out,
+			     struct kgenome_ledger *led)
 {
 	struct mark_ctx mc;
 	struct kgenome_textual_lex_req rq;
@@ -506,6 +519,8 @@ int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, ui
 	memset(out, 0, sizeof *out);
 	if (!p || !n || n > 0xffffffffu || !kgenome_textual_lang_known(lang))
 		return 0;
+	if (led && !kgenome_ledger_charge(led, 2u * n))
+		return 0;               /* the ledger says OVER_BUDGET */
 	code = calloc((size_t)n, 1);
 	kind = malloc((size_t)n);
 	islands = calloc(1, sizeof *islands);
@@ -513,9 +528,12 @@ int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, ui
 		free(code);
 		free(kind);
 		free(islands);
+		if (led)
+			kgenome_ledger_release(led, 2u * n);
 		return 0;
 	}
 	memset(&mc, 0, sizeof mc);
+	mc.led = led;
 	mc.code = code;
 	mc.kind = kind;
 	mc.n = n;
@@ -542,17 +560,21 @@ int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, ui
 		find_eval_islands(&top_sc, 0, n, 1u, islands, &skipped);
 	}
 	free(mc.strs);
+	if (led)
+		kgenome_ledger_release(led, (uint64_t)mc.cap_strs * sizeof *mc.strs);
 	{
 		/* after the eval islands are merged: their code's parens are code too */
 		struct paren_tab pt;
 
-		if (!paren_tab_build(&pt, p, code, n)) {
+		if (!paren_tab_build(&pt, p, code, n, led)) {
 			struct island_list *il = islands;
 
 			free(il->v);
 			free(il);
 			free(code);
 			free(kind);
+			if (led)
+				kgenome_ledger_release(led, 2u * n);
 			return 0;
 		}
 		out->par_open = pt.open;
@@ -567,6 +589,8 @@ int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, ui
 	out->kind = kind;
 	out->evals = islands;
 	out->eval_skipped = (uint8_t)skipped;
+	out->led = led;
+	out->held = led ? 2u * n + 2u * (uint64_t)out->n_par * sizeof *out->par_open : 0u;    /* the per-byte arrays and the paren table */
 	return 1;
 }
 
@@ -581,6 +605,8 @@ void kgenome_script_text_free(struct kgenome_script_text *t)
 	free(t->kind);
 	free(t->par_open);
 	free(t->par_close);
+	if (t->led && t->held)
+		kgenome_ledger_release(t->led, t->held);
 	memset(t, 0, sizeof *t);
 }
 

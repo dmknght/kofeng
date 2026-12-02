@@ -10,7 +10,10 @@
  *     encoder, this row shows it for every byte string);
  *   - kuncoat_ppmd_arena_want is (byte + 1) MB, not clamped; an order outside 2..64 or an arena outside 1 MB .. 256 MB is
  *     refused and nothing is decoded; a model that stopped on its arena allowance (over) answers -1.
- * Input layout: [max_order][arena byte][flags: bit 0 resume once at the cursor, bit 1 resume at a random offset][stream]. The
+ *   - an arena given by the caller (struct kuncoat_mem, flags bit 2: an allowance of PP_ALLOW bytes) is asked for once at its
+ *     size, refused past the allowance - the start then fails and the model says over - and given back whole by the free.
+ * Input layout: [max_order][arena byte][flags: bit 0 resume once at the cursor, bit 1 resume at a random offset, bit 2 the arena
+ * comes from a caller allowance][stream]. The
  * arena byte is masked to 0..15 (a 16 MB arena at most) unless bit 7 of the flags asks for any value; a request above what the
  * allocation caps allow is a refusal of the start (FZ_MAY_HIT_CAP). Output goes to the sink in 64-byte batches, so the output cap
  * and the refusal quota stop the decode.
@@ -18,6 +21,33 @@
 #include "decomp_common.h"
 
 #define MAXSYM 3000u
+#define PP_ALLOW (4u << 20)                 /* the caller's allowance of flags bit 2: a 4 MB arena is given, 5 MB is refused */
+
+struct pp_mem {
+	uint64_t held, asked, refused;
+};
+
+static void *pp_take(void *user, uint64_t bytes)
+{
+	struct pp_mem *a = (struct pp_mem *)user;
+	void *p;
+
+	a->asked = bytes;
+	if (a->held + bytes > PP_ALLOW || !(p = calloc(1, (size_t)bytes))) {
+		a->refused++;
+		return NULL;
+	}
+	a->held += bytes;
+	return p;
+}
+
+static void pp_give(void *user, void *p, uint64_t bytes)
+{
+	struct pp_mem *a = (struct pp_mem *)user;
+
+	a->held -= bytes;
+	free(p);
+}
 
 static void add(struct fz_corpus *c, const char *name, uint8_t order, uint8_t arena, uint8_t flags, const uint8_t *body, size_t n)
 {
@@ -50,6 +80,8 @@ static void seeds(struct fz_corpus *c)
 	for (i = 0; i < sizeof body; i++)
 		body[i] = 0xff;
 	add(c, "ff", 6, 9, 0, body, 3000);
+	add(c, "ff-allowance-given", 6, 3, 4, body, 3000);
+	add(c, "ff-allowance-refused", 6, 4, 4, body, 3000);
 }
 
 struct pp_out {
@@ -89,8 +121,11 @@ static int step(struct fz_ctx *c, struct kuncoat_ppmd *m, struct pp_out *o, uint
 /* One decode of `body` under the header; the symbols are kept in syms. Returns how many; *started says the model started. */
 static unsigned decode(struct fz_ctx *c, const uint8_t *hdr, const uint8_t *body, uint64_t n, int *syms, int *started, int to_sink, int resumes)
 {
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct pp_mem al = { 0, 0, 0 };
+	const struct kuncoat_mem mem = { pp_take, pp_give, &al };
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new((hdr[2] & 4u) ? &mem : NULL);
 	struct pp_out o;
+	int began;
 	uint8_t arena_byte = (uint8_t)((hdr[2] & 0x80u) ? hdr[1] : hdr[1] & 15u);
 	uint64_t asked = kuncoat_ppmd_arena_want(arena_byte), last_at = 0;
 	int ok = 1;
@@ -102,7 +137,12 @@ static unsigned decode(struct fz_ctx *c, const uint8_t *hdr, const uint8_t *body
 	if (!m)
 		return 0;
 	FZ_CHECK(c, asked == ((uint64_t)arena_byte + 1u) << 20, "arena_want is not (byte + 1) MB");
-	if (kuncoat_ppmd_start_asked(m, (int)hdr[0], asked, body, n, 0)) {
+	began = kuncoat_ppmd_start_asked(m, (int)hdr[0], asked, body, n, 0);
+	if ((hdr[2] & 4u) && al.refused) {
+		FZ_CHECK(c, !began && kuncoat_ppmd_over(m), "a refused arena did not stop the start as over");
+		FZ_CHECK(c, al.asked == asked, "the arena was asked for at another size than arena_want");
+	}
+	if (began) {
 		*started = 1;
 		FZ_CHECK(c, !kuncoat_ppmd_over(m), "over right after the start");
 		while (ok && o.ns < MAXSYM) {
@@ -128,6 +168,7 @@ static unsigned decode(struct fz_ctx *c, const uint8_t *hdr, const uint8_t *body
 	if (o.nb && to_sink)
 		(void)c->sink_fn(c->sink_user, o.batch, o.nb);
 	kuncoat_ppmd_free(m);
+	FZ_CHECK(c, al.held == 0, "the free did not give the arena back to the caller");
 	return o.ns;
 }
 

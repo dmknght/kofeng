@@ -44,8 +44,8 @@ static void text_clear(struct kof_scanner *sc)
 	uint8_t deep = t->deep, made = t->made;
 
 	if (t->s)
-		kgenome_diag_scan_free(t->s);
-	oc_scan_release(sc, t->charged);
+		kgenome_diag_scan_free(t->s);   /* what it held leaves the scanner's account as it is freed (its ledger's account) */
+	oc_scan_release(sc, (uint64_t)t->cap_name * sizeof *t->name);       /* the name table's capacity is what was charged (name_kept) */
 	free(t->name);
 	oc_consts_free(t->consts);
 	if (t->islands) {
@@ -66,20 +66,20 @@ void kof_scan_text_drop(struct kof_scanner *sc)
 /* A name the scan told, kept (the table's own string: it stays valid). */
 static void name_kept(void *user, const char *name, uint32_t len)
 {
-	struct kof_scan_obj_text *t = user;
+	struct kof_scanner *sc = user;
+	struct kof_scan_obj_text *t = &sc->obj.text;
 
 	(void)len;
 	if (t->n_name == t->cap_name) {
-		/* KNOWN DEFECT REV-D8b (2026-10-25, Inference) [sev L]: [narrowed 2026-10-28: the doubling is overflow-guarded, kof_cap_double] the name collector's table is not charged to the scanner's ledger.
-		 * Trigger: a hostile script/object with a very large table (bounded by the input, not by the ledger). Effect: resident bytes above the cap by the table. Reproducer: none (read).
-		 * Fix: scan_charge the growth and oc_scan_release it where the table is freed. */
 		uint32_t nc = kof_cap_double(t->cap_name, 32u);
-		const char **nn = nc ? realloc(t->name, (size_t)nc * sizeof *nn) : NULL;
+		const uint64_t more = (uint64_t)(nc - t->cap_name) * sizeof *t->name;  /* charged to the scan's ledger first (REV-D8b) */
+		const char **nn = nc && more <= oc_scan_room(sc) ? realloc(t->name, (size_t)nc * sizeof *nn) : NULL;
 
 		if (!nn) {
 			t->names_lost = 1;
 			return;
 		}
+		scan_charge(sc, more);
 		t->name = nn;
 		t->cap_name = nc;
 	}
@@ -93,10 +93,9 @@ static int text_make(struct kof_scanner *sc, uint32_t lang, kof_buf b, int const
 	struct kgenome_budget kb;
 	struct kgenome_diag_text_names_acc *acc;
 	struct kgenome_diag_text_req rq = { .base = b.p, .size = b.n, .lang = lang, .budget = &kb, .apply = kof_script_apply };
-	uint64_t peak;
 
 	text_clear(sc);
-	acc = kgenome_diag_text_names_new(lang, name_kept, t);
+	acc = kgenome_diag_text_names_new(lang, name_kept, sc);
 	if (!acc)
 		return 0;
 	rq.on_node = kgenome_diag_text_names_node;
@@ -123,7 +122,9 @@ static int text_make(struct kof_scanner *sc, uint32_t lang, kof_buf b, int const
 			oc_scan_limit(sc);
 	}
 	kgenome_budget_default(&kb, b.n, 0);
-	kb.max_bytes = oc_scan_room(sc);
+	kb.max_bytes = oc_lib_allow(oc_scan_room(sc));
+	kb.led_account = oc_ledger_account;     /* what the scan holds is the scanner's as it is taken (one carrier: its ledger) */
+	kb.led_account_user = sc;
 	t->s = kgenome_diag_scan_text(&rq);
 	kgenome_diag_text_names_free(acc);
 	if (!t->s) {
@@ -135,8 +136,6 @@ static int text_make(struct kof_scanner *sc, uint32_t lang, kof_buf b, int const
 	t->lang = lang;
 	t->made = (uint8_t)(t->made < 255u ? t->made + 1u : 255u);
 	t->eval_cut = (uint8_t)(kgenome_diag_scan_eval_cut(t->s) != 0);
-	t->charged = kgenome_diag_scan_bytes(t->s, &peak);
-	scan_charge(sc, t->charged);
 	return 1;
 }
 
@@ -165,11 +164,16 @@ uint32_t oc_syms_build(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, co
 	uint32_t lang = oc_text_served(ctx) ? kof_script_textual_lang(ctx->subtype) : 0u;
 	kof_buf b = kof_buf_make(sc->match.m.data.p, sc->match.m.data.n);
 
+	const uint64_t was = sc->syms.cap;
+	uint32_t n;
+
 	if (lang && b.p && b.n && b.n <= 0xffffffffu &&
 	    (same_text(&sc->obj.text, lang, b) || text_make(sc, lang, b, consts_expected(sc, lang, b))) && !sc->obj.text.names_lost)
-		return kof_syms_build_grow_script(feed_names, sc, &sc->syms.buf, &sc->syms.cap, passes);
-	/* no scan (not a script the route reads, nothing to read, memory refused): the block from a scan of its own, as it always was */
-	return kof_syms_build_grow(ctx->format, b.p, b.n, ctx->file_header, imp, &sc->syms.buf, &sc->syms.cap, passes);
+		n = kof_syms_build_grow_script(feed_names, sc, &sc->syms.buf, &sc->syms.cap, passes);
+	else    /* no scan (not a script the route reads, nothing to read, memory refused): the block from a scan of its own, as it always was */
+		n = kof_syms_build_grow(ctx->format, b.p, b.n, ctx->file_header, imp, &sc->syms.buf, &sc->syms.cap, passes);
+	oc_kept_grew(sc, was, sc->syms.cap);    /* the block grew in the scanner's kept buffer: charged (RP-L1) */
+	return n;
 }
 
 struct oc_consts *oc_text_consts(struct kof_scanner *sc, uint32_t lang, kof_buf b)
@@ -202,8 +206,6 @@ struct kgenome_diag_scan *oc_text_take(struct kof_scanner *sc, uint32_t lang, ko
 
 	if (!s || !same_text(t, lang, b))
 		return NULL;
-	oc_scan_release(sc, t->charged);
-	t->charged = 0;
-	t->s = NULL;
+	t->s = NULL;            /* handed on still charged to this scanner (its ledger's account): the diagnose scan holds it now */
 	return s;
 }

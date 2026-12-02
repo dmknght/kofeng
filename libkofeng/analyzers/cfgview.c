@@ -235,8 +235,9 @@ static int text_make(const struct kof_cfgview_req *rq, struct kof_cfgview *out)
 			out->gv.xline[k].node = c->blk;
 			/* KNOWN DEFECT CFGVIEW-TRUNC-1 (2026-11-12, R) [sev L]: c->name (an untrusted label, up to
 			 * KOF_CFGVIEW_NAME) can be longer than KGENOME_GV_LINE leaves room for after kind_word's
-			 * prefix. Trigger: a call target named by a long symbol. Effect: snprintf truncates silently,
-			 * no "..." said; safe (bounded), just an incomplete box line. Fix: shorten with an ellipsis. */
+			 * prefix (a C++ mangled or a versioned name is what passes the row: 58 columns less "call indirect "). Trigger: a call target
+			 * named by a long symbol. Effect: snprintf truncates silently, no "..." said; safe (bounded), just an incomplete box line;
+			 * GCC -Wformat-truncation warns at this snprintf since the t1fix merge (2026-11-30). Fix: shorten with an ellipsis. */
 			snprintf(out->gv.xline[k].text, KGENOME_GV_LINE, "%s%s%s", kind_word(c->kind), c->name[0] ? " " : "", c->name);
 			k++;
 		}

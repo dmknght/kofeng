@@ -285,40 +285,11 @@ static void body_of(enum form f, enum pre p, const char *nx, char *b, size_t cap
 
 /* ---- the pins: what the route reads wrong today, each with the defect that explains it ---------------------------------------------------------------------------------------- */
 
-static int starts_bs(const char *nx) { return nx[0] == '\\'; }
-
-/* php's name loop (kgenome_dtx_identc with ident_bs) reads every byte of `nx`: name bytes and backslashes only */
-static int php_reads_all(const char *nx)
-{
-	size_t k;
-
-	for (k = 0; nx[k]; k++)
-		if (!(nx[k] == '\\' || nx[k] == '_' || (nx[k] >= 'a' && nx[k] <= 'z') || (nx[k] >= 'A' && nx[k] <= 'Z') || (nx[k] >= '0' && nx[k] <= '9') || (uint8_t)nx[k] >= 0x80u))
-			return 0;
-	return 1;
-}
-
 /* Which defect explains a cell that reads wrong, or NULL. One predicate per defect: a wrong cell no predicate claims is a failure. */
 static const char *pinned(const struct lrow *r, enum form f, enum pre p, const char *nx)
 {
-	/* a byte before the sigil that is no escape of the language leaves the cell what it is without it */
-	int bare = p == P_NONE || (p == P_TICK && r->id != KGENOME_TEXTUAL_LANG_PSH);
-
-	/* KNOWN DEFECT DTX-BS-1 (2026-11-22, M): pinned here. php's name after `$` (and between `${` and `}`) takes the namespace backslash, so "$a\x65" reads `a\x65`; this row flips when dollar() reads a string's name without ident_bs. */
-	if (r->id == KGENOME_TEXTUAL_LANG_PHP && bare && ((f == F_PLAIN && starts_bs(nx)) || (f == F_BRACE_IN && starts_bs(nx) && php_reads_all(nx))))
-		return "DTX-BS-1";
-	/* KNOWN DEFECT DTX-HI-1 (2026-11-22, M): pinned here. perl and sh end a name at a byte >= 0x80 and the route's kgenome_dtx_identc takes it as a name byte, so "$a<e-acute>" reads `a<e-acute>`; flips when the row says whether high bytes are name bytes. */
-	if ((r->id == KGENOME_TEXTUAL_LANG_PERL || r->id == KGENOME_TEXTUAL_LANG_SH) && bare && (f == F_PLAIN || f == F_BRACE_IN) && (uint8_t)nx[0] >= 0x80u)
-		return "DTX-HI-1";
-	/* KNOWN DEFECT DTX-PSH-1 (2026-11-22, M): pinned here. powershell's escape is the backtick and a backslash is text, but scan() skips the byte after every backslash, so "\$a" reads no variable and "`$a" reads `a`; flips when scan() asks the row for its escape byte. */
-	if (r->id == KGENOME_TEXTUAL_LANG_PSH && (p == P_BS || p == P_TICK))
-		return "DTX-PSH-1";
-	/* KNOWN DEFECT DTX-PSH-2 (2026-11-22, M): pinned here. powershell's `${...}` names a variable by ANY bytes up to the `}` ("${a\b}" is the variable `a\b`), and dollar() reads only name bytes there, so it reads none; flips when the `${` branch reads to the brace for psh. */
-	if (r->id == KGENOME_TEXTUAL_LANG_PSH && p == P_NONE && f == F_BRACE_IN && nx[name_run(r, nx)] != 0)
-		return "DTX-PSH-2";
-	/* KNOWN DEFECT DTX-RB-1 (2026-11-22, M): pinned here. ruby interpolates "#@ivar", "#@@cvar" and "#$gvar" without braces and scan() reads only "#{", so the variable is not read; flips when scan()'s interp==2 branch reads them. */
-	if (r->id == KGENOME_TEXTUAL_LANG_RUBY && (f == F_RB_IVAR || f == F_RB_GVAR) && p == P_NONE)
-		return "DTX-RB-1";
+	/* DTX-BS-1, DTX-HI-1, DTX-PSH-1, DTX-PSH-2 and DTX-RB-1 were pinned here; all fixed 2026-12-01 (diag_text_interp.c, diag_text.c, the rows). */
+	(void)r; (void)f; (void)p; (void)nx;
 	return NULL;
 }
 
@@ -433,7 +404,7 @@ static void black_box(void)
 {
 	static const char *const ok_next[] = { "", "/x", "'", ".txt", NULL };
 	static const char *const bs_next[] = { "\\x65", "\\n", "\\\\", "\\101", "\\u{41}", "\\q", NULL };
-	char src[160], what[300];
+	char src[160];
 	unsigned i;
 
 	for (i = 0; ok_next[i]; i++) {
@@ -442,9 +413,8 @@ static void black_box(void)
 	}
 	for (i = 0; bs_next[i]; i++) {
 		snprintf(src, sizeof src, "<?php $f = $_GET[\"a\"]; unlink(\"$f%s\");", bs_next[i]);
-		snprintf(what, sizeof what, "DTX-BS-1 end to end: %s links no request to the delete", src);
-		/* KNOWN DEFECT DTX-BS-1 (2026-11-22, M): pinned here, end to end; flips to a CK when dollar() stops at the backslash. */
-		KM_CHECK(req_to_delete(src) == 1, what, "DTX-BS-1");
+		/* DTX-BS-1 (fixed 2026-12-01): end to end, the request reaches the delete */
+		CK(req_to_delete(src) == 1, "DTX-BS-1 end to end: %s links no request to the delete", src);
 	}
 	/* the control of the control: a name that differs is no link (the oracle can say no) */
 	CK(req_to_delete("<?php $f = $_GET[\"a\"]; unlink(\"$fb\");") == 0, "black box: \"$fb\" is another variable");

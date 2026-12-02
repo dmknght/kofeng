@@ -85,7 +85,8 @@ void kof_script_mark_code(struct kof_obj_ctx *ctx)
 		ctx->entry_off = 0;
 }
 
-void kof_script_parts_build(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n, uint32_t want, struct kgenome_script_parts *out)
+void kof_script_parts_build(const struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n, uint32_t want, struct kgenome_script_parts *out,
+			    struct kgenome_ledger *led)
 {
 	const struct kgenome_script_parts_req rq = {
 		.lang = kof_script_textual_lang(ctx->subtype),
@@ -93,6 +94,7 @@ void kof_script_parts_build(const struct kof_obj_ctx *ctx, const uint8_t *p, uin
 		.want = want,
 		.in = p,
 		.n = n,
+		.led = led,
 	};
 
 	kgenome_script_parts(&rq, out);
@@ -102,7 +104,7 @@ void kof_script_funcs_build(const struct kof_obj_ctx *ctx, const uint8_t *p, uin
 {
 	struct kgenome_script_parts parts;
 
-	kof_script_parts_build(ctx, p, n, 0u, &parts);
+	kof_script_parts_build(ctx, p, n, 0u, &parts, NULL);
 	*out = parts.funcs;
 	memset(&parts.funcs, 0, sizeof parts.funcs);
 	kgenome_script_parts_free(&parts);

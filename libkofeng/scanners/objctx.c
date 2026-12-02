@@ -496,7 +496,9 @@ int oc_can_produce(const struct kof_scanner *sc)
  * receiver's limit; everything else is the stream failing. */
 uint32_t oc_broken_of_status(enum kuncoat_status st)
 {
-	if (st == KUNCOAT_STOPPED)
+	/* A decoder's allowance (its output, or the working memory the caller refused it: WP2-D12) is a limit, not damage in the
+	 * file: OVER_BUDGET was said DAMAGED until 2026-12-01 (OBS-1). */
+	if (st == KUNCOAT_STOPPED || st == KUNCOAT_OVER_BUDGET)
 		return KOF_BROKEN_LIMIT;
 	/* A coding this build lacks is a gap in the engine, not damage in the file,
 	 * and the two are reported apart because they lead different places. */

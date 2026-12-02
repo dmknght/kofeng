@@ -15,6 +15,7 @@
 #include <celllysis/celllysis.h>
 #include "../analyzers/parsers/binaries/elf/elf_parse.h"
 #include <genotype/image/pe_rebuild.h>
+#include <genotype/image/impsearch.h>
 #include "../kofcore/koftypes.h"
 #include "../kofcore/kofhash.h"   /* KOF_ERR_*, SHA-256 */
 /* KGENOME_EMU_EXEC_WATCH bounds the per-object list below; the interpreter owns
@@ -164,6 +165,7 @@ enum kof_prodkind {
 	KOF_PROD_APIHASH,       /* what a PE resolves for itself            */
 	KOF_PROD_DIAG,          /* the diagnose scan                        */
 	KOF_PROD_USE,           /* the address-use map of the code          */
+	KOF_PROD_IMPSEARCH,     /* the import set (genotype/image/impsearch.h) */
 	KOF_PROD_COUNT
 };
 
@@ -179,6 +181,7 @@ enum kof_obj_latch {
 	KOF_OL_GRAPH_BLOCK,     /* the graph serialised for a rule          */
 	KOF_OL_MULTI,           /* the multi-pattern set is bound           */
 	KOF_OL_MUTATION,          /* the similarity set is bound              */
+	KOF_OL_IMPSEARCH,       /* the import set is made                   */
 	KOF_OL_COUNT
 };
 

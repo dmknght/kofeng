@@ -107,7 +107,7 @@ static void oracle(const struct kof_obj_ctx *ctx, const char *p, size_t n, uint3
 	struct kgenome_diag_text_obf_req rq = { .in = (const uint8_t *)p, .n = n, .lang = lang, .flags = flags };
 
 	if (ctx) {
-		kof_script_parts_build(ctx, (const uint8_t *)p, n, KGENOME_SCRIPT_PART_ISLANDS, &pt);
+		kof_script_parts_build(ctx, (const uint8_t *)p, n, KGENOME_SCRIPT_PART_ISLANDS, &pt, NULL);
 		rq.n_isl = kof_script_places(&pt.isl, &isl);
 		rq.isl = isl;
 	}
@@ -216,7 +216,7 @@ static void units(void)
 	/* KNOWN DEFECT OBF-ISL-2 (2026-11-23, R): this row pins it - the places of a page are PLACE records of the file, not children of the tree. */
 	scan(two, sizeof two - 1u, "two.php", &g);
 	CK(parse(two, &ctx), "two: not a script");
-	kof_script_parts_build(&ctx, (const uint8_t *)two, sizeof two - 1u, KGENOME_SCRIPT_PART_ISLANDS, &pt);
+	kof_script_parts_build(&ctx, (const uint8_t *)two, sizeof two - 1u, KGENOME_SCRIPT_PART_ISLANDS, &pt, NULL);
 	L = &pt.isl.lv[KGENOME_SCRIPT_ISL_SERVER][0];
 	CK(L->n >= 2u && g.o[0].n_obf == L->n + 1u && g.o[0].obf[0].kind == KOF_OBF_FILE && g.o[0].obf[0].len == sizeof two - 1u, "places: n %u (table %u)",
 	   g.o[0].n_obf, L->n);

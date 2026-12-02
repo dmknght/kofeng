@@ -220,7 +220,7 @@ struct kgenome_frame_cache *oc_frames(const struct kof_obj_ctx *ctx)
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
 	if (!sc->obj.diag.frames)
-		sc->obj.diag.frames = kgenome_frame_cache_new(&(const struct kgenome_cfg_mem){ oc_cfg_alloc, oc_cfg_release, sc },
+		sc->obj.diag.frames = kgenome_frame_cache_new(&(const struct kgenome_cfg_mem){ oc_cfg_alloc, oc_cfg_release, sc, NULL },
 								      oc_scan_room(sc) / 4u);       /* what it keeps: a quarter of the object's room (frame.h) */
 	return sc->obj.diag.frames;
 }

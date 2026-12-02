@@ -31,6 +31,7 @@
  * Linux, libkoforbit/grille on Windows. Nothing in this file is #ifdef'd for it.
  */
 #include "kofwalk.h"
+#include "kofspill.h"
 #include "kofproc.h"
 #include "kofprocscan.h"
 #include "ca.h"

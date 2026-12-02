@@ -23,8 +23,10 @@
  *   - and, written as the expectation, what the matrix found: WP2-D1..D4 (a member or a directory past the end: said as
  *     KOF_BROKEN_DAMAGED, and a stored zip member's child ends at the next header) are fixed and are rows of the table
  *     above; the one still open is a KM_CHECK (known_miss.h): green while the engine has the defect, RED the day it is fixed.
- *       WP2-D5  7z: the folder after one whose declared unpack size is over the budget is lost (a bound of ONE entry
- *               ended the walk: kofeng/CLAUDE.md rule 4, "an entry's own bound is not the tree's")
+ *       WP2-D5  (closed 2026-12-01) 7z: the folder after one whose declared unpack size is over the budget was "lost": the fixture wrote
+ *               the middle folder's PACKED size as 200 for its 204-byte LZMA2 stream (chunk header and end byte), so the third
+ *               folder was read 4 bytes early and was corrupt as the header said. The engine was right; claim_pack_true now
+ *               keeps the true packed size, and the row reads all three members opened and the over-size one said.
  *
  *       DF-2, DF-5 (zip, fixed): `share` - the last member's bytes are the first member's, and its stated CRC-32 says so (the
  *               member is opened and reads DAMAGED); `noend` - a zip with no end record has no directory and reads DAMAGED.
@@ -44,7 +46,7 @@
 enum { S_CLEAN, S_BOTH, S_PACK, S_UNP, S_SHARE, S_COUNT, S_OFFSET, S_CYCLE, S_NOEND, NSC };
 static const char *const sname[NSC] = { "clean", "claimBoth", "claimPack", "claimUnp", "share", "count", "offset", "cycle", "noend" };
 
-/* km: 0 nothing; 2 D4 the clamped child is its own 200 bytes; 3 D5 sibling after a cut (still a known miss) */
+/* km: 0 nothing; 2 D4 the clamped child is its own 200 bytes */
 struct exp { signed char found, rep, km; };
 
 #define E(f, r, k) { f, r, k }
@@ -56,7 +58,7 @@ static const struct exp tab[CW_NFORMATS][NSC] = {
 	/* arj  */ { E(3,0,0), E(1,1,0), E(1,1,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0) },
 	/* cab  */ { E(3,0,0), E(2,1,0), E(3,0,0), E(2,1,0), E(3,0,0), E(3,1,0), E(0,1,0), E(3,0,0), E(3,0,0) },
 	/* chm  */ { E(3,0,0), E(2,1,0), E(3,0,0), E(2,1,0), E(3,0,0), E(3,1,0), E(0,1,0), E(3,0,0), E(3,0,0) },
-	/* 7z   */ { E(3,0,0), E(2,1,0), E(2,1,0), E(2,1,3), E(3,0,0), E(0,1,0), E(0,1,0), E(3,0,0), E(3,0,0) },
+	/* 7z   */ { E(3,0,0), E(2,1,0), E(2,1,0), E(3,1,0), E(3,0,0), E(0,1,0), E(0,1,0), E(3,0,0), E(3,0,0) },
 	/* ole  */ { E(1,0,0), E(1,1,0), E(1,0,0), E(1,1,0), E(1,0,0), E(1,0,0), E(0,1,0), E(1,1,0), E(1,0,0) },
 	/* pdf  */ { E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0), E(3,0,0) },
 	/* gzip */ { E(1,0,0), E(1,0,0), E(1,0,0), E(1,0,0), E(1,0,0), E(1,0,0), E(1,0,0), E(1,0,0), E(1,1,0) },
@@ -91,7 +93,7 @@ static int make_cell(unsigned f, unsigned sc, struct cell *c)
 	switch (sc) {
 	case S_BOTH:   e[1].claimed = 1; e[1].claim_packed = e[1].claim_unpacked = 0xfffffff0u; break;
 	case S_PACK:   e[1].claimed = 1; e[1].claim_packed = 0xfffffff0u; e[1].claim_unpacked = sizeof d1; break;
-	case S_UNP:    e[1].claimed = 1; e[1].claim_packed = sizeof d1; e[1].claim_unpacked = 0xfffffff0u; break;
+	case S_UNP:    e[1].claimed = 1; e[1].claim_packed = sizeof d1; e[1].claim_pack_true = 1; e[1].claim_unpacked = 0xfffffff0u; break;
 	case S_SHARE:  e[2].share = 1; break;
 	case S_COUNT:  l.mask = CW_L_COUNT; l.count_claim = 60000; break;
 	case S_OFFSET: l.mask = CW_L_OFFSET; l.off_claim = 0x7ffffff0u; break;
@@ -153,13 +155,6 @@ static int one_format(void *p)
 			snprintf(what, sizeof what, "%s/%s: the member's child is %llu bytes, past its own 200", F->name, sname[sc],
 				 b ? (unsigned long long)b->len : 0ull);
 			CK(b && b->len == sizeof d1, "%s", what);
-		}
-		if (x.km == 3) {
-			char what[128];
-
-			snprintf(what, sizeof what, "%s/%s: the folder after the cut one was %s", F->name, sname[sc], c.found == c.put ? "walked" : "lost");
-			/* KNOWN DEFECT WP2-D5 (2026-10-24, M): this row pins it, green until fixed. */
-			KM_CHECK(c.found == c.put, what, "WP2-D5");
 		}
 		drop_cell(&c);
 		drop_cell(&c2);

@@ -37,7 +37,7 @@ const struct kgenome_dtx_lang kgenome_dtx_lang_psh = {
 	.sigil = '$', .append = "+=", .list_paren = 1, .list_at = 1, .concat = concat, .joins = joins, .chain = 1, .ns_drop = 1, .type_lit = "[",
 	.eol_term = 1, .blocks = KGENOME_DTX_BLK_BRACE,
 	.classfns = classfns, .n_classfns = sizeof classfns / sizeof classfns[0],
-.interp_all = 1, .interp = 1,
+.interp_all = 1, .interp = 1, .str_esc = '`', .brace_any = 1,
 	.cmd = 1, .cmd_ends = ";|(){}=", .cmd_start = "-", .cmd_bytes = "-.:\\", .cmd_pass = "&.",
 	.pathsem = pathsem, .n_pathsem = sizeof pathsem / sizeof pathsem[0],
 };

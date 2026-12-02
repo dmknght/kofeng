@@ -6,16 +6,19 @@
  * clock_gettime is POSIX 2001 and this tree builds as -std=c11, which hides
  * it; the same declaration objsrc.c makes, for the same reason.
  */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE     /* (kofplatform.h: kof_heap_in_use beside clock_gettime) */
 
 #include "kofdebug.h"
 
 #if KOF_DEBUG
 
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
+#include "kofplatform.h"
 
 static const char *const slot_name[KOF_T_COUNT] = {
 	"db load", "parse", "unpack", "emulate", "match",
@@ -127,6 +130,47 @@ void kof_time_report(void)
 		atomic_store(&g_slot[i].calls, 0);
 		t_nest[i].depth = 0;     /* the reporting thread's own nesting */
 	}
+}
+
+
+/* The resident set and its peak in bytes (Linux: VmRSS, VmHWM of /proc/self/status); 0 and 0 where the platform does not say. */
+static void rss_now(uint64_t *rss, uint64_t *peak)
+{
+	char line[128];
+	FILE *f;
+
+	*rss = *peak = 0;
+#if defined(__linux__)
+	f = fopen("/proc/self/status", "r");
+	if (!f)
+		return;
+	while (fgets(line, sizeof line, f)) {
+		unsigned long long kb;
+
+		if (sscanf(line, "VmRSS: %llu kB", &kb) == 1)
+			*rss = (uint64_t)kb * 1024u;
+		else if (sscanf(line, "VmHWM: %llu kB", &kb) == 1)
+			*peak = (uint64_t)kb * 1024u;
+	}
+	fclose(f);
+#else
+	(void)line;
+	(void)f;
+#endif
+}
+
+void kof_mem_line(const char *fmt, ...)
+{
+	char what[512];
+	uint64_t rss, peak;
+	va_list ap;
+
+	va_start(ap, fmt);
+	(void)vsnprintf(what, sizeof what, fmt, ap);
+	va_end(ap);
+	rss_now(&rss, &peak);
+	fprintf(stderr, "[mem] %s | heap=%llu rss=%llu rss_peak=%llu\n", what, (unsigned long long)kof_heap_in_use(), (unsigned long long)rss,
+		(unsigned long long)peak);
 }
 
 #endif /* KOF_DEBUG */

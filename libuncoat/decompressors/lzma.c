@@ -292,7 +292,45 @@ struct lz_state {
 	 * means a match may not reach before it, and the position the model
 	 * keeps (pos_state, the literal's context) counts from it. */
 	uint64_t  dict_start;
+	/* who gives the model's memory (uncoat_io.h struct kuncoat_mem; NULL: the C allocator) - LZMA-MEM-1, fixed 2026-12-01 */
+	const struct kuncoat_mem *mem;
+	/* the model's memory could not be had from `mem`: the answer is KUNCOAT_OVER_BUDGET, not CORRUPT */
+	int refused;
 };
+
+/* The model's tables, taken from the caller's memory account when there is one: a grow is a new block, the old copied and given back. */
+static void *lz_grow(struct lz_state *z, void *old, uint64_t old_bytes, uint64_t new_bytes)
+{
+	void *nv;
+
+	if (!z->mem || !z->mem->take)
+		return realloc(old, (size_t)new_bytes);
+	nv = z->mem->take(z->mem->user, new_bytes);
+	if (!nv) {
+		z->refused = 1;
+		return NULL;
+	}
+	if (old) {
+		memcpy(nv, old, (size_t)old_bytes);
+		z->mem->give(z->mem->user, old, old_bytes);
+	}
+	return nv;
+}
+
+static void lz_drop(struct lz_state *z)
+{
+	if (z->mem && z->mem->take) {
+		if (z->probs)
+			z->mem->give(z->mem->user, z->probs, z->n_probs * sizeof *z->probs);
+		if (z->lit_gen)
+			z->mem->give(z->mem->user, z->lit_gen, z->n_lit_gen * sizeof *z->lit_gen);
+	} else {
+		free(z->probs);
+		free(z->lit_gen);
+	}
+	z->probs = NULL;
+	z->lit_gen = NULL;
+}
 
 static void lz_reset_state(struct lz_state *z)
 {
@@ -341,7 +379,7 @@ static int lz_set_props(struct lz_state *z, unsigned lc, unsigned lp, unsigned p
 		return 0;
 	want = (uint64_t)O_LITERAL + ((uint64_t)0x300u << (lc + lp));
 	if (want > z->n_probs) {
-		uint16_t *nv = realloc(z->probs, (size_t)want * sizeof *nv);
+		uint16_t *nv = lz_grow(z, z->probs, z->n_probs * sizeof *nv, want * sizeof *nv);
 
 		if (!nv)
 			return 0;
@@ -349,7 +387,7 @@ static int lz_set_props(struct lz_state *z, unsigned lc, unsigned lp, unsigned p
 		z->n_probs = want;
 	}
 	if (((uint64_t)1 << (lc + lp)) > z->n_lit_gen) {
-		uint32_t *ng = realloc(z->lit_gen, ((size_t)1 << (lc + lp)) * sizeof *ng);
+		uint32_t *ng = lz_grow(z, z->lit_gen, z->n_lit_gen * sizeof *ng, ((uint64_t)1 << (lc + lp)) * sizeof *ng);
 
 		if (!ng)
 			return 0;
@@ -621,10 +659,11 @@ static int lz_run(struct lz_state *z, const uint8_t *in, uint64_t in_len,
  *
  * A thin wrapper now: fresh state, decode once, throw the state away.
  */
-enum kuncoat_status kuncoat_lzma_decode(unsigned lc, unsigned lp, unsigned pb,
-		    const uint8_t *in, uint64_t in_len,
-		    uint8_t *out, uint64_t out_cap, uint64_t *produced)
+/* One body for both spellings; `lcp` is lc, lp, pb. */
+static enum kuncoat_status lzma_decode(const unsigned lcp[3], const uint8_t *in, uint64_t in_len, uint8_t *out, uint64_t out_cap,
+				       uint64_t *produced, const struct kuncoat_mem *mem)
 {
+	const unsigned lc = lcp[0], lp = lcp[1], pb = lcp[2];
 	struct lz_state z;
 	uint64_t at = 0;
 	int status;
@@ -637,20 +676,38 @@ enum kuncoat_status kuncoat_lzma_decode(unsigned lc, unsigned lp, unsigned pb,
 		return KUNCOAT_STOPPED;
 
 	memset(&z, 0, sizeof z);
+	z.mem = mem;
 	/* Checked before the allocation they size, and before anything else uses
 	 * them: these came out of a container and nothing has vouched for them. */
 	if (!lz_set_props(&z, lc, lp, pb)) {
-		free(z.probs);
-		free(z.lit_gen);
-		return KUNCOAT_CORRUPT;
+		const int refused = z.refused;
+
+		lz_drop(&z);
+		return refused ? KUNCOAT_OVER_BUDGET : KUNCOAT_CORRUPT;
 	}
 	lz_reset_state(&z);
 	status = lz_run(&z, in, in_len, out, out_cap, &at, 1);
-	free(z.probs);
-	free(z.lit_gen);
+	lz_drop(&z);
 	if (produced)
 		*produced = at;
 	return status;
+}
+
+enum kuncoat_status kuncoat_lzma_decode(unsigned lc, unsigned lp, unsigned pb,
+		    const uint8_t *in, uint64_t in_len,
+		    uint8_t *out, uint64_t out_cap, uint64_t *produced)
+{
+	const unsigned lcp[3] = { lc, lp, pb };
+
+	return lzma_decode(lcp, in, in_len, out, out_cap, produced, NULL);
+}
+
+enum kuncoat_status kuncoat_lzma_decode_mem(uint8_t props, const uint8_t *in, uint64_t in_len, uint8_t *out, uint64_t out_cap,
+					    uint64_t *produced, const struct kuncoat_mem *mem)
+{
+	const unsigned lcp[3] = { props % 9u, (props / 9u) % 5u, props / 45u };
+
+	return lzma_decode(lcp, in, in_len, out, out_cap, produced, mem);
 }
 
 /*
@@ -683,6 +740,12 @@ enum kuncoat_status kuncoat_lzma_decode(unsigned lc, unsigned lp, unsigned pb,
 enum kuncoat_status kuncoat_lzma2_decode(const uint8_t *in, uint64_t in_len, uint8_t *out,
 		     uint64_t out_cap, uint64_t *produced)
 {
+	return kuncoat_lzma2_decode_mem(in, in_len, out, out_cap, produced, NULL);
+}
+
+enum kuncoat_status kuncoat_lzma2_decode_mem(const uint8_t *in, uint64_t in_len, uint8_t *out, uint64_t out_cap, uint64_t *produced,
+					     const struct kuncoat_mem *mem)
+{
 	struct lz_state z;
 	uint64_t p = 0, at = 0;
 	int status = KUNCOAT_OK, have_props = 0, ended = 0;
@@ -695,6 +758,7 @@ enum kuncoat_status kuncoat_lzma2_decode(const uint8_t *in, uint64_t in_len, uin
 		return KUNCOAT_STOPPED;
 
 	memset(&z, 0, sizeof z);
+	z.mem = mem;
 
 	while (p < in_len && at < out_cap) {
 		uint8_t control = in[p++];
@@ -883,8 +947,9 @@ enum kuncoat_status kuncoat_lzma2_decode(const uint8_t *in, uint64_t in_len, uin
 		}
 	}
 
-	free(z.probs);
-	free(z.lit_gen);
+	lz_drop(&z);
+	if (z.refused && status == KUNCOAT_CORRUPT)
+		status = KUNCOAT_OVER_BUDGET;   /* the model's memory was refused by the caller's account: a bound, not a bad stream */
 	if (produced)
 		*produced = at;
 	return status;

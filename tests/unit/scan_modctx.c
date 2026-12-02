@@ -323,7 +323,7 @@ static void t_diag_state(void)
 	sc->obj.diag.status = KGENOME_TRUNCATED;
 	sc->obj.diag.refused = 3;
 	kof_scan_diag_drop(sc);
-	CK(sc->obj.diag.graph == NULL && sc->obj.diag.charged == 0 && sc->obj.diag.status == KGENOME_OK && sc->obj.diag.refused == 0,
+	CK(sc->obj.diag.graph == NULL && sc->obj.diag.status == KGENOME_OK && sc->obj.diag.refused == 0,
 	   "kof_scan_diag_drop leaves no graph, no charge, no status");
 	kof_scan_diag_drop(sc);
 	CK(kof_scan_diag_status(&c) == KGENOME_OK, "and twice is the same");

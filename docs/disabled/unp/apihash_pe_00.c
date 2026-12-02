@@ -1,3 +1,4 @@
+/* Disabled 2026-12-01: owner "cái apihash pe này disable nhưng comment lại là có thể cần khi deep scan" - it runs the emulated API-hash resolution on every PE, which a deep scan may want and the ordinary scan does not pay for; the analysis (kgenome_diag_apihash_*, sc_apihash, KOF_DIAG_ANALYSIS_APIHASH) stays in the engine and a diagnose can still ask for it; copy back to bases/unp/ to enable. */
 /*
  * apihash_pe_00.c - the APIs a Windows program finds for itself, put back in
  * its description.

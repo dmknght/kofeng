@@ -514,6 +514,14 @@ static void gen_prog(const struct isa_t *isa, struct crng *r, uint32_t n, int da
 		if (crng_below(r, 16) == 0 && (q->kind == O_NOP) && isa_is_x86(isa))
 			q->kind = O_UD;                                  /* a callee that cannot return */
 	}
+	/* MIPS `bal`: a call spelt as a branch (T1T-5), and a third of them to the op after it - pc+8, past the delay slot - which only fetches the
+	 * program counter (owner 2026-12-01, cfg_isa.c kgenome_cfg_isa_pc_fetch). The kit's prog_random never made one (T1T-5: they were nops). */
+	if (isa_is_mips(isa))
+		for (i = 0; i + 1u < p->n; i++)
+			if (p->op[i].kind == O_NOP && crng_below(r, 12) == 0) {
+				p->op[i].kind = O_BAL;
+				p->op[i].tgt = crng_below(r, 3) == 0 ? i + 1u : crng_below(r, n);
+			}
 	/* MIPS: the kit spells `jal` as one word with no slot of its own, so the op after it IS its delay slot: a nop that no branch names */
 	if (isa_is_mips(isa)) {
 		for (i = 0; i < p->n; i++)
@@ -525,6 +533,23 @@ static void gen_prog(const struct isa_t *isa, struct crng *r, uint32_t n, int da
 		for (i = 0; i < p->n; i++)
 			if (p->op[i].tgt != OUT && is_slot(isa, p, p->op[i].tgt))
 				p->op[i].tgt = p->op[i].tgt + 1u < p->n ? p->op[i].tgt + 1u : OUT;
+	}
+}
+
+/*
+ * THE PROGRAM AS THE ORACLE READS IT: a link to the place the path goes on at (MIPS `bal` to the op after it, `jal` to the op after its slot op) only
+ * fetches the program counter - no callee, no call (kgenome_cfg_isa_pc_fetch) - so it is the nop it behaves as. The blob keeps the real instruction.
+ */
+static void oracle_prog(const struct isa_t *isa, const struct prog *p, struct prog *po)
+{
+	uint32_t i;
+
+	memset(po, 0, sizeof *po);
+	for (i = 0; i < p->n; i++) {
+		const struct op *q = &p->op[i];
+		const int fetch = isa_is_mips(isa) && q->tgt != OUT && ((q->kind == O_BAL && q->tgt == i + 1u) || (q->kind == O_CALL && q->tgt == i + 2u));
+
+		prog_add(po, fetch ? O_NOP : q->kind, fetch ? 0u : q->tgt);
 	}
 }
 
@@ -560,7 +585,7 @@ static void t_gen(void)
 
 		for (seed = 1; seed <= 400; seed++) {
 			struct crng rg;
-			struct prog p;
+			struct prog p, po;
 			struct blob x;
 			struct oracle o;
 			struct run r;
@@ -575,10 +600,18 @@ static void t_gen(void)
 			}
 			gen_seeds(&rg, p.n, s, &ns);
 			fix_seeds(isa, &p, s, ns);
-			oracle_build(isa, &p, s, ns, &o);
+			oracle_prog(isa, &p, &po);
+			oracle_build(isa, &po, s, ns, &o);
+			{
+				uint32_t i;
+
+				for (i = 0; i < p.n; i++)        /* a PC fetch is still two instructions: the link and its delay slot */
+					if (o.read[i] && po.op[i].kind == O_NOP && p.op[i].kind == O_BAL)
+						o.n_read_insn++;
+			}
 			run_init(&r, isa, &x, s, ns);
 			(void)kgenome_cfg_obj_build(&r.rq, &r.g);
-			check_oracle(isa, &p, &x, &o, &r, seed);
+			check_oracle(isa, &po, &x, &o, &r, seed);
 			rows++;
 			uniq_rows += unique_r(&o) ? 1u : 0u;
 			/* ORDER: the seeds reversed and rotated give the same answer (the proof included when R is unique) */
@@ -634,6 +667,7 @@ static void t_gen(void)
 			run_free(&r);
 			oracle_free(&o);
 			blob_free(&x);
+			prog_free(&po);
 			prog_free(&p);
 		}
 	}
@@ -972,6 +1006,35 @@ static void t_mips_bal(void)
 		}
 	}
 	prog_free(&p);
+	/* PC FETCH (owner 2026-12-01, kgenome_cfg_isa_pc_fetch): `bal 1f; nop; 1: jr ra` - the link's target is the instruction after its delay slot (MIPS crt1).
+	 * No call, no CALLED block at 1f, the path runs on: 4 instructions, one block. Missed before (a): the generator never made a `bal`, and T1T-5's
+	 * row calls a function elsewhere. */
+	memset(&p, 0, sizeof p);
+	prog_add(&p, O_BAL, 1);
+	prog_add(&p, O_RET, 0);
+	CKS(blob_make(&mips, &p, VA, &x) && x.len == 16, "mips bal pc+8 blob");
+	run_init(&r, &mips, &x, s0, 1);
+	(void)kgenome_cfg_obj_build(&r.rq, &r.g);
+	CKS(r.g.status == KGENOME_OK && r.g.n_insn == 4 && r.g.n_call == 0 && r.g.n_b == 1 && kgenome_cfg_obj_block_at(&r.g, 8) == kgenome_cfg_obj_block_at(&r.g, 0),
+	    "PC fetch: bal to pc+8 is no call (n_insn %llu n_call %u blocks %u)", (unsigned long long)r.g.n_insn, r.g.n_call, r.g.n_b);
+	run_free(&r);
+	blob_free(&x);
+	prog_free(&p);
+	/* x86 `call $+5` today (the decision written at kgenome_cfg_isa_pc_fetch: no delay slot, a relocation hole reads the same): a call */
+	{
+		static const struct isa_t x64 = { KGENOME_ARCH_X86_64, 0, "x86-64" };
+
+		memset(&p, 0, sizeof p);
+		prog_add(&p, O_CALL, 1);
+		prog_add(&p, O_RET, 0);
+		CKS(blob_make(&x64, &p, VA, &x), "x86 call next blob");
+		run_init(&r, &x64, &x, s0, 1);
+		(void)kgenome_cfg_obj_build(&r.rq, &r.g);
+		CKS(r.g.status == KGENOME_OK && r.g.n_call == 1, "x86 call $+5 stays a call (n_call %u)", r.g.n_call);
+		run_free(&r);
+		blob_free(&x);
+		prog_free(&p);
+	}
 }
 
 /* ---- EXTENTS at the record's field widths: 65535 extents fit the 16-bit field, 65536 are refused (said: OVER_BUDGET, nothing held) ---- */
@@ -1036,8 +1099,9 @@ static void t_extents(void)
 		}
 		kgenome_cfg_obj_free(&h, NULL);
 	}
-	/* THE MAP AT 2^32: an extent of 2^32 bytes is refused before anything is allocated; 2^32 - 1 is asked of the allowance (refused there). Nothing reads the
-	 * bytes: the space claims more than the buffer holds and no seed is read. */
+	/* THE MAP AT 2^32: an extent of 2^32 bytes is refused before anything is allocated; 2^32 - 1 fits a 1 MiB allowance (FLIP 2026-12-01, ADV-F3: the map is
+	 * made a page at a time, so only its table of blocks is held, 256 pointers; it was asked whole of the allowance and refused). Nothing reads the bytes: the
+	 * space claims more than the buffer holds and no seed is read. */
 	{
 		struct kgenome_cfg_obj_ext big = { 0, 1ull << 32 };
 		struct kgenome_budget bud;
@@ -1050,7 +1114,7 @@ static void t_extents(void)
 		kgenome_cfg_obj_free(&g, &mem);
 		big.len = (1ull << 32) - 1u;
 		memset(&cn, 0, sizeof cn);
-		CKS(hbuild(b, (1ull << 32) + 16u, &big, 1, NULL, 0, &bud, &mem, &g) == KGENOME_OVER_BUDGET && cn.peak < 4096u, "2^32-1 map under 1 MiB: status %d peak %llu",
+		CKS(hbuild(b, (1ull << 32) + 16u, &big, 1, NULL, 0, &bud, &mem, &g) == KGENOME_OK && cn.peak < 4096u, "2^32-1 map under 1 MiB: status %d peak %llu",
 		    g.status, (unsigned long long)cn.peak);
 		kgenome_cfg_obj_free(&g, &mem);
 		CKS(cn.live == 0, "map leak");
@@ -2170,7 +2234,8 @@ static void dump_one(unsigned isa_i, uint64_t seed)
  * work and is reused by the next one (it was held to the end of the build). 4000 functions called from one (4000 call edges wait at once), each `je +1; ret;
  * ret`, read one after the other: each branch edge is answered before the next function is read, so the edge table holds 4001 and not 8000. The pinned
  * peak is the build's (COUNTING_MEM) with the table at 4096 entries; holding every edge took 8192 (49152 bytes more). A change of any other table of the
- * build moves the number: re-pin it from the probe, mem/probe/edge_probe.c of fix_t1fix. Red before: peak 2115637. */
+ * build moves the number: re-pin it from the probe, mem/probe/edge_probe.c of fix_t1fix. Red before: peak 2115637. Re-pinned 2026-12-01 (ADV-F3: the byte map
+ * is made a page at a time): +152 bytes, the map's directory (a table of one block, a block of 9 page pointers, each page a pointer to its bytes). */
 static void r_edge_reuse(void)
 {
 	const uint32_t K = 4000u, G0 = 5u * K + 1u, n = G0 + 4u * K;
@@ -2196,7 +2261,7 @@ static void r_edge_reuse(void)
 	memset(&cn, 0, sizeof cn);
 	CKS(hbuild(b, n, &e, 1, s0, 1, NULL, &mem, &g) == KGENOME_OK && g.n_insn == 4u * K + 1u, "edge reuse: status %d insn %llu", g.status,
 	    (unsigned long long)g.n_insn);
-	CKS(cn.peak <= 2066485u, "edge reuse: peak %llu (the edge table holds only the edges that wait)", (unsigned long long)cn.peak);
+	CKS(cn.peak <= 2066637u, "edge reuse: peak %llu (the edge table holds only the edges that wait)", (unsigned long long)cn.peak);
 	kgenome_cfg_obj_free(&g, &mem);
 	CKS(cn.live == 0, "edge reuse: leaks %lld", (long long)cn.live);
 	free(b);

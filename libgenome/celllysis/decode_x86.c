@@ -161,6 +161,9 @@ _Static_assert(KGENOME_X86_SF_WRITE == KGENOME_CELL_OF_WRITE && KGENOME_X86_SF_R
 	       KGENOME_X86_SF_RIPREL == KGENOME_CELL_OF_RIPREL && KGENOME_X86_SF_HIGH8 == KGENOME_CELL_OF_HIGH8 &&
 	       KGENOME_X86_SREG_NONE == KGENOME_CELL_REG_NONE, "operand flags");
 
+/* KNOWN DEFECT PLAN2-X86MODE16 (2026-12-01, M) [sev L]: kgenome_cell_decode_x86 maps every `bits` other than 32 to 64: bits = 16 is decoded as x86-64 and nothing says so.
+ * Trigger: B8 34 12 with bits 16. Effect: length 5 (a 64-bit mov) where 16-bit mode has 3; 48 B8 is a 10-byte mov instead of dec ax.
+ * Reproducer: tests/lib/genome/plan2/plan2_genome.c row PLAN2-7.11. Fix: refuse (return 0) any bits other than 32 and 64, or add a 16-bit mode to the decoder */
 uint32_t kgenome_cell_decode_x86(const uint8_t *p, uint32_t n, uint64_t va,
 			unsigned bits, struct kgenome_cell_insn *out)
 {

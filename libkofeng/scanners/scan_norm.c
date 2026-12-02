@@ -572,23 +572,29 @@ static void norm_decode(struct kof_scanner *sc, struct norm_work *w, kof_buf buf
 		w->changed = 1;
 }
 
+/* One more cell for a table of the work: the doubling charged to the scan's ledger first (REV-D8h, REV-D8r); refused or not made, 0 and the
+ * caller cuts the view and says so. The capacities are the amount, given back at the end of the run (kof_scan_norm). */
+static int norm_tab_grow(struct norm_work *w, void **v, uint32_t *cap, uint32_t floor, size_t elt)
+{
+	uint32_t nc = kof_cap_double(*cap, floor);
+	const uint64_t more = (uint64_t)(nc - *cap) * elt;
+	void *g = nc && more <= oc_scan_room(w->sc) ? realloc(*v, (size_t)nc * elt) : NULL;
+
+	if (!g)
+		return 0;
+	scan_charge(w->sc, more);
+	*v = g;
+	*cap = nc;
+	return 1;
+}
+
 static void mark_add(struct norm_work *w, uint64_t off, uint64_t n)
 {
 	if (off > n)
 		off = n;
-	if (w->n_mark == w->cap_mark) {
-		/* KNOWN DEFECT REV-D8h (2026-10-25, Inference) [sev L]: [narrowed 2026-10-28: the doubling is overflow-guarded, kof_cap_double] the normaliser marks table is not charged to the scanner's ledger.
-		 * Trigger: a hostile script/object with a very large table (bounded by the input, not by the ledger). Effect: resident bytes above the cap by the table. Reproducer: none (read).
-		 * Fix: scan_charge the growth and oc_scan_release it where the table is freed. */
-		uint32_t nc = kof_cap_double(w->cap_mark, 64u);
-		uint64_t *g = nc ? realloc(w->mk, (size_t)nc * sizeof *g) : NULL;
-
-		if (!g) {
-			w->cut = 1;     /* a place not asked about maps to itself - and it is said */
-			return;
-		}
-		w->mk = g;
-		w->cap_mark = nc;
+	if (w->n_mark == w->cap_mark && !norm_tab_grow(w, (void **)&w->mk, &w->cap_mark, 64u, sizeof *w->mk)) {
+		w->cut = 1;     /* a place not asked about maps to itself - and it is said */
+		return;
 	}
 	w->mk[w->n_mark++] = off;
 }
@@ -624,19 +630,9 @@ static int norm_unit(void *user, uint32_t region, uint64_t off, uint64_t len, ui
 	if (!memcmp(w->tmp + off, a->buf.p + off, (size_t)len) &&
 	    !kof_exe_has_wide(w->tmp + off, len))
 		return 0;
-	if (w->n_fixed == w->cap_fixed) {
-		/* KNOWN DEFECT REV-D8r (2026-10-25, Inference) [sev L]: [narrowed 2026-10-28: the doubling is overflow-guarded, kof_cap_double] the normaliser fixed-range table is not charged to the scanner's ledger.
-		 * Trigger: a hostile script/object with a very large table (bounded by the input, not by the ledger). Effect: resident bytes above the cap by the table. Reproducer: none (read).
-		 * Fix: scan_charge the growth and oc_scan_release it where the table is freed. */
-		uint32_t nc = kof_cap_double(w->cap_fixed, 64u);
-		struct kof_range *g = nc ? realloc(w->fixed, (size_t)nc * sizeof *g) : NULL;
-
-		if (!g) {
-			w->cut = 1;     /* the view is cut as its own bytes say - and it is said */
-			return 1;
-		}
-		w->fixed = g;
-		w->cap_fixed = nc;
+	if (w->n_fixed == w->cap_fixed && !norm_tab_grow(w, (void **)&w->fixed, &w->cap_fixed, 64u, sizeof *w->fixed)) {
+		w->cut = 1;     /* the view is cut as its own bytes say - and it is said */
+		return 1;
 	}
 	w->fixed[w->n_fixed].off = off;
 	w->fixed[w->n_fixed].len = len;
@@ -760,6 +756,10 @@ static void norm_marks_build(struct norm_work *w, struct kof_obj_ctx *ctx,
 				kgenome_elf_info_offsets((struct kgenome_elf_info *)w->img, mark_visit, &ask);
 		}
 	}
+	/* KNOWN DEFECT FM-A3 (2026-12-02, M) [sev M]: NULL argument: norm_marks_build passes w->mk == NULL to qsort when no mark was made
+	 * (n_mark 0); the first argument is declared nonnull. Trigger: a normalised view whose image description gives no offset to mark.
+	 * Effect: UBSAN "null pointer passed as argument 1", undefined behaviour. Reproducer: make run-build/test/asan_mem_cap.
+	 * Fix: `if (w->n_mark > 1u)` around the qsort. */
 	qsort(w->mk, w->n_mark, sizeof *w->mk, kof_cmp_u64);
 	for (a = b = 0; a < w->n_mark; a++)
 		if (!b || w->mk[a] != w->mk[b - 1u])
@@ -1065,9 +1065,7 @@ static int norm_fits(struct kof_scanner *sc, struct norm_work *w)
 	 * end) not in it. Under one chunk the sink refused the lot, so the same budget
 	 * gave no view or a damaged one depending on the object's size.
 	 */
-	if (w->n > sc->ledger.obj_cap || w->n > sc->ledger.budget ||
-	    sc->ledger.resident > sc->ledger.resident_max ||
-	    w->n > sc->ledger.resident_max - sc->ledger.resident) {
+	if (w->n > sc->ledger.obj_cap || w->n > sc->ledger.budget || w->n > oc_scan_room(sc)) {
 		KOF_TRACE("[norm] fits: no, the %llu byte view is over a ceiling - not offered\n",
 			  (unsigned long long)w->n);
 		norm_free_all(w);
@@ -1198,6 +1196,7 @@ static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 			uint8_t *g = realloc(sc->pend.syms, need);
 
 			if (g) {
+				oc_kept_grew(sc, sc->pend.syms_cap, need);
 				sc->pend.syms = g;
 				sc->pend.syms_cap = need;
 			} else {
@@ -1214,12 +1213,11 @@ static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 			    kof_buf buf, struct norm_work *w)
 {
-	uint64_t sent = 0;
+	uint64_t sent = 0, funcs_charged = 0;
 
-	/* The buffer IS the view: the sink takes it (what the work was charged for goes back, the
-	 * sink charges the view), or - a file is the place, or a ceiling says no - it is emitted. */
-	if (oc_sink_adopt(sc, w->out, (size_t)w->sz_out, (size_t)w->n)) {
-		oc_scan_release(sc, w->sz_out);
+	/* The buffer IS the view: the sink takes it with the charge the work made for it (it is the same memory, held from here by the
+	 * sink: MEM-1), or - a file is the place, or a ceiling says no - it is emitted. */
+	if (oc_sink_adopt(sc, w->out, (size_t)w->sz_out, (size_t)w->n, w->sz_out)) {
 		w->charged -= w->sz_out;
 		w->adopted = 1;
 		sent = w->n;
@@ -1253,10 +1251,14 @@ static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 */
 	kgenome_funcs_free(&sc->pend.funcs);
 	if (sent == w->n && ctx->file_header && sx_mutation_loaded(sc)) {
-		if (w->en.plan.n)
-			sx_endian_funcs(ctx, buf, &w->en, kof_buf_make(w->out, w->n),
-					&sc->pend.funcs);
-		else {
+		/* The view's copy of the table (RP-L1): asked first, given back below once the child copied it; refused, no functions, said. */
+		funcs_charged = (uint64_t)oc_funcs(ctx)->n * sizeof *oc_funcs(ctx)->v;
+		if (funcs_charged > oc_scan_room(sc)) {
+			OC_LIMIT(sc, "the view's function table over the scanner's room");
+			funcs_charged = 0;
+		} else if (scan_charge(sc, funcs_charged), w->en.plan.n) {
+			sx_endian_funcs(ctx, buf, &w->en, kof_buf_make(w->out, w->n), &sc->pend.funcs);
+		} else {
 			/* through the boundary table the collapse filled: the functions' ends were asked of it (norm_marks_build) */
 			const struct kgenome_offmap m = { .from = w->mk, .to = w->mk_to, .n = w->n_mark, .from_end = buf.n, .to_end = w->n };
 
@@ -1315,6 +1317,7 @@ static void norm_send_child(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		 * object is marked as one whose view was lost. */
 		oc_scan_limit(sc);
 	}
+	oc_scan_release(sc, funcs_charged);     /* the child took its copy, or none was made */
 }
 
 static void norm_emit_work(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
@@ -1404,14 +1407,12 @@ static void norm_emit_work(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * possible, so that saying no is saying a view was LOST to the allowance: the object
 	 * is marked incomplete (a view is evidence the matchers would have read). It was silent.
 	 */
-	if (sc->ledger.resident > sc->ledger.resident_max ||
-	    buf.n > (sc->ledger.resident_max - sc->ledger.resident) / 2u) {
+	if (buf.n > oc_scan_room(sc) / 2u) {
 		KOF_TRACE("[norm] emit: a view is possible but the %llu byte object does not fit held twice - lost\n",
 			  (unsigned long long)buf.n);
 		oc_scan_limit(sc);
 		return;
 	}
-	oc_diag_trim(sc);
 	if (!norm_alloc(sc, w, buf)) {
 		/* A view known to be possible, lost to the allocator: said, as the ceiling above says it
 		 * (norm_defect_engine N5). Nothing was taken, so there is nothing to give back. */
@@ -1485,6 +1486,7 @@ void sx_norm_emit(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	/* The boundary table and the description's copy outlive every early
 	 * return above; they are released here, once. */
 	norm_free_all(&w);
+	oc_scan_release(sc, (uint64_t)w.cap_mark * sizeof *w.mk + (uint64_t)w.cap_fixed * sizeof *w.fixed);       /* norm_tab_grow */
 	free(w.mk);
 	free(w.mk_to);
 	free(w.img);

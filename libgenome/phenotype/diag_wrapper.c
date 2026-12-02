@@ -468,7 +468,7 @@ void kgenome_diag_run_wrappers(struct kgenome_diag_scan *s,
 				uint64_t at, have = kgenome_diag_extent(obj, i, size, &at);
 
 				if (have)
-					kgenome_diag_wrapper_pass_b(&c, i, at, have);
+					kgenome_diag_wrapper_pass_b(&c, at, have);
 			}
 		}
 	}
@@ -499,6 +499,12 @@ out:
 	if (wk == s->own_walk)
 		kgenome_diag_wrapper_walk_drop_trace(wk);
 	free(c.open);
+	{
+		uint32_t k;
+
+		for (k = 0; k < c.cap_pend; k++)
+			kgenome_diag_wrapper_frame_free(&c.pend[k].f);
+	}
 	free(c.pend);
 	free(c.var);
 	free(c.tseen);

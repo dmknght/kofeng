@@ -47,4 +47,19 @@ struct kuncoat_io {
 	uint64_t            produced;   /* OUT */
 };
 
+/*
+ * THE WORKING MEMORY A DECODER DECLARES (WP2-D12, 2026-12-01; owner: "tương tự như cái cơ chế unpack, tạo cơ chế khai báo dữ liệu từ lib, routine phân
+ * tích để engine nhận và lưu dữ liệu"). As a module declares a child and the host makes it, a decoder that needs a large working store (the PPMd
+ * arena: up to KUNCOAT_PPMD_ARENA_MAX, sized by the stream) says how much and the CALLER gives it: `take` answers `bytes` of zeroed memory charged to
+ * the caller's ledger, or NULL - a refusal the decoder reports as KUNCOAT_OVER_BUDGET (never a short answer said as damage); `give` takes it back,
+ * with the size it was asked for. The caller owns the memory's charge for as long as the decoder holds it; the decoder owns when it gives it back
+ * (at the latest when it is freed). NULL `take` (no caller allowance): the decoder allocates itself (calloc / free), as before - a library caller
+ * with no ledger.
+ */
+struct kuncoat_mem {
+	void *(*take)(void *user, uint64_t bytes);
+	void  (*give)(void *user, void *p, uint64_t bytes);
+	void  *user;
+};
+
 #endif /* KUNCOAT_UNCOAT_IO_H */

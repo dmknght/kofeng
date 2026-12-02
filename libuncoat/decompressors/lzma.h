@@ -43,6 +43,7 @@
 #include "format_limits.h"
 
 #include "../status.h"
+#include "../uncoat_io.h"
 
 /*
  * The per-parameter maxima are in the module ABI, beside the method id that carries
@@ -77,6 +78,10 @@
 enum kuncoat_status kuncoat_lzma_decode(unsigned lc, unsigned lp, unsigned pb,
 		    const uint8_t *in, uint64_t in_len,
 		    uint8_t *out, uint64_t out_cap, uint64_t *produced);
+/* The same, the properties as the stream's own byte ((pb * 5 + lp) * 9 + lc; 225 and above is KUNCOAT_CORRUPT) and the model's tables (up
+ * to about 6 MiB at the largest lc + lp) taken from `mem` (uncoat_io.h; NULL: the C allocator): refused, KUNCOAT_OVER_BUDGET (LZMA-MEM-1). */
+enum kuncoat_status kuncoat_lzma_decode_mem(uint8_t props, const uint8_t *in, uint64_t in_len, uint8_t *out, uint64_t out_cap,
+					    uint64_t *produced, const struct kuncoat_mem *mem);
 
 /*
  * LZMA2, which is LZMA in chunks that may continue one another.
@@ -107,5 +112,8 @@ enum kuncoat_status kuncoat_lzma_decode(unsigned lc, unsigned lp, unsigned pb,
  */
 enum kuncoat_status kuncoat_lzma2_decode(const uint8_t *in, uint64_t in_len, uint8_t *out,
 		     uint64_t out_cap, uint64_t *produced);
+/* The same, the model's tables taken from `mem` (NULL: the C allocator): refused, KUNCOAT_OVER_BUDGET. */
+enum kuncoat_status kuncoat_lzma2_decode_mem(const uint8_t *in, uint64_t in_len, uint8_t *out, uint64_t out_cap, uint64_t *produced,
+					     const struct kuncoat_mem *mem);
 
 #endif /* KUNCOAT_LZMA_H */

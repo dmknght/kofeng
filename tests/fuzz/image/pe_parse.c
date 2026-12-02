@@ -10,6 +10,7 @@
  * the walks return are the counts the callbacks saw, the table builder and the visitor agree, and the clamped section
  * count does not exceed the claimed one.
  */
+#include <genotype/image/impsearch.h>
 #include <kgenome.h>
 
 #include "../../lib/genome/hk.h"
@@ -223,6 +224,17 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 	gote = kgenome_pe_exports(f, &s->info, exp_cb, &ea, &est);
 	FZ_CHECK(c, gote == ea.calls, "kgenome_pe_exports returned a count other than the callbacks seen");
 	FZ_CHECK(c, (unsigned)est <= (unsigned)KGENOME_NOMEM, "export status outside the enum");
+	{       /* the same table charged to a ledger as it grows (RP-L1): refused past the room, said; given back whole by the free */
+		struct kgenome_ledger led;
+
+		kgenome_ledger_init(&led, (uint64_t)(n & 0xfffu) * 64u);
+		memset(&t, 0, sizeof t);
+		kgenome_pe_imptab_build_led(f, &s->info, &t, &led);
+		FZ_CHECK(c, t.status != KGENOME_OVER_BUDGET || led.status == KGENOME_OVER_BUDGET, "a refused table the ledger did not record");
+		FZ_CHECK(c, led.used == t.held, "the ledger holds other than the table");
+		kgenome_pe_imptab_free(&t);
+		FZ_CHECK(c, led.used == 0, "the free did not give the table's charge back");
+	}
 	memset(&t, 0, sizeof t);
 	kgenome_pe_imptab_build(f, &s->info, &t);
 	FZ_CHECK(c, kgenome_pe_imptab_is_of(&t, f), "the table is not of the buffer it was built from");
@@ -232,6 +244,35 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 
 		FZ_CHECK(c, l < sizeof name, "an import name longer than its buffer");
 		FZ_CHECK(c, t.v[i].dll < t.n_dll || !t.n_dll, "an import names a library past the list");
+		{
+			char nn[KGENOME_IMPSEARCH_NAME_MAX];
+			const uint32_t ln = kgenome_impsearch_name(t.v[i].dll < t.n_dll ? t.dll[t.v[i].dll] : "", name, t.v[i].ordinal, nn, sizeof nn);
+
+			FZ_CHECK(c, ln < sizeof nn && nn[ln] == '\0', "a normalised import name past its buffer");
+		}
+	}
+	{       /* the import set over the table (impsearch): states in the enum; a set is in itself and equal to itself only when complete, else unknown */
+		struct kgenome_impsearch_req rq;
+		struct kgenome_impsearch is;
+		struct kgenome_ledger lg;
+		enum kgenome_impsearch_answer in, eq;
+
+		memset(&rq, 0, sizeof rq);
+		rq.file = f;
+		rq.pe = &s->info;
+		rq.imp = &t;
+		kgenome_ledger_init(&lg, 1u + (uint32_t)(n & 0xffffu) * 8u);
+		rq.lg = &lg;
+		(void)kgenome_impsearch_make(&rq, &is);
+		FZ_CHECK(c, (unsigned)is.state <= (unsigned)KGENOME_IMPSEARCH_OVER_BUDGET && is.n <= t.n, "import set state outside the enum or more names than imports");
+		in = kgenome_impsearch_in(&is, &is);
+		eq = kgenome_impsearch_equal(&is, &is);
+		FZ_CHECK(c, is.state == KGENOME_IMPSEARCH_COMPLETE ? in == KGENOME_IMPSEARCH_YES && eq == KGENOME_IMPSEARCH_YES :
+			    in == KGENOME_IMPSEARCH_UNKNOWN && eq == KGENOME_IMPSEARCH_UNKNOWN, "a set is not in / equal to itself, or an incomplete one answered");
+		FZ_CHECK(c, lg.used == kgenome_impsearch_bytes(&is), "the ledger holds other than the set's size");
+		kgenome_impsearch_free(&is, &lg);
+		FZ_CHECK(c, lg.used == 0, "the import set did not give its charge back");
+		fz_digest(c, is.n ^ ((uint64_t)is.state << 40));
 	}
 	kgenome_pe_imptab_free(&t);
 	fz_digest(c, ((uint64_t)got << 20) ^ gote ^ ((uint64_t)ist << 50));
@@ -256,6 +297,7 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 }
 
 FZ_ADAPTER(pe_parse, .name = "kgenome/pe_image", .covers = "kgenome_pe_image_parse kgenome_pe_sniff kgenome_pe_imports kgenome_pe_exports "
-	   "kgenome_pe_imptab_build kgenome_pe_imptab_free kgenome_pe_imptab_is_of kgenome_pe_imp_name kgenome_pe_coff_syms "
-	   "kgenome_pe_export_is_forwarder kgenome_pe_coff_count kgenome_pe_kind_decide",
+	   "kgenome_pe_imptab_build kgenome_pe_imptab_build_led kgenome_pe_imptab_free kgenome_pe_imptab_is_of kgenome_pe_imp_name kgenome_pe_coff_syms "
+	   "kgenome_pe_export_is_forwarder kgenome_pe_coff_count kgenome_pe_kind_decide "
+	   "kgenome_impsearch_name kgenome_impsearch_make kgenome_impsearch_free kgenome_impsearch_in kgenome_impsearch_equal kgenome_impsearch_bytes",
 	   .shape = FZ_PARSE, .seeds = seeds, .dict = dict, .parse = parse, .walk = walk);

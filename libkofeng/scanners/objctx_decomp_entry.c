@@ -313,7 +313,7 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index)
 			n -= h;
 		}
 		if (!sc->cache.inf) {
-			sc->cache.inf = malloc(sizeof *sc->cache.inf);
+			sc->cache.inf = oc_keep_take(sc, sizeof *sc->cache.inf, 0);     /* the scanner's, charged once (MEM-2) */
 			if (!sc->cache.inf) {
 				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 				free(mid);

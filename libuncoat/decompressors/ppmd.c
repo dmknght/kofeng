@@ -112,6 +112,7 @@ struct see {
 };
 
 struct kuncoat_ppmd {
+	struct kuncoat_mem mem;         /* who gives the arena (take NULL: calloc) */
 	uint8_t  *arena;
 	uint32_t  arena_size;
 	uint32_t  lo_unit, hi_unit, text, units_start, glue_count;
@@ -1504,20 +1505,40 @@ uint64_t kuncoat_ppmd_arena_want(uint8_t max_mb_byte)
 	return ((uint64_t)max_mb_byte + 1u) << 20;
 }
 
-struct kuncoat_ppmd *kuncoat_ppmd_new(void)
+struct kuncoat_ppmd *kuncoat_ppmd_new(const struct kuncoat_mem *mem)
 {
 	struct kuncoat_ppmd *m = calloc(1, sizeof *m);
 
-	if (m)
+	if (m) {
 		tables_init(m);
+		if (mem)
+			m->mem = *mem;
+	}
 	return m;
+}
+
+/* The arena, from whoever gives it (the caller's ledger: WP2-D12), zeroed. NULL: refused. */
+static uint8_t *arena_take(struct kuncoat_ppmd *m, uint64_t n)
+{
+	return m->mem.take ? m->mem.take(m->mem.user, n) : calloc(1, (size_t)n);
+}
+
+static void arena_give(struct kuncoat_ppmd *m)
+{
+	if (!m->arena)
+		return;
+	if (m->mem.take)
+		m->mem.give(m->mem.user, m->arena, m->arena_size);
+	else
+		free(m->arena);
+	m->arena = NULL;
 }
 
 void kuncoat_ppmd_free(struct kuncoat_ppmd *m)
 {
 	if (!m)
 		return;
-	free(m->arena);
+	arena_give(m);
 	free(m);
 }
 
@@ -1531,16 +1552,13 @@ int kuncoat_ppmd_start_asked(struct kuncoat_ppmd *m, int max_order, uint64_t ask
 	if (max_order < 2 || max_order > (int)MAX_O)
 		return 0;
 	if (m->arena_size != (uint32_t)arena) {
-		free(m->arena);
-		/* KNOWN DEFECT WP2-D12 (2026-10-24, M) [sev M]: kuncoat_ppmd_start_asked callocs up to 64 MiB
-		 * (ARENA_MAX) a block header asks for, without the scan ledger. Trigger: RAR3 member of 80
-		 * bytes {0xa5, 63}, max_resident_bytes 24 MiB. Effect: 64 MiB allocated, peak_resident says
-		 * 976. Reproducer: tests/unit/ctr_resources.c ppmd_arena (green until fixed),
-		 * tests_wp2/findings/D12_rar3_ppmd_arena.bin. Fix: take it from a caller callback charged to
-		 * the ledger, refuse KUNCOAT_OVER_BUDGET. */
-		m->arena = calloc(1, (size_t)arena);       /* zero pages, taken when touched */
+		arena_give(m);
+		/* the arena is the caller's to give (WP2-D12, fixed 2026-12-01: it was calloc'd here, up to 64 MiB, outside every ledger): a refusal is
+		 * the allowance's, said as `over` (the caller reports KUNCOAT_OVER_BUDGET), not a failure of the stream */
+		m->arena = arena_take(m, arena);
 		if (!m->arena) {
 			m->arena_size = 0;
+			m->over = 1;
 			return 0;
 		}
 		m->arena_size = (uint32_t)arena;

@@ -26,6 +26,9 @@
  * relocation source from a megabyte above anything that had been written, and
  * copied zeroes over the trampoline it was about to jump through.
  */
+/* KNOWN DEFECT EMU-AUXV (2026-12-01, M) [sev L]: build_stack writes no AT_RANDOM and no AT_SYSINFO / vDSO, and nothing sits at %gs:0x10 for an i386 guest.
+ * Trigger: a program that reads the 16 AT_RANDOM bytes; an i386 `call *%gs:0x10` system call. Effect: AT_RANDOM missing; the vDSO call never reaches a system call (getpid not logged).
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_loader.c rows EMU-H4, EMU-G8. Fix: add AT_RANDOM (16 mapped bytes) and an i386 TCB whose +0x10 is a stub doing int 0x80 */
 static int build_stack(struct kgenome_emu *e, uint64_t entry, uint64_t phdr_va,
 		       uint64_t phent, uint64_t phnum, uint64_t base,
 		       unsigned bits)
@@ -215,6 +218,9 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	 * kgenome_emu_unp_map_entry for the rules.
 	 */
 	{
+		/* KNOWN DEFECT EMU-INITARRAY (2026-12-01, M) [sev M]: kgenome_emu_unp_build starts an ELF program at its first start point; .init_array / DT_INIT are not run before _start.
+		 * Trigger: an ELF whose .init_array entry sets a marker _start reads; a static-PIE that relocates itself. Effect: marker 0, stop exit: constructor code is never run.
+		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_loader.c row EMU-H3. Fix: for a program (not a library) start at a stub that calls DT_INIT and the init array, then the entry */
 		const uint64_t at = info->starts.n ? info->starts.v[0].at : 0;
 
 		entry = at ? at + (m.mapped ? bias : 0) : 0;

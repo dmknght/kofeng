@@ -94,6 +94,7 @@ uint64_t __wrap_kofpix_sweep(const struct kofpix_set *set, struct kofpix_ctx *c,
 /* Prototypes of the wrappers added with the decode and script counters (the older ones above
  * have none), so the build stays free of -Wmissing-prototypes for what this adds. */
 int __wrap_kof_exe_decode_ex(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res);
+int __wrap_kof_exe_decode_spans(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res, kof_exe_wrote_fn fn, void *user);
 int __wrap_kof_exe_decode_would_change(const uint8_t *p, uint64_t n);
 int __wrap_kof_script_sniff(kof_buf file);
 int __wrap_kof_script_sniff_keep(kof_buf file, void *keep);
@@ -106,6 +107,14 @@ int __wrap_kof_exe_decode_ex(uint8_t *p, uint64_t n, struct kof_exe_decode_res *
 {
 	n_decode++;
 	return __real_kof_exe_decode_ex(p, n, res);
+}
+
+/* The decode that reports where it wrote (a script's view, SCR-2): the same decode, counted the same way. */
+int __real_kof_exe_decode_spans(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res, kof_exe_wrote_fn fn, void *user);
+int __wrap_kof_exe_decode_spans(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res, kof_exe_wrote_fn fn, void *user)
+{
+	n_decode++;
+	return __real_kof_exe_decode_spans(p, n, res, fn, user);
 }
 
 int __real_kof_exe_decode_would_change(const uint8_t *p, uint64_t n);
@@ -187,7 +196,10 @@ static void scan_it(const char *what, const uint8_t *b, uint64_t len, int pe)
 		CK(n_norm <= 1u);
 		CK(n_decode <= 1u && n_would <= 1u);
 		CK(n_sniff_plain == 0u);                    /* a scan asks the pair that keeps what it found */
-		CK(n_tag_scans == n_parse_keep + n_parse_plain);   /* one scan of the tag per identification */
+		/* one scan of the tag per span asked: the sniff of the pair scans, its parse reads what the sniff kept. A span a script's view
+		 * decoded is asked too (SCR-2, objctx_script.c dec_kid_other) and a sniff that says "not a script" scanned once and parsed nothing,
+		 * so the count is per sniff, not per parse (it was n_parse_keep + n_parse_plain while only accepted sniffs existed). */
+		CK(n_tag_scans == n_sniff_keep + n_parse_plain);
 		CK(swept <= (uint64_t)r.n * len);
 	}
 	kscan_free(sc);

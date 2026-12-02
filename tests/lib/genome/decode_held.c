@@ -463,11 +463,11 @@ static void t_huge(void)
 	bad += compare(&x, wk, code, n, 4099, &dec2, &on);
 	served = kgenome_diag_walk_held_count(wk, &asked);
 	CK(bad == 0);
-	/* T1-D6 fixed 2026-11-30: a descent the allowance cut answers no offset "not code" (every offset is decoded, `bad` 0 above). The rest is the
-	 * defect T1-D1 recorded at kgenome_diag_wrapper_reach: the allowance is spent on the whole object's byte map before the first instruction, so the
-	 * cut descent holds nothing (the head is decoded, not served) */
-	CK(held_on == 0);
-	CK(served == 0);                                /* (no hold is installed: nothing is asked of it either) */
+	/* T1-D6 fixed 2026-11-30: a descent the allowance cut answers no offset "not code" (every offset is decoded, `bad` 0 above). FLIP 2026-12-01 (ADV-F3:
+	 * the byte map is made a page at a time as the descent reaches it, no longer the whole object's before the first instruction): the cut descent holds
+	 * what it read, so the head is served from the hold (measured: held_on 1, 645 of 29175 asks served) */
+	CK(held_on == 1);
+	CK(served > 0);
 	kgenome_diag_walk_free(wk);
 	free(b);
 }

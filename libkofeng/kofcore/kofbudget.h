@@ -92,6 +92,20 @@ static inline int kof_budget_charge(struct kof_budget *b, uint64_t n)
 	return 1;
 }
 
+/* Take `n` that is already held: a growth made inside a routine that could not ask first (a builder that grows its own buffer). The count may
+ * pass the cap, so every later `charge` is refused until it is given back; the caller says the bound fired. The count is never short of what is
+ * held (MEM-2, 2026-12-02). */
+static inline void kof_budget_charge_held(struct kof_budget *b, uint64_t n)
+{
+	uint64_t u = atomic_load(&b->used), p;
+
+	while (!atomic_compare_exchange_weak(&b->used, &u, u + n))
+		;
+	p = atomic_load(&b->peak);
+	while (u + n > p && !atomic_compare_exchange_weak(&b->peak, &p, u + n))
+		;
+}
+
 /* Give back; saturates, so a mispaired release cannot wrap the count. */
 static inline void kof_budget_release(struct kof_budget *b, uint64_t n)
 {

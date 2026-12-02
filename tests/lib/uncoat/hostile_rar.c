@@ -46,7 +46,7 @@ static enum kuncoat_status rar_run(void *ctx, const uint8_t *in, size_t n, uint8
 
 	if (p->v5)
 		return kuncoat_rar5_decode(in, n, out, cap, p->scratch ? g_scratch5 : NULL, sizeof g_scratch5, prod);
-	return kuncoat_rar3_decode(in, n, out, cap, p->scratch ? g_scratch3 : NULL, sizeof g_scratch3, prod);
+	return kuncoat_rar3_decode(in, n, out, cap, p->scratch ? g_scratch3 : NULL, sizeof g_scratch3, prod, NULL);
 }
 
 /* ---- scripts ------------------------------------------------------------------------------- */
@@ -101,7 +101,7 @@ static enum kuncoat_status rcall(int v5, const uint8_t *in, size_t n, size_t cap
 	if (v5)
 		st = kuncoat_rar5_decode(ip, n, op, cap, scratch ? g_scratch5 : NULL, scratch ? sizeof g_scratch5 : 0, p);
 	else
-		st = kuncoat_rar3_decode(ip, n, op, cap, scratch ? g_scratch3 : NULL, scratch ? sizeof g_scratch3 : 0, p);
+		st = kuncoat_rar3_decode(ip, n, op, cap, scratch ? g_scratch3 : NULL, scratch ? sizeof g_scratch3 : 0, p, NULL);
 	CK(hv_status_ok(st));
 	CKF(*p <= cap, "produced %llu > cap %zu", (unsigned long long)*p, cap);
 	CK(hv_out_canary_ok(op));
@@ -438,13 +438,13 @@ static void r3_cases(void)
 		st = rcall(0, out, n, 100, 1, &p);
 		CKF(st != KUNCOAT_OK, "%zu bytes: %s", n, kuncoat_status_name(st));
 	}
-	st = kuncoat_rar3_decode(out, 10, res, 0, NULL, 0, &p);
+	st = kuncoat_rar3_decode(out, 10, res, 0, NULL, 0, &p, NULL);
 	CK(st == KUNCOAT_CORRUPT && p == 0);
-	st = kuncoat_rar3_decode(NULL, 10, res, 10, NULL, 0, &p);
+	st = kuncoat_rar3_decode(NULL, 10, res, 10, NULL, 0, &p, NULL);
 	CK(st == KUNCOAT_BAD_ARG && p == 0);
-	st = kuncoat_rar3_decode(out, 10, NULL, 10, NULL, 0, &p);
+	st = kuncoat_rar3_decode(out, 10, NULL, 10, NULL, 0, &p, NULL);
 	CK(st == KUNCOAT_BAD_ARG && p == 0);
-	st = kuncoat_rar3_decode(v3a.in, v3a.n, res, 10, NULL, 0, NULL);
+	st = kuncoat_rar3_decode(v3a.in, v3a.n, res, 10, NULL, 0, NULL, NULL);
 	CK(hv_status_ok(st));
 }
 
@@ -452,7 +452,7 @@ static void r3_cases(void)
 
 static void ppmd_api(void)
 {
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new(NULL);
 	uint8_t in[64];
 	int order, got;
 	unsigned i;
@@ -496,9 +496,9 @@ static void ppmd_api(void)
 	CK(kuncoat_ppmd_next(NULL) == -1);
 	CK(kuncoat_ppmd_at(NULL) == 0);
 	kuncoat_ppmd_free(NULL);
-	kuncoat_ppmd_free(kuncoat_ppmd_new());              /* a model that was never started */
+	kuncoat_ppmd_free(kuncoat_ppmd_new(NULL));              /* a model that was never started */
 	{
-		struct kuncoat_ppmd *fresh = kuncoat_ppmd_new();
+		struct kuncoat_ppmd *fresh = kuncoat_ppmd_new(NULL);
 
 		CK(kuncoat_ppmd_resume(fresh, in, sizeof in, 0) == 0);   /* nothing to resume */
 		CK(kuncoat_ppmd_next(fresh) == -1);
@@ -573,7 +573,7 @@ static void ppmd_api(void)
  * that block ends at once. */
 static int find_empty_block(uint8_t *data, size_t *dn, uint8_t *esc)
 {
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new(NULL);
 	uint64_t rs = 77;
 	unsigned t;
 	int ok = 0;

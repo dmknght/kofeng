@@ -119,10 +119,16 @@ enum kgenome_cfg_x kgenome_cfg_isa_class(const struct kgenome_cfg_isa *isa, cons
 		return KGENOME_CFG_X_BR_COND;
 	case KGENOME_CELL_LOOP:
 		return KGENOME_CFG_X_BR_COND;
+	/* KNOWN DEFECT ADV-FARMODE (2026-12-01, M) [sev M]: kgenome_cfg_isa_class() makes a far jump and a far return an exit: a selector change (0x33 / 0x23) is not followed and the target is not decoded in the new mode.
+	 * Trigger: i386 jmp far 0x33:X, push 0x33; push X; retf; x86-64 retf to 0x23:X. Effect: X is not read, or read in the old mode (5 instructions instead of 3).
+	 * Reproducer: tests/lib/genome/adv_decode.c rows ADV-A5a..c. Fix: follow a far transfer with a constant selector and decode its target with the mode the selector names. */
 	case KGENOME_CELL_JMP:
 		if (in->flags & (KGENOME_CELL_F_INDIRECT | KGENOME_CELL_F_FAR))
 			return is_predicated(isa, in) ? KGENOME_CFG_X_COND_EXIT : KGENOME_CFG_X_EXIT;
 		return KGENOME_CFG_X_BR_JUMP;
+	/* KNOWN DEFECT ADV-PUSHRET (2026-12-01, M) [sev M]: kgenome_cfg_isa_class() makes every ret an exit and call_to() treats `call $+5` as a callee: push X; ret, GetPC and a ret after `add [esp],n` are not read as the jumps they are.
+	 * Trigger: push R; ret / call $+5; pop; add; jmp reg / add dword [esp],2; ret. Effect: the real target is not read (or is a new function), the junk at the return address is read.
+	 * Reproducer: tests/lib/genome/adv_flow.c rows ADV-B2a..c. Fix: rewrite these shapes into a jump in the decode, in one place, before the walk reads them. */
 	case KGENOME_CELL_RET:
 	case KGENOME_CELL_IRET:
 		return is_predicated(isa, in) ? KGENOME_CFG_X_COND_EXIT : KGENOME_CFG_X_EXIT;
@@ -133,12 +139,33 @@ enum kgenome_cfg_x kgenome_cfg_isa_class(const struct kgenome_cfg_isa *isa, cons
 	}
 }
 
+/*
+ * A LINK TO THE PLACE THE PATH GOES ON AT ONLY FETCHES THE PROGRAM COUNTER (owner 2026-12-01: "bal 1f trong crt của MIPS ... theo đúng độ chính xác
+ * của disasm"): `bal 1f` whose target is the instruction after it and its delay slot (MIPS crt1's `bal 1f; nop; 1: ...`, ra = the address of 1f) and a
+ * `jal` to the same place write ra and run on; there is no callee, no function starts there, and no call record. Asked through kgenome_cfg_isa_call,
+ * so every reader that asks "is this a call" (the descent, the graph of one function) has the one answer; the instruction is then an ordinary one
+ * (kgenome_cfg_isa_class: X_NONE), its delay slot runs after it. A DELAY-SLOT architecture only: x86's `call $+5` is the same idiom, but an ET_REL's
+ * call is `e8 00000000` with its relocation in the hole (a call of a symbol that reads as a call to the next instruction), and the descent has no
+ * relocations to tell the two apart; the x86 readers that care (the walk's pc_fetch, cursor.c call_facts, the lineage) each ask for themselves.
+ */
+int kgenome_cfg_isa_pc_fetch(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in)
+{
+	if (!isa->delay_slots || (in->flags & KGENOME_CELL_F_INDIRECT) || in->target_va == KGENOME_BROKEN)
+		return 0;
+	if (in->op != KGENOME_CELL_CALL &&
+	    !(in->op == KGENOME_CELL_JCC && (isa->arch == KGENOME_ARCH_MIPS || isa->arch == KGENOME_ARCH_MIPS64) && (in->cond == 2u || in->cond == 3u)))
+		return 0;
+	return in->target_va == in->at_va + (uint64_t)in->len * (1u + isa->delay_slots);
+}
+
 /* T1T-5 (fixed 2026-11-30): MIPS `bltzal`/`bgezal` and their likely forms (`bal` is `bgezal $0`) link: they write ra and jump to `target`, the decoder gives them as
  * JCC with cond 2 / 3 (mips_branch_class above). Every reader that asks "is this a call" asks here - the object's descent (cfg_obj.c run), the graph of one function
  * (cfg_build.c, whose call records the shape counts, kgenome_cfg_shape_call) - so a call spelled as a branch is one in all of them. A conditional form (bltzal r) is a
  * call that may not happen: the path goes on after it as after any call. */
 int kgenome_cfg_isa_call(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in)
 {
+	if (kgenome_cfg_isa_pc_fetch(isa, in))
+		return 0;
 	if (in->op == KGENOME_CELL_CALL)
 		return 1;
 	return in->op == KGENOME_CELL_JCC && (isa->arch == KGENOME_ARCH_MIPS || isa->arch == KGENOME_ARCH_MIPS64) && (in->cond == 2u || in->cond == 3u);

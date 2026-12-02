@@ -23,21 +23,26 @@
  * leak. The output length is the folder's, which the archive states and the ratio
  * cap has already been applied to by the caller that chose to ask.
  */
-static uint64_t decode_stream(const struct kof_7z_pack *pk, const uint8_t *in,
+static uint64_t decode_stream(struct kof_scanner *sc, const struct kof_7z_pack *pk, const uint8_t *in,
 			      uint8_t *out, uint64_t cap, uint64_t *got)
 {
+	const struct kuncoat_mem mem = { oc_dec_mem_take, oc_dec_mem_give, sc };      /* the model's tables from the ledger (LZMA-MEM-1) */
 	uint64_t n = 0;
 	enum kuncoat_status st;
 
 	*got = 0;
 	if (pk->coder == KOF_7Z_CODER_LZMA2)
-		st = kuncoat_lzma2_decode(in, pk->size, out, cap, &n);
+		st = kuncoat_lzma2_decode_mem(in, pk->size, out, cap, &n, &mem);
+	else if (pk->coder == KOF_7Z_CODER_LZMA && pk->lc < 9u && pk->lp < 5u && pk->pb < 5u)   /* else no props byte spells them */
+		st = kuncoat_lzma_decode_mem((uint8_t)((pk->pb * 5u + pk->lp) * 9u + pk->lc), in, pk->size,
+				     out, cap, &n, &mem);
 	else if (pk->coder == KOF_7Z_CODER_LZMA)
-		st = kuncoat_lzma_decode(pk->lc, pk->lp, pk->pb, in, pk->size,
-				     out, cap, &n);
+		st = KUNCOAT_CORRUPT;
 	else
 		return 0;              /* a coder this build does not have */
 	*got = n;
+	if (st == KUNCOAT_OVER_BUDGET)
+		OC_LIMIT(sc, "a BCJ2 stream's model over the scanner's room");     /* a refusal is said (LZMA-MEM-1) */
 	return st == KUNCOAT_OK || n ? 1u : 0u;
 }
 
@@ -124,7 +129,7 @@ uint64_t oc_unpack_bcj2(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		if (!buf[i])
 			goto done;
 		if (pk[i]->out_size &&
-		    !decode_stream(pk[i], b.p + pk[i]->off, buf[i],
+		    !decode_stream(sc, pk[i], b.p + pk[i]->off, buf[i],
 				   pk[i]->out_size, &len[i]))
 			goto done;
 	}
@@ -280,7 +285,7 @@ uint64_t oc_unpack_mszip(struct kof_scanner *sc,
 	scan_charge(sc, KUNCOAT_INF_WINDOW);
 
 	if (!sc->cache.inf) {
-		sc->cache.inf = malloc(sizeof *sc->cache.inf);
+		sc->cache.inf = oc_keep_take(sc, sizeof *sc->cache.inf, 0);     /* the scanner's, charged once (MEM-2) */
 		if (!sc->cache.inf) {
 			oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 			free(snk.hist);
@@ -441,7 +446,7 @@ uint64_t oc_unpack_lzx_reset(struct kof_scanner *sc,
 		  (unsigned)window_bits, (unsigned long long)skip, (unsigned long long)take);
 
 	if (!sc->cache.lzx) {
-		sc->cache.lzx = malloc(sizeof *sc->cache.lzx);
+		sc->cache.lzx = oc_keep_take(sc, sizeof *sc->cache.lzx, 0);     /* the scanner's, charged once (MEM-2) */
 		if (!sc->cache.lzx) {
 			oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 			return 0;
@@ -553,7 +558,7 @@ uint64_t oc_unpack_lzx(struct kof_scanner *sc,
 
 	b = kof_src_buf(sc->cur.src);
 	if (!sc->cache.lzx) {
-		sc->cache.lzx = malloc(sizeof *sc->cache.lzx);
+		sc->cache.lzx = oc_keep_take(sc, sizeof *sc->cache.lzx, 0);     /* the scanner's, charged once (MEM-2) */
 		if (!sc->cache.lzx) {
 			oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 			return 0;

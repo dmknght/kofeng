@@ -23,6 +23,14 @@
  *      - not closed as a prefix: its sink is discarded, the file with it - the ledger
  *      is given back, the object is marked KOF_BROKEN_LIMIT and spill_full counts it.
  *
+ * THE HOST'S PLACE (kscan_set_spill): a host that knows a secure place on disk hands over a
+ * provider (libkoforbit's kof_spill_dir_*: an unnamed owner-only file in a directory it has
+ * checked). Its files are opened by it and written here; the probe and the refresh above run
+ * unchanged, the RAM answer of the filesystem is refused even though the host named the place,
+ * and the bytes are charged to the scanner's disk account (spill.disk_held, bounded by the
+ * provider's max_bytes) instead of the memory ledger: the place is disk, so a child held there
+ * costs page cache, not the scanner's share. A reached bound drops the object as a full disk does.
+ *
  * CLEANUP CONTRACT: a spill file never has a name on disk. O_TMPFILE where the kernel has it,
  * else mkstemp + unlink in the same breath (Windows: _O_TEMPORARY). Every exit path - a failed
  * write, an early stop, scanner free, a child made from it - ends with the descriptor closed
@@ -90,11 +98,94 @@ static const struct kof_spill_io *io_of(const struct kof_scanner *sc)
 	return sc->spill.io ? sc->spill.io : &REAL;
 }
 
-/* A test's table in place of the real calls; NULL puts them back. */
+/*
+ * THE HOST'S PROVIDER (kscan_set_spill, FIX-MEM 4). Its `open` makes the file, the engine
+ * writes it as it writes its own, and what the place has room for is the smaller of what the
+ * filesystem says, what the host says and what is left of the scanner's disk bound. The RAM
+ * question is still asked of the filesystem (real_space): a provider that answers a tmpfs
+ * descriptor is refused in the probe (spill_ram), named or not.
+ */
+static int host_open(void *user, const char *first)
+{
+	struct kof_scanner *sc = user;
+
+	(void)first;
+	return sc->spill.host_open(sc->spill.host_user);
+}
+
+static int host_space(void *user, int fd, uint64_t *avail, int *ram)
+{
+	struct kof_scanner *sc = user;
+	uint64_t fs = UINT64_MAX, h = 0, left;
+	int known = real_space(NULL, fd, &fs, ram);
+
+	if (!known)
+		fs = UINT64_MAX;
+	if (sc->spill.host_space && sc->spill.host_space(sc->spill.host_user, fd, &h)) {
+		known = 1;
+		if (h < fs)
+			fs = h;
+	}
+	left = oc_spill_room(sc);
+	if (left != UINT64_MAX) {
+		known = 1;
+		if (left < fs)
+			fs = left;
+	}
+	*avail = fs;
+	return known;
+}
+
+void kof_scan_spill_host(struct kof_scanner *sc, int (*open)(void *user),
+			 int (*space)(void *user, int fd, uint64_t *avail), uint64_t max_bytes, void *user)
+{
+	sc->spill.hosted = open != NULL;
+	sc->spill.host_open = open;
+	sc->spill.host_space = space;
+	sc->spill.host_user = user;
+	sc->spill.disk_max = open ? max_bytes : 0u;
+	sc->spill.host_io = (struct kof_spill_io){ host_open, real_write, host_space, sc };
+	sc->spill.io = open ? &sc->spill.host_io : NULL;
+	sc->spill.state = 0;
+}
+
+/* A test's table in place of the real calls; NULL puts back the host's or the real ones. */
 void kof_scan_spill_hook(struct kof_scanner *sc, const struct kof_spill_io *io)
 {
-	sc->spill.io = io;
+	sc->spill.io = io ? io : sc->spill.hosted ? &sc->spill.host_io : NULL;
 	sc->spill.state = 0;
+}
+
+/* What the host's disk bound still lets this scanner's spill files hold; UINT64_MAX when
+ * there is no bound (no provider, or one that set none). */
+uint64_t oc_spill_room(const struct kof_scanner *sc)
+{
+	if (!sc->spill.hosted || !sc->spill.disk_max)
+		return UINT64_MAX;
+	return sc->spill.disk_max > sc->spill.disk_held ? sc->spill.disk_max - sc->spill.disk_held : 0u;
+}
+
+/* Bytes now in a spill file: the provider's disk account, or the memory ledger when the place is
+ * the engine's own (it may be a RAM filesystem the host named, see kof_scan_option.scratch_dir). */
+void oc_spill_charge(struct kof_scanner *sc, uint64_t n)
+{
+	if (sc->spill.hosted)
+		sc->spill.disk_held += n;
+	else
+		scan_charge(sc, n);
+}
+
+void oc_spill_release(struct kof_scanner *sc, uint64_t n)
+{
+	if (sc->spill.hosted)
+		sc->spill.disk_held -= n < sc->spill.disk_held ? n : sc->spill.disk_held;
+	else
+		oc_scan_release(sc, n);
+}
+
+void oc_spill_release_cb(void *sc, uint64_t n)
+{
+	oc_spill_release(sc, n);
 }
 
 static void probe(struct kof_scanner *sc)
@@ -112,7 +203,7 @@ static void probe(struct kof_scanner *sc)
 	}
 	known = io->space(io->user, fd, &avail, &ram);
 	close(fd);
-	if (ram && !sc->scratch) {
+	if (ram && (!sc->scratch || sc->spill.hosted)) {
 		sc->spill.why = KOF_SPILL_RAM;
 		return;
 	}
@@ -187,6 +278,8 @@ int oc_spill_write(struct kof_scanner *sc, const void *p, uint64_t n)
 		}
 		sc->spill.since = 0;
 	}
+	if (n > oc_spill_room(sc))
+		ok = 0;                 /* the host's disk bound: the object is dropped whole, as on a full disk */
 	if (ok && !io->write(io->user, sc->sink.fd, p, n))
 		ok = 0;
 	if (!ok) {

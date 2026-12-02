@@ -30,6 +30,7 @@
 
 #include <kgenome_status.h>
 #include <genotype/image/funcs.h>
+#include <kgenome_budget.h>
 
 enum kgenome_script_isl_layer {
 	KGENOME_SCRIPT_ISL_SERVER = 0,
@@ -82,6 +83,9 @@ struct kgenome_script_parts_req {
 	uint32_t       want;            /* KGENOME_SCRIPT_PART_* */
 	const uint8_t *in;
 	uint64_t       n;
+	/* APPENDED (RP-L1, 2026-12-01): the caller's ledger the lex's working text is charged to while the parts are made (NULL: none); a refusal
+	 * leaves both parts KGENOME_OVER_BUDGET */
+	struct kgenome_ledger *led;
 };
 
 struct kgenome_script_parts {

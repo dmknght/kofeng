@@ -33,6 +33,7 @@ struct sub_rec {
 };
 
 struct oc_consts {
+	struct kof_scanner *sc;         /* whose ledger holds the table and the arena (their capacities are the amount: oc_consts_free) */
 	uint32_t lang;
 	struct sub_rec *r;
 	uint32_t n, cap;
@@ -56,16 +57,15 @@ static void on_range(struct oc_consts *a, uint64_t off, uint64_t len, const uint
 		return;
 	}
 	if (a->n == a->cap) {
-		/* KNOWN DEFECT REV-D8c (2026-10-25, Inference) [sev L]: [narrowed 2026-10-28: the doubling is overflow-guarded, kof_cap_double] the sub_rec table is not charged to the scanner's ledger.
-		 * Trigger: a hostile script/object with a very large table (bounded by the input, not by the ledger). Effect: resident bytes above the cap by the table. Reproducer: none (read).
-		 * Fix: scan_charge the growth and oc_scan_release it where the table is freed. */
 		uint32_t nc = kof_cap_double(a->cap, 16u);
-		struct sub_rec *nr = nc ? realloc(a->r, (size_t)nc * sizeof *nr) : NULL;
+		const uint64_t more = (uint64_t)(nc - a->cap) * sizeof *a->r;          /* charged to the scan's ledger first (REV-D8c) */
+		struct sub_rec *nr = nc && more <= oc_scan_room(a->sc) ? realloc(a->r, (size_t)nc * sizeof *nr) : NULL;
 
 		if (!nr) {
 			a->fail = 1;
 			return;
 		}
+		scan_charge(a->sc, more);
 		a->r = nr;
 		a->cap = nc;
 	}
@@ -75,11 +75,12 @@ static void on_range(struct oc_consts *a, uint64_t off, uint64_t len, const uint
 
 		while (nc < a->an + n)
 			nc *= 2u;
-		na = realloc(a->arena, (size_t)nc);
+		na = nc - a->acap <= oc_scan_room(a->sc) ? realloc(a->arena, (size_t)nc) : NULL;
 		if (!na) {
 			a->fail = 1;
 			return;
 		}
+		scan_charge(a->sc, nc - a->acap);
 		a->arena = na;
 		a->acap = nc;
 	}
@@ -105,11 +106,12 @@ void oc_consts_on_head(void *u, uint64_t off, uint64_t len, const uint8_t *val, 
 	on_range(u, off, len, val, n, 1);
 }
 
-struct oc_consts *oc_consts_new(const struct kof_scanner *sc, uint32_t lang, uint64_t n)
+struct oc_consts *oc_consts_new(struct kof_scanner *sc, uint32_t lang, uint64_t n)
 {
 	struct oc_consts *c = calloc(1, sizeof *c);
 
 	if (c) {
+		c->sc = sc;
 		c->lang = lang;
 		c->room = oc_script_dec_room(sc, n);
 	}
@@ -120,6 +122,7 @@ void oc_consts_free(struct oc_consts *c)
 {
 	if (!c)
 		return;
+	oc_scan_release(c->sc, (uint64_t)c->cap * sizeof *c->r + c->acap);
 	free(c->r);
 	free(c->arena);
 	free(c);

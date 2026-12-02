@@ -215,7 +215,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 
 	if (method == KUNCOAT_METHOD_DEFLATE) {
 		if (!sc->cache.inf) {
-			sc->cache.inf = malloc(sizeof *sc->cache.inf);
+			sc->cache.inf = oc_keep_take(sc, sizeof *sc->cache.inf, 0);     /* the scanner's, charged once (MEM-2) */
 			if (!sc->cache.inf) {
 				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 				return 0;
@@ -246,7 +246,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 		uint64_t got = 0;
 
 		if (!sc->cache.lzw) {
-			sc->cache.lzw = malloc(sizeof *sc->cache.lzw);
+			sc->cache.lzw = oc_keep_take(sc, sizeof *sc->cache.lzw, 0);     /* the scanner's, charged once (MEM-2) */
 			if (!sc->cache.lzw) {
 				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 				return 0;
@@ -271,7 +271,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 		uint64_t got = 0;
 
 		if (!sc->cache.bz) {
-			sc->cache.bz = malloc(sizeof *sc->cache.bz);
+			sc->cache.bz = oc_keep_take(sc, sizeof *sc->cache.bz, 0);     /* the scanner's, charged once (MEM-2) */
 			if (!sc->cache.bz) {
 				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 				return 0;
@@ -307,7 +307,7 @@ uint64_t oc_unpack(const struct kof_obj_ctx *ctx, uint32_t method,
 		if (!out_hint)
 			return 0;
 		if (!sc->cache.lzh) {
-			sc->cache.lzh = malloc(sizeof *sc->cache.lzh);
+			sc->cache.lzh = oc_keep_take(sc, sizeof *sc->cache.lzh, 0);     /* the scanner's, charged once (MEM-2) */
 			if (!sc->cache.lzh) {
 				oc_scan_broken(sc, KOF_BROKEN_LIMIT);
 				return 0;

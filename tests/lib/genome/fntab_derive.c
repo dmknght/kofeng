@@ -481,8 +481,9 @@ static void t_walk(void)
 	kgenome_diag_walk_free(wk);
 }
 
-/* The bound of memory of the derivation (KGENOME_FNTAB_DERIVE_BYTES): an undeclared extent whose map alone (five bytes a byte) is over it derives nothing and
- * says so (P_DERIVE_CAP, state OVER_BUDGET); the code stays one NONE unit. Just under it: the derivation runs. */
+/* The bound of memory of the derivation (KGENOME_FNTAB_DERIVE_BYTES): an undeclared extent whose map would be over it (five bytes a byte) is read until the
+ * bound fires and says so (P_DERIVE_CAP, state OVER_BUDGET), keeping the functions derived before it. FLIP 2026-12-01 (ADV-F3: the map is made a page at a
+ * time as the descent reaches it): it derived nothing and the code stayed one NONE unit. Just under it: the derivation runs whole. */
 static void t_cap(void)
 {
 	const size_t big = (size_t)(KGENOME_FNTAB_DERIVE_BYTES / 5u) + 0x1000u, small = 0x10000u;
@@ -516,14 +517,13 @@ static void t_cap(void)
 		CK(n && kgenome_elf_image_parse(kof_buf_make(b, n), &ei, &obj));
 		obj.file_header = &ei;
 		kgenome_diag_funcs_of(&obj, b, n, &fs);
-		/* FLIP 2026-11-30 (no NO_META case): the small text is one DERIVED function over all of it, nothing undeclared: COMPLETE. The big one must say
-		 * the cut (P_DERIVE_CAP, OVER_BUDGET): T1-D6 (M), today the walk's descent is refused before its first instruction and the table says nothing */
+		/* FLIP 2026-11-30 (no NO_META case): the small text is one DERIVED function over all of it, nothing undeclared: COMPLETE. The big one says
+		 * the cut (P_DERIVE_CAP, OVER_BUDGET) and keeps what was derived before it (ADV-F3, 2026-12-01) */
 		if (w)
 			CK(fs.n == 1 && fs.v[0].trust == KGENOME_FN_TRUST_DERIVED && fs.v[0].len == n_text && !(fs.partial & KGENOME_FNTAB_P_DERIVE_CAP) &&
 			   fs.state == KGENOME_FNTAB_COMPLETE);
 		else
-			CK(fs.n == 1 && fs.v[0].trust == KGENOME_FN_TRUST_NONE && fs.v[0].len == n_text && (fs.partial & KGENOME_FNTAB_P_DERIVE_CAP) &&
-			   fs.state == KGENOME_FNTAB_OVER_BUDGET);
+			CK(fs.n >= 1 && fs.v[0].trust == KGENOME_FN_TRUST_DERIVED && (fs.partial & KGENOME_FNTAB_P_DERIVE_CAP) && fs.state == KGENOME_FNTAB_OVER_BUDGET);
 		kgenome_funcs_free(&fs);
 	}
 	free(b);

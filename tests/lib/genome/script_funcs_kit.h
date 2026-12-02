@@ -40,7 +40,7 @@ static int sf_run_lang(uint32_t lang, const uint8_t *p, size_t n, struct kgenome
 	int ok;
 
 	memset(l, 0, sizeof *l);
-	if (!kgenome_script_text_make(lang, 0, p, n, &t))
+	if (!kgenome_script_text_make(lang, 0, p, n, &t, NULL))
 		return 0;
 	ok = SF_STRAT(&t, l);
 	kgenome_script_text_free(&t);

@@ -18,6 +18,7 @@
 #include "scanners/scan.h"
 #include "analyzers/parsers/kofformat.h"
 #include "kofcore/kofplatform.h"
+#include "kofcore/kofdebug.h"
 #include "verdictor/catnames.h"
 
 /*
@@ -52,6 +53,7 @@ kof_engine *keng_open(const char *db_path)
 	memset(&opt, 0, sizeof opt);
 	opt.budget = b;
 	before = kof_heap_in_use();
+	KOF_MEM_TRACE("db load: begin %s, engine cap %llu", db_path, (unsigned long long)KOF_ENGINE_MEM_CAP);
 	e = kof_db_load_opt(db_path, &opt);
 	if (!e) {
 		free(b);
@@ -61,6 +63,8 @@ kof_engine *keng_open(const char *db_path)
 	e->budget = b;
 	e->budget->db = after > before ? after - before : 0;
 	(void)kof_budget_charge(e->budget, e->budget->db);
+	KOF_MEM_TRACE("db load: end, %llu bytes of heap kept and charged, engine ledger used %llu", (unsigned long long)e->budget->db,
+		      (unsigned long long)atomic_load(&e->budget->used));
 	/* The names the database carries answer from the first scan; a host that names catalog directories adds to and overrides them. */
 	(void)names_make(e, NULL, NULL);
 	return e;
@@ -533,6 +537,12 @@ void kscan_free(kof_scanner *sc)
 void kscan_trim(kof_scanner *sc, unsigned flags)
 {
 	kof_scan_trim(sc, flags);
+}
+
+void kscan_set_spill(kof_scanner *sc, const struct kof_spill_provider *p)
+{
+	if (sc)
+		kof_scan_spill_host(sc, p ? p->open : NULL, p ? p->space : NULL, p ? p->max_bytes : 0u, p ? p->user : NULL);
 }
 
 const struct kof_stats *kscan_stats(const kof_scanner *sc)

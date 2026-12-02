@@ -285,6 +285,8 @@ void sx_lib_facts(struct kof_scanner *sc, struct kof_obj_ctx *ctx,       kof_buf
 uint32_t sx_declared_resolve_scan(const struct kof_obj_ctx *ctx, uint32_t scan_mask,
 				  struct kof_range *out, uint32_t max_out);
 uint32_t sx_regions_present(const struct kof_obj_ctx *ctx, uint32_t wanted);
+/* The regions KOF_SCAN_ALL ("anywhere in the object") stands for in this object's parse: every region its parser offers (scan_facts.c). */
+uint32_t sx_regions_of_all(const struct kof_obj_ctx *ctx);
 uint32_t sx_sym_halves_present(const struct kof_obj_ctx *ctx, uint32_t wanted);
 void sx_dense_code_unread(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 struct kof_scan_cut;

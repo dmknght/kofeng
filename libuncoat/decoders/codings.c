@@ -23,6 +23,9 @@ static int hex_skip(uint8_t c)
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == ':' || c == ',';
 }
 
+/* KNOWN DEFECT PLAN-B64LONE (2026-12-01, M) [sev M]: b64_read answers OK when the text ends with one lone sextet (a digit count of 1 mod 4), which no encoder writes.
+ * Trigger: any base64 text whose digit count is 1 mod 4, e.g. "Q". Effect: KUNCOAT_OK, the lone 6 bits silently dropped (704 of 704 texts measured).
+ * Reproducer: tests/lib/uncoat/plan/plan_uncoat_contract.c row PLAN-3.15a. Fix: after the loop, `have == 6` (a lone digit) is TRUNCATED */
 static kuncoat_st_t b64_read(const struct kuncoat_step *s, const uint8_t *in, uint64_t n,
 		     uint8_t *out, uint64_t cap, uint64_t *w)
 {

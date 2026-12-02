@@ -389,7 +389,7 @@ static size_t decode(struct kuncoat_ppmd *m, int order, uint64_t asked, const ui
 static void t_roundtrip(void)
 {
 	static const int orders[] = { 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64 };
-	struct kuncoat_ppmd *me = kuncoat_ppmd_new(), *md = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *me = kuncoat_ppmd_new(NULL), *md = kuncoat_ppmd_new(NULL);
 	unsigned k, o, ok = 0, all = 0;
 	uint64_t big_stream = 0;
 
@@ -432,7 +432,7 @@ static void t_roundtrip(void)
 /* a cut stream ends the decode cleanly, and what it gave is the plaintext's own prefix */
 static void t_cuts(void)
 {
-	struct kuncoat_ppmd *me = kuncoat_ppmd_new(), *md = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *me = kuncoat_ppmd_new(NULL), *md = kuncoat_ppmd_new(NULL);
 	size_t n, m, k, bad = 0, past = 0;
 
 	if (!me || !md) {
@@ -468,7 +468,7 @@ static void t_cuts(void)
 /* flips and noise: bounded, deterministic */
 static void t_hostile(void)
 {
-	struct kuncoat_ppmd *me = kuncoat_ppmd_new(), *md = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *me = kuncoat_ppmd_new(NULL), *md = kuncoat_ppmd_new(NULL);
 	static uint8_t bent[1 << 14], again[1 << 17];
 	size_t n, m, i, same = 0, total = 0;
 	unsigned order;
@@ -513,7 +513,7 @@ static void t_hostile(void)
 /* the coder restarts at a new offset over the model built so far */
 static void t_continue(void)
 {
-	struct kuncoat_ppmd *me = kuncoat_ppmd_new(), *md = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *me = kuncoat_ppmd_new(NULL), *md = kuncoat_ppmd_new(NULL);
 	struct enc e1, e2;
 	static uint8_t part1[1 << 15], part2[1 << 15];
 	size_t n, h, i;
@@ -551,7 +551,7 @@ static void t_continue(void)
 		CK(kuncoat_ppmd_next(md) == plain[i], "decoded second half symbol %zu", i);
 	/* a model that was never started cannot be resumed */
 	{
-		struct kuncoat_ppmd *fresh = kuncoat_ppmd_new();
+		struct kuncoat_ppmd *fresh = kuncoat_ppmd_new(NULL);
 
 		CK(fresh && !kuncoat_ppmd_resume(fresh, zero, sizeof zero, 0), "resume without a model is refused");
 		CK(kuncoat_ppmd_next(fresh) == -1, "next without a model is -1");
@@ -565,7 +565,7 @@ static void t_continue(void)
 
 static void t_refusals(void)
 {
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new(NULL);
 	static const uint8_t in[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
 
 	if (!m) {

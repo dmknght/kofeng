@@ -94,7 +94,11 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 		st = kgenome_cfg_obj_build(&rq, &g[pass]);
 		FZ_CHECK(c, st == KGENOME_OK || st == KGENOME_NOMEM, "build: a status the call cannot give here");
 	}
-	FZ_CHECK(c, digest(&g[0]) == digest(&g[1]), "two builds of the same bytes differ");
+	/* FZ-1 (2026-12-01, M, cause found): on a run with the k-th allocation failing (c->failk, every 8th iteration) the refusal falls in ONE of the
+	 * two builds, which then answers NOMEM with an empty product: "two builds differ" was the driver's injected refusal, not a nondeterminism of
+	 * cfg_obj (replay: seed 1, iter 91). The two builds are compared when both answered the same status. */
+	FZ_CHECK(c, g[0].status != g[1].status || digest(&g[0]) == digest(&g[1]), "two builds of the same bytes differ");
+	FZ_CHECK(c, !c->failk ? g[0].status == g[1].status : 1, "two builds of the same bytes answered different statuses with nothing refused");
 	for (i = 0; i < g[0].n_b; i++) {
 		const struct kgenome_cfg_obj_block *b = &g[0].b[i];
 

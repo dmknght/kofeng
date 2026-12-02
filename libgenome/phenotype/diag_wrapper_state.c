@@ -21,17 +21,68 @@ int kgenome_diag_wrapper_charge(struct kgenome_diag_wrapper_ctx *c, uint64_t n)
 
 /* ---- the symbolic state ------------------------------------------------- */
 
+void kgenome_diag_wrapper_frame_init(struct kgenome_diag_wrapper_frame *f)
+{
+	memset(f, 0, sizeof *f);
+}
+
+void kgenome_diag_wrapper_frame_free(struct kgenome_diag_wrapper_frame *f)
+{
+	free(f->slot);
+	f->slot = NULL;
+	f->cap_slot = 0;
+}
+
 void kgenome_diag_wrapper_frame_reset(struct kgenome_diag_wrapper_frame *f)
 {
 	memset(f, 0, offsetof(struct kgenome_diag_wrapper_frame, slot));
 }
 
-/* A copy of a state: what is above the slot table, and the slots in use. */
-void kgenome_diag_wrapper_frame_copy(struct kgenome_diag_wrapper_frame *dst, const struct kgenome_diag_wrapper_frame *src)
+/* Room for `n` slots in the frame's table: doubling from KGENOME_DIAG_WRAPPER_SLOTS_MIN, each growth charged to the scan's ledger, never past
+ * KGENOME_DIAG_WRAPPER_SLOTS_MAX. 0 when it cannot grow (the cap, the ledger, memory): the caller keeps what it has. */
+static int slot_room(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag_wrapper_frame *f, uint32_t n)
 {
+	uint32_t nc;
+	struct kgenome_diag_wrapper_slot *g;
+
+	if (n <= f->cap_slot)
+		return 1;
+	if (n > KGENOME_DIAG_WRAPPER_SLOTS_MAX)
+		return 0;
+	for (nc = f->cap_slot ? f->cap_slot : KGENOME_DIAG_WRAPPER_SLOTS_MIN; nc < n; nc *= 2u)
+		;
+	if (nc > KGENOME_DIAG_WRAPPER_SLOTS_MAX)
+		nc = KGENOME_DIAG_WRAPPER_SLOTS_MAX;
+	if (!kgenome_diag_wrapper_charge(c, (uint64_t)(nc - f->cap_slot) * sizeof *g))
+		return 0;
+	g = realloc(f->slot, (size_t)nc * sizeof *g);
+	if (!g) {
+		kgenome_ledger_release(&c->s->led, (uint64_t)(nc - f->cap_slot) * sizeof *g);
+		c->charged -= (uint64_t)(nc - f->cap_slot) * sizeof *g;
+		kgenome_diag_note(c->s, KGENOME_NOMEM);
+		return 0;
+	}
+	f->slot = g;
+	f->cap_slot = nc;
+	return 1;
+}
+
+/* A copy of a state: what is above the slot table, and the slots in use (the destination's table grows to hold them; what it cannot hold
+ * is the oldest the source kept, and the scan says TRUNCATED, as a full table does). */
+void kgenome_diag_wrapper_frame_copy(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag_wrapper_frame *dst,
+				     const struct kgenome_diag_wrapper_frame *src)
+{
+	uint32_t n = src->n_slot;
+
 	memcpy(dst, src, offsetof(struct kgenome_diag_wrapper_frame, slot));
-	memcpy(dst->slot, src->slot, (size_t)src->n_slot * sizeof src->slot[0]);
-	/* A full table is a ring: every slot is live, and `next` is in the header. */
+	if (n > dst->cap_slot && !slot_room(c, dst, n)) {
+		kgenome_diag_note(c->s, KGENOME_TRUNCATED);
+		n = dst->cap_slot;
+		dst->n_slot = n;
+		dst->next = 0;
+	}
+	if (n)
+		memcpy(dst->slot, src->slot, (size_t)n * sizeof src->slot[0]);
 }
 
 static struct kgenome_diag_wrapper_slot *slot_find(struct kgenome_diag_wrapper_frame *f, int32_t off)
@@ -54,17 +105,20 @@ void kgenome_diag_wrapper_slot_put(struct kgenome_diag_wrapper_ctx *c, struct kg
 	}
 	if (v.t == KGENOME_DIAG_WRAPPER_V_UNK)
 		return;                 /* nothing to remember */
-	if (f->n_slot < KGENOME_DIAG_WRAPPER_SLOTS) {
+	if (f->n_slot < f->cap_slot || slot_room(c, f, f->n_slot + 1u)) {
 		f->slot[f->n_slot].off = off;
 		f->slot[f->n_slot++].v = v;
 		return;
 	}
-	/* THE FRAME HOLDS MORE LIVE SLOTS THAN KGENOME_DIAG_WRAPPER_SLOTS: the oldest is overwritten,
-	 * which can be a link missed - said, not silent. */
+	if (!f->cap_slot) {
+		kgenome_diag_note(c->s, KGENOME_TRUNCATED);     /* no table at all: nothing is kept, and it is said */
+		return;
+	}
+	/* THE TABLE COULD NOT GROW (its cost bound, the ledger, memory): the oldest is overwritten, which can be a link missed - said. */
 	kgenome_diag_note(c->s, KGENOME_TRUNCATED);
 	f->slot[f->next].off = off;
 	f->slot[f->next].v = v;
-	f->next = (f->next + 1u) % KGENOME_DIAG_WRAPPER_SLOTS;
+	f->next = (f->next + 1u) % f->cap_slot;
 }
 
 struct kgenome_diag_wrapper_val kgenome_diag_wrapper_slot_get(struct kgenome_diag_wrapper_frame *f, int32_t off)

@@ -279,6 +279,11 @@ int dash_has_header(const struct object *ob)
 
 /* The format block, for an object that has one: the parse is the engine's, and a normalised view's header is its
  * parent's over bytes that moved, so it has none. An empty block (n == 0, no heading) otherwise. */
+/* KNOWN DEFECT GOLDEN-1 (2026-12-01, R) [sev L]: three golden screens fail on main before every merge (make gate): page_syndromes (38 lines),
+ * hex_context_menu (14 lines), and golden_required_rows_are_present finds the forbidden row 'Detection' in run1_norm_dash_overview.txt, which no
+ * string of kofexamine draws any more: that golden file is stale (not re-made when the row was dropped); the other two: cause not read. Trigger:
+ * make gate / tests/tui/t_golden.py. Effect: three known fails every gate carries, a real regression there would hide among them. Reproducer: make
+ * gate on main. Fix: re-make the three files from the current viewer with `allow golden <name>`, after the owner reads the diff. */
 void dash_header(const struct object *ob, struct dash_block *b)
 {
 	memset(b, 0, sizeof *b);

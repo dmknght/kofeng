@@ -26,7 +26,7 @@ int main(void)
 {
 	static uint8_t in[2003];
 	unsigned seed, again = 0, models = 0, bad = 0;
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new(NULL);
 
 	if (!m) {
 		printf("ppmd_latch: out of memory\n");

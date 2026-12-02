@@ -115,6 +115,7 @@ static int child_close(const struct kof_obj_ctx *ctx)
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	struct kof_objsrc *kid;
 	uint64_t held;
+	int on_disk = 0;          /* the bytes are in the host provider's file: charged to its disk account */
 	uint32_t cut;
 
 	if (!sc->cur.src)
@@ -290,13 +291,25 @@ static int child_close(const struct kof_obj_ctx *ctx)
 	if (sc->sink.fd >= 0) {
 		if (!oc_sink_spill(sc))
 			return 0;
+		on_disk = sc->spill.hosted;
 		held = sc->sink.spilled;
 		kid = kof_src_fd(sc->sink.fd, sc->sink.spilled);
 		sc->sink.fd = -1;
 		sc->sink.spilled = 0;
 		KOF_TRACE("[child] close: %llu byte(s) held, spilled to a file\n", (unsigned long long)held);
 	} else {
-		held = sc->sink.len;
+		/* the child holds its bytes and no more: the capacity past them goes back, to the allocator and to the ledger (MEM-0) */
+		if (sc->sink.mem && sc->sink.cap > sc->sink.len) {
+			uint8_t *fit = sc->sink.len ? realloc(sc->sink.mem, sc->sink.len) : NULL;
+
+			if (fit || !sc->sink.len) {
+				if (fit)
+					sc->sink.mem = fit;
+				oc_scan_release(sc, sc->sink.cap - sc->sink.len);
+				sc->sink.cap = sc->sink.len;
+			}
+		}
+		held = sc->sink.cap;
 		kid = kof_src_heap(sc->sink.mem, sc->sink.len);
 		sc->sink.mem = NULL;
 		sc->sink.cap = 0;
@@ -336,10 +349,13 @@ static int child_close(const struct kof_obj_ctx *ctx)
 		KOF_TRACE("[child] close: the constructor failed on %llu charged byte(s), the object is gone\n",
 			  (unsigned long long)held);
 		oc_scan_broken(sc, KOF_BROKEN_LIMIT);
-		oc_scan_release(sc, held);
+		if (on_disk)
+			oc_spill_release(sc, held);
+		else
+			oc_scan_release(sc, held);
 		return 0;
 	}
-	kof_src_on_free(kid, oc_scan_release_cb, sc);
+	kof_src_on_free(kid, on_disk ? oc_spill_release_cb : oc_scan_release_cb, sc);
 	/* An entry that met its own bound carries the fact itself - see oc_entry_cut. */
 	if (cut)
 		kof_src_mark_cut(kid, cut);
@@ -797,42 +813,22 @@ static uint64_t root_want(const struct kof_scanner *sc, uint64_t *gram_out)
 void kof_scan_root_share(struct kof_scanner *sc)
 {
 	struct kof_budget *b = sc->eng->budget;
-	uint64_t gram, want, room, share;
+	uint64_t gram;
 	uint32_t bits;
 
 	if (!b || !sc->root_fixed)
 		return;
 	kof_scan_root_release(sc);
-	want = root_want(sc, &gram);
-	/* The file in hand is part of this scanner's fair share, not on top of it: charged on
-	 * top, the scanners that took their share last were left a sliver (16 jobs on the corpus:
-	 * 40 objects Limit reached became 93, and which ones depended on timing). */
-	want = want > sc->file_held ? want - sc->file_held : 0;
+	(void)root_want(sc, &gram);
 	/*
-	 * NOT MORE THAN THE LEDGER CAN USE. resident_max, just below, is the smaller of the
-	 * allowance and this share, so a share past the allowance is held from the engine and
-	 * used by nothing. A lone scanner took the whole fair share all the same - 490 of 512
-	 * MiB for a 64 KiB object whose allowance is 128 - and the scanners the host made while
-	 * it scanned took what was left: a chain of four, each made inside the previous one's
-	 * scan beside an idle one, wanted 1/2 + 1/3 + 1/4 + 1/5 of the room and the fourth was
-	 * refused or starved (scan_share.c, formerly ROOT_SHARE_TAKES_ALL_ROOM). Capped, the
-	 * ceiling of every object is the same number as before - resident_max is unchanged by
-	 * construction, and so is every limit cut from it (obj_cap, the diagnose walk) - and
-	 * what the object could not use stays in the budget. The allowance is the host's own
-	 * (max_resident_bytes, divided among a parallel walk's workers), or 128 MiB.
+	 * NOTHING OF THE TREE IS RESERVED (MEM-3, 2026-12-02): the tree takes from the engine's cap as it charges (oc_scan_charge_) and gives back as
+	 * it releases, and its ceiling is its own allowance - the host's, or 128 MiB - not a share cut by the scanners alive. Only the presence table
+	 * is taken here, sized from the fair share (an eighth, 1 to 32 MiB), because the matcher builds it at the first object that wants it.
 	 */
-	if (want > sc->ledger.resident_max)
-		want = sc->ledger.resident_max;
-	room = kof_budget_room(b);
-	share = want;
-	if (room < share + gram)
-		share = room > gram ? room - gram : 0;
-	if (kof_budget_charge(b, share + gram))
-		sc->root_held = share + gram;
+	if (kof_budget_charge(b, gram))
+		sc->root_held = gram;
 	else
-		share = 0;
-	if (share < sc->ledger.resident_max)
-		sc->ledger.resident_max = share ? share : 1u;
+		gram = 0;
 	/* the presence table's cap: 2 bytes a stamp, so 2^(bits+1) <= gram */
 	for (bits = 12u; bits < 24u && (1ull << (bits + 2u)) <= gram; bits++)
 		;
@@ -897,6 +893,53 @@ void kof_scan_root_release(struct kof_scanner *sc)
 void kof_scan_scratch(struct kof_scanner *sc, const struct kof_scan_option *opt)
 {
 	sc->scratch = opt->scratch_dir && *opt->scratch_dir ? opt->scratch_dir : NULL;
+}
+
+/*
+ * WHAT THE SCANNER KEEPS FROM OBJECT TO OBJECT IS CHARGED ONCE, TO THE ENGINE'S BUDGET, WHEN IT IS TAKEN, AND GIVEN BACK WHEN IT IS FREED
+ * (MEM-2, 2026-12-02; owner: "tự tính lại buffer -> sai với thiết kế"). The kept buffers (the symbol block, the view's declared symbols, the graph
+ * block, the lineage blocks), the decoders' states and the views were charged again at every tree's start (the kept buffers: a tree's room depended
+ * on what the scanner had scanned before, 14 KB alone and 3.76 MB in a batch for the same file) or pre-charged as a round 12 MiB whatever was held.
+ * They are the scanner's, not a tree's, so they are the engine's to count: no tree starts with them.
+ */
+void *oc_keep_take(struct kof_scanner *sc, size_t n, int zero)
+{
+	void *p;
+
+	if (sc->eng->budget && !kof_budget_charge(sc->eng->budget, n))
+		return NULL;
+	p = zero ? calloc(1, n) : malloc(n);
+	if (!p && sc->eng->budget)
+		kof_budget_release(sc->eng->budget, n);
+	return p;
+}
+
+void oc_keep_give(struct kof_scanner *sc, void *p, size_t n)
+{
+	if (!p)
+		return;
+	free(p);
+	if (sc->eng->budget)
+		kof_budget_release(sc->eng->budget, n);
+}
+
+/* A kept buffer grew from `was` to `now` bytes inside a routine that could not ask first: charged as held, and past the cap the object says a
+ * bound fired (the next charge is refused until the scanner gives back). */
+void oc_kept_grew(struct kof_scanner *sc, uint64_t was, uint64_t now)
+{
+	if (now <= was || !sc->eng->budget)
+		return;
+	if (!kof_budget_charge(sc->eng->budget, now - was)) {
+		OC_LIMIT(sc, "a kept buffer grew past the engine's cap");
+		kof_budget_charge_held(sc->eng->budget, now - was);
+	}
+}
+
+/* Give back what a kept buffer of `n` bytes was charged (it is freed by the caller). */
+void oc_kept_give(struct kof_scanner *sc, uint64_t n)
+{
+	if (sc->eng->budget && n)
+		kof_budget_release(sc->eng->budget, n);
 }
 
 /*
@@ -989,20 +1032,14 @@ void kof_scan_budget(struct kof_scanner *sc, uint64_t obj_size,
 	sc->ledger.emu_insn_left = oc_emu_tree_insn(obj_size, opt->max_emu_insn);
 	sc->ledger.emu_floor_left = KOF_SCAN_EMU_FLOOR_RUNS;
 	sc->ledger.meta_work_left = KOF_SCAN_META_WORK;
-	sc->ledger.resident = 0;
+	/* what the last tree left charged goes back to the engine with it (MEM-3: the tree's bytes are the engine's count too); what the scanner
+	 * keeps is the engine's, not the tree's (oc_keep_take, MEM-2) */
+	oc_scan_release(sc, sc->ledger.resident);
 	sc->ledger.names = 0;
 	sc->ledger.names_max = KOF_SCAN_NAMES;
 	sc->ledger.resident_max = opt->max_resident_bytes ? opt->max_resident_bytes
 						   : (128ull << 20);
-	/*
-	 * SHARED OUT AMONG THE WORKERS OF A PARALLEL WALK, the given allowance or the
-	 * built-in one alike (see kof_scan_option.resident_per_scanner), and floored.
-	 */
-	if (sc->share > 1u && !opt->resident_per_scanner) {
-		sc->ledger.resident_max /= sc->share;
-		if (sc->ledger.resident_max < KOF_SHARE_MIN)
-			sc->ledger.resident_max = KOF_SHARE_MIN;
-	}
+	/* (MEM-3: the ceiling is not divided among a parallel walk's scanners any more: they take from the engine's cap by need, oc_scan_room) */
 	kof_scan_scratch(sc, opt);
 	kof_scan_root_share(sc);
 	/*
@@ -1058,7 +1095,8 @@ void kof_scan_kids_reset(struct kof_scanner *sc)
  */
 void kof_scan_sink_discard(struct kof_scanner *sc)
 {
-	oc_scan_release(sc, sc->sink.len + sc->sink.spilled);
+	oc_scan_release(sc, sc->sink.mem ? sc->sink.cap : 0u);   /* a buffer is charged by its capacity (MEM-0) */
+	oc_spill_release(sc, sc->sink.spilled);
 	free(sc->sink.mem);
 	sc->sink.mem = NULL;
 	sc->sink.len = sc->sink.cap = 0;

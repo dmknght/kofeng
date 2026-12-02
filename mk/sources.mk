@@ -87,7 +87,8 @@ ANTARC_SRC := libkoforbit/antarc/aproc.c \
               libkoforbit/antarc/afan.c \
               libkoforbit/antarc/apev.c \
               libkoforbit/antarc/amon.c \
-              libkoforbit/antarc/afid.c
+              libkoforbit/antarc/afid.c \
+              libkoforbit/antarc/aspill.c
 
 ifeq ($(NATIVE_OS),windows)
 ANTARC_INC :=

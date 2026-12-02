@@ -44,6 +44,7 @@
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
 #include "../../libkofeng/databases/pack/diagform.h"
 #include "../../libkofeng/databases/pack/hexprog.h"
+#include "../lib/genome/hk.h"         /* hk_pe: a small valid PE (block_all_regions, DF-7's overlay) */
 #include "../../libkofeng/databases/pack/dbcore.h"
 #include <celllysis/mutation.h>
 #include <kofmod/kofdiagtree.h>
@@ -821,6 +822,69 @@ static void make_region_elf(void)
 	put64(elf, 104, BLK);
 	put64(elf, 112, 0x1000u);
 	make_bytes(elf + 0x1000, 0x5EEDu);
+}
+
+/*
+ * DF-7 + DF-8 (fixed 2026-12-01): a block of region ALL ("anywhere in the object") in a database where it is the ONLY block, so no
+ * module and no other block names a region of the parse. DF-8: ALL was one bit in kof_engine.scan_mask and sx_regions_present
+ * resolved no region of the parse, so the feed credited no unit - the block scored 0 even in an ELF's data. DF-7: a region no
+ * block names (a PE's overlay, an ELF's unclaimed tail) was never present, never fed - the same bytes in .data scored. Now ALL is
+ * resolved in one place (st_facts: every region the parse offers when a block asks ALL). RED before: every case below. WHY THE
+ * OLD TESTS MISSED IT: (b) the ALL block of block_in_region always had a region block beside it in the same database, which made
+ * the data region present; no test put the bytes outside every region a block names.
+ */
+static uint8_t all_obj[0x3000u];
+
+static void block_all_regions(void)
+{
+	struct scene sc;
+	kof_engine *eng;
+	kof_scanner *scn;
+	char text[4000];
+	size_t at;
+	struct seen s;
+	const char *keep = dbdir;
+
+	dbdir = "build/release/databases";
+	scene_new_with(&sc, "allonly", "unpack-raw.ksig");
+	dbdir = keep;
+	at = (size_t)snprintf(text, sizeof text, "KOF_DIAG_NAME(a_only);\n");
+	at += block_text_in(text + at, sizeof text - at, "ba", 0x5EEDu, "KOF_SCAN_ALL");
+	snprintf(text + at, sizeof text - at, "KOF_DIAG_SIMILAR(m0, 70, ba);\n");
+	scene_src(&sc, "a_only", text);
+	OKF(scene_build(&sc) == 0, "the ALL-only block source builds");
+	eng = keng_open(sc.db);
+	scn = eng ? kscan_new(eng) : NULL;
+	if (!scn) {
+		OKF(0, "the ALL-only database does not open");
+		return;
+	}
+	/* DF-8: the block whole in the data of an ELF (make_region_elf: one PT_LOAD over exactly the block) */
+	make_region_elf();
+	scan(scn, eng, region_elf, sizeof region_elf, 1, &s);
+	ok("DF-8: an ALL block, alone in its database, scores in the data of an ELF", has(&s, "a_only"));
+	/* DF-7 (ELF): the block in the unclaimed tail - the PT_LOAD covers the first 0x1000 bytes only, the block follows it */
+	memset(all_obj, 0, sizeof all_obj);
+	memcpy(all_obj, region_elf, 0x1000u);
+	put64(all_obj, 72, 0u);                 /* p_offset 0 */
+	put64(all_obj, 96, 0x1000u);            /* p_filesz */
+	put64(all_obj, 104, 0x1000u);
+	make_bytes(all_obj + 0x1000u, 0x5EEDu);
+	scan(scn, eng, all_obj, 0x1000u + BLK, 1, &s);
+	ok("DF-7: an ALL block scores in an ELF's unclaimed tail (no segment claims it)", has(&s, "a_only"));
+	/* DF-7 (PE, the comment's own trigger): hk_pe's image (0x800 bytes, its sections end there) with the block appended as its overlay */
+	{
+		static struct hk_pe P;
+
+		hk_pe(&P, 1);
+		memset(all_obj, 0, sizeof all_obj);
+		memcpy(all_obj, P.b, P.n);
+		make_bytes(all_obj + P.n, 0x5EEDu);
+		scan(scn, eng, all_obj, P.n + BLK, 1, &s);
+		ok("DF-7: an ALL block scores in a PE's overlay", has(&s, "a_only"));
+	}
+	kscan_free(scn);
+	keng_close(eng);
 }
 
 static uint64_t note_score;
@@ -2082,6 +2146,7 @@ int main(void)
 	size_and_arch();
 	blocks();
 	block_in_region();
+	block_all_regions();
 	work_once();
 	readers();
 	api();

@@ -76,8 +76,10 @@ static void usage(const char *argv0)
 		"  --max-produced N  bytes an object may yield before giving up\n"
 		"  --max-resident N  bytes of produced data alive at once, for the whole run\n"
 		"                    (shared among --jobs threads, 32 MiB at least each)\n"
-		"  --scratch-dir D   where an object too big for memory is spilled (default: the\n"
-		"                    platform's temp directory; a RAM one is not used)\n"
+		"  --scratch-dir D   where an object too big for memory is spilled (default: /var/tmp\n"
+		"                    on Linux, the user's temp directory on Windows); refused unless\n"
+		"                    it is not a link, is yours or the administrator's, is sticky\n"
+		"                    when others may write it, and is not a RAM filesystem\n"
 		"  --max-object N    bytes any one produced object may reach\n"
 		"\n"
 		"  --stats           report what the prefilter earned\n"
@@ -196,6 +198,8 @@ struct cli {
 	 * read the same way both times. Speed is asked for, not assumed.
 	 */
 	unsigned    jobs;
+	/* The checked place on disk the scanners spill to (kofspill.h); NULL when none was usable. */
+	struct kof_spill_dir *spill;
 	int         want_procs;
 	/* --ca: the one flag of the assessment (owner, 2026-11-23); the report always goes to its default directory. */
 	int         want_ca, ca_rc;
@@ -526,6 +530,9 @@ static int cli_open(struct cli *c)
 
 /* The scanner, and the extra ones a parallel walk asks for with the budgets divided
  * among them. Returns -1 to go on, else the exit code. */
+static int spill_wire(struct cli *c);
+static void cli_close(struct cli *c);
+
 static int cli_scanners(struct cli *c)
 {
 	int why = KSCAN_NEW_OK;
@@ -592,13 +599,43 @@ static int cli_scanners(struct cli *c)
 			c->jobs = c->made;
 		}
 		/*
-		 * THE RESIDENT ALLOWANCE IS SHARED OUT BY THE ENGINE (kscan_path_mt divides
-		 * it among the scanners that are running, floored at KOF_SHARE_MIN - see
-		 * kof_scan_option.resident_per_scanner), over the threads there ARE and not
-		 * the ones that were asked for. The tool used to divide an explicit
-		 * --max-resident itself and left the built-in default undivided.
+		 * THE MEMORY IS SHARED BY THE ENGINE: every scanner takes from the engine's one
+		 * cap what it holds and gives it back when done (kscan_new, keng_set_memory_cap),
+		 * so the tool divides nothing.
 		 */
 	}
+	return spill_wire(c);
+}
+
+/*
+ * WHERE THE SCANNERS SPILL A BIG PRODUCED OBJECT: a place the collector has checked
+ * (kofspill.h: not a link, owned by this account or the administrator, sticky when shared,
+ * not RAM, writable) handed to every scanner as its spill provider. A place the user named
+ * and the check refused ends the run: the user asked for it and it is not safe. The default
+ * place refused leaves the engine's own (whose bytes stay charged to memory; kof_stats
+ * spill_* say why nothing was spilled). The disk bound is half of the free space the place
+ * had when it was opened, shared by the scanners.
+ */
+static int spill_wire(struct cli *c)
+{
+	struct kof_spill_provider p;
+	unsigned k, n = c->scs ? c->jobs : 1u;
+	int why = kof_spill_dir_open(c->opt.scratch_dir, &c->spill);
+
+	if (why != KOF_SPILL_DIR_OK) {
+		if (!c->opt.scratch_dir)
+			return -1;
+		fprintf(stderr, "%s: --scratch-dir %s refused: %s\n", c->argv0, c->opt.scratch_dir,
+			kof_spill_dir_why(why));
+		cli_close(c);
+		return 2;
+	}
+	p.open = kof_spill_dir_file;
+	p.space = kof_spill_dir_space;
+	p.max_bytes = kof_spill_dir_free(c->spill) / 2u / n;
+	p.user = c->spill;
+	for (k = 0; k < n; k++)
+		kscan_set_spill(c->scs ? c->scs[k] : c->sc, &p);
 	return -1;
 }
 
@@ -1149,6 +1186,7 @@ static void cli_close(struct cli *c)
 		free(c->scs);
 	}
 	kscan_free(c->sc);
+	kof_spill_dir_close(c->spill);   /* after the scanners: they owned the files, not the directory */
 	keng_close(c->eng);
 	kverdict_filemap_free(c->r.files);
 }

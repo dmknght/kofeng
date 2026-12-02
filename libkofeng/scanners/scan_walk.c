@@ -436,6 +436,7 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 			      struct kof_result *res)
 {
 	uint32_t i;
+	int cut = 0;
 
 	/*
 	 * A LAYER LEFT UNOPENED IS SAID SO, BEFORE THE VERDICT IS.
@@ -454,15 +455,10 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 	 * so this is a guard for the file that has not turned up yet
 	 * rather than a thing the scan does today.
 	 */
-	if (!res->broken) {
-		for (i = 0; i < w->sc->child.n; i++)
-			if (cur->depth + 1u >
-			    depth_allowance(kof_src_buf(w->sc->child.list[i]).n)) {
-				res->broken = KOF_BROKEN_LIMIT;
-				w->sc->st.limit_hits++;
-				break;
-			}
-	}
+	for (i = 0; i < w->sc->child.n && !cut; i++)
+		if (cur->depth + 1u >
+		    depth_allowance(kof_src_buf(w->sc->child.list[i]).n))
+			cut = 1;
 	/*
 	 * AND A CHILD WHOSE NAME DOES NOT FIT THE NAMES QUOTA, for the same reason:
 	 * tree_take_kids refuses it (a name is never cut to fit), and refusing in
@@ -471,7 +467,7 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 	 * agree on which children are refused; the layers already waiting hold their
 	 * names in the account.
 	 */
-	if (!res->broken && tree_descends(w, cur)) {
+	if (!cut && tree_descends(w, cur)) {
 		uint64_t room = w->sc->ledger.names < w->sc->ledger.names_max
 			      ? w->sc->ledger.names_max - w->sc->ledger.names : 0u;
 
@@ -484,8 +480,7 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 			need = (uint64_t)kid_name_chars(cur->name, i,
 				kof_src_label_of(w->sc->child.list[i])) + 1u;
 			if (need > room) {
-				res->broken = KOF_BROKEN_LIMIT;
-				w->sc->st.limit_hits++;
+				cut = 1;
 				break;
 			}
 			room -= need;
@@ -496,10 +491,18 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 	 * so the room for all of them is taken now (stack_reserve). A refusal is the object's
 	 * Limit, counted once; the children that fit are still walked.
 	 */
-	if (!res->broken && w->sc->child.n && tree_descends(w, cur) &&
-	    !stack_reserve(sk, (uint64_t)sk->n + w->sc->child.n)) {
-		res->broken = KOF_BROKEN_LIMIT;
+	if (w->sc->child.n && tree_descends(w, cur) &&
+	    !stack_reserve(sk, (uint64_t)sk->n + w->sc->child.n))
+		cut = 1;
+	/*
+	 * COUNTED WHATEVER THE OBJECT ALREADY SAYS (RSN-1, fixed 2026-12-01): a refusal is a limit that fired, and it is counted
+	 * once for the object; the object's reason is the first one (an earlier DAMAGED stands). The checks ran only on an object
+	 * with no reason yet, so a refusal under a damaged parent was a silent cut.
+	 */
+	if (cut) {
 		w->sc->st.limit_hits++;
+		if (!res->broken)
+			res->broken = KOF_BROKEN_LIMIT;
 	}
 }
 
@@ -726,7 +729,13 @@ static void scan_tree_body(struct walk *w, struct kof_objsrc *root, const char *
 	memset(&cur, 0, sizeof cur);
 	cur.src = kof_src_ref(root);
 
+	/* THE LAST TREE'S LAST OBJECT LETS GO INTO THE LEDGER THAT CHARGED IT, before this tree's begins (RP-L-ORDER, 2026-12-01): its products were
+	 * kept to the next object's begin (a host reads them after the scan) and given back after kof_scan_budget had started this tree at the kept
+	 * buffers, so the saturating release ate this tree's start and they were held, unseen, while the root began. Idempotent: the root's own
+	 * begin (scan_pipeline.c) finds nothing left. */
+	sx_obj_begin(w->sc);
 	kof_scan_budget(w->sc, kof_src_buf(root).n, w->opt);
+	OC_MEM(w->sc, "tree begin %s size %llu", path, (unsigned long long)kof_src_buf(root).n);
 	/* After the budget, which starts the resident account: the name is charged to it. */
 	cur.name = layer_name_alloc(w, strlen(path), NULL);
 	if (cur.name)
@@ -743,11 +752,7 @@ static void scan_tree_body(struct walk *w, struct kof_objsrc *root, const char *
 		struct kof_result res;
 
 		tree_scan_object(w, &cur, &res);
-		/* KNOWN DEFECT RSN-1 (2026-11-22, M) [sev M]: tree_mark_refused runs only when `broken` is 0 (here and in its own checks), and tree_take_kids refuses a child past the depth allowance whatever it holds.
-		 * Trigger: an object that reads DAMAGED (a zip with a member past the end) at depth 64 whose members are past the allowance. Effect: they are not walked and limit_hits does not move: a silent cut.
-		 * Reproducer: tests/unit/reason_cross_stage.c (row "RSN-1 depth + damage" 0, pinned). Fix: call it always; count each refusal (limit_hits, once) whatever `broken` holds, set `broken` only when it is 0. */
-		if (!res.broken)
-			tree_mark_refused(w, &sk, &cur, &res);
+		tree_mark_refused(w, &sk, &cur, &res);
 		tree_report(w, &cur, &res);
 		tree_take_kids(w, &sk, &cur);
 		kof_scan_kids_reset(w->sc);
@@ -776,6 +781,7 @@ static void scan_tree_body(struct walk *w, struct kof_objsrc *root, const char *
 	}
 	free(sk.v);
 	w->root = NULL;
+	OC_MEM(w->sc, "tree end %s", path);
 }
 
 /*
@@ -949,12 +955,11 @@ static void scan_one(struct walk *w, const char *path)
 	 */
 	if (w->opt->on_event_detected && w->file_reported) {
 		w->sc->st.verdicts_counted++;
+		/* verdict_lost is the difference of the two, derived where the stats are read (kof_scan_stats: DUP-2, fixed 2026-12-01) */
 		if (w->file_events)
 			w->sc->st.verdicts_delivered++;
-		else {
-			w->sc->st.verdict_lost++;
+		else
 			KOF_TRACE("[verdict] LOST: %s was counted and no event was delivered\n", path);
-		}
 	}
 	/*
 	 * A STOP THAT ARRIVED DURING THE SCAN. should_stop is asked between modules

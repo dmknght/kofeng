@@ -93,3 +93,54 @@ uint64_t kgenome_image_addr_to_off(const struct kgenome_obj *obj, uint64_t addr)
 	}
 	return KGENOME_BROKEN;
 }
+
+/* The ELF translations every one above answers through (moved here from elf_image.c, 2026-12-01: this file is the translation). */
+/*
+ * The loadable segment whose FILE half holds an address, or a file offset;
+ * NULL when none does. The first in table order, which is the one every
+ * translation here answers through: kgenome_elf_va_to_off, the object-wide
+ * kgenome_image_* pair (image_addr.h) and the cell space (celllysis/space.c) all ask this
+ * and add their own policy on top.
+ */
+static const struct kgenome_elf_seg *kgenome_elf_load_at_va(const struct kgenome_elf_info *e,
+						 uint64_t va)
+{
+	uint32_t s;
+
+	for (s = 0; s < e->seg_count && s < KGENOME_ELF_MAX_SEGMENTS; s++) {
+		const struct kgenome_elf_seg *g = &e->seg[s];
+
+		if (kgenome_elf_seg_is_load(g) && va >= g->mem_addr &&
+		    va - g->mem_addr < g->file_size)
+			return g;
+	}
+	return NULL;
+}
+
+const struct kgenome_elf_seg *kgenome_elf_load_at_off(const struct kgenome_elf_info *e,
+						  uint64_t off)
+{
+	uint32_t s;
+
+	for (s = 0; s < e->seg_count && s < KGENOME_ELF_MAX_SEGMENTS; s++) {
+		const struct kgenome_elf_seg *g = &e->seg[s];
+
+		if (kgenome_elf_seg_is_load(g) && off >= g->file_off &&
+		    off - g->file_off < g->file_size)
+			return g;
+	}
+	return NULL;
+}
+
+int kgenome_elf_va_to_off(const struct kgenome_elf_info *e, uint64_t va, uint64_t sz,
+		      uint64_t *off)
+{
+	const struct kgenome_elf_seg *g = kgenome_elf_load_at_va(e, va);
+
+	if (!g)
+		return 0;
+	if (sz > g->file_size - (va - g->mem_addr))
+		return 0;       /* it runs past the file half */
+	*off = g->file_off + (va - g->mem_addr);
+	return 1;
+}

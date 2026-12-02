@@ -950,6 +950,9 @@ static int shebang_line(kof_buf f, uint64_t look, uint64_t *line_end,
  * without the other (a declared format, a table walked by a test); they call
  * the same two halves.
  */
+/* KNOWN DEFECT PLAN-SNIFFENC (2026-12-01, M) [sev M]: kof_script_sniff_keep reads "#!" at offset 0 of the raw bytes only: a UTF-8 BOM before it, or the same text in UTF-16LE, is not a script.
+ * Trigger: "\xEF\xBB\xBF#!/bin/sh..." or "\xFF\xFE#\0!\0...". Effect: sniff 0, kind 0: no script lexer, islands, rule or score for the file.
+ * Reproducer: tests/unit/plan/plan_pipeline.c rows PLAN-4.1, PLAN-4.6. Fix: skip a BOM, and read UTF-16 text through a narrowed view, before the "#!" test */
 int kof_script_sniff_keep(kof_buf file, void *keep)
 {
 	struct kof_script_found *f = keep;

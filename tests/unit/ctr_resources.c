@@ -24,7 +24,6 @@
  */
 #define _GNU_SOURCE
 #include "hostile_engine.h"
-#include "known_miss.h"
 #include "failalloc.h"
 #include "../lib/ctr_writers.h"
 #include "../lib/ctr_scan.h"
@@ -514,9 +513,9 @@ static int fd_limit(void *p)
 
 /*
  * A RAR3 member of 100 bytes whose packed stream is a PPMd block header and nothing else: MaxOrder with the PPM bit and the reset
- * bit set, then MaxMB = 63, so the model asks for a 64 MiB arena. The scan's resident ceiling is 24 MiB. A scan that charges
- * what it allocates would refuse the model (LIMIT) before it made it; the library's calloc (libuncoat ppmd.c
- * kuncoat_ppmd_start_asked) does not ask: one allocation of 64 MiB is made for a 1 KB file and peak_resident says 4 KB.
+ * bit set, then MaxMB = 63, so the model asks for a 64 MiB arena. The scan's resident ceiling is 24 MiB. The arena is given by
+ * the scan (struct kuncoat_mem, objctx_decomp_buf.c dec_mem_take) and charged to its ledger, so it is refused and the object
+ * says Limit. Before the fix the library calloc'd it: one allocation of 64 MiB for a 1 KB file, peak_resident 4 KB.
  * Found by the fuzz adapter container/walk (allocation cap reached), reproducer tests_wp2/findings/D12_rar3_ppmd_arena.bin.
  */
 static int ppmd_arena(void *p)
@@ -553,11 +552,15 @@ static int ppmd_arena(void *p)
 	count = fa_count();
 	printf("  ppmd arena: a %zu byte rar, ceiling %llu MiB: %ld allocations of 32 MiB or more, peak_resident %llu\n", w.n, (unsigned long long)(o.max_resident_bytes / MB), count,
 	       (unsigned long long)r.peak);
-	/* KNOWN DEFECT WP2-D12 (2026-10-24, M): this row pins it, green until fixed. */
-	KM_CHECK(!hit, "rar3/ppmd: a stream asks for a 64 MiB arena under a 24 MiB ceiling and the library allocates it without asking the ledger", "WP2-D12");
+	/* WP2-D12 (fixed 2026-12-01): the arena is the caller's to give (struct kuncoat_mem); the ledger refuses it and the object says Limit.
+	 * Missed before the fix (b): the PPMd path ran, but never with an arena larger than the ceiling. */
+	CK(!hit, "rar3/ppmd: a stream asks for a 64 MiB arena under a 24 MiB ceiling: no allocation of 32 MiB or more (%ld made)", count);
+	CK(r.peak < o.max_resident_bytes, "rar3/ppmd: peak_resident %llu stays under the ceiling", (unsigned long long)r.peak);
+	CK(r.broken_limit + r.limit_hits > 0, "rar3/ppmd: the refused arena is said as Limit (%llu broken Limit, %llu limit hits)",
+	   (unsigned long long)r.broken_limit, (unsigned long long)r.limit_hits);
 	cs_free(&r);
 	cw_free(&w);
-	return km_failed() ? 1 : 0;
+	return he_fails != 0 ? 1 : 0;
 }
 
 /* ---- driver ---------------------------------------------------------------------------------------------- */

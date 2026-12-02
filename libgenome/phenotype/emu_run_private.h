@@ -205,6 +205,9 @@ static inline int kgenome_emu_run_gate(struct kgenome_emu *e, const struct kgeno
 	 * A STAGE THIS RUN HAS NOT BEEN IN BEFORE. Copied and left
 	 * running - see kgenome_emu_hop_add.
 	 */
+	/* KNOWN DEFECT EMU-WRHOP (2026-12-01, M) [sev M]: kgenome_emu_run_gate counts a hop only into a range the host declared (kgenome_emu_hop_add), not into a page the guest itself wrote.
+	 * Trigger: code copied into a fresh page then run (2 copies), or three self-decrypting layers. Effect: 0 hops into written code; the last hop is not the written page (the OEP candidate is missing).
+	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B3, emu_adv_smc.c row EMU-C3. Fix: treat the first fetch from a gwritten page as a hop, the same record as a declared range */
 	if (e->n_hop) {
 		int h = kgenome_emu_hop_first(e, e->rip);
 
@@ -850,6 +853,9 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 		 */
 		if (e->insn - e->last_new_page > e->idle_max)
 			e->idle_max = e->insn - e->last_new_page;
+		/* KNOWN DEFECT EMU-IDLE (2026-12-01, M) [sev M]: kgenome_emu_run_core ends a run STALLED when no new page was written for e->idle instructions, whatever the guest calls in the meantime.
+		 * Trigger: 10^6 mmap(4 KiB), or 10^6 GetTickCount calls from one site, then a final step. Effect: stop stalled before the end: the event counts 599187 instead of 10^6 and the Sleep after it is never recorded.
+		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_run.c row EMU-K2, emu_adv_mem.c row EMU-B5. Fix: count a system or API call answered as progress within a credit, as a new written line is */
 		if (e->insn - e->last_new_page > e->idle) {
 			kgenome_emu_fail(e, A, KGENOME_EMU_STOP_STALLED, NULL);
 			break;
@@ -930,6 +936,9 @@ fault:
 		 * handed the fault. Nothing changes for an ELF run, which has
 		 * no win_k32_base and is refused at the first line of it.
 		 */
+		/* KNOWN DEFECT EMU-SIGNAL (2026-12-01, M) [sev M]: kgenome_emu_run_core ends an ELF guest's fault here: no signal is delivered to a handler the guest installed with sigaction.
+		 * Trigger: div by 0 / INT_MIN / -1 / quotient overflow, or a SIGSEGV, under a SIGFPE / SIGSEGV handler. Effect: stop fault, the handler never runs, the code after it is never reached.
+		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_insn.c row EMU-A3, emu_adv_exc.c row EMU-F3. Fix: record rt_sigaction handlers and deliver a fault to one with a signal frame, as the Windows side does with SEH */
 		if (kgenome_emu_win_exc_begin(e))
 			continue;
 		kgenome_emu_fail(e, A, KGENOME_EMU_STOP_FAULT, NULL);

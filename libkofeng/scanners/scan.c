@@ -60,6 +60,7 @@
 #include "../kofcore/kofdebug.h"
 #include "scan_int.h"
 #include "objctx_int.h"
+#include "../analyzers/parsers/kofformat.h"
 #include "../detectors/pattern/kofpix.h"
 #include "../detectors/linkage/kofdiag.h"
 #include "../kofcore/kofplatform.h"
@@ -69,20 +70,13 @@
 static void sym_decl_free(struct kof_scanner *sc);
 
 /*
- * WHAT A SCANNER COSTS BEFORE IT SCANS ANYTHING, reserved from the engine's budget when it is
- * made: its struct, the parsed views of the formats it may meet (2.7 MB), the decompressor
- * states (bzip2 3.7 MB, LZX 2.1 MB, the rest 0.2 MB), the symbol and declaration buffers, and
- * the table the database sizes per thread (the memo, a bounded cache) and the pattern sweep's context. A
- * round 12 MiB for the first group, measured as the resident cost of a scanner after trim
- * plus every state it can grow; the database-sized tables are added exactly. The per-thread
- * similarity counters of the block matcher are NOT in it (they belong to the index builder's
- * accounting, see kofbudget.h). The names quota (KOF_SCAN_NAMES, scan_types.h, 1 MiB) is inside it,
- * not on top: the parts that are measured come to 8.9 MB (the struct 0.24 MB including the 64 KiB
- * pending-name buffer, the views 2.7, the decompressor states 6.0), so the round figure has the
- * room, and adding it would move every cap-floor test (tests/unit/endian_view.c runs at
- * KOF_ENGINE_MEM_MIN and loses its view to 2 MiB).
+ * WHAT A SCANNER COSTS WHEN IT IS MADE: its struct (0.24 MB, the 64 KiB pending-name buffer included) and the names quota (KOF_SCAN_NAMES, 1 MiB:
+ * the layer names of a tree are bounded by it and not charged one by one), plus below the tables the database sizes per thread (the memo, a
+ * bounded cache) and the pattern sweep's context, exactly. It was a round 12 MiB that also stood for the decoders' states (bzip2 3.7 MB, LZX
+ * 2.1 MB) and the parsed views (2.7 MB) a scanner MAY grow: 12.6 MB charged for 0.25 MB held (mem_eval REPORT.md). Those are charged when they
+ * are taken (oc_keep_take) and given back when freed (MEM-2, 2026-12-02: charge what is held).
  */
-#define KOF_SCAN_FIXED (12ull << 20)
+#define KOF_SCAN_FIXED ((uint64_t)sizeof(struct kof_scanner) + KOF_SCAN_NAMES)
 
 uint64_t kof_scan_fixed(const struct kof_engine *eng)
 {
@@ -197,7 +191,7 @@ struct kof_scanner *kof_scan_make(const struct kof_engine *eng, int *why)
 	}
 	if (why)
 		*why = KSCAN_NEW_OK;
-	KOF_TRACE("[mem] scanner made: fixed %llu charged to the ledger, diag tables for %u diagnose(s) (%u byte bitmaps), ledger used=%llu\n",
+	KOF_MEM_TRACE("scanner made: fixed %llu charged to the ledger, diag tables for %u diagnose(s) (%u byte bitmaps), ledger used=%llu",
 		  (unsigned long long)sc->root_fixed, (unsigned)sc->diag.cap, (unsigned)sc->diag.bm,
 		  (unsigned long long)(eng->budget ? atomic_load(&eng->budget->used) : 0u));
 	return sc;
@@ -229,7 +223,7 @@ int kof_scan_set_explain(struct kof_scanner *sc, int on)
 		n = sc->diag.cap ? sc->diag.cap : 1u;
 		bytes = (uint64_t)n * (sizeof *sc->diag.rep + sizeof *sc->diag.xm);
 		if (sc->eng->budget && !kof_budget_charge(sc->eng->budget, bytes)) {
-			KOF_TRACE("[mem] explain tables refused by the budget: %llu bytes for %u diagnose(s)\n", (unsigned long long)bytes,
+			KOF_MEM_TRACE("explain tables refused by the budget: %llu bytes for %u diagnose(s)", (unsigned long long)bytes,
 				  (unsigned)sc->diag.cap);
 			return 0;
 		}
@@ -245,19 +239,54 @@ int kof_scan_set_explain(struct kof_scanner *sc, int on)
 			return 0;
 		}
 		sc->diag.expl_charged = sc->eng->budget ? bytes : 0u;
-		KOF_TRACE("[mem] explain tables made: %llu bytes charged for %u diagnose(s)\n", (unsigned long long)bytes, (unsigned)sc->diag.cap);
+		KOF_MEM_TRACE("explain tables made: %llu bytes charged for %u diagnose(s)", (unsigned long long)bytes, (unsigned)sc->diag.cap);
 	}
 	sc->diag.explain = 1;
 	return 1;
 }
 
-void kof_scan_free(struct kof_scanner *sc)
+
+/* The decoders' states and the views, given back to the allocator and to the engine's budget they were charged to (oc_keep_take, MEM-2). 1 when
+ * there was one. KOF_TARGET_COUNT and not KOF_FMT_COUNT: event verbs are numbered in the same space as the file formats, and the bound that sizes
+ * the array is the bound that must empty it. */
+static int caches_give(struct kof_scanner *sc)
 {
+	int did = 0;
 	uint32_t i;
 
+	for (i = 0; i < KOF_TARGET_COUNT; i++) {
+		if (!sc->cache.view[i])
+			continue;
+		did = 1;
+		oc_keep_give(sc, sc->cache.view[i], kof_parser_of((uint8_t)i) ? kof_parser_of((uint8_t)i)->view_size : 0u);
+		sc->cache.view[i] = NULL;
+	}
+	did |= sc->cache.inf || sc->cache.lzw || sc->cache.bz || sc->cache.lzx || sc->cache.lzh;
+	oc_keep_give(sc, sc->cache.inf, sizeof *sc->cache.inf);
+	oc_keep_give(sc, sc->cache.lzw, sizeof *sc->cache.lzw);
+	oc_keep_give(sc, sc->cache.bz, sizeof *sc->cache.bz);
+	oc_keep_give(sc, sc->cache.lzx, sizeof *sc->cache.lzx);
+	oc_keep_give(sc, sc->cache.lzh, sizeof *sc->cache.lzh);
+	sc->cache.inf = NULL;
+	sc->cache.lzw = NULL;
+	sc->cache.bz = NULL;
+	sc->cache.lzx = NULL;
+	sc->cache.lzh = NULL;
+	return did;
+}
+
+/* The kept buffers' charge given back (they are freed by the caller): their capacities are what was charged (oc_kept_grew, MEM-2). */
+static void kept_give(struct kof_scanner *sc)
+{
+	oc_kept_give(sc, (uint64_t)sc->syms.cap + sc->pend.syms_cap + sc->diag.gr_cap + (uint64_t)sc->diag.lineage_cap * sizeof *sc->diag.lineage +
+			 (uint64_t)sc->diag.lineage_in_cap * sizeof *sc->diag.lineage_in);
+}
+
+void kof_scan_free(struct kof_scanner *sc)
+{
 	if (!sc)
 		return;
-	KOF_TRACE("[mem] scanner freed: releases %llu fixed + %llu held; objects %llu, feeds %llu, verdicts %llu\n", (unsigned long long)sc->root_fixed,
+	KOF_MEM_TRACE("scanner freed: releases %llu fixed + %llu held; objects %llu, feeds %llu, verdicts %llu", (unsigned long long)sc->root_fixed,
 		  (unsigned long long)sc->root_held, (unsigned long long)sc->st.objects, (unsigned long long)sc->st.work_feeds,
 		  (unsigned long long)sc->st.work_verdicts);
 	if (sc->eng->budget && sc->root_fixed) {
@@ -267,6 +296,7 @@ void kof_scan_free(struct kof_scanner *sc)
 	kof_match_state_free(&sc->match.m);
 	kof_match_state_free(&sc->match.msym);
 	kof_prod_unadopt(sc);
+	oc_impsearch_drop(sc);
 	/* The last object's graph, which the per-object reset never reached
 	 * because there was no next object - see diag_graph. */
 	kof_scan_diag_drop(sc);
@@ -290,6 +320,7 @@ void kof_scan_free(struct kof_scanner *sc)
 	free(sc->diag.bind);
 	free(sc->diag.n_bind);
 	free(sc->diag.seq);
+	kept_give(sc);
 	free(sc->diag.gr);
 	free(sc->diag.lineage);
 	free(sc->diag.lineage_in);
@@ -309,23 +340,8 @@ void kof_scan_free(struct kof_scanner *sc)
 	free(sc->child.want);
 	free(sc->child.want_level);
 	free(sc->child.xw);
-	/*
-	 * KOF_TARGET_COUNT AND NOT KOF_FMT_COUNT.
-	 *
-	 * The array is the width of the target axis, and event verbs are
-	 * numbered in the same space as the file formats - so a loop bounded by
-	 * formats freed the file-format views and leaked every event one. It
-	 * was one allocation per scanner for AMSI and is now two; the bound
-	 * that sizes the array is the bound that must empty it.
-	 */
-	for (i = 0; i < KOF_TARGET_COUNT; i++)
-		free(sc->cache.view[i]);
-	free(sc->cache.inf);
-	free(sc->cache.lzw);
-	free(sc->cache.bz);
-	free(sc->cache.lzx);
+	(void)caches_give(sc);
 	kof_mutation_ctx_done(&sc->mutation);
-	free(sc->cache.lzh);
 	kgenome_xref_free(sc->obj.diag.use);
 	sym_decl_free(sc);
 	free(sc->syms.decl);
@@ -345,6 +361,7 @@ void kof_scan_free(struct kof_scanner *sc)
 	free(sc->pend.imp_pool);
 	free(sc->syms.ext[0]);
 	free(sc->syms.ext[1]);
+	oc_scan_release(sc, sc->ledger.resident);       /* what the last tree still held goes back to the engine's count (MEM-3) */
 	free(sc);
 }
 
@@ -366,7 +383,6 @@ void kof_scan_free(struct kof_scanner *sc)
  */
 void kof_scan_trim(struct kof_scanner *sc, unsigned flags)
 {
-	uint32_t i;
 	int did = 0;
 
 	if (!sc || sc->busy)
@@ -386,26 +402,11 @@ void kof_scan_trim(struct kof_scanner *sc, unsigned flags)
 		oc_scan_release(sc, sc->match.pix_ledgered);
 		sc->match.pix_ledgered = 0;
 		kof_mutation_trim(&sc->mutation);
-		for (i = 0; i < KOF_TARGET_COUNT; i++) {
-			did |= sc->cache.view[i] != NULL;
-			free(sc->cache.view[i]);
-			sc->cache.view[i] = NULL;
-		}
-		did |= sc->cache.inf || sc->cache.lzw || sc->cache.bz || sc->cache.lzx ||
-		       sc->cache.lzh || sc->match.m.gram || sc->syms.buf || sc->pend.syms ||
-		       sc->pend.fixed || sc->pend.rgn;
-		free(sc->cache.inf);
-		free(sc->cache.lzw);
-		free(sc->cache.bz);
-		free(sc->cache.lzx);
-		free(sc->cache.lzh);
-		sc->cache.inf = NULL;
-		sc->cache.lzw = NULL;
-		sc->cache.bz = NULL;
-		sc->cache.lzx = NULL;
-		sc->cache.lzh = NULL;
+		did |= caches_give(sc);
+		did |= sc->match.m.gram || sc->syms.buf || sc->pend.syms || sc->pend.fixed || sc->pend.rgn;
 		kof_match_state_trim(&sc->match.m);
 		kof_match_state_trim(&sc->match.msym);
+		oc_kept_give(sc, (uint64_t)sc->syms.cap + sc->pend.syms_cap);      /* the kept buffers it frees: their charge goes back (MEM-2) */
 		free(sc->syms.buf);
 		sc->syms.buf = NULL;
 		sc->syms.cap = 0;
@@ -433,9 +434,20 @@ void kof_scan_trim(struct kof_scanner *sc, unsigned flags)
 		sc->st.scan_trims++;
 }
 
+/*
+ * THE STATS, with the two counts that are a function of others DERIVED here and stored nowhere else (DUP-1, DUP-2, fixed 2026-12-01: each was a
+ * counter of its own kept equal to a sum by hand at every place that counted):
+ *   considered    = ran + every refusal of the precondition (by_target, by_size, by_arch, by_subtype, by_region);
+ *   verdict_lost  = verdicts_counted - verdicts_delivered.
+ * Written into the scanner's own struct on the read, which is the thread that owns the scanner (a host that sums several scanners reads each).
+ */
 const struct kof_stats *kof_scan_stats(const struct kof_scanner *sc)
 {
-	return &sc->st;
+	struct kof_stats *st = (struct kof_stats *)(uintptr_t)&sc->st;
+
+	st->considered = st->ran + st->by_target + st->by_size + st->by_arch + st->by_subtype + st->by_region;
+	st->verdict_lost = st->verdicts_counted >= st->verdicts_delivered ? st->verdicts_counted - st->verdicts_delivered : 0u;
+	return st;
 }
 
 /* ---- deriving per-object facts --------------------------------------------- */
@@ -615,7 +627,7 @@ static void sym_decl_free(struct kof_scanner *sc)
  *   - `budget`, which is per tree and never reset: the bomb defence.
  */
 static const char *const prod_names[KOF_PROD_COUNT] = {
-	"syms", "funcs", "walk", "relocs", "pe_imports", "apihash", "diag", "use"
+	"syms", "funcs", "walk", "relocs", "pe_imports", "apihash", "diag", "use", "impsearch"
 };
 
 const char *kof_prod_name(enum kof_prodkind p)
@@ -655,7 +667,7 @@ uint32_t kof_scan_prod_repeats(const struct kof_scanner *sc, enum kof_prodkind p
 void sx_obj_begin(struct kof_scanner *sc)
 {
 	/* [mem]/[work]: what the object that just ended left held, and how often this scanner built each product (audit_mem). One line per object. */
-	KOF_TRACE("[mem] object begins: ledger used=%llu root_held=%llu mutation held=%llu ledgered=%llu pix_ledgered=%llu | [work] objects=%llu feeds=%llu form_asks=%llu form_matchers=%llu verdicts=%llu catalogs=%llu\n",
+	KOF_MEM_TRACE("object begins: ledger used=%llu root_held=%llu mutation held=%llu ledgered=%llu pix_ledgered=%llu | [work] objects=%llu feeds=%llu form_asks=%llu form_matchers=%llu verdicts=%llu catalogs=%llu",
 		  (unsigned long long)(sc->eng->budget ? atomic_load(&sc->eng->budget->used) : 0u), (unsigned long long)sc->root_held,
 		  (unsigned long long)sc->mutation.held, (unsigned long long)sc->mutation.ledgered, (unsigned long long)sc->match.pix_ledgered,
 		  (unsigned long long)sc->st.objects, (unsigned long long)sc->st.work_feeds, (unsigned long long)sc->st.work_form_asks,
@@ -671,6 +683,18 @@ void sx_obj_begin(struct kof_scanner *sc)
 	/* A rendering's analysis is the parent's: let go of it before the frees
 	 * below, which are for what THIS scanner derived. */
 	kof_prod_unadopt(sc);
+	/*
+	 * AND WHAT THE LAST OBJECT'S MATCHER STATE AND FOUND-TABLE WERE CHARGED, here with the rest and before this object charges anything
+	 * (RP-L-ORDER, fixed 2026-12-01). It was given back in st_facts after the object had begun charging (the import set, a parser's tables):
+	 * a new tree starts its ledger at zero (kof_scan_budget) and oc_scan_release saturates, so the release ate this object's charge and the
+	 * room an object had depended on what the scanner scanned before (measured with the walk made at FACTS: 1.56 MB held after the first
+	 * object of a scanner, 1.21 MB after every later one).
+	 */
+	oc_scan_release(sc, sc->mutation.ledgered);
+	sc->mutation.ledgered = 0;
+	oc_scan_release(sc, sc->match.pix_ledgered);
+	sc->match.pix_ledgered = 0;
+	oc_impsearch_drop(sc);
 	kgenome_xref_free(sc->obj.diag.use);
 	if (sc->obj.diag.relocs) {
 		kgenome_elf_reloc_table_free(sc->obj.diag.relocs);
@@ -693,6 +717,7 @@ void sx_obj_begin(struct kof_scanner *sc)
 		sc->st.trace_capped++;
 	kgenome_frame_cache_free(sc->obj.diag.frames);
 	kgenome_diag_walk_free(sc->obj.diag.walk);
+	/* (what the walk's ledger held went back to the scanner as it was released - freed above, or let go when it moved to its product: walk_account) */
 
 	/* The bitmaps are the scanner's, sized by the database and kept; only their
 	 * bytes are the object's. The diagnose demand (obj.diag.ask, .all) is
@@ -719,6 +744,7 @@ void sx_obj_begin(struct kof_scanner *sc)
 	 * being named.
 	 */
 	memset(&sc->obj, 0, sizeof sc->obj);
+	OC_MEM(sc, "object begin: the last object's products released%s", "");
 	/* The stance of an object nobody has spoken for (KOF_EMU_STANCE_BANNED is
 	 * 0; written out because the wipe must not be what decides it). */
 	sc->obj.emu.stance = KOF_EMU_STANCE_BANNED;

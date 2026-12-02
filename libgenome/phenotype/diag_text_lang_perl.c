@@ -31,7 +31,7 @@ static const char *const stmt_block[] = { "{", NULL };
 const struct kgenome_dtx_lang kgenome_dtx_lang_perl = {
 	.id = KGENOME_TEXTUAL_LANG_PERL,
 	.typed = 1, .target = KGENOME_NUCLEO_T_PERL,
-	.sigil = '$', .stmt_words = stmt_words, .stmt_block = stmt_block, .cmd_str = cmd_str, .cmd_row = "readpipe", .interp = 1, .interp_all = 1,
+	.sigil = '$', .stmt_words = stmt_words, .stmt_block = stmt_block, .cmd_str = cmd_str, .cmd_row = "readpipe", .interp = 1, .ident_ascii = 1, .interp_all = 1,
 	.append = ".=", .concat = concat, .joins = joins, .chain = 1, .data_call = 1, .hash_key = 1,
 	.ret_kw = "return",
 	.lexical = 1, .fn_opaque = 1, .blocks = KGENOME_DTX_BLK_BRACE, .fn_kw = "sub", .fn_noparen = 1,

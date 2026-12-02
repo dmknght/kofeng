@@ -40,7 +40,7 @@ ifeq ($(NATIVE_OS),windows)
 # which is not on the Windows include path at all.
 SCANNER_EXTRA = libkoforbit/grille/wwalk.c libkoforbit/grille/wdiff.c libkoforbit/grille/wproc.c \
                 libkoforbit/grille/wcmdline.c libkoforbit/grille/wtext.c \
-                libkoforbit/grille/wfid.c \
+                libkoforbit/grille/wfid.c libkoforbit/grille/wspill.c \
                 $(KOFPROC_SRC) $(KOFPROCSCAN_SRC) $(KOFSELF_SRC) $(KOFRIDGE_SRC) $(KOFEVT_SRC) $(CA_SRC) $(CA_W_SRC)
 #
 # -Ilibkofeng IS IN THIS LIST AND NOT LEFT TO $(SDK)/include.
@@ -53,7 +53,7 @@ SCANNER_EXTRA = libkoforbit/grille/wwalk.c libkoforbit/grille/wdiff.c libkoforbi
 SCANNER_INC   = -Ilibkoforbit/grille -Ilibkofeng -Ilibkoforbit/evt \
                 -Ilibkoforbit/mon \
                 -Ilibkoforbit/proc -Ilibkoforbit/fridge \
-                -Ilibkoforbit/walk -Ilibkoforbit/ca
+                -Ilibkoforbit/walk -Ilibkoforbit/ca -Ilibkoforbit/spill
 #
 # NAMED HERE, NOT INHERITED. wproc.c enumerates modules through psapi and reads
 # a token through advapi32, and this is the first rule outside the collector's
@@ -72,7 +72,7 @@ SCANNER_EXTRA = $(ANTARC_SRC) libkoforbit/antarc/awalk.c $(KOFPROC_SRC) \
                 $(KOFPROCSCAN_SRC) $(KOFSELF_SRC) $(KOFRIDGE_SRC) $(KOFEVT_SRC) $(CA_SRC) $(CA_LX_SRC)
 SCANNER_INC   = -Ilibkoforbit/antarc -Ilibkoforbit/evt -Ilibkoforbit/mon \
                 -Ilibkoforbit/proc -Ilibkoforbit/fridge \
-                -Ilibkoforbit/walk -Ilibkoforbit/ca
+                -Ilibkoforbit/walk -Ilibkoforbit/ca -Ilibkoforbit/spill
 SCANNER_LIBS  =
 EXAMINE_LIBS  =
 endif

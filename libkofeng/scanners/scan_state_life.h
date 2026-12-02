@@ -90,15 +90,12 @@ struct kof_scan_obj_diag {
 	 */
 	struct kgenome_diag_scan *graph;
 	/*
-	 * WHAT THE GRAPH COST AND WHETHER IT IS WHOLE, read back from the lib after
-	 * the scan (kgenome_diag_scan_bytes, kgenome_diag_scan_status). The bytes are
-	 * charged to this scanner's own memory ceiling (`resident`) for as long as
-	 * the graph lives, and given back with it - see kof_scan_diag_drop - so a
-	 * child scanned while the graph is held sees the room that is really left.
-	 * The status is KGENOME_OK or the worst limit a routine of the scan reached,
-	 * the memory allowance included: see kof_scan_diag_status.
+	 * WHETHER THE GRAPH IS WHOLE, read back from the lib after the scan (kgenome_diag_scan_status). What it holds is charged to this scanner's
+	 * ceiling by the graph's own ledger as it takes it (kgenome_budget.led_account -> oc_ledger_account), and given back with it - see
+	 * kof_scan_diag_drop - so a child scanned while the graph is held sees the room that is really left; there is no copy of the amount here
+	 * (diag.charged, removed 2026-12-01: it was the ledger's `used` kept equal by hand). The status is KGENOME_OK or the worst limit a routine of
+	 * the scan reached, the memory allowance included: see kof_scan_diag_status.
 	 */
-	uint64_t charged;
 	enum kgenome_status status;
 	uint32_t refused;          /* names the scan refused (kgenome_diag_scan_refused) */
 	uint32_t gr_n;
@@ -132,6 +129,11 @@ struct kof_scan_obj_diag {
 	 * functions are cut from and the wrapper resolution's sites and trace.
 	 * Filled by the first reader - see oc_walk. Per object. */
 	struct kgenome_diag_walk *walk;
+	/* THE WALK'S LEDGER, for its whole life in this object (T1-D1B, 2026-12-01; oc_walk): every change of it is charged to this scanner's ceiling as it
+	 * happens (its `account`, D1B-N2), whoever reads the walk; its limit is what the walk may still take (oc_scan_room when it is asked, half of it
+	 * while a diagnose scan that may build it runs: `walk_in_scan`). */
+	struct kgenome_ledger walk_led;
+	uint8_t walk_in_scan;
 	/* THE FRAMES OF THE OBJECT'S FUNCTIONS (libgenome/phenotype/frame.h): the graph and the facts of each function's decoded code, made on the first ask by whoever
 	 * asks (the signing of a function, the lineage) and read by both; charged to the scanner's ledger, freed with the object. NULL until asked (oc_frames). */
 	struct kgenome_frame_cache *frames;
@@ -249,8 +251,7 @@ struct kof_scan_obj_text {
 	const uint8_t *base;
 	uint64_t       n;
 	uint32_t       lang;
-	struct kgenome_diag_scan *s;
-	uint64_t       charged;
+	struct kgenome_diag_scan *s;        /* what it holds is charged to the scanner by its own ledger (oc_ledger_account) */
 	/* the heuristic level asks for the constants of a script (set at object begin), so the scan that makes the names collects them too */
 	uint8_t        deep;
 	/* a bound of the constant evaluator fired during the scan (kgenome_diag_scan_eval_cut != 0): said by the stage that reads the constants (oc_script_consts) */
@@ -431,6 +432,9 @@ struct kof_scan_obj {
 	uint8_t latch[KOF_OL_COUNT];
 	/* See enum kof_prodkind: how many times each product was made for this object. */
 	uint8_t prod_runs[KOF_PROD_COUNT];
+	/* THE OBJECT'S LEDGER FOR THE LIB'S TABLES (the PE import table, the relocation table: RP-L1, 2026-12-01): every change is charged to the
+	 * scanner's ceiling as it happens (its `account`, oc_obj_led); the tables give their bytes back through it when freed (sx_obj_begin). */
+	struct kgenome_ledger led;
 	struct kof_scan_obj_sym sym;
 	struct kof_scan_obj_diag diag;
 	struct kof_scan_obj_text text;
@@ -438,6 +442,11 @@ struct kof_scan_obj {
 	struct kof_scan_obj_open open;
 	struct kof_scan_obj_npatch npatch;
 	struct kof_scan_obj_obf obf;
+	/* THE IMPORT SET (genotype/image/impsearch.h), made in the FACTS stage right after the header and the import table are parsed - before any decode
+	 * (owner 2026-12-01: "bước tính này theo tôi là phải trước đoạn routine decode các thứ"); its bytes charged to the scanner's ceiling while it lives.
+	 * A view adopts its parent's (oc_impsearch, the product): `impsearch` then points into the product and is not freed here (sc->cur.prod_borrowed).
+	 * NULL until made. */
+	struct kgenome_impsearch *impsearch;
 };
 
 /*

@@ -28,7 +28,10 @@
 #include "../../libkofeng/analyzers/normalize/executables.h"
 #include "../../libkofeng/analyzers/normalize/executables_private.h"
 
-#define EXPECT 0x48611ae7ad865ea2ull
+/* S5-4 (2026-12-01): a stretch that meets the last one extends it (kof_exe_dec_note), so the noted stretches, `scanned`, `rounds`
+ * and `limit` moved (0x48611ae7ad865ea2 before). MEASURED: the bytes, the return values and the probe's answers are those of the
+ * old notes - the same cases hashed with the stretches and the counters left out give c854377d97a068c8 on both. */
+#define EXPECT 0x7f3c3acee322c72bull
 
 static unsigned s = 0x1357bdf1u;
 static unsigned rnd(void) { s = s * 1103515245u + 12345u; return s >> 8; }

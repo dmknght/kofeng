@@ -24,7 +24,7 @@ static uint8_t rnd[1u << 20];
  * a model that asked for exactly what it got just restarts, as the format does. */
 static void over_arena(void)
 {
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new(NULL);
 	unsigned k;
 	int r = 0;
 

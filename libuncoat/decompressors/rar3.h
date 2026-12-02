@@ -47,6 +47,7 @@
 #define KUNCOAT_RAR3_H
 
 #include <stdint.h>
+#include "../uncoat_io.h"
 #include "../status.h"
 
 /*
@@ -88,6 +89,6 @@
 enum kuncoat_status kuncoat_rar3_decode(const uint8_t *in, uint64_t in_len,
 				       uint8_t *out, uint64_t out_cap,
 				       uint8_t *scratch, uint64_t scratch_len,
-				       uint64_t *produced);
+				       uint64_t *produced, const struct kuncoat_mem *mem);
 
 #endif /* KUNCOAT_RAR3_H */

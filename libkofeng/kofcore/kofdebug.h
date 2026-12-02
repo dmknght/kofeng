@@ -113,4 +113,17 @@ void kof_time_report(void);
 #endif
 
 
+/*
+ * MEMORY AT A STEP (owner, 2026-12-01: "after the message 'db load: begin', a memory peak is seen at once"): one line, `[mem] <what> | heap=
+ * rss= rss_peak=`, the process's heap in use (kof_heap_in_use, kofplatform_os.h), its resident set and the peak of it (Linux /proc/self/status;
+ * 0 where the platform does not say). The caller puts the step's name and its own ledger in `what` (a printf format). ONE reader of the process
+ * figures, kof_mem_line (kofdebug.c), used by every line; nothing of it exists in a release build, where the arguments stay inside a sizeof.
+ */
+#if KOF_DEBUG
+void kof_mem_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#define KOF_MEM_TRACE(...) kof_mem_line(__VA_ARGS__)
+#else
+#define KOF_MEM_TRACE(...) ((void)sizeof(printf(__VA_ARGS__)))
+#endif
+
 #endif /* KOFENG_KOFDEBUG_H */

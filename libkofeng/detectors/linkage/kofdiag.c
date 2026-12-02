@@ -215,6 +215,11 @@ static void csr_fill(void *c, uint32_t src, uint32_t dst)
 	p->edge[p->head[src] + p->cur[src]++] = (uint16_t)dst;
 }
 
+/* KNOWN DEFECT FM-A4 (2026-12-02, M) [sev M]: (leak measured; its owner is Inference) the head and edge arrays csr_build makes for diag_flow_build are not
+ * given back on the kof_diag_flow_join / bc_flow path: 21.5 MB in 80000 allocations over tests/unit/diag_match_index.c:432, 24 B in
+ * diag_kind, 20 B in diag_str. Trigger: a flow join on a scan whose flow graph was built. Effect: a leak per join (LeakSanitizer).
+ * Reproducer: make run-build/test/asan_diag_match_index. Fix: free the CSR in the owner that drops the flow graph (find which: the
+ * join builds it per call or caches it on the scan) - not yet separated from the base run, the file is not touched by FIX-MEM. */
 static int csr_build(const struct kgenome_diag_scan *s, uint32_t nsrc, csr_edges edges, uint32_t **head, uint16_t **edge)
 {
 	struct csr_pass p = { NULL, NULL, NULL, 0 };

@@ -295,9 +295,9 @@ static void jobs(void)
 	for (i = 0; i < 4u; i++) {
 		CK(scs[i]->share == 1u);                        /* the walk is over: undivided again */
 		if (scs[i]->ledger.resident_max)
-			CK(scs[i]->ledger.resident_max == (256ull << 20));   /* 1 GiB / 4 */
+			CK(scs[i]->ledger.resident_max == (1024ull << 20));  /* FLIP 2026-12-02 (MEM-3): undivided, the engine's cap bounds the four */
 	}
-	/* the built-in allowance is shared too, and floored */
+	/* the built-in allowance is not divided either (MEM-3: the scanners take from the engine's cap by need) */
 	opt.max_resident_bytes = 0;
 	for (i = 0; i < 4u; i++)
 		scs[i]->ledger.resident_max = 0;
@@ -305,7 +305,7 @@ static void jobs(void)
 	CK(rc >= 3);
 	for (i = 0; i < 4u; i++)
 		if (scs[i]->ledger.resident_max)
-			CK(scs[i]->ledger.resident_max == (32ull << 20));    /* 128 MiB / 4 */
+			CK(scs[i]->ledger.resident_max == (128ull << 20));   /* FLIP 2026-12-02 (MEM-3): was 128 MiB / 4 */
 	/* a host that already worked its figure out is taken at its word */
 	opt.resident_per_scanner = 1;
 	opt.max_resident_bytes = 1024u << 20;
@@ -316,15 +316,15 @@ static void jobs(void)
 	for (i = 0; i < 4u; i++)
 		if (scs[i]->ledger.resident_max)
 			CK(scs[i]->ledger.resident_max == (1024ull << 20));
-	/* the division itself, with the floor, on one scanner */
+	/* FLIP 2026-12-02 (MEM-3): no division by the scanners of a walk, whatever `share` says: the tree's ceiling is the allowance */
 	opt.resident_per_scanner = 0;
 	opt.max_resident_bytes = 64u << 20;
 	scs[0]->share = 8;
 	kof_scan_budget(scs[0], 1000, &opt);
-	CK(scs[0]->ledger.resident_max == KOF_SHARE_MIN);       /* 8 MiB would be below it */
+	CK(scs[0]->ledger.resident_max == (64ull << 20));
 	opt.max_resident_bytes = 2048u << 20;
 	kof_scan_budget(scs[0], 1000, &opt);
-	CK(scs[0]->ledger.resident_max == (256ull << 20));
+	CK(scs[0]->ledger.resident_max == (2048ull << 20));
 	scs[0]->share = 1;
 	kof_scan_budget(scs[0], 1000, &opt);
 	CK(scs[0]->ledger.resident_max == (2048ull << 20));

@@ -374,6 +374,7 @@ struct rar3 {
 	 * already built.
 	 */
 	struct kuncoat_ppmd *ppm;
+	const struct kuncoat_mem *mem;      /* who gives the PPMd arena (the caller's; NULL: calloc) */
 	int ppm_block;
 	int ppm_esc;
 	/*
@@ -753,7 +754,7 @@ static int read_tables(struct rar3 *s)
 			return 0;
 
 		if (!s->ppm) {
-			s->ppm = kuncoat_ppmd_new();
+			s->ppm = kuncoat_ppmd_new(s->mem);
 			if (!s->ppm) {
 				return -1;
 			}
@@ -923,7 +924,7 @@ static int ppm_run(struct rar3 *s)
 enum kuncoat_status kuncoat_rar3_decode(const uint8_t *in, uint64_t in_len,
 				       uint8_t *out, uint64_t out_cap,
 				       uint8_t *scratch, uint64_t scratch_len,
-				       uint64_t *produced)
+				       uint64_t *produced, const struct kuncoat_mem *mem)
 {
 	/*
 	 * On the stack, and it matters that it is.
@@ -954,6 +955,7 @@ enum kuncoat_status kuncoat_rar3_decode(const uint8_t *in, uint64_t in_len,
 	s.scratch_len = scratch_len;
 
 	s.ppm_esc = 2;
+	s.mem = mem;
 	t = read_tables(&s);
 	/*
 	 * Both of these leave through the exit below rather than returning here.
@@ -965,7 +967,8 @@ enum kuncoat_status kuncoat_rar3_decode(const uint8_t *in, uint64_t in_len,
 	 * over a corpus of archives is not a leak but an out of memory kill.
 	 */
 	if (t < 0) {
-		early = KUNCOAT_UNSUPPORTED;
+		/* a model the caller's allowance refused (kuncoat_ppmd_over) is a limit, not a coding this build lacks */
+		early = s.ppm && kuncoat_ppmd_over(s.ppm) ? KUNCOAT_OVER_BUDGET : KUNCOAT_UNSUPPORTED;
 		goto done;
 	}
 	if (t == 0) {
@@ -990,6 +993,10 @@ enum kuncoat_status kuncoat_rar3_decode(const uint8_t *in, uint64_t in_len,
 				break;
 			t = read_tables(&s);
 			if (t < 0) {
+				if (s.ppm && kuncoat_ppmd_over(s.ppm)) {
+					over = 1;
+					goto done;
+				}
 				s.gave_up = 1;
 				break;
 			}

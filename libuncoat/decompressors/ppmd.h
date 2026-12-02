@@ -39,6 +39,7 @@
 #define KUNCOAT_PPMD_H
 
 #include <stdint.h>
+#include "../uncoat_io.h"
 #include "../status.h"
 
 struct kuncoat_ppmd;
@@ -48,7 +49,8 @@ struct kuncoat_ppmd;
  * taken from the caller, so this object can live on a stack the way the rest of
  * this engine's decoders do.
  */
-struct kuncoat_ppmd *kuncoat_ppmd_new(void);
+/* `mem` (may be NULL) gives the arena (uncoat_io.h struct kuncoat_mem): it is copied, so it need not outlive this call. */
+struct kuncoat_ppmd *kuncoat_ppmd_new(const struct kuncoat_mem *mem);
 void kuncoat_ppmd_free(struct kuncoat_ppmd *);
 
 /* The most arena this build allocates for one model. (A test may define a smaller

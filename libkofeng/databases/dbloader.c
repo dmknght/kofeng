@@ -53,6 +53,7 @@
 #define _GNU_SOURCE
 
 #include "dbloader_int.h"
+#include "../kofcore/kofdebug.h"
 
 /*
  * Append a pack's tables to the engine's.
@@ -251,6 +252,8 @@ static void db_map_packs(struct db_load *L)
 		if (!kof_db_map_pack(&L->mp[L->n_ok], L->paths[i]))
 			continue;
 		h = L->mp[L->n_ok].map;
+		KOF_MEM_TRACE("db load: pack %s mapped %zu bytes: %u module(s) %u marker(s) %u range(s) %u block(s)", L->paths[i], L->mp[L->n_ok].len,
+			      (unsigned)h->n_mods, (unsigned)h->n_str, (unsigned)h->n_rng, (unsigned)h->n_blk);
 		L->n_mods += h->n_mods;
 		if (h->kind == KOF_PACK_UNPACK)
 			L->n_unp += h->n_mods;
@@ -771,9 +774,12 @@ static void db_finish(struct db_load *L)
 		 */
 		if (L->dir_for_diag) {
 			kof_db_load_diagnoses(L->e, L->dir_for_diag);
+			KOF_MEM_TRACE("db load: diagnoses %u", (unsigned)L->e->n_diag);
 			kof_db_refuse_retired(L->e, L->dir_for_diag);
 			kof_db_load_diseases(L->e, L->dir_for_diag);
+			KOF_MEM_TRACE("db load: diseases%s", "");
 			kof_db_load_names(L->e, L->dir_for_diag);
+			KOF_MEM_TRACE("db load: names%s", "");
 		}
 	}
 }
@@ -795,13 +801,17 @@ struct kof_engine *kof_db_load_tables(const char *path)
 		goto out;
 
 	db_map_packs(&L);
+	KOF_MEM_TRACE("db load: %u of %u pack(s) mapped", (unsigned)L.n_ok, (unsigned)L.n_paths);
 	if (L.n_ok == 0)
 		goto out;
 	if (!db_totals_fit(&L, path))
 		goto out;
 	if (!db_alloc_tables(&L))
 		goto out;
+	KOF_MEM_TRACE("db load: tables allocated for %u module(s) %u marker(s) %u range(s), code %llu bytes", (unsigned)L.n_mods, (unsigned)L.n_str,
+		      (unsigned)L.n_rng, (unsigned long long)L.code);
 	db_absorb_packs(&L);
+	KOF_MEM_TRACE("db load: packs absorbed%s", "");
 
 	/*
 	 * Pattern ids, made unique across packs, and region masks made dense.
@@ -816,6 +826,7 @@ struct kof_engine *kof_db_load_tables(const char *path)
 	db_memo_size(L.e);
 	total = db_index_by_target(L.e);
 	db_live_caps(L.e);
+	KOF_MEM_TRACE("db load: ids, range masks, memo size %u and the index by target made", (unsigned)L.e->memo_size);
 	/* The raw masks served the two walks above and are not needed again: the dense ids and the bits behind
 	 * them say the same in a byte a range. */
 	free(L.e->rng_tab);
@@ -826,6 +837,7 @@ struct kof_engine *kof_db_load_tables(const char *path)
 	if (L.e) {
 		kof_db_mark_diag_readers(L.e);
 		db_index_tier_order(L.e, total);
+		KOF_MEM_TRACE("db load: tables done, %u pack(s) kept mapped", (unsigned)L.e->n_packs);
 	}
 out:
 	if (L.mp) {

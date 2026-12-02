@@ -833,7 +833,7 @@ void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e,
 
 /* KNOWN DEFECT LIBPART-1 (2026-11-29, M) [sev H]: on a stripped static build the library spans miss most of libc.
  * Trigger: no .symtab, so only the marker tier runs; it cuts the run around a few library strings (~30 KB of ~500 KB of
- * libc code in /mnt/games/strip_test/demo_static_strip). Effect: libc code counts as USER, so every USER product (string
+ * libc code in /mnt/games/strip_test/demo_static_strip in 2026-11-29; 0 bytes on main 2026-12-01: kofexaminer --blocks, SLIB_CODE=0). Effect: libc code counts as USER, so every USER product (string
  * owners, data/code blocks, DATAMIX-1) carries libc: ~600 libc strings and ~320 constants in the program set (constfp).
  * Critical (owner 2026-11-29: may need a rewrite). Fix: a code-side library recogniser (per-function libc signatures) as a
  * tier of its own feeding these spans. Reproducer: /mnt/games/normtest/fix_constfp/w (cfp.c, an.py). */

@@ -340,6 +340,9 @@ static int win_exc_dispatch(struct kgenome_emu *e)
  * A fault arrived. Build what Windows would have built and start dispatching,
  * or report that there is nobody to dispatch to.
  */
+/* KNOWN DEFECT EMU-WINEXC (2026-12-01, Inference) [sev M]: SEH / VEH dispatch from kgenome_emu_win_exc_begin does not resume where the handler put Eip (F1), VEH-before-SEH order is not seen (F2), x64 has no .pdata handlers (R, the head of this file) and an exception loop ends exit (F4).
+ * Trigger: a fault under an i386 SEH handler that edits Eip; VEH + SEH; an x64 .pdata handler; a handler that does not move Eip. Effect: stop exit, marker not reached, order "--", loop ended as exit.
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_exc.c rows EMU-F1, EMU-F2, EMU-F4. Fix: trace F1 through win_exc_dispatch / kgenome_emu_win_exc_return first; then a stop of its own for an exception loop */
 int kgenome_emu_win_exc_begin(struct kgenome_emu *e)
 {
 	uint64_t rec, ctx;

@@ -30,7 +30,7 @@ const struct kgenome_dtx_lang kgenome_dtx_lang_sh = {
 	.id = KGENOME_TEXTUAL_LANG_SH,
 	.typed = 1, .target = KGENOME_NUCLEO_T_SH,
 	.sigil = '$', .eol_term = 1, .blocks = KGENOME_DTX_BLK_BRACE,
-.interp_all = 1, .interp = 3,
+.interp_all = 1, .interp = 3, .ident_ascii = 1,
 	.cmd = 2, .cmd_ends = ";&|(){}", .cmd_start = "-/.~%+@*?", .cmd_bytes = "-/.~:%+,@?*^", .cmd_opt = "-", .cmd_pass = "$!",
 	.cmd_lead = lead, .cmd_paths = paths, .cmd_assign = 1, .cmd_var = 1, .cmd_vals = 1, .cmd_strip = 1, .cmd_split = 1,
 	.pathsem = pathsem, .n_pathsem = sizeof pathsem / sizeof pathsem[0],

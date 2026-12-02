@@ -206,7 +206,7 @@ static int sx_catalog(const struct kof_scanner *sc, const uint32_t *meta, uint32
 		pool_n += cnt < KOF_VMATCH_SET_MAX + 1u ? cnt : KOF_VMATCH_SET_MAX + 1u;
 	}
 	pool = calloc(pool_n + 1u, sizeof *pool);
-	KOF_TRACE("[mem] catalog verdict: %u fired, %u candidate(s), %zu profile element(s), id tables tag=%u family=%u variant=%u (all freed at its end)\n",
+	KOF_MEM_TRACE("catalog verdict: %u fired, %u candidate(s), %zu profile element(s), id tables tag=%u family=%u variant=%u (all freed at its end)",
 		  (unsigned)n, (unsigned)nc, pool_n, (unsigned)tag.n, (unsigned)fam.n, (unsigned)var.n);
 	if (!pool)
 		goto fail;

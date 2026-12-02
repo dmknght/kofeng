@@ -92,7 +92,7 @@ static uint8_t g_scratch3[KUNCOAT_RAR3_SCRATCH];
 static enum kuncoat_status f_rar3(int a, int b, const uint8_t *in, uint64_t n, uint8_t *out, uint64_t cap, uint64_t *p)
 {
 	(void)a; (void)b;
-	return kuncoat_rar3_decode(in, n, out, cap, g_scratch3, sizeof g_scratch3, p);
+	return kuncoat_rar3_decode(in, n, out, cap, g_scratch3, sizeof g_scratch3, p, NULL);
 }
 
 static uint8_t g_scratch5[KUNCOAT_RAR5_SCRATCH];

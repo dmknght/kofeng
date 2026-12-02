@@ -71,6 +71,7 @@
 #include "genotype/image/clr_types.h"
 #include "genotype/image/clr_image.h"
 #include "genotype/image/funcs.h"
+#include "genotype/image/impsearch.h"
 #include "genotype/image/endian.h"
 
 /* textual: text that has a grammar - the lexer of a script */

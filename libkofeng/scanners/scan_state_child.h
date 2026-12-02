@@ -676,6 +676,18 @@ struct kof_scan_spill {
 	uint64_t avail;                 /* free bytes at the last look */
 	uint64_t since;                 /* bytes written since that look */
 	const struct kof_spill_io *io;
+	/*
+	 * THE HOST'S PROVIDER (kscan_set_spill), when `hosted`: its calls and user, copied, and
+	 * `host_io` the table that routes the spill layer to them (`io` points at it unless a
+	 * test hook replaced it). Bytes in its files are charged to `disk_held`, bounded by
+	 * `disk_max` (0: free space only), and not to the memory ledger: the host said disk.
+	 */
+	int hosted;
+	int (*host_open)(void *user);
+	int (*host_space)(void *user, int fd, uint64_t *avail);
+	void *host_user;
+	uint64_t disk_max, disk_held;
+	struct kof_spill_io host_io;
 };
 
 #endif

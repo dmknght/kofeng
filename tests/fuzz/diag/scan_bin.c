@@ -188,6 +188,8 @@ void diag_check_graph(struct fz_ctx *c, const struct kgenome_diag_scan *s, unsig
 	FZ_CHECK(c, kgenome_diag_scan_own(s) <= 0x3fu, "an ownership bit that does not exist");
 	used = kgenome_diag_scan_bytes(s, &peak);
 	FZ_CHECK(c, used <= peak, "bytes charged exceed the peak");
+	/* taking the scan into an account and letting it go both answer what it holds (D1B-N2 / diag.charged: one carrier, the ledger) */
+	FZ_CHECK(c, kgenome_diag_scan_account(s, NULL, NULL) == used, "the scan's account answers another amount than its ledger");
 	FZ_CHECK(c, kgenome_diag_scan_full(s) == (kgenome_diag_scan_status(s) != KGENOME_OK), "full disagrees with status");
 	FZ_CHECK(c, cnt <= KGENOME_MAX_INDEX, "more nodes than the index space");
 	for (i = 0; i < cnt; i++) {
@@ -258,6 +260,8 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 	unsigned run, tier = (unsigned)fz_below(c->rng, 3);
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk;
+	struct kgenome_ledger wl;
+	int wl_on = 0;
 	uint64_t code = kgenome_diag_code_bytes(obj, n);
 
 	/* F1: the extents are summed, so overlapping segments count a byte once per segment (tests/lib/genome/diag_code_bytes_overlap.c): the
@@ -341,7 +345,14 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 		struct kgenome_cell_space sp;
 
 		kgenome_diag_walk_set_cap(wk, fz_below(c->rng, 2) ? 0u : 1u + fz_below(c->rng, 1u << 16));
+		if (fz_below(c->rng, 2)) {      /* held on a ledger of a random size (T1-D1B): the walk never holds past it, and gives every byte back */
+			kgenome_ledger_init(&wl, 1u + fz_below(c->rng, 1u << 22));
+			kgenome_diag_walk_hold_ledger(wk, &wl);
+			wl_on = 1;
+		}
 		kgenome_diag_funcs_with_walk(obj, in, n, wk, &fs);
+		if (wl_on)
+			FZ_CHECK(c, wl.used <= wl.limit && wl.peak <= wl.limit, "the walk held more than its ledger allows");
 		FZ_CHECK(c, kgenome_diag_walk_runs(wk) <= 2u, "the walk decoded the object more than twice for one reader");
 		memset(&sp, 0, sizeof sp);
 		kgenome_cell_space_init(&sp, obj, in, n);
@@ -379,6 +390,8 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 			fz_digest(c, acc.n);
 		}
 		kgenome_diag_walk_free(wk);
+		if (wl_on)
+			FZ_CHECK(c, wl.used == 0, "the walk did not give its ledger back");
 	}
 	{
 		struct kgenome_diag_walk *w0 = kgenome_diag_walk_new();
@@ -479,10 +492,10 @@ void diag_walk_bin(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 FZ_ADAPTER(scan_bin, .name = "kgenome/diag_scan_bin",
 	   .covers = "kgenome_diag_scan kgenome_diag_scan_with kgenome_diag_scan_with_inputs kgenome_diag_scan_at kgenome_diag_scan_count kgenome_diag_in_count kgenome_diag_in_at kgenome_diag_scan_drops "
 		     "kgenome_diag_scan_status kgenome_diag_scan_free kgenome_diag_scan_own kgenome_diag_scan_ran kgenome_diag_scan_full "
-		     "kgenome_diag_scan_bytes kgenome_diag_scan_eval_cut kgenome_diag_scan_refused kgenome_diag_str_at kgenome_diag_str_count "
+		     "kgenome_diag_scan_bytes kgenome_diag_scan_account kgenome_diag_scan_eval_cut kgenome_diag_scan_refused kgenome_diag_str_at kgenome_diag_str_count "
 		     "kgenome_diag_str_at_node kgenome_diag_note_at kgenome_diag_code_bytes kgenome_diag_funcs_of kgenome_diag_funcs_with_walk "
 		     "kgenome_diag_funcs_of_view kgenome_diag_walk_new kgenome_diag_walk_free kgenome_diag_walk_runs kgenome_diag_walk_trim "
-		     "kgenome_diag_walk_set_cap kgenome_diag_walk_capped kgenome_diag_walk_hold kgenome_diag_walk_held_count "
+		     "kgenome_diag_walk_set_cap kgenome_diag_walk_capped kgenome_diag_walk_hold kgenome_diag_walk_held_count kgenome_diag_walk_hold_ledger "
 		     "kgenome_diag_code_run kgenome_diag_code_range kgenome_diag_apihash_run kgenome_diag_apihash_make kgenome_diag_apihash_free kgenome_diag_apihash_distinct "
 		     "kgenome_emu_adopt kgenome_emu_last_stop "
 		     "kgenome_diag_oblig_count kgenome_diag_oblig_at kgenome_diag_lineage_stats_of kgenome_diag_apihash kgenome_diag_class_of "

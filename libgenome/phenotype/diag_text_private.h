@@ -260,6 +260,10 @@ struct kgenome_dtx_lang {
 	const char *cmd_row;    /* the table's name for running one: perl "readpipe", ruby "system", php "shell_exec" */
 	uint8_t     interp_all; /* every string that interpolates is read for the code it holds, not only a command string (sh, powershell, cfml: their strings are how they build commands) */
 	uint8_t     interp;     /* a string that interpolates is read for the code it holds: "$x", "${x}", "$h{k}" (1), "#{expr}" (2), "$(cmd)" and "`cmd`" in sh (3), "#expr#" in cfml (4) */
+	/* ---- how a name and an interpolating string are read, per language (2026-12-01: DTX-HI-1, DTX-PSH-1, DTX-PSH-2) ---- */
+	uint8_t     ident_ascii;    /* a byte >= 0x80 ends a name (perl without `use utf8`, sh's portable names); 0: it is a name byte (php, powershell, ruby...) */
+	uint8_t     str_esc;        /* the byte that escapes the next one in an interpolating string: 0 is "\\"; powershell's is the backtick ("\\" is text there) */
+	uint8_t     brace_any;      /* `${...}` names a variable by ANY bytes to the `}`, the escape byte escaping a brace (powershell: "${a\b}", "${env:TEMP}") */
 	const char *body_stream;        /* a read of the request's own body: the stream a file-open names (php's "php://input") */
 	/* ---- objects of a class a call names (COM, java objects) ---- */
 	const struct kgenome_dtx_classfn *classfns;

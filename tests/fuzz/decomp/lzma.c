@@ -86,12 +86,46 @@ static void seeds1(struct fz_corpus *c)
 
 static const char *const dict1[] = { "\x5d", "\x00\x00\x10\x00", "\x00\x00\x00\x00", "\xff\xff\xff\xff", NULL };
 
-/* The decoder under the shape of dc_buf_fn: byte 0 is the properties. */
+/* The model's tables through a holder that counts them and refuses past a ceiling the input picks (LZMA-MEM-1): what was taken is
+ * given back by the time the decoder answers, and a refusal is OVER_BUDGET. */
+struct lz_hold { uint64_t held, room; };
+
+static void *lz_take(void *user, uint64_t bytes)
+{
+	struct lz_hold *h = user;
+	void *p = bytes <= h->room - h->held ? calloc(1, (size_t)bytes) : NULL;
+
+	if (p)
+		h->held += bytes;
+	return p;
+}
+
+static void lz_give(void *user, void *p, uint64_t bytes)
+{
+	((struct lz_hold *)user)->held -= bytes;
+	free(p);
+}
+
+static enum kuncoat_status lz_check_hold(const struct lz_hold *h, enum kuncoat_status st)
+{
+	if (h->held)
+		abort();        /* a table not given back: the holder's ledger would leak */
+	return st;
+}
+
+/* The decoder under the shape of dc_buf_fn: byte 0 is the properties; with a holder (byte 0 below 225, the props byte's own range) its
+ * room is 64 KiB times byte 1 low nibble plus one, else the C allocator through the positional spelling. */
 static enum kuncoat_status lz1_fn(const void *par, const uint8_t *in, uint64_t n, uint8_t *out, uint64_t cap, uint64_t *produced)
 {
 	unsigned p = n ? in[0] : 0u, lc, lp, pb;
 
 	(void)par;
+	if (p < 225u && n > 1u && (in[1] & 0x80u)) {
+		struct lz_hold h = { 0, ((uint64_t)(in[1] & 15u) + 1u) << 16 };
+		const struct kuncoat_mem mem = { lz_take, lz_give, &h };
+
+		return lz_check_hold(&h, kuncoat_lzma_decode_mem((uint8_t)p, in + 1, n - 1u, out, cap, produced, &mem));
+	}
 	lc = p % 9u;
 	p /= 9u;
 	lp = p % 5u;
@@ -142,7 +176,7 @@ static int run1(struct fz_ctx *c, const uint8_t *in, size_t n)
 	return (int)r;
 }
 
-FZ_ADAPTER(lzma, .name = "kuncoat/lzma", .covers = "kuncoat_lzma_decode", .shape = FZ_BYTES, .seeds = seeds1, .dict = dict1, .run = run1,
+FZ_ADAPTER(lzma, .name = "kuncoat/lzma", .covers = "kuncoat_lzma_decode kuncoat_lzma_decode_mem", .shape = FZ_BYTES, .seeds = seeds1, .dict = dict1, .run = run1,
 	   .flags = FZ_MAY_HIT_CAP, .steps_base = 2000000u);
 
 /* ---- LZMA2 -------------------------------------------------------------------------------------- */
@@ -193,6 +227,12 @@ static const char *const dict2[] = { "\x01\x00\x00", "\x02\x00\x00", "\xe0", "\x
 static enum kuncoat_status lz2_fn(const void *par, const uint8_t *in, uint64_t n, uint8_t *out, uint64_t cap, uint64_t *produced)
 {
 	(void)par;
+	if (n && (in[n - 1u] & 0x80u)) {        /* through a holder whose room the last byte picks (LZMA-MEM-1) */
+		struct lz_hold h = { 0, ((uint64_t)(in[n - 1u] & 15u) + 1u) << 16 };
+		const struct kuncoat_mem mem = { lz_take, lz_give, &h };
+
+		return lz_check_hold(&h, kuncoat_lzma2_decode_mem(in, n, out, cap, produced, &mem));
+	}
 	return kuncoat_lzma2_decode(in, n, out, cap, produced);
 }
 
@@ -227,5 +267,5 @@ static int run2(struct fz_ctx *c, const uint8_t *in, size_t n)
 	return (int)r;
 }
 
-FZ_ADAPTER(lzma2, .name = "kuncoat/lzma2", .covers = "kuncoat_lzma2_decode", .shape = FZ_BYTES, .seeds = seeds2, .dict = dict2, .run = run2,
+FZ_ADAPTER(lzma2, .name = "kuncoat/lzma2", .covers = "kuncoat_lzma2_decode kuncoat_lzma2_decode_mem", .shape = FZ_BYTES, .seeds = seeds2, .dict = dict2, .run = run2,
 	   .flags = FZ_MAY_HIT_CAP, .steps_base = 2000000u);

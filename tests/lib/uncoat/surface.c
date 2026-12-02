@@ -78,8 +78,8 @@ static void buffers(void)
 	{
 		static uint8_t scratch[1u << 16];
 
-		n = 99; sane(kuncoat_rar3_decode(garbage, 0, out, OUT, scratch, sizeof scratch, &n), n, OUT);
-		n = 99; sane(kuncoat_rar3_decode(garbage, sizeof garbage, out, OUT, scratch, sizeof scratch, &n), n, OUT);
+		n = 99; sane(kuncoat_rar3_decode(garbage, 0, out, OUT, scratch, sizeof scratch, &n, NULL), n, OUT);
+		n = 99; sane(kuncoat_rar3_decode(garbage, sizeof garbage, out, OUT, scratch, sizeof scratch, &n, NULL), n, OUT);
 		n = 99; sane(kuncoat_rar5_decode(garbage, 0, out, OUT, scratch, sizeof scratch, &n), n, OUT);
 		n = 99; sane(kuncoat_rar5_decode(garbage, sizeof garbage, out, OUT, scratch, sizeof scratch, &n), n, OUT);
 	}

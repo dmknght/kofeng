@@ -28,6 +28,8 @@
  * kof_scan_script_forms below. */
 #include "../analyzers/parsers/scripts/script_parse.h"
 #include "../analyzers/parsers/scripts/script_route.h"
+#include "../analyzers/parsers/kofformat.h"   /* kof_parser_embedded - dec_kid_other */
+#include "../kofcore/tabgrow.h"   /* kof_cap_double - dec_kid_seen */
 #include <phenotype/diag_scan.h>
 #include <textual/textual.h>
 /*
@@ -73,11 +75,8 @@ static int script_pass_open(const struct kof_obj_ctx *ctx,
 	 * the tree - the normalised form of a normalised form is itself, and
 	 * what a folded constant builds its parent already built.
 	 */
-	/* KNOWN DEFECT SCR-1 (2026-11-29, M) [sev H]: a view whose decode revealed new code is never formed, walked or searched for islands.
-	 * Trigger: a shell `echo -n '<b64>' | base64 -d | tee f; bash f` whose payload is `<?php eval(base64_decode('...'))`. Effect: the view
-	 * holds the PHP in clear, this gate closes ("a form of a form is the form"), so no island and no next layer (Backdoor.Shell.Agent.z 01067bc1).
-	 * Reproducer: /mnt/games/normtest/fix_scriptbug/w/c4.sh scanned with /mnt/games/normtest/fix_scriptbug/w/unp.c (one NORMALIZE child, islands 0, the inner base64 still encoded).
-	 * Fix: let the pass run on a view whose producer decoded something (kof_exe_decode_res), bounded by the tree's depth and budget. */
+	/* (a span the view DECODED into another language or format is not left in the view: it is a child of its own, typed by itself
+	 * and formed on its own pass - dec_kid_seen below, SCR-1/SCR-2.) */
 	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE) {
 		KOF_TRACE("[script] gate closed: a form of a form is the form, this is already one\n");
 		return 0;
@@ -283,6 +282,120 @@ static void islands_declare(const struct kof_obj_ctx *ctx, struct kof_scanner *s
 }
 
 /*
+ * A DECODED SPAN THAT IS A FILE OF ITS OWN (SCR-2, fixed 2026-12-01; SCR-1 is the same root). The view decodes a span in place
+ * (base64 = norm in place, the owner's child-level rule) and is declared the PARENT's language (script_declare), which is right for
+ * the text around it and wrong for a payload in another language or format: a shell that writes a PHP program to a file and runs
+ * it carried the PHP typed shell, so it was never formed, its eval() never resolved, its next layer never read. The span is asked
+ * what it is by the parsers' own sniffs - the script row's (a "#!" or a "<?php": kof_script_sniff/parse) and the rows offered for a
+ * variable (kof_parser_embedded: a PE, an ELF, an archive) - and when it is something other than the parent's language it is an
+ * EMBEDDED child that types itself (no language declared: sx_identify reads it). A span in the parent's own language stays the
+ * view's, in place. Each span is asked as the round that wrote it left it (kof_exe_decode_spans), so an inner layer stays encoded
+ * in the child and is the child's own pipeline's to peel; a later round's span inside a span already taken is that child's.
+ */
+struct dec_kid {
+	uint8_t *p;
+	uint64_t off, len, line;
+};
+
+struct dec_kids {
+	struct kof_scanner *sc;
+	const struct kof_obj_ctx *ctx;
+	struct dec_kid *v;
+	uint32_t n, cap;
+	uint64_t charged;
+};
+
+static int dec_kid_other(const struct kof_obj_ctx *ctx, kof_buf d)
+{
+	uint8_t fmt = 0;
+	uint64_t ext = 0, work = d.n + 4096u;
+
+	uint64_t keep[KOF_PARSER_KEEP / sizeof(uint64_t)];
+
+	/* the pair that keeps what the sniff found, as sx_identify asks it: one scan of the tag per identification (parse_once) */
+	if (kof_script_sniff_keep(d, keep)) {
+		struct kof_script_info si;
+		struct kof_obj_ctx c;
+
+		memset(&si, 0, sizeof si);
+		memset(&c, 0, sizeof c);
+		(void)kof_script_parse_keep(d, &si, &c, keep);
+		return si.kind != ctx->subtype;
+	}
+	return kof_parser_embedded(d, &fmt, &ext, &work);
+}
+
+static void dec_kid_seen(void *user, const uint8_t *p, uint32_t round, uint64_t off, uint64_t len)
+{
+	struct dec_kids *k = user;
+	uint32_t i;
+
+	(void)round;
+	for (i = 0; i < k->n; i++)
+		if (off >= k->v[i].off && off + len <= k->v[i].off + k->v[i].len)
+			return;         /* an inner layer of a span already taken: that child's own to peel */
+	if (!len || !dec_kid_other(k->ctx, kof_buf_make(p + off, len)))
+		return;
+	if (k->n == k->cap) {
+		uint32_t nc = kof_cap_double(k->cap, 4u);
+		struct dec_kid *g = nc && (uint64_t)nc * sizeof *g <= oc_scan_room(k->sc) ? realloc(k->v, (size_t)nc * sizeof *g) : NULL;
+
+		if (!g) {
+			OC_LIMIT(k->sc, "script view: a decoded file not kept (table)");
+			return;
+		}
+		k->v = g;
+		k->cap = nc;
+	}
+	if (len > oc_scan_room(k->sc) || !(k->v[k->n].p = malloc((size_t)len))) {
+		OC_LIMIT(k->sc, "script view: a decoded file not kept (bytes)");
+		return;
+	}
+	scan_charge(k->sc, len);
+	k->charged += len;
+	memcpy(k->v[k->n].p, p + off, (size_t)len);
+	k->v[k->n].off = off;
+	k->v[k->n].len = len;
+	{
+		struct kof_line_cur cur = { 0, 0, 0 };
+		uint64_t col;
+
+		kof_script_line_col(p, off + len, off, &cur, &k->v[k->n].line, &col);
+	}
+	k->n++;
+}
+
+/* Each kept span as an EMBEDDED child, after the view (slot 0) and before the islands. */
+static void dec_kids_declare(struct dec_kids *k)
+{
+	uint32_t i;
+
+	for (i = 0; i < k->n; i++) {
+		char label[48];
+		struct kof_rebuild_id_req id = { sizeof id, KOF_ENT_EMBEDDED, 0, 0, 0, { 0, 0 }, 0, 0, label };
+		const struct oc_rebuild_req h = { &id, KOF_LEVEL_EMBEDDED, KOF_XF_DECODED | KOF_XF_WRITTEN, 0, NULL };
+
+		snprintf(label, sizeof label, "decoded@L%llu", (unsigned long long)k->v[i].line);
+		(void)oc_rebuild_host(k->ctx, &h);
+		if (oc_rebuild_write_all(k->ctx, k->v[i].p, k->v[i].len) != k->v[i].len)
+			oc_scan_limit(k->sc);
+		oc_rebuild_done(k->ctx);
+	}
+}
+
+static void dec_kids_free(struct dec_kids *k)
+{
+	uint32_t i;
+
+	for (i = 0; i < k->n; i++)
+		free(k->v[i].p);
+	free(k->v);
+	if (k->charged)
+		oc_scan_release(k->sc, k->charged);
+	memset(k, 0, sizeof *k);
+}
+
+/*
  * WHAT A DECODE LEFT BEHIND, CLOSED UP.
  *
  * kof_exe_decode rewrites a run where it sits and fills what it vacates with zeros, which a binary's
@@ -348,9 +461,13 @@ uint32_t kof_scan_script_forms(const struct kof_obj_ctx *ctx, int deep)
 	const uint8_t *in_p;
 	uint64_t in_n, charged2 = 0;
 	uint32_t n2 = 0, n_sub = 0;
+	struct dec_kids kids;
 
 	if (!script_pass_open(ctx, &sc, &b))
 		return 0;
+	memset(&kids, 0, sizeof kids);
+	kids.sc = sc;
+	kids.ctx = ctx;
 	lang = kof_script_textual_lang(ctx->subtype);
 	in_p = b.p;
 	in_n = b.n;
@@ -526,11 +643,7 @@ uint32_t kof_scan_script_forms(const struct kof_obj_ctx *ctx, int deep)
 						own[k >> 3] = (uint8_t)(own[k >> 3] | (1u << (k & 7u)));
 			}
 		}
-		/* KNOWN DEFECT SCR-2 (2026-11-29, M) [sev H]: a decoded span is written into the parent's language and its own language is never asked.
-		 * Trigger: base64 in a shell string that decodes to `<?php ...` (the CHILD LEVEL rule base64=norm in place fires; eval=island cannot,
-		 * the shell runs it through a file). Effect: no PHP child or island; script_declare then types the whole view shell. Reproducer:
-		 * /mnt/games/normtest/fix_scriptbug/w/c4.sh with /mnt/games/normtest/fix_scriptbug/w/unp.c. Fix: sniff each decoded span (a php tag, a shebang) and declare it an EMBEDDED child of its own language. */
-		decoded = kof_exe_decode_ex(out, n, &dres);
+		decoded = kof_exe_decode_spans(out, n, &dres, dec_kid_seen, &kids);
 		if (decoded && squeeze)
 			n = script_squeeze(out, n, own);
 		if (own) {
@@ -615,6 +728,8 @@ uint32_t kof_scan_script_forms(const struct kof_obj_ctx *ctx, int deep)
 	 * (`n` may be 0; an island is evidence in its own right either way - see where
 	 * `isl` was found, above).
 	 */
+	dec_kids_declare(&kids);
+	dec_kids_free(&kids);
 	if (isl)
 		islands_declare(ctx, sc, b, isl);
 	free(out);

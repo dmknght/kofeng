@@ -15,7 +15,7 @@
  *          makes both - tar is the one format whose names reach the limit check (oc_name_limit; zip's and rar's 16 bit fields cannot exceed it, 7z
  *          names no member, its names are the file-list child) and a tar member is a window into the archive, which the object cap does not cut.
  *   DD     the depth allowance (tree_mark_refused) on an object that already reads DAMAGED: the child is not walked, and the refusal must still be
- *          counted. RSN-1 (pinned): it is not - the three refusal checks of tree_mark_refused run only when `broken` is zero.
+ *          counted (RSN-1, fixed 2026-12-01: the three refusal checks of tree_mark_refused ran only when `broken` was zero).
  *          DD-control: the same tree without the damage reads LIMIT and counts it.
  *   CD     a zip whose parse is damaged (a member past the end) AND whose other member is cut by its own cap: the cut is the member's, the damage
  *          the parent's; neither hides the other.
@@ -171,16 +171,13 @@ static int zd1(unsigned x)
 	m = find(&r, ":inner.zip");
 	CK(m != NULL, "zd1: the member was opened");
 	if (m && !x) {
-		char what[200];
-
 		CK(m->len < inner.n, "zd1: the member is a prefix (%llu of %zu bytes)", (unsigned long long)m->len, inner.n);
 		CK(m->broken != KOF_BROKEN_NONE, "zd1: a cut member is never clean");
 		CK(r.limit_hits >= 1u, "zd1: the cut is counted (limit_hits %llu)", (unsigned long long)r.limit_hits);
 		CK(m->anomaly_fmt == KOF_FMT_ZIP && (m->anomalies & KOF_ZIP_ANOM_NO_EOCD), "zd1: the prefix's parse still says it has no end record (fmt %u, anomalies %#llx)",
 		   m->anomaly_fmt, (unsigned long long)m->anomalies);
-		snprintf(what, sizeof what, "ZD-1: a zip member cut by its own cap reads broken %u (want LIMIT %u)", m->broken, KOF_BROKEN_LIMIT);
-		/* KNOWN DEFECT ZD-1 (2026-11-22, M): pinned here; flips to a CK when st_verdict lets the object's own cut win over the parse's damage. */
-		KM_CHECK(m->broken == KOF_BROKEN_LIMIT, what, "ZD-1");
+		/* ZD-1 (fixed 2026-12-01): the object's own cut wins over the parse's damage */
+		CK(m->broken == KOF_BROKEN_LIMIT, "zd1: a zip member cut by its own cap reads broken %u (want LIMIT %u)", m->broken, KOF_BROKEN_LIMIT);
 	}
 	if (m && x) {
 		CK(m->len == inner.n && m->broken == KOF_BROKEN_NONE, "zd1 control: the whole member is clean (%llu bytes, broken %u)", (unsigned long long)m->len, m->broken);
@@ -240,15 +237,12 @@ static int dd(unsigned x)
 		CK(r.limit_hits >= 1u, "dd control: and counted (limit_hits %llu)", (unsigned long long)r.limit_hits);
 	}
 	if (deep && x == 0u) {
-		char what[200];
-
 		CK(deep->broken == KOF_BROKEN_DAMAGED, "dd: the earlier reason, the parse's damage, stands (broken %u)", deep->broken);
 		CK((deep->anomalies & KOF_ZIP_ANOM_DATA_PAST_EOF) != 0, "dd: the damage is the member past the end (anomalies %#llx)",
 		   (unsigned long long)deep->anomalies);
-		snprintf(what, sizeof what, "RSN-1: a child refused by the depth allowance under a DAMAGED object is not counted (limit_hits %llu)",
-			 (unsigned long long)r.limit_hits);
-		/* KNOWN DEFECT RSN-1 (2026-11-22, M): pinned here; flips to a CK when tree_mark_refused counts a refusal whatever `broken` already holds. */
-		KM_CHECK(r.limit_hits >= 1u, what, "RSN-1");
+		/* RSN-1 (fixed 2026-12-01): the refusal is counted whatever `broken` already holds */
+		CK(r.limit_hits >= 1u, "dd: a child refused by the depth allowance under a DAMAGED object is not counted (limit_hits %llu)",
+		   (unsigned long long)r.limit_hits);
 	}
 	cw_free(&cur);
 	return he_fails != 0 || km_failed();

@@ -72,6 +72,8 @@ struct pe_call {
 /* The imports the vocabulary has a word for, out of the object's import
  * table. The table is the scanner's when it handed one over - the symbol block
  * is built from the same - and this scan's own otherwise. */
+static int grow(struct kgenome_diag_scan *s, void **v, uint32_t *cap, uint32_t n, size_t each, uint32_t floor);
+
 static void gather_imports(struct kgenome_diag_scan *s, struct pe_acc *a, kof_buf f,
 			   const struct kgenome_pe_imptab *t)
 {
@@ -100,19 +102,8 @@ static void gather_imports(struct kgenome_diag_scan *s, struct pe_acc *a, kof_bu
 		nr = cap == KGENOME_NUCLEO_NONE && kgenome_nucleo_row_res(row) == KGENOME_NUCLEO_RES_NORET;
 		if (cap == KGENOME_NUCLEO_NONE && !nr)
 			continue;
-		if (a->n == a->cap_n) {
-			uint32_t nc = kgenome_grow_cap(a->cap_n, 64u);
-			struct pe_imp *nv = nc ? realloc(a->v, (size_t)nc * sizeof *nv) : NULL;
-
-			if (!nv) {
-				/* the imports from here on are not looked at: said */
-				kgenome_diag_note(s, KGENOME_NOMEM);
-				KOF_TRACE("[cut] gather_imports: %u imports kept, growth refused\n", a->n);
-				return;
-			}
-			a->v = nv;
-			a->cap_n = nc;
-		}
+		if (!grow(s, (void **)&a->v, &a->cap_n, a->n, sizeof *a->v, 64u))
+			return;         /* the imports from here on are not looked at: said */
 		e = &a->v[a->n++];
 		e->slot = im->slot;
 		e->cap = cap;
@@ -163,16 +154,25 @@ struct pe_walk {
 	uint32_t       n_call, cap_call;
 };
 
-static int grow(struct kgenome_diag_scan *s, void **v, uint32_t *cap, uint32_t n, size_t each)
+/* One more cell of the route's working tables, charged to the scan's ledger first (RP-L1; given back at the route's end). A stub, a call
+ * or an import that is not recorded is an import call never matched: said (OVER_BUDGET refused, NOMEM not made). */
+static int grow(struct kgenome_diag_scan *s, void **v, uint32_t *cap, uint32_t n, size_t each, uint32_t floor)
 {
 	if (n < *cap)
 		return 1;
 	{
-		uint32_t nc = kgenome_grow_cap(*cap, 256u);
-		void *nv = nc ? realloc(*v, (size_t)nc * each) : NULL;
+		uint32_t nc = kgenome_grow_cap(*cap, floor);
+		const uint64_t more = (uint64_t)(nc - *cap) * each;
+		void *nv;
 
+		if (!nc || !kgenome_ledger_charge(&s->led, more)) {
+			kgenome_diag_note(s, nc ? KGENOME_OVER_BUDGET : KGENOME_NOMEM);
+			KOF_TRACE("[cut] diag_pe grow: %u entries kept, growth refused\n", n);
+			return 0;
+		}
+		nv = realloc(*v, (size_t)nc * each);
 		if (!nv) {
-			/* a stub or a call that is not recorded is an import call never matched */
+			kgenome_ledger_release(&s->led, more);
 			kgenome_diag_note(s, KGENOME_NOMEM);
 			KOF_TRACE("[cut] diag_pe grow: %u entries kept, growth refused\n", n);
 			return 0;
@@ -208,7 +208,7 @@ static void pe_observe(void *user, const struct kgenome_cell_insn *in)
 			add_node(o->s, in->at, im);
 	} else if (in->op == KGENOME_CELL_CALL && !(in->flags & KGENOME_CELL_F_INDIRECT) &&
 		   in->target_va != KGENOME_BROKEN &&
-		   grow(o->s, (void **)&w->call, &w->cap_call, w->n_call, sizeof *w->call)) {
+		   grow(o->s, (void **)&w->call, &w->cap_call, w->n_call, sizeof *w->call, 256u)) {
 		struct pe_call *c = &w->call[w->n_call++];
 
 		c->at = in->at;
@@ -234,13 +234,10 @@ const struct kgenome_pe_imptab *kgenome_diag_imports(struct kgenome_diag_scan *s
 		const struct kgenome_pe_info *p = obj ? kgenome_obj_pe(obj) : NULL;
 
 		if (p && p->valid) {
-			s->own |= KGENOME_DIAG_OWN_IMPORTS;
-			kgenome_pe_imptab_build(kof_buf_make(s->base, s->size), p,
-					    &s->own_imports);
+			/* charged to the scan as it grows, and refused past its room (RP-L1): it was charged after it was made, by its count */
+			kgenome_pe_imptab_build_led(kof_buf_make(s->base, s->size), p, &s->own_imports, &s->led);
 			kgenome_diag_note(s, s->own_imports.status);
 		}
-		(void)kgenome_ledger_charge(&s->led, (uint64_t)s->own_imports.n *
-					    sizeof *s->own_imports.v);
 		s->imports_done = 1;
 	}
 	return &s->own_imports;
@@ -305,7 +302,7 @@ void kgenome_diag_run_pe_symbol(struct kgenome_diag_scan *s,
 		const struct pe_imp *im = imp_find(&w.imp, stub[i].slot);
 		const uint64_t va = im ? kgenome_image_off_to_addr(obj, stub[i].at) : KGENOME_BROKEN;
 
-		if (va == KGENOME_BROKEN || !grow(s, (void **)&w.thunk, &w.cap_thunk, w.n_thunk, sizeof *w.thunk))
+		if (va == KGENOME_BROKEN || !grow(s, (void **)&w.thunk, &w.cap_thunk, w.n_thunk, sizeof *w.thunk, 256u))
 			continue;
 		w.thunk[w.n_thunk] = *im;
 		w.thunk[w.n_thunk++].slot = va;         /* the stub's own address */
@@ -324,6 +321,8 @@ void kgenome_diag_run_pe_symbol(struct kgenome_diag_scan *s,
 	}
 out:
 	/* (the calls through thunks are noted after the code is read: the list is put in address order once, by its reader, kgenome_diag_noret_settle) */
+	kgenome_ledger_release(&s->led, (uint64_t)w.imp.cap_n * sizeof *w.imp.v + (uint64_t)w.cap_thunk * sizeof *w.thunk +
+			       (uint64_t)w.cap_call * sizeof *w.call);  /* what grow charged: the capacities */
 	free(w.imp.v);
 	free(w.thunk);
 	free(w.call);

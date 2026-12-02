@@ -135,7 +135,9 @@ int main(void)
 	scan(eng, &pe, KOF_EMU_NEVER, &r);
 	printf("  C: objects %u, machines built %u, unpack runs %llu, instructions %llu\n", r.objs, r.machines,
 	       (unsigned long long)r.st.heur_emu, (unsigned long long)r.st.emu_insn);
-	CK(r.st.heur_emu == 0u && r.machines == 1u && r.st.emu_insn == 512000u);
+	/* The API-resolution module (apihash_pe_00) is disabled since 2026-12-01 (docs/disabled/unp/, owner: "có thể cần khi deep scan"):
+	 * with no unpack run nothing runs the program at all. Copy the module back to bases/unp/ and this row is 1 machine, 512000. */
+	CK(r.st.heur_emu == 0u && r.machines == 0u && r.st.emu_insn == 0u);
 
 	keng_close(eng);
 	printf("pe_run_once: %s\n", hk_fails ? "FAIL" : "ok");

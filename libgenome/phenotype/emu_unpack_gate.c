@@ -159,6 +159,9 @@ static enum kgenome_emu_unp_why startable(enum kgenome_emu_unp_why why, const st
 	return why;
 }
 
+/* KNOWN DEFECT ADV-EMUGATE (2026-12-01, M) [sev M]: kgenome_emu_unp_gate() starts a run only for dense (high entropy) code or a loader blob; an in-place XOR crypter, self-modifying code and an mmap(RWX) loader are never run.
+ * Trigger: a small ELF whose stub XORs its body in an RWX segment, patches its own jmp, or copies code into mmap(RWX). Effect: no child: the real code is never decoded.
+ * Reproducer: tests/unit/adv_runtime.c rows ADV-D1..3. Fix: add the gate signals of the row: a store into the code extent, an RWX segment, an alloc with execute then a call into it. */
 enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_obj *obj,
 				      const struct kgenome_elf_info *info,
 				      const uint8_t *file, uint64_t n, unsigned *refused)

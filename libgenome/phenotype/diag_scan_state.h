@@ -82,9 +82,6 @@ struct kgenome_diag_scan {
 	/* THE FRAMES OF THE FUNCTIONS (phenotype/frame.h), one cache per object: borrowed from the scanner's when it passed one, owned here otherwise (kgenome_diag_frames). */
 	struct kgenome_frame_cache      *frames;
 	struct kgenome_frame_cache      *own_frames;
-	/* KGENOME_DIAG_OWN_*: what this scan had to build itself because the caller
-	 * did not hand it over - see kgenome_diag_scan_own. */
-	unsigned                     own;
 	/*
 	 * WHETHER THE ANSWER IS WHOLE - see kgenome_status.h. Every limit that fires
 	 * in any routine of this scan notes a value here (kgenome_diag_note), and

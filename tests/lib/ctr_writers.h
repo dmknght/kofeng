@@ -118,6 +118,8 @@ struct cw_ent {
 	const char *target;            /* symlink / hardlink target */
 	int         claimed;           /* the headers carry claim_packed / claim_unpacked instead of len */
 	uint64_t    claim_packed, claim_unpacked;
+	int         claim_pack_true;   /* the packed size is the TRUE one (a coded format's own framing: 7z's LZMA2 chunks are 4 bytes longer
+	                                * than the data), only the unpacked size lies - WP2-D5 was this fixture writing 200 for a 204-byte stream */
 	int         share;             /* 1-based: this member's header points at that member's data */
 	unsigned    method;            /* zip: 0 stored, 8 deflate (the data is then a raw deflate stream: cw_deflate_stored); rar: the method byte, 0 = 0x30 stored; lha: the digit of -lh<d>-, 0 = -lh0-; arj: the method byte */
 	uint32_t    crc;               /* zip, method other than 0: the CRC-32 of the unpacked bytes (the writer holds only the packed stream);
@@ -903,7 +905,7 @@ static CW_UNUSED void cw_7z(struct cw *w, const struct cw_ent *e, unsigned n, co
 		cw_u8(&h, 0x09);               /* kSize */
 		for (i = 0; i < n; i++)
 			if (!cw_7z_empty(&e[i]))
-				cw_put(&h, t, cw_7z_num(t, e[i].claimed ? e[i].claim_packed : psz[i]));
+				cw_put(&h, t, cw_7z_num(t, e[i].claimed && !e[i].claim_pack_true ? e[i].claim_packed : psz[i]));
 		cw_u8(&h, 0x00);
 		cw_u8(&h, 0x07);               /* kUnPackInfo */
 		cw_u8(&h, 0x0b);               /* kFolder */

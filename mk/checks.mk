@@ -33,3 +33,26 @@ endif
 check-catalog: $(OUT)/bin/ksigbuilder$(EXE)
 	@$(call EXEC,$(OUT)/bin/ksigbuilder$(EXE)) --catalog $(BASEDIR)/diagnoses \
 	    --pathogens $(BASEDIR)/pathogens --syndromes $(BASEDIR)/syndromes
+
+# ONE FACT IN TWO CARRIERS (owner rule 2026-12-01): tools/dupvar.py lists the places where a value another place already
+# keeps is copied, derived, computed again or counted twice (its header says each kind and what it cannot see). A developer
+# tool: not part of `make` and not part of check-rules; its rows are candidates to read, not failures. It needs gcc only.
+#   make dupvar-dump    GIMPLE SSA dumps (-O0, no object kept) of the engine, the libs and the non-Windows tools into DUPVAR_OUT
+#   make dupvar         the candidates of those dumps, $(DUPVAR_OUT)/report.tsv (run dupvar-dump first)
+#   make dupvar-test    the tool's own self-test: each fixture of tests/dupvar/fixtures with the rows it must and must not give
+# The dump of the whole tree is a heavy job: run it under the heavy lock.
+DUPVAR_OUT ?= $(BUILD)/dupvar
+DUPVAR_SRC := libkofeng libgenome libuncoat kofexamine ksigbuilder kofscanner libkoforbit kofwatcher
+DUPVAR_INC := -Ilibkofeng -Ilibkofeng/kofcore -Ilibkofeng/analyzers -Ilibgenome -Ilibgenome/genotype -Ilibuncoat \
+              -Ilibkoforbit/antarc -Ilibkoforbit/ca -Ilibkoforbit/chan -Ilibkoforbit/evt -Ilibkoforbit/fridge \
+              -Ilibkoforbit/mon -Ilibkoforbit/proc -Ilibkoforbit/report -Ilibkoforbit/walk \
+              -Ikofwatcher -Ikofexamine -Iksigbuilder -Ikofscanner
+DUPVAR_FLAGS := -std=c11 -DKOF_DEBUG=0 -DKOF_PACK_BUILD=$(KOF_BUILD_STAMP)u -DKOFENG_BUILD=$(KOF_BUILD_STAMP)u $(DUPVAR_INC)
+.PHONY: dupvar-dump dupvar dupvar-test
+dupvar-dump:
+	$(KOF_NEED_PYTHON)$(PYTHON) tools/dupvar.py dump --cc "$(CC)" --out $(DUPVAR_OUT) -j 2 --flag "$(DUPVAR_FLAGS)" \
+	    --exclude libkoforbit/grille/ --exclude _win.c . $(DUPVAR_SRC)
+dupvar:
+	$(KOF_NEED_PYTHON)$(PYTHON) tools/dupvar.py analyze $(DUPVAR_OUT) --out $(DUPVAR_OUT)/report.tsv
+dupvar-test:
+	$(KOF_NEED_PYTHON)$(PYTHON) tests/dupvar/test_dupvar.py --cc "$(CC)"

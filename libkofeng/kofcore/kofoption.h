@@ -474,7 +474,9 @@ struct kof_scan_option {
 	 * POSIX and so is very often a RAM filesystem). The engine reads no
 	 * environment, so this is the one way a host puts the spill somewhere that is
 	 * disk. The bytes spilled are still counted against max_resident_bytes: a
-	 * spill is not a promise that the place is not memory. NULL - the default -
+	 * spill is not a promise that the place is not memory (a host that has checked
+	 * its place sets a provider instead, kscan_set_spill, and its bytes are charged
+	 * to the provider's disk bound). NULL - the default -
 	 * is the platform's directory. The string must stay valid for the scan.
 	 */
 	const char *scratch_dir;

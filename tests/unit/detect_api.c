@@ -435,7 +435,10 @@ static void run_all(void)
 		used0 = atomic_load(&eng->budget->used);
 		r2 = kscan_explain(scn, sample, sizeof sample, "sample", NULL);
 		used1 = atomic_load(&eng->budget->used);
-		OKF(used1 > used0 && used1 - used0 == 5u * (sizeof(struct kof_diag_report) + sizeof(struct kof_diag_match) * KOF_DIAG_REPORT_MATCH),
+		/* FLIP (FIX-MEM 3, 2026-12-02): what the last object still holds (its products, given back when the next object begins or the
+		 * scanner is freed) is charged to the engine's count while it is held, so the step is the tables AND that; the tables are
+		 * pinned by the second explain below (nothing again) and the free (everything back) */
+		OKF(used1 > used0 && used1 - used0 >= 5u * (sizeof(struct kof_diag_report) + sizeof(struct kof_diag_match) * KOF_DIAG_REPORT_MATCH),
 		    "the explain tables are charged to the ledger: %llu bytes for 5 diagnoses", (unsigned long long)(used1 - used0));
 		kdet_run_free(r2);
 		r2 = kscan_explain(scn, sample, sizeof sample, "sample", NULL);

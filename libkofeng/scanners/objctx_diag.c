@@ -124,6 +124,7 @@ const uint8_t *oc_graph(const struct kof_obj_ctx *ctx, uint32_t *nbytes)
 				uint8_t *g = need <= UINT32_MAX ? realloc(sc->diag.gr, (size_t)need) : NULL;
 
 				if (g) {
+					oc_kept_grew(sc, sc->diag.gr_cap, need);
 					sc->diag.gr = g;
 					sc->diag.gr_cap = (uint32_t)need;
 				} else {
@@ -200,6 +201,7 @@ static void sym_declared(struct kof_scanner *sc, uint32_t from)
 			uint8_t *g = realloc(sc->syms.buf, (size_t)need);
 
 			if (g) {
+				oc_kept_grew(sc, sc->syms.cap, need);
 				sc->syms.buf = g;
 				sc->syms.cap = (uint32_t)need;
 			}
@@ -232,7 +234,7 @@ uint32_t oc_api_resolved(const struct kof_obj_ctx *ctx, uint32_t i,
 	if (!sc || !dll || !fn || !dll_cap || !fn_cap)
 		return 0;
 	/*
-	 * NOTHING TO READ THE ANSWER, NO RUN. The module that asks (apihash_pe_00) asks of every PE,
+	 * NOTHING TO READ THE ANSWER, NO RUN. A module that asks (apihash_pe_00, disabled 2026-12-01) asks of every PE,
 	 * and the answer goes into the symbol block, which a detector or a diagnose reads. A pack with
 	 * neither (the bare pack of a measurement, a host that loaded only unpackers) paid the emulator
 	 * for it all the same: 13.9% of the Ir of 50 corp300 files, the slowest of them (BE-6). A
@@ -430,16 +432,51 @@ const uint8_t *oc_syms(const struct kof_obj_ctx *ctx, uint32_t *nbytes)
 }
 
 
-/* The object's walk, empty until the first reader fills it. */
-/* KNOWN DEFECT T1-D1B (2026-11-30, R) [sev M]: oc_walk binds the walk to no ledger, and the lib charges the walk's memory (descent, trace) to the ledger that holds it
- * (kgenome_diag_walk_bind), so a walk funcs_of builds - the first reader - is charged to nothing; only a diagnose scan binds it (its own ledger, charged to the scanner).
- * Trigger: any ELF / x86 PE whose table is built before a diagnose scan. Effect: up to KGENOME_FNTAB_DERIVE_BYTES plus the trace outside sc->ledger while it is built.
- * Reproducer: read kgenome_diag_walk_ensure's c.wk->lg under funcs_of (NULL); exp_t1perf/exp/t1x.c MEMW. Fix: the scanner holds a kgenome_ledger sized from oc_scan_room for
- * the walk's life, binds it here and charges sc->ledger with what it holds (the diagnose scan then reads the walk without charging it twice); owner decision (memory design). */
+/* WHAT THE WALK HOLDS IS THE SCANNER'S (T1-D1B, fixed 2026-12-01: the walk funcs_of builds was bound to no ledger). The walk is held on the object's walk
+ * ledger for its whole life (kgenome_diag_walk_hold_ledger: a diagnose scan reads it and charges none of it), and every change of that ledger is told to
+ * the scanner's ceiling as it happens (kgenome_ledger.account, oc_ledger_account): ONE carrier of what the walk holds, the walk's ledger (D1B-N2, fixed
+ * 2026-12-01: a copy of it, walk_charged, was kept equal by hand at each sync, and a lib-side change between two syncs - a trace given back - left the
+ * scanner charged a stale amount). */
+void oc_ledger_account(void *user, uint64_t n, int give)
+{
+	struct kof_scanner *sc = user;
+
+	if (give)
+		oc_scan_release(sc, n);
+	else
+		scan_charge(sc, n);
+}
+
+/* The object's ledger for the lib's tables, told to the scanner as it changes (oc_ledger_account); its limit is what the scanner has left. */
+struct kgenome_ledger *oc_obj_led(struct kof_scanner *sc)
+{
+	struct kgenome_ledger *l = &sc->obj.led;
+
+	if (!l->account) {
+		kgenome_ledger_init(l, 1u);
+		l->account = oc_ledger_account;
+		l->account_user = sc;
+	}
+	l->limit = oc_lib_allow(l->used + oc_scan_room(sc));
+	return l;
+}
+
+/* What the walk may take from here: what it holds plus `room` (a ledger's limit of 0 is "none", so an empty allowance is one byte). */
+static void walk_allow(struct kof_scanner *sc, uint64_t room)
+{
+	sc->obj.diag.walk_led.limit = oc_lib_allow(sc->obj.diag.walk_led.used + room);
+}
+
+/* The object's walk, empty until the first reader fills it, held on the object's walk ledger; each ask gives it the room the scanner has left (not while a
+ * diagnose scan runs: that one gave it its share before it began). */
 static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc)
 {
 	if (!sc->obj.diag.walk) {
 		sc->obj.diag.walk = kgenome_diag_walk_new();
+		kgenome_ledger_init(&sc->obj.diag.walk_led, 1u);
+		sc->obj.diag.walk_led.account = oc_ledger_account;
+		sc->obj.diag.walk_led.account_user = sc;
+		kgenome_diag_walk_hold_ledger(sc->obj.diag.walk, &sc->obj.diag.walk_led);
 		/* A quarter of the caller's allowance, never above the lib's 32 MiB:
 		 * the trace is a cache and must not be the one thing that eats a small
 		 * allowance (the default 128 MiB gives the lib's own figure). Of the
@@ -447,6 +484,8 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc)
 		 * answer, softly, on every growth. */
 		kgenome_diag_walk_set_cap(sc->obj.diag.walk, sc->ledger.resident_max / 4u);
 	}
+	if (!sc->obj.diag.walk_in_scan)
+		walk_allow(sc, oc_scan_room(sc));
 	return sc->obj.diag.walk;
 }
 
@@ -493,6 +532,9 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 						 oc_walk(sc),
 						 &sc->obj.sym.funcs);
 			kof_prod_sync_walk(sc);
+			/* a table the walk's allowance (the scanner's ceiling) or the table's own bound cut is a cut object: said, as any other limit */
+			if (sc->obj.sym.funcs.state == KGENOME_FNTAB_OVER_BUDGET)
+				OC_LIMIT(sc, "function table cut: the walk's allowance or the table's bound");
 		} else {
 			/* A normalised view: its producer mapped them over - see
 			 * kgenome_funcs_remap. */
@@ -592,11 +634,10 @@ enum kgenome_status kof_scan_diag_status(const struct kof_obj_ctx *ctx)
 void kof_scan_diag_drop(struct kof_scanner *sc)
 {
 	if (sc->obj.diag.graph) {
+		/* what the graph holds leaves the scanner's account as it is freed (its ledger's account): the one carrier (diag.charged, 2026-12-01) */
 		kgenome_diag_scan_free(sc->obj.diag.graph);
 		sc->obj.diag.graph = NULL;
 	}
-	oc_scan_release(sc, sc->obj.diag.charged);
-	sc->obj.diag.charged = 0;
 	sc->obj.diag.status = KGENOME_OK;
 	sc->obj.diag.refused = 0;
 }
@@ -609,18 +650,10 @@ void kof_scan_diag_drop(struct kof_scanner *sc)
  */
 void oc_diag_trim(struct kof_scanner *sc)
 {
-	uint64_t peak, now;
-
 	if (!sc->obj.diag.walk)
 		return;
+	/* what the walk's and the graph's ledgers give back is told to the scanner as it happens (their `account`) */
 	kgenome_diag_walk_trim(sc->obj.diag.walk);
-	if (!sc->obj.diag.graph)
-		return;
-	now = kgenome_diag_scan_bytes(sc->obj.diag.graph, &peak);
-	if (now < sc->obj.diag.charged) {
-		oc_scan_release(sc, sc->obj.diag.charged - now);
-		sc->obj.diag.charged = now;
-	}
 }
 
 int kof_scan_incomplete(const struct kof_obj_ctx *ctx)
@@ -821,13 +854,63 @@ const struct kgenome_pe_imptab *oc_pe_imports(struct kof_scanner *sc,
 		sc->obj.latch[KOF_OL_PE_IMPORTS] = 1;
 		if (ctx->format == KOF_FMT_PE && ctx->file_header && b.p) {
 			kof_prod_ran(sc, KOF_PROD_PE_IMPORTS);
-			kgenome_pe_imptab_build(b, kof_pe(ctx), &sc->obj.diag.pe_imp);
+			kgenome_pe_imptab_build_led(b, kof_pe(ctx), &sc->obj.diag.pe_imp, oc_obj_led(sc));     /* charged as it grows (RP-L1) */
 			/* A thunk budget or memory that stopped the walk leaves the table -
 			 * and the symbol block and the graph built from it - short: say so. */
 			oc_status_said(sc, sc->obj.diag.pe_imp.status);
 		}
 	}
 	return &sc->obj.diag.pe_imp;
+}
+
+/*
+ * THE IMPORT SET OF THE OBJECT (genotype/image/impsearch.h), made once, in the FACTS stage (scan_pipeline.c st_facts: right after the header is parsed,
+ * before any decode - owner 2026-12-01), from the import table the engine keeps: a PE's is walked here for it (oc_pe_imports, the one walk, which moved
+ * to this point from its first reader), an ELF's is its .dynsym. A view adopts its parent's (objprod.c), so it is made for the root object only. Its
+ * bytes are charged to the scanner's ceiling (refused: state OVER_BUDGET, said as a limit). NULL for an object with no image header.
+ */
+const struct kgenome_impsearch *oc_impsearch(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	if (!sc->obj.latch[KOF_OL_IMPSEARCH]) {
+		kof_buf b = oc_mc(ctx)->data;
+		struct kgenome_impsearch_req rq;
+		struct kgenome_ledger lg;
+		struct kgenome_impsearch *s;
+
+		sc->obj.latch[KOF_OL_IMPSEARCH] = 1;
+		if (!ctx->file_header || !b.p || (ctx->format != KOF_FMT_PE && ctx->format != KOF_FMT_ELF))
+			return NULL;
+		if (!(s = calloc(1, sizeof *s))) {
+			OC_LIMIT(sc, "import set: no memory");
+			return NULL;
+		}
+		memset(&rq, 0, sizeof rq);
+		rq.file = b;
+		if (ctx->format == KOF_FMT_PE) {
+			rq.pe = kof_pe(ctx);
+			rq.imp = oc_pe_imports(sc, ctx);
+		} else {
+			rq.elf = kof_elf(ctx);
+		}
+		kgenome_ledger_init(&lg, oc_scan_room(sc) ? oc_scan_room(sc) : 1u);
+		rq.lg = &lg;
+		kof_prod_ran(sc, KOF_PROD_IMPSEARCH);
+		if (kgenome_impsearch_make(&rq, s) != KGENOME_OK)
+			OC_LIMIT(sc, "import set: refused by the ceiling or memory");
+		scan_charge(sc, kgenome_impsearch_bytes(s));
+		sc->obj.impsearch = s;
+	}
+	return sc->obj.impsearch;
+}
+
+void oc_impsearch_drop(struct kof_scanner *sc)
+{
+	if (!sc->obj.impsearch || sc->cur.prod_borrowed)
+		return;
+	oc_scan_release(sc, kgenome_impsearch_bytes(sc->obj.impsearch));
+	kgenome_impsearch_free(sc->obj.impsearch, NULL);
+	free(sc->obj.impsearch);
+	sc->obj.impsearch = NULL;
 }
 
 /*
@@ -850,10 +933,9 @@ static const struct kgenome_elf_relocs *sc_relocs(struct kof_scanner *sc,
 			if (!sc->obj.diag.relocs) {
 				OC_LIMIT(sc, "relocation table header not allocated");
 			} else {
-				(void)kgenome_elf_reloc_table(b, ei, KGENOME_ELF_RELOC_CODE,
-						  sc->obj.diag.relocs);
+				(void)kgenome_elf_reloc_table_led(b, ei, KGENOME_ELF_RELOC_CODE, sc->obj.diag.relocs, oc_obj_led(sc));   /* charged (RP-L1) */
 				if (sc->obj.diag.relocs->status != KGENOME_OK)
-					OC_LIMIT(sc, "relocation table not allocated");
+					OC_LIMIT(sc, "relocation table not allocated or refused by the ceiling");
 			}
 		}
 	}
@@ -1151,6 +1233,7 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 			ds = oc_diag_scan_text(sc, ctx, b, &kb, &refused);
 		} else {
 			struct kgenome_diag_inputs in;
+			uint64_t walk_share = 0;
 			struct kgenome_obj gobj;
 			struct oc_emu_diag emu_acct;
 			uint16_t *keep;
@@ -1174,6 +1257,12 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 			/* The same walk finds the entries and, for the syscall route, the
 			 * kernel-entry sites: one decode of the code. */
 			in.walk = oc_walk(sc);
+			/* a walk not yet made may be made by this scan (the lineage's table, funcs_cb): it gets half of the room and the scan the rest, so the two
+			 * never pass the ceiling between them (the walk's ledger charges the scanner as it grows: oc_ledger_account) */
+			if (!kgenome_diag_walk_runs(in.walk)) {
+				walk_share = oc_scan_room(sc) / 2u;
+				walk_allow(sc, walk_share);
+			}
 			in.seq = seqv;
 			in.n_seq = n_seq;
 			/* The analysis result, from the latch: the normaliser may have
@@ -1194,11 +1283,13 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 			 * resident allowance is left - which is the bound on a hostile object.
 			 */
 			kgenome_budget_default(&kb, b.n, kgenome_diag_code_bytes(&gobj, b.n));
-			kb.max_bytes = oc_scan_room(sc);
+			kb.max_bytes = oc_lib_allow(oc_scan_room(sc) - walk_share);
+			kb.led_account = oc_ledger_account;          /* what the scan holds is the scanner's, as it is taken (one carrier: the scan's ledger) */
+			kb.led_account_user = sc;
 			/* The frames the lineage reads are the OBJECT'S cache, charged to the scanner's ledger while the scan runs, where the scan's own bytes are the lib's ledger and reach the
 			 * scanner's only when it ends: the cache may keep at most a quarter of the room (oc_frames), so the scan is given the rest, and the two together never pass the
 			 * ceiling (diag_ledger_e2e pins that the peak does not). */
-			if (in.frames)
+			if (in.frames && kb.max_bytes > 1u)
 				kb.max_bytes -= kb.max_bytes / 4u;
 			oc_emu_diag_begin(sc, &emu_acct, &kb, &run);
 			if (!run)
@@ -1207,7 +1298,11 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 			in.refused = &refused;
 			in.keep_caps = keep = oc_diag_keep_caps(sc, &in.n_keep_caps);     /* kept unlinked by the node table's keep rule */
 			kof_prod_ran(sc, KOF_PROD_DIAG);
+			sc->obj.diag.walk_in_scan = 1;
+			OC_MEM(sc, "diagnose scan begin run %#x size %llu allowance %llu", run, (unsigned long long)b.n, (unsigned long long)kb.max_bytes);
 			ds = kgenome_diag_scan_with_inputs(&gobj, b.p, b.n, run, &in);
+			OC_MEM(sc, "diagnose scan end held %llu", (unsigned long long)(ds ? kgenome_diag_scan_bytes(ds, NULL) : 0u));
+			sc->obj.diag.walk_in_scan = 0;
 			free(keep);
 			oc_emu_diag_end(sc, &emu_acct, ds);
 		}
@@ -1243,17 +1338,9 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 		 * silently shorter graph.
 		 */
 		if (ds) {
-			uint64_t peak;
-
+			/* (the bytes the scan holds were charged to the scanner as its ledger took them: kb.led_account) */
 			sc->obj.diag.status = kgenome_diag_scan_status(ds);
 			sc->obj.diag.refused = kgenome_diag_scan_refused(ds);
-			sc->obj.diag.charged = kgenome_diag_scan_bytes(ds, &peak);
-			/* The most it held is the scanner's peak, what it holds now is
-			 * what stays charged. */
-			if (peak < sc->obj.diag.charged)
-				peak = sc->obj.diag.charged;
-			scan_charge(sc, peak);
-			oc_scan_release(sc, peak - sc->obj.diag.charged);
 		}
 		/* The walk's trace stays until the object ends: the xref sweep reads
 		 * it too (kgenome_diag_code_run). It is freed with the walk. */

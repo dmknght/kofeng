@@ -17,6 +17,12 @@
  *                    and the text route's constants and names reach the callbacks once each, in order. Rows marked GBIN2 print the measured value:
  *                    the pending fix_gbin2 patch changes what the stages solve, and a bound is asserted, not the number.
  *
+ *   P5 TRACE         the decode trace is a cache (the ledger evicts it, a cap refuses it): one object scanned with the walk's trace and with the
+ *                    trace refused gives one graph and one status. D1B-N1 (2026-12-01): with the trace the wrapper pass read only the trace
+ *                    segment whose index was the extent's (.init of a gcc static binary) and never .text; without it, the whole extent
+ *                    (corp300 017: 2 nodes with, 6 without; 10 objects Limit without). Missed before (b): P3/P4 gave the trace back and asked
+ *                    again, so the next reader rebuilt it, and no seed had two runs of executable sections.
+ *
  * usage: diag_properties
  */
 #include "../../fuzz/diag/diag_seed.h"
@@ -447,12 +453,131 @@ static void p3_p4(void)
 	printf("  GBIN2 worst solves per function over the programs: %.2f\n", worst);
 }
 
+/* ---- P5 ------------------------------------------------------------------------------------------------------------------------- */
+
+/* The graph of one scan sharing a walk; `cap` 1 refuses the trace (kgenome_diag_walk_set_cap), 0 lets the walk keep it. */
+static uint64_t walk_sig(const uint8_t *img, size_t n, int cap, uint32_t *nodes, int *had_trace)
+{
+	static struct kgenome_elf_info ei;
+	struct kgenome_obj o;
+	struct kgenome_diag_scan *s;
+	struct kgenome_diag_inputs in;
+	struct kgenome_func_set f;
+	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+	uint64_t h = 1;
+
+	memset(&o, 0, sizeof o);
+	memset(&ei, 0, sizeof ei);
+	memset(&f, 0, sizeof f);
+	if (!wk || !kgenome_elf_image_parse(kof_buf_make(img, n), &ei, &o)) {
+		kgenome_diag_walk_free(wk);
+		return 2;
+	}
+	o.file_header = &ei;
+	if (cap)
+		kgenome_diag_walk_set_cap(wk, 1);
+	kgenome_diag_funcs_with_walk(&o, img, n, wk, &f);
+	memset(&in, 0, sizeof in);
+	in.walk = wk;
+	in.lineage_stages = KGENOME_LINEAGE_S_ALL;
+	s = kgenome_diag_scan_with_inputs(&o, img, n, KGENOME_DIAG_RUN_ALL, &in);
+	*had_trace = !kgenome_diag_walk_capped(wk);
+	if (s) {
+		h = mix(bag(s, nodes), ds_graph_sig(s) + 1u);
+		kgenome_diag_scan_free(s);
+	}
+	if (f.v)
+		kgenome_funcs_free(&f);
+	kgenome_diag_walk_free(wk);
+	return h;
+}
+
+/*
+ * An ELF64 whose code is TWO runs of executable sections under one PT_LOAD: .init (the entry: a call into .text, a ret) and, after a
+ * gap, .text, which calls a one-syscall wrapper three times (socket, write, exit). The walk keeps one trace segment per run; the scan's
+ * extent is the executable segment, one range over both - the shape of every gcc static binary (.init, then .text).
+ */
+static size_t two_runs(uint8_t *b)
+{
+	static const char shn[] = "\0.init\0.text\0.shstrtab";
+	static struct ds_code t;
+	const unsigned init = 0x100u, text = 0x110u;
+	unsigned w, sh, k;
+
+	t.n = 0;
+	DS_E(&t, 0xbf, 41, 0, 0, 0); ds_call_to(&t, 32u);
+	DS_E(&t, 0xbf, 1, 0, 0, 0);  ds_call_to(&t, 32u);
+	DS_E(&t, 0xbf, 60, 0, 0, 0); ds_call_to(&t, 32u);
+	ds_ret(&t);
+	ds_pad(&t, 32u - t.n);
+	w = t.n;
+	DS_E(&t, 0x89, 0xf8, 0x0f, 0x05, 0xc3);                                    /* W: mov eax,edi ; syscall ; ret */
+	(void)w;
+	memset(b, 0, 0x400);
+	memcpy(b, "\177ELF\2\1\1", 7);
+	b[16] = 2; b[18] = 0x3e; b[20] = 1;
+	ds_p64(b, 24, 0x400000u + init);
+	ds_p64(b, 32, 64);
+	sh = 0x200u;
+	ds_p64(b, 40, sh);
+	b[52] = 64; b[54] = 56; b[56] = 1; b[58] = 64; b[60] = 4; b[62] = 3;
+	ds_p32(b, 64, 1); ds_p32(b, 68, 5);
+	ds_p64(b, 80, 0x400000u); ds_p64(b, 88, 0x400000u);
+	ds_p64(b, 96, sh + 4u * 64u); ds_p64(b, 104, sh + 4u * 64u); ds_p64(b, 112, 0x1000u);
+	b[init] = 0xe8;                                                             /* call .text ; ret */
+	ds_p32(b, init + 1u, text - (init + 5u));
+	b[init + 5u] = 0xc3;
+	memcpy(b + text, t.b, t.n);
+	memcpy(b + 0x180u, shn, sizeof shn);
+	for (k = 1; k < 4u; k++) {
+		uint8_t *s = b + sh + k * 64u;
+		static const unsigned name[4] = { 0, 1, 7, 13 };
+
+		ds_p32(s, 0, name[k]);
+		ds_p32(s, 4, k == 3u ? 3u : 1u);                                      /* SHT_STRTAB : SHT_PROGBITS */
+		if (k < 3u)
+			ds_p64(s, 8, 6u);                                             /* SHF_ALLOC | SHF_EXECINSTR */
+		ds_p64(s, 16, k < 3u ? 0x400000u + (k == 1u ? init : text) : 0u);
+		ds_p64(s, 24, k == 1u ? init : k == 2u ? text : 0x180u);
+		ds_p64(s, 32, k == 1u ? 6u : k == 2u ? t.n : sizeof shn);
+		ds_p64(s, 48, k == 3u ? 1u : 16u);
+	}
+	return sh + 4u * 64u;
+}
+
+static void p5(void)
+{
+	static uint8_t img[0x2000];
+	static struct ds_code code;
+	unsigned i;
+
+	for (i = 0; i <= DS_NPROG; i++) {
+		uint32_t na = 0, nb = 0;
+		int ta = 0, tb = 0;
+		uint64_t a, b;
+		size_t n;
+
+		if (i < DS_NPROG) {
+			ds_prog(&code, i);
+			n = ds_elf64(img, &code, 0x3e);
+		} else {
+			n = two_runs(img);
+		}
+		a = walk_sig(img, n, 0, &na, &ta);
+		b = walk_sig(img, n, 1, &nb, &tb);
+		printf("  P5 prog %u: with the trace (%s) %u node(s) %016llx, without (%s) %u node(s) %016llx\n", i, ta ? "kept" : "refused", na,
+		       (unsigned long long)a, tb ? "kept" : "refused", nb, (unsigned long long)b);
+		CK(a == b);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	hk_args(argc, argv);
 	p1();
 	p2();
 	p3_p4();
+	p5();
 	printf("diag_properties: %d failure(s)\n", hk_fails);
 	return hk_fails != 0;
 }

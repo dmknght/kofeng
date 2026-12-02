@@ -12,6 +12,7 @@
 
 #include "objctx_decomp.h"
 #include "../kofcore/kofdebug.h"
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -228,10 +229,6 @@ static int buffered_size(struct kof_scanner *sc, uint64_t out_hint,
 			want = room;
 			/* The tail will not fit and will be dropped. Sticky only
 			 * when it was residency that ran out. */
-			/* KNOWN DEFECT WP2-D5 (2026-10-24, Inference) [sev M]: [traced 2026-10-28: NOT this branch] the row 7z/claimUnp (tests/unit/ctr_liars.c) loses the folder after an over-size one,
-			 * but here by_policy is set (capped=1) and the stop is not sticky: the over-size folder decodes 197 of its 200 bytes (status TRUNCATED, DAMAGED, entry cut, child made) and the
-			 * NEXT folder's own decode answers status 3 (bad data) with want == out_hint == 300. Trigger: a 7z folder declaring 0xfffffff0 unpacked. Effect: that folder is not opened.
-			 * Reproducer: tests/unit/ctr_liars.c 7z/claimUnp. Fix: find why the second decode fails (the decoder, kuncoat_lzma2_decode, or the folder's pack offset); nothing to change here. */
 			if (by_policy) {
 				capped = 1;     /* said once the output is in the sink: buffered_cut */
 			} else {
@@ -383,6 +380,28 @@ static int buffered_place(struct kof_scanner *sc, const uint8_t *in,
 }
 
 /*
+ * The working memory a decoder declares (struct kuncoat_mem, WP2-D12): given out of the
+ * scanner's ledger and charged to it while the decoder holds it, refused past the room
+ * (the decoder then answers KUNCOAT_OVER_BUDGET, said as Limit by buffered_note).
+ */
+void *oc_dec_mem_take(void *user, uint64_t bytes)
+{
+	struct kof_scanner *sc = user;
+	void *p;
+
+	if (bytes > oc_scan_room(sc) || bytes > SIZE_MAX || !(p = calloc(1, (size_t)bytes)))
+		return NULL;
+	scan_charge(sc, bytes);
+	return p;
+}
+
+void oc_dec_mem_give(void *user, void *p, uint64_t bytes)
+{
+	oc_scan_release((struct kof_scanner *)user, bytes);
+	free(p);
+}
+
+/*
  * STEP 4: run the coding into r->buf. Answers 0 when the method id carries
  * parameters the format does not allow - the buffer is given back and the
  * damage recorded - and 1 with *pst and *pproduced set.
@@ -427,9 +446,12 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 		scratch = malloc((size_t)sn);
 		if (scratch)
 			scan_charge(sc, sn);
-		if (method == KUNCOAT_METHOD_RAR3)
+		if (method == KUNCOAT_METHOD_RAR3) {
+			const struct kuncoat_mem mem = { oc_dec_mem_take, oc_dec_mem_give, sc };
+
 			st = kuncoat_rar3_decode(in, in_len, buf, want, scratch,
-					     scratch ? sn : 0u, &produced);
+					     scratch ? sn : 0u, &produced, &mem);
+		}
 		else
 			st = kuncoat_rar5_decode(in, in_len, buf, want, scratch,
 					     scratch ? sn : 0u, &produced);
@@ -469,7 +491,9 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 			kuncoat_aspack_e8e9_decode(buf, produced,
 					       (uint8_t)(mark - 1));
 	} else if (method == KUNCOAT_METHOD_LZMA2 || method == KUNCOAT_METHOD_LZMA2_BCJ_X86) {
-		st = kuncoat_lzma2_decode(in, in_len, buf, want, &produced);
+		const struct kuncoat_mem mem = { oc_dec_mem_take, oc_dec_mem_give, sc };      /* the model's tables from the ledger (LZMA-MEM-1) */
+
+		st = kuncoat_lzma2_decode_mem(in, in_len, buf, want, &produced, &mem);
 		/*
 		 * The transform is undone here, over the whole decoded buffer,
 		 * because that is the only place it can be: it rewrites addresses
@@ -494,7 +518,11 @@ static int buffered_coding(struct kof_scanner *sc, const struct oc_buf_req *q,
 			oc_scan_broken(sc, KOF_BROKEN_DAMAGED);
 			return 0;
 		}
-		st = kuncoat_lzma_decode(lc, lp, pb, in, in_len, buf, want, &produced);
+		{
+			const struct kuncoat_mem mem = { oc_dec_mem_take, oc_dec_mem_give, sc };      /* the model's tables from the ledger (LZMA-MEM-1) */
+
+			st = kuncoat_lzma_decode_mem((uint8_t)((pb * 5u + lp) * 9u + lc), in, in_len, buf, want, &produced, &mem);
+		}
 		/*
 		 * Undone here for the reason the BCJ call above is: the
 		 * transform rewrites addresses relative to a position in the
@@ -628,7 +656,11 @@ static uint64_t buffered_deliver(struct kof_scanner *sc,
 
 	/* Whatever was decoded is real output and is worth scanning, whether or not
 	 * the stream ended cleanly - the same rule the gzip path follows. */
-	if (own) {
+	if (own && produced && oc_sink_adopt(sc, buf, (size_t)want, (size_t)produced, want)) {
+		/* THE DECODED BUFFER IS THE OBJECT (MEM-1, 2026-12-02; owner: "copy còn tốn thêm thời gian xử lý"): an empty sink takes it with the
+		 * charge the decode made for it, where it was copied into the sink a megabyte at a time and then freed - the output twice while it ran */
+		at = produced;
+	} else if (own) {
 		at = oc_rebuild_write_all(ctx, buf, produced);
 		oc_scan_release(sc, want);
 		free(buf);

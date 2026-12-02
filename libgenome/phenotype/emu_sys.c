@@ -457,6 +457,9 @@ uint64_t kgenome_emu_sys_i386_nr(uint64_t nr)
  * One arm of the dispatch in syscall_do, moved out so the dispatch stays readable.
  * Sets *mine to 0 for an id that is not one of its own.
  */
+/* KNOWN DEFECT EMU-MMAP (2026-12-01, M) [sev M]: sys_proc_mem's EMU_SYS_MMAP grants a 1 GiB anonymous mapping to the guest (x86-64) and a length of -1 is not refused.
+ * Trigger: mmap(0, 1 GiB) / mmap(0, -1). Effect: an address answered (0x7f0000000000) where a bound or -ENOMEM is expected; the guest is not told the cost was refused.
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B5, emu_adv_api.c row EMU-G9. Fix: refuse a length past the run's memory allowance with -ENOMEM and a length that wraps with -EINVAL */
 static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t a1, int *stop_out, int *mine)
 {
 	*mine = 1;
@@ -781,6 +784,9 @@ static uint64_t sys_runtime(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uin
  * One arm of the dispatch in syscall_do, moved out so the dispatch stays readable.
  * Sets *mine to 0 for an id that is not one of its own.
  */
+/* KNOWN DEFECT EMU-PROCFS (2026-12-01, M) [sev L]: sys_files answers every open with EMU_SELF_FD, so /proc/self/status reads the scanned file's own bytes (or nothing).
+ * Trigger: open("/proc/self/status") then read. Effect: no "TracerPid:\t0" line: a debugger check that reads it sees a malformed file.
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_anti.c row EMU-E6. Fix: a small table of synthetic /proc/self files (status with TracerPid 0) served for those paths */
 static uint64_t sys_files(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t a1, int *mine)
 {
 	*mine = 1;
@@ -1239,6 +1245,9 @@ static uint64_t sys_io(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t
 		 * from a program that legitimately probes stdin once or twice
 		 * before giving up on its own.
 		 */
+		/* KNOWN DEFECT EMU-EFAULT (2026-12-01, M) [sev L]: the EMU_SYS_READ arm of sys_io answers 0 before it looks at the buffer, so a read into unmapped memory is not -EFAULT.
+		 * Trigger: read(fd, unmapped, n). Effect: 0 (end of file) where Linux answers -14; a probe for an emulator by an EFAULT check passes.
+		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_api.c row EMU-G9. Fix: check the buffer range is mapped and writable before either answer and return -14 when not */
 		if ((int64_t)a0 >= 0 && a0 <= 2) {
 			if (++e->stdin_eof > 8u) {
 				*stop_out = KGENOME_EMU_STOP_STALLED + 1;
@@ -1388,6 +1397,10 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 		if (mine)
 			return r;
 	}
+	/* KNOWN DEFECT EMU-UNKSYS-1 (2026-12-01, R) [sev L]: the list of distinct unknown system call numbers keeps KGENOME_EMU_UNKSYS (8) and a 9th
+	 * distinct number is dropped with no flag and no count (rule 4: a cap must not delete evidence; a hit cap is said). Trigger: a run that makes more
+	 * than 8 distinct unknown calls. Effect: kgenome_emu_unknown_syscalls answers 8 and cannot say more were made. Reproducer: tests/lib/genome/api_emu.c
+	 * t_unksys_cap. Fix: count what was dropped beside the list (one more field read by the same accessor) or grow the list by the run's budget. */
 	if (e->n_unksys < KGENOME_EMU_UNKSYS) {
 		uint32_t i;
 

@@ -1160,9 +1160,11 @@ static void t_rec_chunks(void)
 	{
 		const uint64_t a = min_allowance(8192), c = min_allowance(8193), d = min_allowance(8194);
 
-		if (c - a != 4096u * 24u || d != c)
+		/* the 8193rd record opens a chunk of 4096 records, and its place the map's third page (4096 places, a byte and an index word each, and the
+		 * page's pointer to its bytes: ADV-F3, 2026-12-01, the map is made a page at a time; it was sized by the whole buffer before the first instruction) */
+		if (c - a != 4096u * 24u + 4096u * 5u + sizeof(void *) || d != c)
 			printf("  allowance: 8192 -> %llu, 8193 -> %llu, 8194 -> %llu\n", (unsigned long long)a, (unsigned long long)c, (unsigned long long)d);
-		CK(c - a == 4096u * 24u);
+		CK(c - a == 4096u * 24u + 4096u * 5u + sizeof(void *));
 		CK(d == c);
 	}
 	/* (a small object does not pay for a whole chunk: the first chunk grows as a table does; t_budget's sweep answers OK under 32 KiB for a 0x30-byte object) */
@@ -1223,15 +1225,38 @@ static void t_rec_bounds(void)
 	rq.sp = &sp;
 	rq.mem.alloc = small_alloc;
 	rq.mem.release = cnt_release;
-	/* the map: 2^32 - 1 bytes passes the bound (and is refused by the allocator), 2^32 is refused by the bound; the bytes are never read */
+	/* the map: 2^32 - 1 places pass the bound, and only a page the descent reaches is made (ADV-F3, 2026-12-01: the whole map was asked of the allocator
+	 * and refused, NOMEM); with no seed nothing is reached and the answer is a whole empty one; 2^32 is refused by the bound; the bytes are never read */
 	sp.size = (1ull << 32) + 16u;
 	big.off = 0;
 	big.len = (1ull << 32) - 1u;
 	rq.ext = &big;
 	rq.n_ext = 1;
 	(void)kgenome_cfg_obj_build(&rq, &g);
-	CK(g.status == KGENOME_NOMEM && g.n_b == 0);
+	CK(g.status == KGENOME_OK && g.n_insn == 0u && g.n_b == 0);
 	kgenome_cfg_obj_free(&g, &rq.mem);
+	/* ADV-F3 (2026-12-01): a descent of one instruction (the `ret` at 0) at the head of those 2^32 - 1 places holds what one instruction costs and a fixed
+	 * part, not the extent: the table of directory blocks (256 pointers), one block of page pointers (4096 x 8), one page (4096 places x 5 bytes + its
+	 * header), the first records and worklists: measured 65304 bytes. Bound 80 KiB. Base (M): the directory was a pointer pair for every page, 16 MiB, before
+	 * the first instruction */
+	{
+		const struct kgenome_cfg_mem keep = rq.mem;
+
+		rq.seed = &s0;
+		rq.n_seed = 1;
+		rq.mem.alloc = peak_alloc;
+		rq.mem.release = peak_release;
+		g_cur = g_peak = 0;
+		(void)kgenome_cfg_obj_build(&rq, &g);
+		printf("  4 GiB extent, one instruction: status %d, %llu read, peak %llu bytes\n", (int)g.status, (unsigned long long)g.n_insn, (unsigned long long)g_peak);
+		CK(g.status == KGENOME_OK && g.n_insn == 1u && g.n_b == 1);
+		CK(g_peak <= 80u << 10);
+		kgenome_cfg_obj_free(&g, &rq.mem);
+		CK(g_cur == 0);
+		rq.seed = NULL;
+		rq.n_seed = 0;
+		rq.mem = keep;
+	}
 	big.len = 1ull << 32;
 	(void)kgenome_cfg_obj_build(&rq, &g);
 	CK(g.status == KGENOME_OVER_BUDGET && g.n_b == 0 && g.n_insn == 0);

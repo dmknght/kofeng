@@ -21,8 +21,8 @@ THE WRITERS (tests/lib/ctr_writers.h) make a valid archive or a lying one determ
   struct cw_map    where each size, count and offset field is, so a mutator aims at it
 
 KNOWN DEFECTS carved out of the invariants, each COUNTED in the digest and held by a KM_CHECK in tests/unit (known_miss.h: green while the
-engine has it, RED the day it is fixed): WP2-D9, D10, D11 (regions and entries of cab and chm, tests/lib/ctr_check.h), WP2-D12 (the PPMd
-arena: the walk adapter is FZ_MAY_HIT_CAP for it). When the engine is fixed delete
+engine has it, RED the day it is fixed): WP2-D9, D10, D11 (regions and entries of cab and chm, tests/lib/ctr_check.h). WP2-D12 (the PPMd
+arena) was fixed 2026-12-01: its row is a CK and the walk adapter no longer carries FZ_MAY_HIT_CAP. When the engine is fixed delete
 the carve-out and turn the KM_CHECK into a CK.
 
 RUNNING (heavy: under flock /mnt/games/normtest/heavy.lock)

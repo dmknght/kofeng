@@ -114,19 +114,15 @@ void sx_endian_describe(const struct sx_endian *en, void *elf_info_copy)
 void sx_endian_funcs(struct kof_obj_ctx *ctx, kof_buf parent, const struct sx_endian *en,
 		     kof_buf view, struct kgenome_func_set *out)
 {
-	struct kgenome_obj g;
-	struct kgenome_func_set own;
 	const struct kgenome_func_set *pf = oc_funcs(ctx);
 
 	memset(out, 0, sizeof *out);
-	memset(&own, 0, sizeof own);
-	kof_genome_obj(ctx, &g);
-	if (!pf) {
-		kgenome_diag_funcs_of(&g, parent.p, parent.n, &own);
-		pf = &own;
-	}
+	/* THE PARENT'S TABLE IS THE OBJECT'S ONE PRODUCT (oc_funcs, made on the object's one walk). It was asked of kgenome_diag_funcs_of when oc_funcs gave
+	 * NULL - a second walk of the same bytes, held on no ledger (rule 10; found with T1-D1B, 2026-12-01). oc_funcs gives NULL only for a script, which has
+	 * no byte order to swap: no table, nothing remapped. */
+	if (!pf)
+		return;
 	kgenome_funcs_remap_endian(parent.p, parent.n, pf, &en->plan, view.p, view.n, out);
-	kgenome_funcs_free(&own);
 }
 
 void sx_endian_finish(struct kof_scanner *sc, struct kof_obj_ctx *ctx, kof_buf buf,

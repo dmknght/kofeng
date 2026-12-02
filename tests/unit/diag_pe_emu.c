@@ -605,9 +605,12 @@ int main(int argc, char **argv)
 			/* THE VERDICT: the stager is read off the graph - the synthetic
 			 * code contains no byte any byte rule knows. */
 			CK(seen.convicted >= 1);
-			CK(seen.views >= 1);
-			CK(has_sym(&seen, "ws2_32.dll!connect"));
-			CK(has_sym(&seen, "kernel32.dll!VirtualAlloc"));
+			/* The module that put the resolver's names into the symbols (apihash_pe_00) is disabled since 2026-12-01
+			 * (docs/disabled/unp/, owner: "có thể cần khi deep scan"): the release database's scan imports none of them and
+			 * hands over no view for this stager. Copy the module back to bases/unp/ and this row is views >= 1, both names. */
+			CK(seen.views == 0);
+			CK(!has_sym(&seen, "ws2_32.dll!connect"));
+			CK(!has_sym(&seen, "kernel32.dll!VirtualAlloc"));
 			kscan_free(sc);
 		}
 		if (eng)

@@ -23,6 +23,17 @@ static struct vec v5a, v5f, v3a, v3b;
 static struct dc_plain plains[8];
 static size_t n_plain;
 
+static void *rar_refuse(void *user, uint64_t bytes)
+{
+	(void)user; (void)bytes;
+	return NULL;
+}
+
+static void rar_give(void *user, void *p, uint64_t bytes)
+{
+	(void)user; (void)p; (void)bytes;
+}
+
 static enum kuncoat_status rar_fn(const void *par, const uint8_t *in, uint64_t n, uint8_t *out, uint64_t cap, uint64_t *produced)
 {
 	unsigned mode = n ? in[0] : 0u;
@@ -30,7 +41,12 @@ static enum kuncoat_status rar_fn(const void *par, const uint8_t *in, uint64_t n
 	(void)par;
 	if (mode & 1u)
 		return kuncoat_rar5_decode(n ? in + 1 : in, n ? n - 1u : 0u, out, cap, (mode & 2u) ? scratch5 : NULL, sizeof scratch5, produced);
-	return kuncoat_rar3_decode(n ? in + 1 : in, n ? n - 1u : 0u, out, cap, (mode & 2u) ? scratch3 : NULL, sizeof scratch3, produced);
+	if (mode & 4u) {                       /* the PPMd arena from a caller that refuses it: a limit, never damage */
+		const struct kuncoat_mem none = { rar_refuse, rar_give, NULL };
+
+		return kuncoat_rar3_decode(n ? in + 1 : in, n ? n - 1u : 0u, out, cap, (mode & 2u) ? scratch3 : NULL, sizeof scratch3, produced, &none);
+	}
+	return kuncoat_rar3_decode(n ? in + 1 : in, n ? n - 1u : 0u, out, cap, (mode & 2u) ? scratch3 : NULL, sizeof scratch3, produced, NULL);
 }
 
 static void add(struct fz_corpus *c, const char *name, unsigned mode, const struct vec *v)

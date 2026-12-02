@@ -271,6 +271,9 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 	kex_g_decl_syms_n = res->n_syms;
 	kex_g_decl_fixed = res->fixed;
 	kex_g_decl_fixed_n = res->n_fixed;
+	/* KNOWN DEFECT DUP-4 (2026-12-01, R) [sev L]: on_unpacked copies kof_result.level into the writable global kex_g_decl_level (also against "no writable global state").
+	 * Trigger: a second scan, or a reader of the global after the result changed. Effect: the tool reads a level the engine no longer holds for that object.
+	 * Reproducer: tools/dupvar.py carriers kof_result.level (DUP_FINDINGS.md). Fix: pass the result (or its level) to the reader instead of a global */
 	kex_g_decl_level = res->level;
 	kex_g_decl_lang = res->lang_known;
 	kex_g_decl_code = (uint8_t)kof_script_entry_is_code(res->entry_kind);

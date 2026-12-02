@@ -380,6 +380,19 @@ struct kof_exe_decode_res {
 int kof_exe_decode_ex(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res);
 
 /*
+ * THE SAME, AND WHERE IT WROTE: at the end of every round `fn` is called once for each stretch that round rewrote,
+ * in offset order, the writes of the round merged, while `p` still holds what that round wrote (the next round
+ * rewrites inner layers in place). `round` is 1 for the layer read off the object itself. A stretch is the decoded
+ * bytes only (the zero fill a shorter decode leaves follows it and is not part of it). A caller that has to ask what
+ * a decoded span IS (its own language: SCR-2, objctx_script.c) reads it here and nowhere else. The table of
+ * stretches is bounded like the pass's own (KOF_EXE_DEC_TABLE in `limit`: what it could not hold is not reported).
+ * kof_exe_decode_ex is this with no visitor.
+ */
+typedef void (*kof_exe_wrote_fn)(void *user, const uint8_t *p, uint32_t round, uint64_t off, uint64_t len);
+
+int kof_exe_decode_spans(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res, kof_exe_wrote_fn fn, void *user);
+
+/*
  * A STRING TABLE HIDDEN WITH ONE BYTE, said as the strings it holds - in place, length preserving,
  * over the bytes the keep map leaves free. SCAN PATH (the normalise step), not a viewer's.
  *

@@ -43,7 +43,7 @@ static void fill(uint64_t seed)
 /* NSTARTS restarts of a 64 MB model, SYMS symbols between them. */
 static void start_cost(void)
 {
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new(NULL);
 	unsigned i, k;
 	uint64_t bound = (uint64_t)NSTARTS * (256u << 10);
 
@@ -67,7 +67,7 @@ static void start_cost(void)
  * arena many times. */
 static void clean_start(void)
 {
-	struct kuncoat_ppmd *m = kuncoat_ppmd_new();
+	struct kuncoat_ppmd *m = kuncoat_ppmd_new(NULL);
 	static int a[20000], b[20000];
 	unsigned k, n = sizeof a / sizeof a[0];
 

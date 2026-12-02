@@ -6,6 +6,7 @@
 #define KGENOME_CFG_PRIVATE_H
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "cfg.h"
 
@@ -63,6 +64,7 @@ int kgenome_cfg_isa_linked(const struct kgenome_cfg_isa *isa, const struct kgeno
 /* Is `in` a DIRECT or indirect call by itself: a CALL of the decoder, or a branch that links (MIPS bltzal / bgezal, `bal`: cfg_isa.c). The ARM linked pair is
  * kgenome_cfg_isa_linked (it needs the instruction before). */
 int kgenome_cfg_isa_call(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in);
+int kgenome_cfg_isa_pc_fetch(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in);
 /* The trap a compiler puts behind a call that does not return: ud2 / udf on every row, x86 `hlt` and `int3` (cfg_isa.c). */
 int kgenome_cfg_isa_trap(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n);
 
@@ -157,6 +159,115 @@ static inline uint64_t kgenome_cfg_avalanche(uint64_t x)
 static inline uint32_t kgenome_cfg_key(uint64_t lab, uint32_t run)
 {
 	return (uint32_t)(kgenome_cfg_mix(kgenome_cfg_mix(KGENOME_CFG_KEY_SEED, lab), kgenome_cfg_avalanche(run)) >> 32);
+}
+
+/*
+ * A SPARSE DIRECTORY OF PAGES (ADV-F3, 2026-12-01): what a descent keeps a cell of for every place of the code (the byte map and its index, cfg_obj.c; the
+ * bitmap of reached instruction starts, diag_wrapper_reach.c) is made a page at a time, when a place on the page is first touched, so that what is held
+ * follows what is read and not the extent: a 32 MiB extent with three instructions held 6.4 MB (a byte map's directory, a bitmap of every offset, a rank
+ * word for every 64 offsets). The directory is two levels: a table of one pointer per KGENOME_CFG_PDIR_N pages (so 4 GiB of 4096-place pages is a table
+ * of 256 pointers), and a block of page pointers made with the first page of it; the last block holds only the pages that are left. The pages are the
+ * caller's (their size and their contents); the directory says which exist. Every allocation goes through the caller's allocator (`mem`), and
+ * `bytes` is what the directory itself holds, for the caller's account.
+ */
+#define KGENOME_CFG_PDIR_BITS 12u
+#define KGENOME_CFG_PDIR_N    (1u << KGENOME_CFG_PDIR_BITS)
+
+struct kgenome_cfg_pdir {
+	void ***blk;            /* n_blk entries; a block of page pointers or NULL */
+	uint64_t n_pages;
+	uint64_t n_blk;
+	uint64_t bytes;         /* the table and the blocks made */
+};
+
+/* The page slots of block `b` (KGENOME_CFG_PDIR_N, the last one what is left). */
+static inline uint64_t kgenome_cfg_pdir_blk_n(const struct kgenome_cfg_pdir *d, uint64_t b)
+{
+	const uint64_t left = d->n_pages - (b << KGENOME_CFG_PDIR_BITS);
+
+	return left < KGENOME_CFG_PDIR_N ? left : KGENOME_CFG_PDIR_N;
+}
+
+/* The table for `n_pages` pages, none made. 0 when the allocator refused it. */
+static inline int kgenome_cfg_pdir_init(struct kgenome_cfg_pdir *d, uint64_t n_pages, const struct kgenome_cfg_mem *mem)
+{
+	d->n_pages = n_pages;
+	d->n_blk = (n_pages + KGENOME_CFG_PDIR_N - 1u) >> KGENOME_CFG_PDIR_BITS;
+	d->bytes = 0;
+	d->blk = NULL;
+	if (!d->n_blk)
+		return 1;
+	if (!(d->blk = kgenome_cfg_alloc(mem, (size_t)d->n_blk * sizeof *d->blk)))
+		return 0;
+	memset(d->blk, 0, (size_t)d->n_blk * sizeof *d->blk);
+	d->bytes = d->n_blk * sizeof *d->blk;
+	return 1;
+}
+
+/* The bytes the slot of page `p` would add to the directory (its block, when the block is not made yet). */
+static inline uint64_t kgenome_cfg_pdir_cost(const struct kgenome_cfg_pdir *d, uint64_t p)
+{
+	return d->blk[p >> KGENOME_CFG_PDIR_BITS] ? 0u : kgenome_cfg_pdir_blk_n(d, p >> KGENOME_CFG_PDIR_BITS) * sizeof(void *);
+}
+
+/* Page `p`, or NULL when it is not made. */
+static inline void *kgenome_cfg_pdir_get(const struct kgenome_cfg_pdir *d, uint64_t p)
+{
+	void **b;
+
+	if (p >= d->n_pages)
+		return NULL;    /* (no table, or past it: no page) */
+	b = d->blk[p >> KGENOME_CFG_PDIR_BITS];
+
+	return b ? b[p & (KGENOME_CFG_PDIR_N - 1u)] : NULL;
+}
+
+/* The slot of page `p`, its block made when it was not; NULL when the allocator refused the block. */
+static inline void **kgenome_cfg_pdir_slot(struct kgenome_cfg_pdir *d, uint64_t p, const struct kgenome_cfg_mem *mem)
+{
+	void **b = d->blk[p >> KGENOME_CFG_PDIR_BITS];
+
+	if (!b) {
+		const uint64_t n = kgenome_cfg_pdir_blk_n(d, p >> KGENOME_CFG_PDIR_BITS);
+
+		if (!(b = kgenome_cfg_alloc(mem, (size_t)n * sizeof *b)))
+			return NULL;
+		memset(b, 0, (size_t)n * sizeof *b);
+		d->blk[p >> KGENOME_CFG_PDIR_BITS] = b;
+		d->bytes += n * sizeof *b;
+	}
+	return &b[p & (KGENOME_CFG_PDIR_N - 1u)];
+}
+
+/* The next page made at or after `p`, or n_pages: a block not made is skipped whole. */
+static inline uint64_t kgenome_cfg_pdir_next(const struct kgenome_cfg_pdir *d, uint64_t p)
+{
+	while (p < d->n_pages) {
+		void **b = d->blk[p >> KGENOME_CFG_PDIR_BITS];
+
+		if (!b) {
+			p = ((p >> KGENOME_CFG_PDIR_BITS) + 1u) << KGENOME_CFG_PDIR_BITS;
+			continue;
+		}
+		if (b[p & (KGENOME_CFG_PDIR_N - 1u)])
+			return p;
+		p++;
+	}
+	return d->n_pages;
+}
+
+/* Give the directory back (the pages are the caller's: give them back first, kgenome_cfg_pdir_next walks them). */
+static inline void kgenome_cfg_pdir_free(struct kgenome_cfg_pdir *d, const struct kgenome_cfg_mem *mem)
+{
+	uint64_t b;
+
+	if (d->blk) {
+		for (b = 0; b < d->n_blk; b++)
+			if (d->blk[b])
+				kgenome_cfg_release(mem, d->blk[b], (size_t)kgenome_cfg_pdir_blk_n(d, b) * sizeof *d->blk[b]);
+		kgenome_cfg_release(mem, d->blk, (size_t)d->n_blk * sizeof *d->blk);
+	}
+	memset(d, 0, sizeof *d);
 }
 
 #endif /* KGENOME_CFG_PRIVATE_H */

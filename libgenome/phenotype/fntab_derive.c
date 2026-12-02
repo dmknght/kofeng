@@ -130,6 +130,9 @@ struct promo {
  * another body's block separates" (measured on the lib tests: a thunk's tail-called function placed after it became the thunk's body, lineage_chain
  * 27 -> 31, fntab_derive 0 -> 7). LIMIT: x86 rows only (other rows say UNKNOWN: the old rule); an epilogue whose first block does not move the stack
  * (`mov eax, [ebp-4]; test; je` before the `leave`) is still promoted - next: the first stack move on the target's own path, block by block. */
+/* KNOWN DEFECT ADV-COLDJMP (2026-12-01, M) [sev M]: promote_jumps() turns an unconditional jmp across another function into a new function (DERIVED_JUMP), also for a cold part with no prologue that jumps back.
+ * Trigger: F: test; jnz HOT; jmp COLD; ... COLD (after G): inc eax; jmp back into F. Effect: the cold part becomes a function of its own and is no range of F.
+ * Reproducer: tests/lib/genome/adv_build.c row ADV-G2c. Fix: a target with no prologue whose path returns into the jumping function is a range of that function. */
 static uint32_t promote_jumps(const struct promo *q)
 {
 	const struct kgenome_cfg_obj *g = q->g;

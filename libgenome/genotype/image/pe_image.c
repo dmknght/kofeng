@@ -1250,6 +1250,27 @@ uint32_t kgenome_pe_exports(kof_buf f, const struct kgenome_pe_info *p,
 	return n;
 }
 
+/* A growth of the table, charged to the caller's ledger first (RP-L1): refused, the walk stops and says so. */
+static int imptab_charge(struct kgenome_pe_imptab *t, uint64_t n)
+{
+	if (!t->led)
+		return 1;
+	if (!kgenome_ledger_charge(t->led, n)) {
+		t->status = KGENOME_OVER_BUDGET;
+		return 0;
+	}
+	t->held += n;
+	return 1;
+}
+
+static void imptab_uncharge(struct kgenome_pe_imptab *t, uint64_t n)
+{
+	if (!t->led)
+		return;
+	kgenome_ledger_release(t->led, n);
+	t->held -= n;
+}
+
 static void imptab_add(void *user, uint64_t slot, const char *dll,
 		       const char *name, uint32_t ordinal, uint64_t nameoff)
 {
@@ -1257,7 +1278,7 @@ static void imptab_add(void *user, uint64_t slot, const char *dll,
 	struct kgenome_pe_imp *e;
 
 	(void)name;
-	if (t->status == KGENOME_NOMEM)
+	if (t->status == KGENOME_NOMEM || t->status == KGENOME_OVER_BUDGET)
 		return;
 	/* A new library only when the name changes: the walk reports the
 	 * entries of a descriptor together. */
@@ -1265,9 +1286,13 @@ static void imptab_add(void *user, uint64_t slot, const char *dll,
 				 KGENOME_PE_IMP_DLLLEN - 1u)) {
 		if (t->n_dll == t->cap_dll) {
 			uint32_t nc = kgenome_grow_cap(t->cap_dll, 8u);
-			void *nv = nc ? realloc(t->dll, (size_t)nc * sizeof *t->dll) : NULL;
+			void *nv;
 
+			if (!nc || !imptab_charge(t, (uint64_t)(nc - t->cap_dll) * sizeof *t->dll))
+				return;
+			nv = realloc(t->dll, (size_t)nc * sizeof *t->dll);
 			if (!nv) {
+				imptab_uncharge(t, (uint64_t)(nc - t->cap_dll) * sizeof *t->dll);
 				t->status = KGENOME_NOMEM;
 				return;
 			}
@@ -1281,9 +1306,13 @@ static void imptab_add(void *user, uint64_t slot, const char *dll,
 	}
 	if (t->n == t->cap) {
 		uint32_t nc = kgenome_grow_cap(t->cap, 256u);
-		void *nv = nc ? realloc(t->v, (size_t)nc * sizeof *t->v) : NULL;
+		void *nv;
 
+		if (!nc || !imptab_charge(t, (uint64_t)(nc - t->cap) * sizeof *t->v))
+			return;
+		nv = realloc(t->v, (size_t)nc * sizeof *t->v);
 		if (!nv) {
+			imptab_uncharge(t, (uint64_t)(nc - t->cap) * sizeof *t->v);
 			t->status = KGENOME_NOMEM;
 			return;
 		}
@@ -1300,7 +1329,14 @@ static void imptab_add(void *user, uint64_t slot, const char *dll,
 void kgenome_pe_imptab_build(kof_buf f, const struct kgenome_pe_info *p,
 			 struct kgenome_pe_imptab *t)
 {
+	kgenome_pe_imptab_build_led(f, p, t, NULL);
+}
+
+void kgenome_pe_imptab_build_led(kof_buf f, const struct kgenome_pe_info *p, struct kgenome_pe_imptab *t,
+				 struct kgenome_ledger *led)
+{
 	memset(t, 0, sizeof *t);
+	t->led = led;
 	t->from = f;
 	{
 		enum kgenome_status st;
@@ -1321,7 +1357,14 @@ void kgenome_pe_imptab_free(struct kgenome_pe_imptab *t)
 		return;
 	free(t->v);
 	free(t->dll);
-	memset(t, 0, sizeof *t);
+	if (t->led && t->held)
+		kgenome_ledger_release(t->led, t->held);
+	{
+		struct kgenome_ledger *led = t->led;
+
+		memset(t, 0, sizeof *t);
+		t->led = led;           /* the caller's ledger stays named: a table rebuilt in place is charged to it again */
+	}
 }
 
 uint32_t kgenome_pe_imp_name(kof_buf f, const struct kgenome_pe_imp *e, char *dst,

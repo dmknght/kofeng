@@ -77,6 +77,10 @@ void                 kof_scan_free(struct kof_scanner *);
 #define KOF_TRIM_CACHES 1u
 #define KOF_TRIM_HEAP   2u
 void kof_scan_trim(struct kof_scanner *sc, unsigned flags);
+/* The host's spill provider (kscan_set_spill), its members copied; a NULL `open` puts back
+ * the engine's own place. */
+void kof_scan_spill_host(struct kof_scanner *sc, int (*open)(void *user),
+			 int (*space)(void *user, int fd, uint64_t *avail), uint64_t max_bytes, void *user);
 /* The engine's memory budget, per scanner (kofcore/kofbudget.h). */
 uint64_t kof_scan_fixed(const struct kof_engine *eng);
 void kof_scan_root_share(struct kof_scanner *sc);

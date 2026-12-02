@@ -116,6 +116,8 @@ static void st_facts(struct kof_pipeline *p)
 		if (pr)
 			kof_prod_adopt(sc, pr);
 	}
+	/* THE IMPORT SET, before any decode (owner 2026-12-01): the header and the import table are what it reads (oc_impsearch) */
+	(void)oc_impsearch(sc, &p->ctx);
 	/*
 	 * AND THE LANGUAGE THE PRODUCER DECLARED BEATS THE ONE READ BACK.
 	 *
@@ -170,6 +172,10 @@ static void st_facts(struct kof_pipeline *p)
 	{
 		uint32_t resolve = sc->eng->scan_mask;
 
+		/* a block that asks ALL needs every region the parse offers present: the feed credits ALL from them (sx_regions_of_all) */
+		if (sc->mutation.set && kof_mutation_set_asks(sc->mutation.set, KOF_SCAN_ALL))
+			resolve |= sx_regions_of_all(&p->ctx);
+
 		p->present = sx_regions_present(&p->ctx, resolve);
 		p->present |= sx_sym_halves_present(&p->ctx, resolve);
 	}
@@ -200,12 +206,8 @@ static void st_facts(struct kof_pipeline *p)
 	 * kof_mutation_begin - and it is what makes "this object fed nothing" read
 	 * as nothing rather than as whatever the last object fed.
 	 */
-	/* What the last object's state was charged to the ledger is given back with it. */
-	oc_scan_release(sc, sc->mutation.ledgered);
-	sc->mutation.ledgered = 0;
-	/* And what the last object's found-table grew to (scan_feed.c, sx_multi_prepass). */
-	oc_scan_release(sc, sc->match.pix_ledgered);
-	sc->match.pix_ledgered = 0;
+	/* (What the last object's matcher state and found-table were charged is given back in sx_obj_begin, before anything of this object
+	 * is charged: RP-L-ORDER.) */
 	kof_mutation_begin(&sc->mutation);
 	/* The heuristic level this scan asked for - see kof_scanner.cur.heur_lvl.
 	 * Unstated is level 1. */
@@ -238,7 +240,6 @@ static void run_modules(struct kof_pipeline *p, int similarity)
 		kof_mod_walk_begin(&walk, e, p->ctx.format);
 		if (walk.indexed && !similarity) {
 			/* Once per object: the second call is the same run's other half. */
-			sc->st.considered += e->n_mods - kof_mod_walk_count(&walk);
 			sc->st.by_target  += e->n_mods - kof_mod_walk_count(&walk);
 		}
 
@@ -540,11 +541,10 @@ static void st_verdict(struct kof_pipeline *p)
 	 * Fix: read the cut again after st_report (or ask the report's diagnoses before this stage). */
 	if (p->sc->obj.open.cut && !p->out->broken)
 		p->out->broken = KOF_BROKEN_LIMIT;
-	/* KNOWN DEFECT ZD-1 (2026-11-22, M) [sev L]: the parse's damage is set here, before scan_walk reads the object's own cut (kof_src_cut), so a prefix cut by its own bound reads DAMAGED for what the cut removed.
-	 * Trigger: a zip member that is itself a zip over max_object_bytes (its prefix has no end record, KOF_ZIP_ANOM_NO_EOCD since DF-5). Effect: the member says Damaged, not Limit; never clean.
-	 * Reproducer: kofscanner --scan-files on a chmod a-w copy of /home/dmknght/Desktop/MalwareLab/new_Mirai/main.zip.4 (member 1: Limit before DF-5, Damaged after).
-	 * Fix: let the object's own cut win over the parse's damage (read kof_src_cut of the object before this line). */
-	if (p->sc->obj.open.damaged && !p->out->broken)
+	/* THE OBJECT'S OWN CUT IS NOT THE PARSE'S DAMAGE (ZD-1, fixed 2026-12-01): a member cut by its own bound (oc_entry_cut) is the bytes up to
+	 * the cut, and what its parse found missing is what the cut removed. The cut itself is read after the pipeline (scan_walk.c,
+	 * tree_scan_object) and says Limit there; here it only keeps the parse from calling the prefix damaged. */
+	if (p->sc->obj.open.damaged && !p->out->broken && !kof_src_cut(p->sc->cur.src))
 		p->out->broken = KOF_BROKEN_DAMAGED;
 	/* A format this build recognises and has no parser for (struct kof_parser.unsupported, the one
 	 * carrier): the object was not read, and the reason is the one a later build closes. */
@@ -601,6 +601,7 @@ static void st_report_lineage(struct kof_pipeline *p)
 			OC_LIMIT(sc, "lineage block not allocated");
 			return;
 		}
+		oc_kept_grew(sc, (uint64_t)sc->diag.lineage_cap * sizeof *g, (uint64_t)n * sizeof *g);
 		sc->diag.lineage = g;
 		sc->diag.lineage_cap = n;
 	}
@@ -614,6 +615,7 @@ static void st_report_lineage(struct kof_pipeline *p)
 			OC_LIMIT(sc, "lineage inputs not allocated");
 			return;
 		}
+		oc_kept_grew(sc, (uint64_t)sc->diag.lineage_in_cap * sizeof *g, (uint64_t)tot * sizeof *g);
 		sc->diag.lineage_in = g;
 		sc->diag.lineage_in_cap = tot;
 	}
@@ -820,11 +822,13 @@ static void run_row(struct kof_pipeline *p, const struct stage_row *r)
 	KOF_TRACE("[stage] %s depth %u format %u arch %u size %llu\n", stage_word(r->stage), (unsigned)p->pdepth,
 		  (unsigned)p->ctx.format, (unsigned)p->ctx.arch, (unsigned long long)p->buf.n);
 
+	OC_MEM(p->sc, "stage %s begin depth %u size %llu", stage_word(r->stage), (unsigned)p->pdepth, (unsigned long long)p->buf.n);
 	if (slot >= 0)
 		KOF_TIME_BEGIN((enum kof_time_slot)slot);
 	r->run(p);
 	if (slot >= 0)
 		KOF_TIME_END((enum kof_time_slot)slot);
+	OC_MEM(p->sc, "stage %s end depth %u", stage_word(r->stage), (unsigned)p->pdepth);
 }
 
 /* One object through every stage. */
@@ -943,6 +947,11 @@ void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 	p.inherit_predict = inherit_predict;
 	p.as_fmt = as_fmt;
 	sx_pipeline_run(&p);
+	/* The walk's trace is a decode cache whose last reader is this object's pipeline (REPORT included): given back here, before the
+	 * product moves (RP-O1, fixed 2026-12-01: it was dropped in NORMZ, before the walk existed on an object whose first walk reader is the
+	 * analysis, so it stayed to the next object; and a reader after that trim walked the object again, RP-O2). */
+	oc_diag_trim(sc);
+	OC_MEM(sc, "object end depth %u size %llu (trace trimmed; products held to the next object)", (unsigned)pdepth, (unsigned long long)buf.n);
 	/* What this object learned is shared with the renderings of it it made. */
 	kof_prod_publish(sc);
 	/*

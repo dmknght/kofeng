@@ -219,8 +219,8 @@ int oc_kid_merge(struct kof_scanner *sc, uint32_t at, struct kof_objsrc *kid, ui
 	memcpy(b + off, nb.p, (size_t)(end - off));
 	scan_charge(sc, n);
 	/* the new bytes are produced and charged; when the child dies they go back (a window's had no account) */
+	(void)kof_src_rebytes(old, b, n);       /* the old bytes go back to THEIR account (a spill file's is the disk's) */
 	kof_src_on_free(old, oc_scan_release_cb, sc);
-	(void)kof_src_rebytes(old, b, n);
 	if (cut) {
 		kof_src_mark_cut(old, KOF_BROKEN_LIMIT);
 		oc_scan_limit(sc);

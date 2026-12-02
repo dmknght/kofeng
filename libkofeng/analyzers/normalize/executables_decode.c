@@ -21,7 +21,44 @@ int kof_exe_decode(uint8_t *p, uint64_t n)
 
 int kof_exe_decode_ex(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res)
 {
-	struct dec_out cur, nxt, tmp;
+	return kof_exe_decode_spans(p, n, res, NULL, NULL);
+}
+
+static int span_cmp(const void *a, const void *b)
+{
+	const struct kof_exe_span *x = a, *y = b;
+
+	return x->off < y->off ? -1 : x->off > y->off;
+}
+
+/* The writes of one round, sorted and merged, to the visitor, while `p` holds them; the table is emptied for the next round. */
+static void wrote_report(struct dec_out *wr, const uint8_t *p, uint32_t round, kof_exe_wrote_fn fn, void *user)
+{
+	uint64_t a, e;
+	uint32_t k;
+
+	if (!wr->n)
+		return;
+	qsort(wr->v, wr->n, sizeof *wr->v, span_cmp);
+	a = wr->v[0].off;
+	e = a + wr->v[0].len;
+	for (k = 1; k < wr->n; k++) {
+		if (wr->v[k].off <= e) {
+			if (wr->v[k].off + wr->v[k].len > e)
+				e = wr->v[k].off + wr->v[k].len;
+			continue;
+		}
+		fn(user, p, round, a, e - a);
+		a = wr->v[k].off;
+		e = a + wr->v[k].len;
+	}
+	fn(user, p, round, a, e - a);
+	wr->n = 0;
+}
+
+int kof_exe_decode_spans(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res, kof_exe_wrote_fn fn, void *user)
+{
+	struct dec_out cur, nxt, tmp, wr;
 	uint64_t work, spent;
 	uint32_t k;
 	int changed = 0;
@@ -49,6 +86,9 @@ int kof_exe_decode_ex(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res)
 	spent = n;                      /* round zero is the whole object */
 	dec_out_init(&cur, n, 1);
 	dec_out_init(&nxt, n, 1);
+	dec_out_init(&wr, n, 1);
+	if (fn)
+		cur.wr = nxt.wr = &wr;
 	kof_exe_dec_note(&cur, 0, n);
 
 	while (cur.n) {
@@ -83,15 +123,18 @@ int kof_exe_decode_ex(uint8_t *p, uint64_t n, struct kof_exe_decode_res *res)
 			 * and this only sees what is left. */
 			changed |= kof_exe_pass_pct(p, n, a, b, &nxt);
 		}
+		if (fn)
+			wrote_report(&wr, p, res->rounds, fn, user);
 		if (res->limit & KOF_EXE_DEC_WORK)
 			break;
 		tmp = cur;
 		cur = nxt;
 		nxt = tmp;
 	}
-	res->limit |= cur.limit | nxt.limit;
+	res->limit |= cur.limit | nxt.limit | wr.limit;
 	res->scanned = spent;
 	free(cur.v);
 	free(nxt.v);
+	free(wr.v);
 	return changed;
 }

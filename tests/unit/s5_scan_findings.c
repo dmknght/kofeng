@@ -61,9 +61,10 @@ static void t_s5_1_counters(void)
 	skipped = st->by_target + st->by_size + st->by_arch + st->by_subtype + st->by_region;
 	printf("s5-1: considered %llu ran %llu skipped %llu\n", (unsigned long long)st->considered,
 	       (unsigned long long)st->ran, (unsigned long long)skipped);
-	/* KNOWN DEFECT S5-1 (2026-11-30, M): pinned here. A form diagnose that ran adds to `ran` and not to
-	 * `considered`, so ran + skipped exceeds considered by the forms asked. Fixed: ran + skipped == considered. */
-	CK(st->ran + skipped > st->considered);
+	/* S5-1 (fixed 2026-12-01): a form diagnose that ran adds to `ran` AND to `considered` (objctx_diag_form.c oc_diag_forms),
+	 * so the identity the scanner's --stats checks holds. */
+	CK(st->ran + skipped == st->considered);
+	CK(st->ran > 0);
 }
 
 /* An ELF64 whose zero run and UTF-16 text sit BEFORE its section table: the view collapses
@@ -236,9 +237,10 @@ static void t_s5_4_decode_tails(void)
 	       changed, res.rounds, (unsigned long long)res.scanned, (double)res.scanned / (double)n, res.limit,
 	       (unsigned long long)res.dropped);
 	CK(changed);
-	/* KNOWN DEFECT S5-4 (2026-11-30, M): pinned here. One line of quoted hex literals, ONE layer, spends the whole 8x
-	 * work budget in round two and reports a limit. Fixed: under 2x walked, limit 0. */
-	CK((res.limit & KOF_EXE_DEC_WORK) != 0 && res.scanned > 4u * n);
+	/* S5-4 (fixed 2026-12-01): a stretch that meets the last one extends it (executables.c kof_exe_dec_note), so round two walks the
+	 * line once: under 2x walked, no limit. */
+	CK((res.limit & KOF_EXE_DEC_WORK) == 0 && res.scanned < 2u * n);
+	CK(res.dropped == 0);
 	free(p);
 }
 

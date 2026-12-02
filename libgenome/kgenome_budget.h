@@ -65,6 +65,12 @@ struct kgenome_budget {
 	 * allowance has left. APPENDED: a zeroed struct accounts nothing.
 	 */
 	uint64_t  *insn_spent;
+	/*
+	 * THE CALLER'S ACCOUNT OF THE SCAN'S OWN LEDGER (kgenome_ledger.account): every change of what the scan holds is told as it happens, so
+	 * the caller keeps no copy of it (diag.charged, 2026-12-01). NULL: nothing is told. APPENDED: a zeroed struct tells nothing.
+	 */
+	void     (*led_account)(void *user, uint64_t n, int give);
+	void      *led_account_user;
 };
 
 /*
@@ -125,6 +131,8 @@ static inline void kgenome_budget_default(struct kgenome_budget *b, uint64_t obj
 	b->account = NULL;
 	b->account_user = NULL;
 	b->insn_spent = NULL;
+	b->led_account = NULL;
+	b->led_account_user = NULL;
 	n = code / 8u;
 	b->max_nodes = n < KGENOME_NODES_MIN ? KGENOME_NODES_MIN
 		     : n > KGENOME_MAX_INDEX ? KGENOME_MAX_INDEX : (uint32_t)n;
@@ -168,6 +176,16 @@ struct kgenome_ledger {
 	uint64_t used, peak;    /* bytes charged now, and the most there ever was */
 	uint64_t limit;         /* the allowance; zero (a zeroed struct) is none  */
 	enum kgenome_status status;     /* worst status noted so far              */
+	/* A CACHE CHARGED HERE GIVES ITS ROOM BACK BEFORE AN ANSWER IS REFUSED (T1-D1B, 2026-12-01): kgenome_ledger_charge asks `evict` when the charge
+	 * does not fit, then tries again. The walk's decode trace registers here (diag_wrapper_walk.c): kept on a scan's ledger it took the room a sweep
+	 * needed, and the sweep's link was lost (diag_graph_bin t_small_allowance). NULL: nothing to evict. APPENDED: a zeroed struct has none. */
+	void (*evict)(void *user);
+	void  *evict_user;
+	/* EVERY CHANGE OF `used`, TOLD TO THE HOLDER'S OWN ACCOUNT AS IT HAPPENS (D1B-N2, 2026-12-01): `give` 0 is a charge of `n`, 1 a release of
+	 * `n` (what was really given back). A host whose ceiling is one number charges it here and keeps no copy of `used` (the walk's ledger
+	 * and the scanner's: objctx_diag.c oc_walk). NULL: nothing is told. APPENDED: a zeroed struct tells nothing. */
+	void (*account)(void *user, uint64_t n, int give);
+	void  *account_user;
 };
 
 static inline void kgenome_ledger_init(struct kgenome_ledger *l, uint64_t limit)
@@ -175,6 +193,10 @@ static inline void kgenome_ledger_init(struct kgenome_ledger *l, uint64_t limit)
 	l->used = l->peak = 0;
 	l->limit = limit;
 	l->status = KGENOME_OK;
+	l->evict = NULL;
+	l->evict_user = NULL;
+	l->account = NULL;
+	l->account_user = NULL;
 }
 
 /* Bytes still available: UINT64_MAX when there is no allowance. */
@@ -196,6 +218,8 @@ static inline void kgenome_ledger_note(struct kgenome_ledger *l, enum kgenome_st
  * what it already has and does not allocate. */
 static inline int kgenome_ledger_charge(struct kgenome_ledger *l, uint64_t n)
 {
+	if (n > kgenome_ledger_room(l) && l->evict)
+		l->evict(l->evict_user);        /* a cache first: the answer has the room */
 	if (n > kgenome_ledger_room(l)) {
 		kgenome_ledger_note(l, KGENOME_OVER_BUDGET);
 		return 0;
@@ -203,6 +227,8 @@ static inline int kgenome_ledger_charge(struct kgenome_ledger *l, uint64_t n)
 	l->used += n;
 	if (l->used > l->peak)
 		l->peak = l->used;
+	if (l->account && n)
+		l->account(l->account_user, n, 0);
 	return 1;
 }
 
@@ -220,6 +246,8 @@ static inline int kgenome_ledger_try(struct kgenome_ledger *l, uint64_t n)
 	l->used += n;
 	if (l->used > l->peak)
 		l->peak = l->used;
+	if (l->account && n)
+		l->account(l->account_user, n, 0);
 	return 1;
 }
 
@@ -227,7 +255,11 @@ static inline int kgenome_ledger_try(struct kgenome_ledger *l, uint64_t n)
  * Saturates: a mispaired release cannot wrap the count and refuse everything. */
 static inline void kgenome_ledger_release(struct kgenome_ledger *l, uint64_t n)
 {
-	l->used = n > l->used ? 0 : l->used - n;
+	const uint64_t back = n > l->used ? l->used : n;
+
+	l->used -= back;
+	if (l->account && back)
+		l->account(l->account_user, back, 1);
 }
 
 /*

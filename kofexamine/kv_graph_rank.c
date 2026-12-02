@@ -576,6 +576,10 @@ void kv_graph_step_wires(struct kv_graph_ctx *c)
 			w->sure = in->edge[e].sure;
 			w->carry = in->edge[e].carry;
 			w->label = in->edge[e].label;
+			/* KNOWN DEFECT FM-A6 (2026-12-02, M) [sev M]: NULL/dangling deref: kv_graph_step_wires reads in->edge[e].label with strnlen and the pointer
+			 * is neither NULL nor valid (SEGV in __strnlen under ASAN): an edge's label points at storage that is gone or was never set. Trigger: the
+			 * graph layout of tests/unit/kx_graph.c (kv_graph_layout -> lay_try). Effect: crash of the viewer's layout. Reproducer: make
+			 * run-build/test/asan_kx_graph. Fix: the label is a copy the graph owns (a char array in the edge, as KGENOME_GV_LABEL) or NULL; find who fills it. */
 			w->blen = (uint8_t)(w->label ? strnlen(w->label, KV_GRAPH_LABEL_MAX) : 0u);
 			w->back = wk->bk[e];
 			w->self = w->from == w->to;

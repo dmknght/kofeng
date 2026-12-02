@@ -745,6 +745,9 @@ int kgenome_emu_run_sys(struct kgenome_emu *e, struct kgenome_emu_insn *ixp)
 	 * uses it there is doing something real, and refusing it would
 	 * be this emulator disagreeing with the kernel.
 	 */
+	/* KNOWN DEFECT EMU-INT3 (2026-12-01, Inference) [sev M]: kgenome_emu_run_sys raises no exception for int3, int 2d, icebp or a trap flag (the int case takes 0x80 and 0x29 only; the rest end unsupported with no fault).
+	 * Trigger: int3 / int 2d / icebp / TF under an SEH handler. Effect: stop unsupported, the handler called 0 times, codes 0 instead of 0x80000003 / 0x80000004.
+	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_anti.c row EMU-E8. Fix: record a breakpoint / single-step fault kind and let the dispatcher deliver it like the others */
 	case KGENOME_X86_I_INT: {
 		int s = 0;
 		uint64_t ret, at;
@@ -780,6 +783,9 @@ int kgenome_emu_run_sys(struct kgenome_emu *e, struct kgenome_emu_insn *ixp)
 		kgenome_emu_fault_priv(e);
 		return KGENOME_EMU_RUN_FAULT;
 
+	/* KNOWN DEFECT EMU-PESYS (2026-12-01, M) [sev M]: kgenome_emu_run_sys serves a `syscall` of a Windows guest (e->win_k32_base set) from the Linux table.
+	 * Trigger: a PE32+ that issues NT syscall 0x3b directly. Effect: it runs as Linux execve: a HANDOFF stop and a logged Linux syscall that the program never made.
+	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_anti.c row EMU-E9. Fix: for a Windows guest answer a direct syscall as an NT one (or a stated unsupported stop), never from the Linux table */
 	case KGENOME_X86_I_SYSCALL: {
 		int s = 0;
 		const uint64_t at = e->rip;

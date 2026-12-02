@@ -17,6 +17,8 @@
 
 #include <genotype/image/fntab.h>
 
+struct kgenome_ledger;
+
 struct kgenome_script_text {
 	const uint8_t *p;
 	uint64_t       n;
@@ -31,6 +33,9 @@ struct kgenome_script_text {
 	/* script_funcs.c's own: the eval()-literal spans followed as code (php), and whether one was not */
 	void          *evals;
 	uint8_t        eval_skipped;
+	/* the caller's ledger the per-byte arrays are charged to, and what they hold there (RP-L1, 2026-12-01; NULL: not charged) */
+	struct kgenome_ledger *led;
+	uint64_t       held;
 };
 
 /*
@@ -57,7 +62,10 @@ void kgenome_script_cfscript_funcs(const struct kgenome_script_text *t, struct k
  * THE ONE LEX of a text, for a strategy's test and for kgenome_script_parts: `code` and `kind` are allocated here (2n bytes) and
  * given back by kgenome_script_text_free. 0 on an allocation failure or a text this lib does not lex (no row, empty, over 4 GiB).
  */
-int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, uint64_t n, struct kgenome_script_text *out);
+/* `led` (NULL: none) is charged the two per-byte arrays before they are taken, and the literal list as it grows; 0 also when it refuses
+ * (the ledger then says KGENOME_OVER_BUDGET). */
+int kgenome_script_text_make(uint32_t lang, uint32_t flags, const uint8_t *p, uint64_t n, struct kgenome_script_text *out,
+			     struct kgenome_ledger *led);
 void kgenome_script_text_free(struct kgenome_script_text *t);
 
 /* The ")" that closes the code "(" at `open`: 0 when it has none. */

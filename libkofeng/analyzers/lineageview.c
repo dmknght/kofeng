@@ -392,6 +392,10 @@ static void lgv_fill_links(const struct kof_lineageview_req *rq, const uint32_t 
 			}
 		}
 	}
+	/* KNOWN DEFECT FM-A2 (2026-12-02, M) [sev M]: NULL argument: lgv_fill_links hands qsort te == NULL when the view has no edge (edge_i 0);
+	 * the first argument is declared nonnull. Trigger: a lineage view with nodes and no drawn link. Effect: UBSAN "null pointer passed as
+	 * argument 1", undefined behaviour. Reproducer: make run-build/test/asan_lineageview (also asan_lineageview_prop).
+	 * Fix: `if (edge_i > 1u)` around the qsort. */
 	qsort(te, edge_i, sizeof *te, lgv_edge_cmp);
 	for (k = 0; k < edge_i; k++) {
 		out->edge[k].from = te[k].from;

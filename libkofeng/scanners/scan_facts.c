@@ -59,6 +59,26 @@ uint32_t sx_regions_present(const struct kof_obj_ctx *ctx, uint32_t wanted)
 }
 
 /*
+ * WHAT "ANYWHERE IN THE OBJECT" (KOF_SCAN_ALL) STANDS FOR in this object: every region its parser offers, the ones that are not
+ * hashed left out (kof_parser_region_unoffered: a header, the symbol halves, a static library's spans) - the regions the feed
+ * credits ALL from (scan_feed.c region_in_all). Resolved when a block asks ALL (st_facts), in this one place (DF-7 + DF-8, fixed
+ * 2026-12-01: ALL was one bit of kof_engine.scan_mask, so no region of the parse was resolved unless some other block or module
+ * named it - an ALL block alone scored 0 even in .data, and a region no block names, an overlay or an unclaimed tail, was never
+ * fed). A parse with no regions answers 0 (the feed reads it as one region, ALL).
+ */
+uint32_t sx_regions_of_all(const struct kof_obj_ctx *ctx)
+{
+	const struct kof_parser *fp = kof_parser_of(ctx->format);
+	uint32_t m = 0, i;
+
+	if (!fp || !fp->regions)
+		return 0;
+	for (i = 0; i < fp->n_regions; i++)
+		m |= fp->regions[i];
+	return m & ~kof_parser_region_unoffered(fp);
+}
+
+/*
  * The same question about the two halves of the symbol block.
  *
  * Separate from the loop above because resolve_scan answers about the FILE, and
@@ -100,7 +120,7 @@ int sx_prefilter(const struct kof_module *m, const struct kof_obj_ctx *ctx,
 		     uint32_t present, struct kof_stats *st,
 		     struct kof_result *out)
 {
-	st->considered++;
+	/* (`considered` is not counted here: it is the sum of the outcomes below, derived where the stats are read - kof_scan_stats, DUP-1 fixed 2026-12-01) */
 
 	/* The declared preconditions, from kof_module_precond - the one place
 	 * that applies them. What is left here is only the counting. */
@@ -187,7 +207,7 @@ int sx_inherit_image(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 	if (kof_view_ops_of(d->fmt))
 		return 0;
 	if (!sc->cache.view[d->fmt]) {
-		sc->cache.view[d->fmt] = malloc(p->view_size);
+		sc->cache.view[d->fmt] = oc_keep_take(sc, p->view_size, 0);      /* the scanner's, charged once (MEM-2) */
 		if (!sc->cache.view[d->fmt]) {
 			/* raw is the answer for an object that cannot be described, and it is SAID */
 			OC_LIMIT(sc, "image view not allocated, the object stays raw");
@@ -441,7 +461,7 @@ void sx_identify(struct kof_scanner *sc, kof_buf buf, struct kof_obj_ctx *ctx,
 			return;
 		}
 		if (!sc->cache.view[as_format]) {
-			sc->cache.view[as_format] = malloc(p->view_size);
+			sc->cache.view[as_format] = oc_keep_take(sc, p->view_size, 0);  /* the scanner's, charged once (MEM-2) */
 			if (!sc->cache.view[as_format]) {
 				OC_LIMIT(sc, "format view not allocated, the object is unidentified");
 				return;
@@ -506,7 +526,7 @@ void sx_identify(struct kof_scanner *sc, kof_buf buf, struct kof_obj_ctx *ctx,
 		if (!sc->cache.view[p->format]) {
 			/* calloc: a view the parse clears by itself is then touched only where it
 			 * is written, so its arrays cost resident memory for what was used. */
-			sc->cache.view[p->format] = calloc(1, p->view_size);
+			sc->cache.view[p->format] = oc_keep_take(sc, p->view_size, 1);  /* the scanner's, charged once (MEM-2) */
 			if (!sc->cache.view[p->format]) {
 				OC_LIMIT(sc, "format view not allocated, the object is unidentified");
 				return;

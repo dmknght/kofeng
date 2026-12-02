@@ -315,11 +315,11 @@ static void memory_and_catalog(void)
 	CK(keng_set_memory_cap(e, KOF_ENGINE_MEM_MIN) == 1 && keng_memory_cap(e) == KOF_ENGINE_MEM_MIN, "exactly the least that works is taken");
 	CK(keng_set_memory_cap(e, 0) == 1, "back to default");
 	{
-		kof_scanner *many[8];
+		kof_scanner *many[32];       /* (MEM-2, 2026-12-02: a scanner is charged what it holds, 1.5 MB: more of them to pass the least cap) */
 		unsigned n = 0, k;
 
 		used = atomic_load(&e->budget->used);
-		while (n < 8u && used <= KOF_ENGINE_MEM_MIN + 1u && (many[n] = kscan_new(e)) != NULL) {
+		while (n < 32u && used <= KOF_ENGINE_MEM_MIN + 1u && (many[n] = kscan_new(e)) != NULL) {
 			n++;
 			used = atomic_load(&e->budget->used);
 		}

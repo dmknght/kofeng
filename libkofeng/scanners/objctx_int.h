@@ -180,6 +180,9 @@ void oc_entry_begin(struct kof_scanner *sc);
  */
 #define oc_status_said(sc, st) do { if (kgenome_status_is_cut(st)) oc_scan_limit(sc); } while (0)
 #define OC_LIMIT(sc, why) do { KOF_TRACE("[cut] %s:%d %s\n", __FILE__, __LINE__, (why)); oc_scan_limit(sc); } while (0)
+/* A [mem] line of the scanner (kofdebug.h KOF_MEM_TRACE, DEBUG builds only): the step, then the tree's ledger: what it holds, its peak, its ceiling. */
+#define OC_MEM(sc, fmt, ...) KOF_MEM_TRACE(fmt " | ledger=%llu ledger_peak=%llu ledger_max=%llu", __VA_ARGS__, (unsigned long long)(sc)->ledger.resident, \
+					   (unsigned long long)(sc)->st.peak_resident, (unsigned long long)(sc)->ledger.resident_max)
 
 /* ---- the diagnose analysis and symbols (objctx_diag.c) ---- */
 const uint8_t *oc_graph(const struct kof_obj_ctx *ctx, uint32_t *nbytes);
@@ -221,6 +224,9 @@ static inline struct kof_match_ctx *oc_mc(const struct kof_obj_ctx *ctx)
  * (objctx_diag.c). Every reader of it - the symbol block, the PE diagnose, the
  * API-hash run and the emulator's IAT - takes this one table. */
 struct kgenome_pe_imptab;
+/* The object's import set, made once in the FACTS stage (objctx_diag.c); oc_impsearch_drop gives it back with the object (not a view's: borrowed). */
+const struct kgenome_impsearch *oc_impsearch(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
+void oc_impsearch_drop(struct kof_scanner *sc);
 const struct kgenome_pe_imptab *oc_pe_imports(struct kof_scanner *sc,
 					  const struct kof_obj_ctx *ctx);
 
@@ -305,7 +311,7 @@ struct kgenome_diag_scan *oc_text_take(struct kof_scanner *sc, uint32_t lang, ko
  */
 const struct kgenome_diag_text_island_set *oc_text_islands(struct kof_scanner *sc, uint32_t lang, kof_buf b);
 /* the constants collector (objctx_script_consts.c): the callbacks of the scan's on_const and on_head, the collector they fill and its release */
-struct oc_consts *oc_consts_new(const struct kof_scanner *sc, uint32_t lang, uint64_t n);
+struct oc_consts *oc_consts_new(struct kof_scanner *sc, uint32_t lang, uint64_t n);
 void oc_consts_free(struct oc_consts *c);
 void oc_consts_on_const(void *u, uint64_t off, uint64_t len, const uint8_t *val, uint32_t n);
 void oc_consts_on_head(void *u, uint64_t off, uint64_t len, const uint8_t *val, uint32_t n);
@@ -387,17 +393,28 @@ void oc_scan_release_cb(void *sc, uint64_t produced);
  * resident ceiling when it is pushed - see kid_charge, objctx_child_sink.c. */
 uint64_t oc_kid_cost(void);
 void oc_diag_trim(struct kof_scanner *sc);
+/* THE ACCOUNT A LEDGER OF THE LIB TELLS (kgenome_ledger.account, kgenome_budget.led_account): `user` is the scanner, a charge or a release of
+ * its ceiling as the lib's ledger takes or gives back (the walk, the diagnose scan, the text scan: one carrier each, their own ledger). */
+void oc_ledger_account(void *user, uint64_t n, int give);
+/* The object's ledger for the lib's tables (objctx_diag.c, RP-L1). */
+struct kgenome_ledger *oc_obj_led(struct kof_scanner *sc);
 int oc_sink_spill(struct kof_scanner *sc);
 /* objctx_spill.c: where a big object goes, and what happens when that place is not there. */
 int oc_spill_usable(struct kof_scanner *sc);
 int oc_spill_peek(struct kof_scanner *sc);
 void oc_sink_reserve(struct kof_scanner *sc, uint64_t n);
-int oc_sink_adopt(struct kof_scanner *sc, uint8_t *mem, size_t cap, size_t n);
+int oc_sink_adopt(struct kof_scanner *sc, uint8_t *mem, size_t cap, size_t n, uint64_t held);
 int oc_spill_open(struct kof_scanner *sc);
 int oc_spill_write(struct kof_scanner *sc, const void *p, uint64_t n);
 int oc_spill_file_open(void *scanner);
 int oc_spill_file_write(void *scanner, int fd, const void *p, uint64_t n);
 void kof_scan_spill_hook(struct kof_scanner *sc, const struct kof_spill_io *io);
+/* The account of what is in a spill file: the host provider's disk account when one is set
+ * (kscan_set_spill), else the memory ledger (objctx_spill.c). */
+void oc_spill_charge(struct kof_scanner *sc, uint64_t n);
+void oc_spill_release(struct kof_scanner *sc, uint64_t n);
+void oc_spill_release_cb(void *sc, uint64_t n);
+uint64_t oc_spill_room(const struct kof_scanner *sc);
 
 /* ---- what the emulator units share (objctx_emu*.c) ---- */
 /*
@@ -499,5 +516,19 @@ int oc_find_str_mask(const struct kof_obj_ctx *ctx, uint32_t mask, const struct 
 /* Which diagnose was called, in one greppable line (objctx_diag_trace.c). */
 void oc_diag_trace_scan(struct kof_scanner *sc);
 void oc_diag_trace_ask(struct kof_scanner *sc, uint32_t i);
+
+/* An allowance for a lib's ledger or budget from the room left: a lib reads 0 as NO LIMIT (kgenome_ledger, kgenome_budget.max_bytes), so an empty room is
+ * one byte, which refuses everything (ROOM0, 2026-12-01: a scan given 0 bytes ran unbounded and found a verdict under a 1 KiB ceiling). */
+static inline uint64_t oc_lib_allow(uint64_t room)
+{
+	return room ? room : 1u;
+}
+
+/* What the scanner keeps across objects, charged to the engine's budget once (objctx_child.c, MEM-2): a buffer taken and given, a kept buffer's
+ * growth, and its charge given back. */
+void *oc_keep_take(struct kof_scanner *sc, size_t n, int zero);
+void oc_keep_give(struct kof_scanner *sc, void *p, size_t n);
+void oc_kept_grew(struct kof_scanner *sc, uint64_t was, uint64_t now);
+void oc_kept_give(struct kof_scanner *sc, uint64_t n);
 
 #endif /* KOF_OBJCTX_INT_H */

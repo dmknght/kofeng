@@ -23,8 +23,9 @@ void oc_script_parts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 	struct kgenome_script_parts parts;
 	uint64_t isl_bytes;
 
+	/* the lex's working text (two bytes a byte, and the literal list) is charged to the object's ledger while it is made (RP-L1, 2026-12-01) */
 	kof_script_parts_build(ctx, sc->match.m.data.p, sc->match.m.data.n,
-			       KGENOME_SCRIPT_PART_ISLANDS | KGENOME_SCRIPT_PART_CLIENT, &parts);
+			       KGENOME_SCRIPT_PART_ISLANDS | KGENOME_SCRIPT_PART_CLIENT, &parts, oc_obj_led(sc));
 	sc->obj.sym.funcs = parts.funcs;
 	memset(&parts.funcs, 0, sizeof parts.funcs);
 	isl_bytes = parts.bytes + sizeof *sc->obj.sym.isl;

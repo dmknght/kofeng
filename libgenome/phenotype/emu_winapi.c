@@ -520,6 +520,9 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
  * One arm of the dispatch in kgenome_emu_winapi_do, moved out so the dispatch stays readable.
  * Sets *mine to 0 for an id that is not one of its own.
  */
+/* KNOWN DEFECT EMU-STOPS (2026-12-01, M) [sev L]: win_process ends ExitProcess as STOP_EXIT with no detail, the same stop as exit_group, an unhandled exception and an exception loop.
+ * Trigger: each of the four endings. Effect: four reasons to stop read as one ("exit", ""): a rule or a report cannot tell them apart.
+ * Reproducer: tests/lib/genome/emu_adv/emu_adv_run.c row EMU-I2. Fix: a detail per reason (ExitProcess, exit_group, unhandled exception, exception loop), or stops of their own */
 static uint64_t win_process(struct kgenome_emu *e, unsigned id, int *stop_out, int *mine)
 {
 	*mine = 1;
@@ -727,6 +730,9 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 					  &w32, 4u);               /* one CPU */
 		return 0;
 	}
+	/* KNOWN DEFECT EMU-SLEEP (2026-12-01, M) [sev L]: win_heap_time returns from Sleep at once and GetTickCount follows the instruction count only, so a sleep moves no virtual clock.
+	 * Trigger: GetTickCount; Sleep(10000); GetTickCount. Effect: a delta of 0 across a 10 s sleep: an emulator check that times Sleep sees it.
+	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_time.c row EMU-D2. Fix: a virtual clock offset that Sleep / nanosleep advance and every clock read adds */
 	case KGENOME_EMU_WIN_Sleep:
 		/* See the Linux side's note on sleeping: it is the cheapest
 		 * anti-emulation trick there is, and the answer is to return
@@ -1100,6 +1106,9 @@ static uint64_t win_second(struct kgenome_emu *e, unsigned id, int *stop_out, in
 	}
 	case KGENOME_EMU_WIN_GetFileAttributesA:
 		return kgenome_emu_win_file_attr(e, 0);  /* the machine GetFileAttributesExA asks (emu_win_query.c) */
+	/* KNOWN DEFECT EMU-LASTERR (2026-12-01, M) [sev L]: win_second answers CreateFileA INVALID_HANDLE_VALUE and leaves win_last_error as it was.
+	 * Trigger: CreateFileA of a missing file, then GetLastError. Effect: 0 where Windows says 2 (ERROR_FILE_NOT_FOUND).
+	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_api.c row EMU-G4. Fix: set e->win_last_error = 2 with the refusal */
 	case KGENOME_EMU_WIN_CreateFileA:
 		return (uint64_t)-1;            /* INVALID_HANDLE_VALUE */
 	case KGENOME_EMU_WIN_WriteFile:

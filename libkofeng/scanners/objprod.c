@@ -23,6 +23,8 @@ struct kof_prod {
 	 * trace is in the parent's coordinates. */
 	struct kgenome_diag_walk *walk;
 	struct kgenome_diag_apihash_set   *apihash;
+	/* The parent's import set (oc_impsearch), adopted by the view: an import set is the parent's, the view's bytes moved */
+	struct kgenome_impsearch *impsearch;
 	/* The routes the graph was made by (sc->obj.diag.run): it goes with the graph, or a view's nucleo gate would read a
 	 * graph without knowing what made it (objctx_diag_gate.c). */
 	unsigned run;
@@ -45,12 +47,16 @@ void kof_prod_unref(struct kof_prod *p)
 	kgenome_diag_scan_free(p->graph);
 	kgenome_diag_walk_free(p->walk);
 	kgenome_diag_apihash_free(p->apihash);
+	if (p->impsearch) {
+		kgenome_impsearch_free(p->impsearch, NULL);
+		free(p->impsearch);
+	}
 	free(p->bits);
 	free(p->n_bind);
 	free(p->bind);
 	kof_src_unref(p->src);
 	if (p->held) {
-		KOF_TRACE("[mem] parent product released: %llu bytes\n", (unsigned long long)p->held);
+		KOF_MEM_TRACE("parent product released: %llu bytes", (unsigned long long)p->held);
 		oc_scan_release(p->sc, p->held);
 	}
 	free(p);
@@ -78,7 +84,7 @@ static struct kof_prod *prod_take(struct kof_scanner *sc)
 		scan_charge(sc, cost);
 		p->sc = sc;
 		p->held = cost;
-		KOF_TRACE("[mem] parent product taken for the view: %llu bytes charged (graph moved, not copied)\n", (unsigned long long)cost);
+		KOF_MEM_TRACE("parent product taken for the view: %llu bytes charged (graph moved, not copied)", (unsigned long long)cost);
 	}
 	p->bits = malloc(3u * (size_t)bm);
 	p->n_bind = malloc(n);
@@ -100,12 +106,22 @@ static struct kof_prod *prod_take(struct kof_scanner *sc)
 	 */
 	if (sc->obj.diag.graph && sc->cur.src && !sc->cur.prod_borrowed) {
 		p->graph = sc->obj.diag.graph;
+		/* the graph leaves the object's account: a product is charged to no object (its record is, `held` above) */
+		oc_scan_release(sc, kgenome_diag_scan_account(p->graph, NULL, NULL));
 		p->walk = sc->obj.diag.walk;
+		/* the walk's ledger is the object's (sc->obj, wiped when the next object begins): the walk lets go of it, and the bytes go back to the scanner
+		 * as it is released (walk_account, objctx_diag.c) - a product is charged to no object, as the graph moved with it is not */
+		kgenome_diag_walk_hold_ledger(p->walk, NULL);
 		p->run = sc->obj.diag.run;
 		p->src = kof_src_ref(sc->cur.src);
 		sc->obj.diag.graph = NULL;
 		sc->obj.diag.walk = NULL;
 		sc->obj.diag.gr_n = 0;
+	}
+	if (sc->obj.impsearch && !sc->cur.prod_borrowed) {
+		p->impsearch = sc->obj.impsearch;       /* moved: the scanner's charge goes back now, the product holds the bytes */
+		oc_scan_release(sc, kgenome_impsearch_bytes(p->impsearch));
+		sc->obj.impsearch = NULL;
 	}
 	if (sc->obj.diag.apihash && !sc->cur.prod_borrowed) {
 		p->apihash = sc->obj.diag.apihash;
@@ -169,6 +185,8 @@ void kof_prod_adopt(struct kof_scanner *sc, const struct kof_prod *p)
 	sc->obj.diag.graph = p->graph;
 	sc->obj.diag.run = p->graph ? p->run : 0u;
 	sc->obj.diag.apihash = p->apihash;
+	sc->obj.impsearch = p->impsearch;
+	sc->obj.latch[KOF_OL_IMPSEARCH] = 1;    /* the parent's: not made again from the view's bytes */
 	sc->cur.prod_borrowed = 1;
 }
 
@@ -178,6 +196,7 @@ void kof_prod_unadopt(struct kof_scanner *sc)
 		return;
 	sc->obj.diag.graph = NULL;
 	sc->obj.diag.apihash = NULL;
+	sc->obj.impsearch = NULL;
 	sc->cur.prod = NULL;
 	sc->cur.prod_borrowed = 0;
 }

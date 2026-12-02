@@ -92,6 +92,9 @@ struct dec_out {
 	/* Set by kof_exe_decode_would_change only: a pass that reaches the point
 	 * where it would WRITE answers "yes" instead, and writes nothing. */
 	int probe;
+	/* Every stretch a pass WROTE is noted here too, when set (kof_exe_decode_spans): what the next round walks is the
+	 * write AND the token after it (kof_exe_dec_note_run), which is not decoded text. */
+	struct dec_out *wr;
 };
 
 static inline void dec_out_init(struct dec_out *o, uint64_t n, uint32_t want)

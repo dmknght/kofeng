@@ -214,6 +214,13 @@ static int pend_room(struct kgenome_diag_wrapper_ctx *c, unsigned n_pend)
 		kgenome_diag_note(c->s, KGENOME_NOMEM);
 		return 0;
 	}
+	/* the new entries own no table yet (kgenome_diag_wrapper_frame_init): a realloc leaves them as garbage */
+	{
+		uint32_t k;
+
+		for (k = c->cap_pend; k < nc; k++)
+			kgenome_diag_wrapper_frame_init(&np[k].f);
+	}
 	c->pend = np;
 	c->cap_pend = nc;
 	return 1;
@@ -409,6 +416,7 @@ static int rest_quiet(struct kgenome_diag_wrapper_ctx *c, uint64_t entry, uint64
  * kgenome_diag_wrapper_summarise): at most `var_max` of them. */
 unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint64_t entry, struct kgenome_diag_wrapper_tseen *seen, int holds_site)
 {
+	struct kgenome_diag_wrapper_frame fcur;
 	static const uint8_t p64[] = { KGENOME_CELL_REG_DI, KGENOME_CELL_REG_SI, KGENOME_CELL_REG_DX,
 				       KGENOME_CELL_REG_CX, 8u, 9u };
 	static const uint8_t pr32[] = { KGENOME_CELL_REG_AX, KGENOME_CELL_REG_CX, KGENOME_CELL_REG_DX,
@@ -500,6 +508,8 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 	pend[0].n_pre = 0;
 	pend[0].pre_more = 0;
 	n_pend = 1;
+	/* the path in hand: a copy of the queued state, its slot table kept from path to path and given back below */
+	kgenome_diag_wrapper_frame_init(&fcur);
 	while (n_pend && n_out < var_max) {
 		struct kgenome_diag_wrapper_pending *p;
 		struct kgenome_diag_wrapper_isrc it;
@@ -512,7 +522,6 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 		 * the kernel was evaluated with the stack the other path had pushed
 		 * onto, and its number came out unknown).
 		 */
-		struct kgenome_diag_wrapper_frame fcur;
 		struct kgenome_diag_wrapper_frame *f = &fcur;
 		unsigned n_insn;
 		uint64_t pre[KGENOME_DIAG_WRAPPER_PRE];
@@ -524,7 +533,7 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 		n_pre = p->n_pre;
 		pre_more = p->pre_more;
 		memcpy(pre, p->pre, sizeof pre);
-		kgenome_diag_wrapper_frame_copy(&fcur, &p->f);
+		kgenome_diag_wrapper_frame_copy(c, &fcur, &p->f);
 		kgenome_diag_wrapper_isrc_walk(&it, c, p->at);
 		for (;;) {
 			struct kgenome_diag_wrapper_summary *callee = NULL;
@@ -627,7 +636,7 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 			    n_pend < pend_max && n_pend < c->cap_pend) {
 				/* the taken path, later; this one carries on */
 				pend = c->pend;
-				kgenome_diag_wrapper_frame_copy(&pend[n_pend].f, f);
+				kgenome_diag_wrapper_frame_copy(c, &pend[n_pend].f, f);
 				pend[n_pend].at = in.target;
 				pend[n_pend].n = n_insn;
 				pend[n_pend].n_pre = n_pre;
@@ -650,6 +659,7 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 		}
 	}
 	/* The variants were full with paths still queued: arms never visited. */
+	kgenome_diag_wrapper_frame_free(&fcur);
 	if (n_pend && n_out >= var_max)
 		c->cut = 1;
 	return n_out;

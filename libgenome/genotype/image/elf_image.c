@@ -32,6 +32,7 @@
 #include <kofcmp.h>
 #include <kofdebug.h>
 #include <rangelist.h>
+#include <kgenome_budget.h>   /* the caller's ledger the table is charged to */
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -961,13 +962,13 @@ int kgenome_elf_symtab_of(kof_buf f, const struct kgenome_elf_info *p,
 	return t->off != 0;
 }
 
-/* KNOWN DEFECT SYM-IDX-1 (2026-11-12, R) [sev M]: `i` is checked only against address-space wrap, never against t->n_decl; an out-of-table r_sym still inside the file reads fabricated bytes as a symbol, which diag_sym.c's note_symref can attach as a fake name to real evidence. Trigger: relocation r_sym >= real symtab count. Fix: add `if (i >= t->n_decl) return 0;` after the check below. */
 int kgenome_elf_symbol_at(kof_buf f, const struct kgenome_elf_symtab *t, uint64_t i,
 		      struct kgenome_elf_symbol *s)
 {
 	uint64_t at;
 
-	if (!t || !s || !t->off)
+	/* SYM-IDX-1 (fixed 2026-12-01): an r_sym past the records the table holds (n <= n_decl) is no symbol, not the bytes after it */
+	if (!t || !s || !t->off || i >= t->n)
 		return 0;
 	memset(s, 0, sizeof *s);
 	/* The record's offset is table + i*recsize and an index near 2^64 wraps it onto a
@@ -1167,12 +1168,16 @@ _Static_assert(offsetof(struct kgenome_elf_reloc, where) == 0,
 uint32_t kgenome_elf_reloc_table(kof_buf f, const struct kgenome_elf_info *p,
 			     unsigned want, struct kgenome_elf_relocs *out)
 {
+	return kgenome_elf_reloc_table_led(f, p, want, out, NULL);
+}
+
+uint32_t kgenome_elf_reloc_table_led(kof_buf f, const struct kgenome_elf_info *p, unsigned want, struct kgenome_elf_relocs *out,
+				     struct kgenome_ledger *led)
+{
 	struct kgenome_elf_symtab t;
 	uint32_t i, total = 0, n = 0;
 
-	out->v = NULL;
-	out->n = 0;
-	out->status = KGENOME_OK;
+	*out = (struct kgenome_elf_relocs){ .led = led, .status = KGENOME_OK };
 	if (!p || !p->valid || !kgenome_elf_symtab_of(f, p, KGENOME_ELF_SYMTAB_FULL, &t))
 		return 0;
 
@@ -1188,11 +1193,17 @@ uint32_t kgenome_elf_reloc_table(kof_buf f, const struct kgenome_elf_info *p,
 	}
 	if (!total)
 		return 0;
+	out->held = led ? (uint64_t)total * sizeof *out->v : 0;
+	if (out->held && !kgenome_ledger_charge(led, out->held)) {
+		out->status = KGENOME_OVER_BUDGET;     /* the caller's ceiling refused the table: said, not an empty table */
+		out->held = 0;
+		return 0;
+	}
 	out->v = malloc((size_t)total * sizeof *out->v);
 	if (!out->v) {
-		/* "could not build" is not "no relocations": an ET_REL's every call to an
-		 * import is in this table, and an empty one reads as a program that calls
-		 * nothing. */
+		/* "could not build" is not "no relocations": an ET_REL's every call to an import is in this table, and an empty one reads as a
+		 * program that calls nothing. */
+		kgenome_elf_reloc_table_free(out);
 		out->status = KGENOME_NOMEM;
 		KOF_TRACE("[cut] kgenome_elf_reloc_table: %u records not allocated\n", total);
 		return 0;
@@ -1260,6 +1271,9 @@ void kgenome_elf_reloc_table_free(struct kgenome_elf_relocs *t)
 	if (!t)
 		return;
 	free(t->v);
+	if (t->led && t->held)
+		kgenome_ledger_release(t->led, t->held);
+	t->held = 0;
 	t->v = NULL;
 	t->n = 0;
 }
@@ -1385,56 +1399,6 @@ uint32_t kgenome_elf_imports(kof_buf f, const struct kgenome_elf_info *p,
 		}
 	}
 	return n;
-}
-
-/*
- * The loadable segment whose FILE half holds an address, or a file offset;
- * NULL when none does. The first in table order, which is the one every
- * translation here answers through: kgenome_elf_va_to_off, the object-wide
- * kgenome_image_* pair (image_addr.h) and the cell space (celllysis/space.c) all ask this
- * and add their own policy on top.
- */
-static const struct kgenome_elf_seg *kgenome_elf_load_at_va(const struct kgenome_elf_info *e,
-						 uint64_t va)
-{
-	uint32_t s;
-
-	for (s = 0; s < e->seg_count && s < KGENOME_ELF_MAX_SEGMENTS; s++) {
-		const struct kgenome_elf_seg *g = &e->seg[s];
-
-		if (kgenome_elf_seg_is_load(g) && va >= g->mem_addr &&
-		    va - g->mem_addr < g->file_size)
-			return g;
-	}
-	return NULL;
-}
-
-const struct kgenome_elf_seg *kgenome_elf_load_at_off(const struct kgenome_elf_info *e,
-						  uint64_t off)
-{
-	uint32_t s;
-
-	for (s = 0; s < e->seg_count && s < KGENOME_ELF_MAX_SEGMENTS; s++) {
-		const struct kgenome_elf_seg *g = &e->seg[s];
-
-		if (kgenome_elf_seg_is_load(g) && off >= g->file_off &&
-		    off - g->file_off < g->file_size)
-			return g;
-	}
-	return NULL;
-}
-
-int kgenome_elf_va_to_off(const struct kgenome_elf_info *e, uint64_t va, uint64_t sz,
-		      uint64_t *off)
-{
-	const struct kgenome_elf_seg *g = kgenome_elf_load_at_va(e, va);
-
-	if (!g)
-		return 0;
-	if (sz > g->file_size - (va - g->mem_addr))
-		return 0;       /* it runs past the file half */
-	*off = g->file_off + (va - g->mem_addr);
-	return 1;
 }
 
 /*

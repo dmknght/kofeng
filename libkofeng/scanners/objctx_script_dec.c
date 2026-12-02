@@ -184,7 +184,7 @@ static int dec_inflate(struct oc_script_dec *d, uint8_t id, const uint8_t *in, u
 		skip = g.data_off;
 	}
 	if (!sc->cache.inf) {
-		sc->cache.inf = malloc(sizeof *sc->cache.inf);
+		sc->cache.inf = oc_keep_take(sc, sizeof *sc->cache.inf, 0);     /* the scanner's, charged once (MEM-2) */
 		if (!sc->cache.inf) {
 			d->limit = 1;
 			return 0;

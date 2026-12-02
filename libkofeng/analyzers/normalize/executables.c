@@ -252,6 +252,16 @@ void kof_exe_dec_note(struct dec_out *o, uint64_t off, uint64_t len)
 {
 	if (!o || !o->want)
 		return;
+	/* A STRETCH THAT MEETS THE LAST ONE EXTENDS IT (S5-4, fixed 2026-12-01). A pass notes in offset order, and every write notes the
+	 * token after it to the next blank (kof_exe_dec_note_run): N writes on one long line were N tails of the rest of the line, walked
+	 * N times by the next round (a 52 KB VBS spent the 8x work budget there and was "Limit reached"). One stretch now covers them. */
+	if (o->n && off >= o->v[o->n - 1u].off && off <= o->v[o->n - 1u].off + o->v[o->n - 1u].len) {
+		struct kof_exe_span *l = &o->v[o->n - 1u];
+
+		if (off + len > l->off + l->len)
+			l->len = off + len - l->off;
+		return;
+	}
 	if (o->n == o->cap &&
 	    !dec_grow((void **)&o->v, &o->cap, sizeof *o->v, o->n + 1u, o->room)) {
 		o->limit |= KOF_EXE_DEC_TABLE;
@@ -293,11 +303,8 @@ void kof_exe_dec_note_run(struct dec_out *o, const uint8_t *p, uint64_t n,
 	if (!o || !o->want)
 		return;
 	kof_exe_dec_note(o, off, out_n);
-	/* KNOWN DEFECT S5-4 (2026-11-30, M) [sev M]: kof_exe_dec_note_run notes the tail to the next blank or NUL for EVERY write, and the
-	 * notes of one round are never merged. Trigger: N writes on one long line (a script view squeezes its blanks: Array("..","..")).
-	 * Effect: round two walks N tails of the rest of the line; a 52 KB VBS of Bazaar.2026.08 (Script.Generic-53ae8086) spends the 8x
-	 * work budget, drops 785 stretches undecoded and is "Limit reached". Reproducer: tests/unit/s5_scan_findings.c t_s5_4 (green until
-	 * fixed). Fix: end the tail at the next write's start, or merge a note into the previous one when they overlap (notes come in order). */
+	if (o->wr)
+		kof_exe_dec_note(o->wr, off, out_n);
 	while (e < n && p[e] != 0 && p[e] != ' ' && p[e] != '\t' &&
 	       p[e] != '\n' && p[e] != '\r')
 		e++;

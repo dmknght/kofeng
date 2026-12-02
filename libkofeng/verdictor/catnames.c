@@ -297,7 +297,7 @@ kof_catnames *kof_catnames_load(const char *pathogens, const char *syndromes, st
 		n->charged += held;
 	}
 	n->info.bytes = n->charged;
-	KOF_TRACE("[mem] catalog table built: %u family(ies), %u variant(s), %u tag(s), %llu bytes charged to the ledger (flags %x)\n", (unsigned)n->info.families,
+	KOF_MEM_TRACE("catalog table built: %u family(ies), %u variant(s), %u tag(s), %llu bytes charged to the ledger (flags %x)", (unsigned)n->info.families,
 		  (unsigned)n->info.variants, (unsigned)n->info.tags, (unsigned long long)n->charged, (unsigned)n->info.flags);
 	if (b)
 		b->db += n->charged;     /* part of what the engine holds privately, so a scanner's share is made after it */
@@ -310,7 +310,7 @@ void kof_catnames_free(kof_catnames *n, struct kof_budget *b)
 {
 	if (!n)
 		return;
-	KOF_TRACE("[mem] catalog table freed: %llu bytes released from the ledger\n", (unsigned long long)n->charged);
+	KOF_MEM_TRACE("catalog table freed: %llu bytes released from the ledger", (unsigned long long)n->charged);
 	if (b) {
 		b->db = n->charged > b->db ? 0 : b->db - n->charged;
 		kof_budget_release(b, n->charged);

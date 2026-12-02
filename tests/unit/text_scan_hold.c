@@ -83,6 +83,10 @@ int main(int argc, char **argv)
 		kof_match_begin(&sc->match.m, buf);
 		lang = kof_script_textual_lang(ctx.subtype);
 		CK(lang != 0, "%s: a language the route reads", T[i].name);
+		/* (the scanner's kept buffers - the symbol block - are the engine's, not the tree's: MEM-2, so the tree's ledger is the text product's alone) */
+		/* a ceiling, as a tree's budget sets one (kof_scan_budget): with none the room is 0, which the libs read as no limit until ROOM0
+		 * (2026-12-01) and now as no room */
+		sc->ledger.resident_max = 256u << 20;
 		r0 = sc->ledger.resident;
 		sc->obj.text.deep = 1;
 
@@ -119,7 +123,9 @@ int main(int argc, char **argv)
 		CK(oc_text_take(sc, lang + 1u, buf) == NULL, "%s: another language", T[i].name);
 		g = oc_text_take(sc, lang, buf);
 		CK(g != NULL, "%s: the graph is taken", T[i].name);
-		CK(sc->ledger.resident == r0, "%s: and its charge given back (%llu, was %llu)", T[i].name, (unsigned long long)sc->ledger.resident, (unsigned long long)r0);
+		/* ONE ACCOUNT (diag.charged / text.charged, 2026-12-01): the taken scan stays charged to this scanner through its own ledger, and freeing it
+		 * gives the charge back, whoever frees it - it was given back at the take and charged again by the taker, two copies of one amount */
+		CK(sc->ledger.resident > r0, "%s: and its charge goes with it (%llu, was %llu)", T[i].name, (unsigned long long)sc->ledger.resident, (unsigned long long)r0);
 		CK(oc_text_take(sc, lang, buf) == NULL, "%s: once", T[i].name);
 		{
 			struct kgenome_diag_text_req rq = { .base = buf.p, .size = buf.n, .lang = lang };
@@ -128,6 +134,10 @@ int main(int argc, char **argv)
 		}
 		CK(g && ref && graph_hash(g) == graph_hash(ref), "%s: the graph is the graph of a scan made for it alone", T[i].name);
 		kgenome_diag_scan_free(g);
+		/* (the names the product keeps stay with it, charged since REV-D8b: given back at the drop below) */
+		CK(sc->ledger.resident - (uint64_t)sc->obj.text.cap_name * sizeof *sc->obj.text.name == r0,
+		   "%s: freed by the taker, its charge is given back (%llu, was %llu)", T[i].name, (unsigned long long)sc->ledger.resident,
+		   (unsigned long long)r0);
 		kgenome_diag_scan_free(ref);
 
 		/* CONSTS: the level was not asked at the start, so the collector comes from a scan of its own, which also holds the graph */
@@ -170,6 +180,8 @@ int main(int argc, char **argv)
 		int round;
 
 		CK(sc != NULL && strlen(B) == strlen(txt), "G16: a scanner, and two texts of one length");
+		if (sc)
+			sc->ledger.resident_max = 256u << 20;   /* a ceiling, as a tree's budget sets one (ROOM0: no ceiling is no room) */
 		for (round = 0; round < 2 && sc; round++) {
 			if (round) {
 				memcpy(txt, B, sizeof B);                  /* the same array, the same length, the same language: other bytes */
@@ -193,6 +205,8 @@ int main(int argc, char **argv)
 		uint32_t k, w = 0;
 		kof_buf pb;
 
+		if (sc)
+			sc->ledger.resident_max = 256u << 20;   /* a ceiling, as a tree's budget sets one (ROOM0: no ceiling is no room) */
 		w += (uint32_t)snprintf(deepphp + w, sizeof deepphp - w, "<?php $a = ");
 		for (k = 0; k < 300u; k++)
 			deepphp[w++] = '(';

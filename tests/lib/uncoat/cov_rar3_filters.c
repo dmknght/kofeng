@@ -127,7 +127,7 @@ static enum kuncoat_status s_decode(int with_scratch, size_t *want_n, uint8_t *w
 		else
 			ref_e8(want + u->at, (uint32_t)u->len, (uint32_t)u->at, u->e9);
 	}
-	return kuncoat_rar3_decode(s.out, n, got, cap, with_scratch ? g_scratch : NULL, SCR, produced);
+	return kuncoat_rar3_decode(s.out, n, got, cap, with_scratch ? g_scratch : NULL, SCR, produced, NULL);
 }
 
 static uint8_t want[40000], got[40000];
