@@ -100,7 +100,7 @@ static uint16_t call_bits(const struct kgenome_lineage *L, const struct kgenome_
 
 static int fn_holds(const struct kgenome_lineage_cfg *g, const struct lineage_pred *p);
 
-/* Does a node sit inside block `b` (a system call's: the frame's bits say only whether the block calls or jumps). A search of the sorted
+/* Does a node sit inside block `b` (a system call's: the facts say only whether the block calls or jumps). A search of the sorted
  * sites, once per block. */
 static int block_has_site(const struct kgenome_lineage *L, const struct kgenome_lineage_cfg *g, uint32_t b)
 {
@@ -122,7 +122,7 @@ static int block_has_site(const struct kgenome_lineage *L, const struct kgenome_
 
 /*
  * THE PREDICATES OF A BLOCK. What needs no other input - a memory operand beyond the frame, a store through one, a push, whether the block calls or jumps at all, and the
- * frame pointer decision they were read with - is the FRAME's (phenotype/frame.h: `fr->bits`, found once with the graph). What is added here needs the lineage's own inputs: the
+ * frame pointer decision they were read with - is made from the function's instructions in hand (E22: kgenome_diag_fn_bits; `g->bits`). What is added here needs the lineage's own inputs: the
  * node table (NODE, PRODUCER), the function table (CALL_*, EXTCALL) and the solve (CALL_SKIP, the tail rule), so only the blocks the frame says call or jump are read
  * instruction by instruction; a block with neither is not looked at again.
  */
@@ -131,16 +131,16 @@ void kgenome_lineage_preds(struct kgenome_lineage *L, struct kgenome_lineage_cfg
 	uint32_t b;
 
 	for (b = 0; b < g->nb; b++) {
-		const uint16_t fb = g->fr->bits[b];
+		const uint16_t fb = g->bits[b];
 		uint16_t pr = 0;
 
-		if (fb & KGENOME_FRAME_B_MEMCELL)
+		if (fb & KGENOME_DIAG_BF_MEMCELL)
 			pr |= P(MEMCELL);
-		if (fb & KGENOME_FRAME_B_MEMSTORE)
+		if (fb & KGENOME_DIAG_BF_MEMSTORE)
 			pr |= P(MEMSTORE);
-		if ((fb & KGENOME_FRAME_B_PUSH) && L->abi.callee_pops)
+		if ((fb & KGENOME_DIAG_BF_PUSH) && L->abi.callee_pops)
 			pr |= P(STACKARG);
-		if ((fb & (KGENOME_FRAME_B_CALL | KGENOME_FRAME_B_JMP)) || block_has_site(L, g, b)) {
+		if ((fb & (KGENOME_DIAG_BF_CALL | KGENOME_DIAG_BF_JMP)) || block_has_site(L, g, b)) {
 			uint32_t i;
 
 			for (i = kgenome_lineage_bfirst(g, b); i < kgenome_lineage_bend(g, b); i++) {

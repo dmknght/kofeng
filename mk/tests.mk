@@ -143,10 +143,21 @@ ASAN_LIB := $(TEST)/libkofeng-asan.a
 # in the test rather than a missing DLL.
 # parse_once counts calls into the lib by wrapping them at link time (see tests/unit/parse_once.c);
 # the production code carries no counter for it.
-UNIT_LIBS_parse_once := -Wl,--wrap=kgenome_elf_image_parse -Wl,--wrap=kgenome_pe_image_parse -Wl,--wrap=kgenome_true_find_object -Wl,--wrap=kof_exe_norm_masked -Wl,--wrap=kgenome_elf_symtab_of -Wl,--wrap=kofpix_sweep -Wl,--wrap=kof_exe_decode_ex -Wl,--wrap=kof_exe_decode_spans -Wl,--wrap=kof_exe_decode_would_change -Wl,--wrap=kof_script_sniff -Wl,--wrap=kof_script_sniff_keep -Wl,--wrap=kof_script_parse -Wl,--wrap=kof_script_parse_keep
+UNIT_LIBS_parse_once := -Wl,--wrap=kgenome_elf_image_parse -Wl,--wrap=kgenome_pe_image_parse -Wl,--wrap=kgenome_true_find_object -Wl,--wrap=kof_exe_norm_masked -Wl,--wrap=kgenome_elf_symtab_of -Wl,--wrap=kofpix_sweep -Wl,--wrap=kof_exe_decode_ex -Wl,--wrap=kof_exe_decode_spans -Wl,--wrap=kof_exe_decode_would_change -Wl,--wrap=kof_script_sniff -Wl,--wrap=kof_script_sniff_keep -Wl,--wrap=kof_script_parse -Wl,--wrap=kof_script_parse_keep -Wl,--wrap=kgenome_pe_imptab_build -Wl,--wrap=kgenome_pe_imptab_build_led
 # diag_graph_bin counts work and NULL arguments at link time, with no counter or hook in the production code:
 # how many times the wrapper fixpoint asked whether a function could come out differently (C1), and every
 # mem*/qsort call that was handed a NULL pointer, whatever the length (U1: memcmp(NULL, NULL, 0)).
+# imptab_one_owner counts every build of a PE import table by wrapping the two builders (PIPE-2: no reader builds one of its own)
+UNIT_LIBS_subtype_one := -Wl,--wrap=kof_genome_obj
+UNIT_LIBS_imptab_one_owner := -Wl,--wrap=kgenome_pe_imptab_build -Wl,--wrap=kgenome_pe_imptab_build_led
+# tables_once counts every parse of an ELF symbol record by wrapping the record reader (PIPE-5: one parse per record, by the one walker)
+UNIT_LIBS_tables_once := -Wl,--wrap=kgenome_elf_symbol_at
+# step_order plays a step-2 reader at the first row of the unpack call (sx_open_step) and orders the import set against the walk (fix_pipe 8b)
+UNIT_LIBS_step_order := -Wl,--wrap=sx_open_step -Wl,--wrap=kgenome_impsearch_make -Wl,--wrap=kgenome_diag_walk_new
+# walk_tables_demand makes the walk at DETECT, before the forms are answered (oc_diag_forms) and a diagnose is asked (E2b)
+UNIT_LIBS_walk_tables_demand := -Wl,--wrap=oc_diag_forms
+# reltab_one_owner counts every build of an ELF relocation table by wrapping the two builders (PIPE-6: the diagnose scan builds no CODE table of its own)
+UNIT_LIBS_reltab_one_owner := -Wl,--wrap=kgenome_elf_reloc_table -Wl,--wrap=kgenome_elf_reloc_table_led
 UNIT_LIBS_codemap_decode_once := -Wl,--wrap=kgenome_cell_decode
 # pe_run_once counts the machines a scan builds (EA8: one run of a PE object from its entry).
 UNIT_LIBS_pe_run_once := -Wl,--wrap=kgenome_emu_new
@@ -155,7 +166,17 @@ UNIT_LIBS_fntab_pe_oom := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 UNIT_LIBS_lineage_frame := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=kgenome_cell_decode
 UNIT_LIBS_diag_pe := -Wl,--wrap=kgenome_cell_decode
 UNIT_LIBS_cfgsign_wk  := -Wl,--wrap=kgenome_cell_decode
-UNIT_LIBS_diag_graph_bin := -Wl,--wrap=kgenome_diag_wrapper_tseen_retry -Wl,--wrap=memcmp -Wl,--wrap=memcpy -Wl,--wrap=memmove -Wl,--wrap=memset -Wl,--wrap=qsort -Wl,--wrap=kgenome_cell_next -Wl,--wrap=kgenome_diag_funcs
+# cfg_view_scene counts the walks one CFG view makes (E28: one)
+UNIT_LIBS_cfg_view_scene := -Wl,--wrap=kgenome_diag_walk_new
+# relcalls_shared counts the cursor steps of deriving the relocation sites once the walk is made (E20 item 5: none)
+UNIT_LIBS_relcalls_shared := -Wl,--wrap=kgenome_cell_step
+# walk_held_segs counts the trace reader's static segment lookup by instrumenting the one source it includes (WH-1: an ask looks only at the segments the trace keeps)
+UNIT_LIBS_walk_held_segs := -finstrument-functions
+# walk_observe counts every instruction a reader is handed after the walk by wrapping the shared reader (E2: the routes and the codemap read the walk's tables)
+UNIT_LIBS_walk_observe := -Wl,--wrap=kgenome_diag_code_run
+# wrapper_read_once counts the records read per offset, the decodes per offset (E28), and the blocks pass B enters (E3, E12, E22)
+UNIT_LIBS_wrapper_read_once := -Wl,--wrap=kgenome_cell_decode -Wl,--wrap=kgenome_diag_wrapper_unit_at -Wl,--wrap=kgenome_diag_wrapper_trace_get -Wl,--wrap=kgenome_diag_wrapper_summarise -Wl,--wrap=kgenome_diag_wrapper_pass_b -Wl,--wrap=kgenome_diag_wrapper_pass_b_again -Wl,--wrap=kgenome_diag_wrapper_supersede
+UNIT_LIBS_diag_graph_bin := -Wl,--wrap=kgenome_diag_wrapper_tseen_retry -Wl,--wrap=memcmp -Wl,--wrap=memcpy -Wl,--wrap=memmove -Wl,--wrap=memset -Wl,--wrap=qsort -Wl,--wrap=kgenome_cell_next -Wl,--wrap=kgenome_cell_fetch -Wl,--wrap=kgenome_diag_funcs
 # The normalise-defect tests count work and inject faults at link time, with no counter or hook in the
 # production code: norm_defect_image counts the bytes any compare is asked for (N2), norm_defect_plan the bytes
 # memmove is asked to move (N4), norm_defect_engine makes the decode of one escape run fail (N8).

@@ -60,9 +60,9 @@ static void expect(const char *what, const char *text, int claimed,
 		failures++;
 		return;
 	}
-	if (info.kind != kind) {
+	if (ctx.subtype != kind) {
 		printf("  FAIL %-28s kind %u, wanted %u\n", what,
-		       (unsigned)info.kind, (unsigned)kind);
+		       (unsigned)ctx.subtype, (unsigned)kind);
 		failures++;
 	}
 }

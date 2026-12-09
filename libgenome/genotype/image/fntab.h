@@ -72,7 +72,8 @@ void kgenome_fntab_probe(uint32_t format, kof_buf file, const void *info, struct
 /* ---- the readers of the image's tables (none decodes code) ------------------------------------------------------- */
 
 /* The symbol table (`dyn` 0: .symtab, 1: .dynsym): start and END from st_size (an ELF's walk reads .dynsym's starts as seeds). */
-void kgenome_fntab_symtab(kof_buf file, const struct kgenome_elf_info *e, int dyn, struct kgenome_fntab_list *out);
+void kgenome_fntab_symtab(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs, int dyn,
+			  struct kgenome_fntab_list *out);
 
 
 /* .pdata of an x64 PE (fntab_pe_pdata.c): RUNTIME_FUNCTION entries with the unwind info checked (version, flags, bounds); a chained entry is a FRAGMENT

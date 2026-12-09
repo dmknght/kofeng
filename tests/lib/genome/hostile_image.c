@@ -36,6 +36,7 @@
 #include "hk.h"
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 #define CAP 8192u
 
@@ -206,11 +207,11 @@ static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *
 	}
 
 	kgenome_true_find(f, e, &tres);
-	kgenome_true_find_all(f, e, &tall);
+	kgenome_true_find_all(f, e, tabs_hold(e, f.p, f.n), &tall);
 	for (i = 0; i < tall.n; i++)
 		if (tall.span[i].off > n || tall.span[i].len > n - tall.span[i].off)
 			bad("true_find_all span beyond the object", n);
-	kgenome_true_find_object(f, e, &tall);
+	kgenome_true_find_object(f, e, tabs_hold(e, f.p, f.n), &tall);
 	for (i = 0; i < tall.n; i++)
 		if (tall.span[i].off > n || tall.span[i].len > n - tall.span[i].off)
 			bad("true_find_object span beyond the object", n);
@@ -220,7 +221,7 @@ static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *
 	(void)kgenome_true_touches(&tall, UINT64_MAX, 2);
 	(void)kgenome_true_has_addr(e, &tall, 0x400000, 4);
 
-	kgenome_funcs_build(KGENOME_FMT_ELF, p, n, e, &fs);
+	kgenome_funcs_build(KGENOME_FMT_ELF, p, n, e, tabs_hold(e, p, n), &fs);
 	funcs_check(&fs, n, "function extent beyond the object");
 	memset(&fv, 0, sizeof fv);
 	kgenome_funcs_remap(p, n, &fs, p, n, &fv);
@@ -236,7 +237,19 @@ static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *
 	}
 
 	if (diag) {
-		struct kgenome_diag_scan *d = kgenome_diag_scan_with(&o, p, n, diag > 1 ? KGENOME_DIAG_RUN_ALL : KGENOME_DIAG_RUN_DEFAULT);
+		struct kgenome_elf_relocs own;
+		struct kgenome_diag_inputs in;
+		struct kgenome_diag_scan *d;
+
+		/* the hostile ELF's one CODE relocation table, made by its owner from the same bytes and handed over (PIPE-6: the scan builds
+		 * none; it built one for a valid view, which is when this one is made, as the engine's sc_relocs does) */
+		memset(&own, 0, sizeof own);
+		memset(&in, 0, sizeof in);
+		if (e->valid) {
+			(void)kgenome_elf_reloc_table_led(f, e, KGENOME_ELF_RELOC_CODE, &own, NULL);
+			in.relocs = &own;
+		}
+		d = kgenome_diag_scan_with_inputs(&o, p, n, diag > 1 ? KGENOME_DIAG_RUN_ALL : KGENOME_DIAG_RUN_DEFAULT, &in);
 		scans++;
 		if (d) {
 			uint32_t h = kgenome_diag_scan_count(d);
@@ -250,6 +263,7 @@ static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *
 			(void)kgenome_diag_scan_bytes(d, &off);
 			kgenome_diag_scan_free(d);
 		}
+		kgenome_elf_reloc_table_free(&own);
 		kgenome_diag_funcs_of(&o, p, n, &fs);
 		funcs_check(&fs, n, "diag_funcs_of beyond the object");
 		kgenome_funcs_free(&fs);
@@ -336,7 +350,7 @@ static void walk_pe(const uint8_t *p, size_t n, const struct kgenome_pe_info *us
 		(void)kgenome_image_seg_at(&o, probe[i], &(struct kgenome_image_seg){ 0, 0, 0 });
 	}
 
-	kgenome_funcs_build(KGENOME_FMT_PE, p, n, e, &fs);
+	kgenome_funcs_build(KGENOME_FMT_PE, p, n, e, NULL, &fs);
 	funcs_check(&fs, n, "pe function extent beyond the object");
 	kgenome_funcs_free(&fs);
 	kgenome_pe_funcs_build(f, e, &fs);
@@ -377,7 +391,19 @@ static void walk_pe(const uint8_t *p, size_t n, const struct kgenome_pe_info *us
 	}
 
 	if (diag) {
-		struct kgenome_diag_scan *d = kgenome_diag_scan_with(&o, p, n, diag > 1 ? KGENOME_DIAG_RUN_ALL : KGENOME_DIAG_RUN_DEFAULT);
+		struct kgenome_pe_imptab imp;
+		struct kgenome_diag_inputs in;
+		struct kgenome_diag_scan *d;
+
+		/* the hostile PE's one import table, made by its owner from the same bytes and handed over (PIPE-2: the scan builds none; it
+		 * built one for a valid view, which is when this one is made) */
+		memset(&imp, 0, sizeof imp);
+		memset(&in, 0, sizeof in);
+		if (e->valid) {
+			kgenome_pe_imptab_build_led(f, e, &imp, NULL);
+			in.imports = &imp;
+		}
+		d = kgenome_diag_scan_with_inputs(&o, p, n, diag > 1 ? KGENOME_DIAG_RUN_ALL : KGENOME_DIAG_RUN_DEFAULT, &in);
 		scans++;
 		if (d) {
 			uint32_t h = kgenome_diag_scan_count(d), q;
@@ -388,6 +414,7 @@ static void walk_pe(const uint8_t *p, size_t n, const struct kgenome_pe_info *us
 			}
 			kgenome_diag_scan_free(d);
 		}
+		kgenome_pe_imptab_free(&imp);
 	}
 	(void)acc;
 }

@@ -17,6 +17,7 @@
 #include <genotype/image/funcs.h>
 
 struct kgenome_elf_info;
+struct kgenome_elf_tables;
 
 /*
  * Write the block for `file` into `out`, returning the bytes written - at
@@ -24,10 +25,12 @@ struct kgenome_elf_info;
  * well-formed empty block rather than nothing. Zero only if `cap` cannot hold
  * even the header.
  */
-uint32_t kof_elf_syms(kof_buf file, const struct kgenome_elf_info *e,
+/* `tabs` is the object's symbol records, parsed once (kgenome_elf_tables_make, PIPE-5): the block is made from them; NULL makes an empty block
+ * that says SOURCE (no product, no answer: the table is never parsed here). */
+uint32_t kof_elf_syms(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 		      uint8_t *out, uint32_t cap);
 
 /* How many records the symbol table declares: what a caller sizes `out` by. */
-uint32_t kof_elf_syms_declared(kof_buf file, const struct kgenome_elf_info *e);
+uint32_t kof_elf_syms_declared(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs);
 
 #endif /* KOF_ELF_SYM_H */

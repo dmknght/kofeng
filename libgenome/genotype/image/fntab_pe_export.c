@@ -13,6 +13,7 @@
 #include <genotype/image/pe_types.h>
 #include "funcs.h"
 #include "pe_image.h"
+#include "pe_private.h"
 #include "fntab_private.h"
 
 void kgenome_fntab_pe_export(kof_buf file, const struct kgenome_pe_info *p, struct kgenome_fntab_list *out)
@@ -27,9 +28,17 @@ void kgenome_fntab_pe_export(kof_buf file, const struct kgenome_pe_info *p, stru
 	if (!d->rva || !d->size)
 		return;
 	dir = kgenome_pe_rva_to_off(p, d->rva);
-	if (dir == KGENOME_BROKEN || dir >= file.n || file.n - dir < 40u)
+	if (dir == KGENOME_BROKEN || dir >= file.n || file.n - dir < KGENOME_PE_EXP_SIZE)
 		return;
-	if (!kof_rd_u32(file, dir + 20u, 0, &nfun) || !kof_rd_u32(file, dir + 28u, 0, &aof) || !nfun || !aof)
+	{
+		/* the whole header lies in the file (above), so both fields are read; this strategy's own test, not kgenome_pe_exports' */
+		struct kgenome_pe_expdir x;
+
+		(void)kgenome_pe_expdir_read(file, dir, &x);
+		nfun = x.n_funcs;
+		aof = x.a_funcs;
+	}
+	if (!nfun || !aof)
 		return;
 	eat = kgenome_pe_rva_to_off(p, aof);
 	if (eat == KGENOME_BROKEN || eat >= file.n)

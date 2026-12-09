@@ -70,8 +70,9 @@ static uint16_t block_flags(const struct kgenome_cfg_obj_block *b)
 }
 
 /* The bodies: each entry, in address order, owns the blocks it reaches that no entry before it owns (succ[0] the target, succ[1] the fall-through; neither
- * enters another entry, `isent`). A block an earlier entry owns is SHARED: both functions say so. `own` gets the entry's index per block (KGENOME_CFG_NONE: none). */
-static void bodies(const struct kgenome_cfg_obj *g, const uint8_t *isent, const uint32_t *ent, uint32_t n_ent, uint32_t *own, uint16_t *fl, uint32_t *stk)
+ * enters another entry, `isent`). A block an earlier entry owns stays that entry's (it is SHARED: shared_of() says so for both functions). `own` gets the
+ * entry's index per block (KGENOME_CFG_NONE: none). */
+static void bodies(const struct kgenome_cfg_obj *g, const uint8_t *isent, const uint32_t *ent, uint32_t n_ent, uint32_t *own, uint32_t *stk)
 {
 	uint32_t e;
 
@@ -80,7 +81,6 @@ static void bodies(const struct kgenome_cfg_obj *g, const uint8_t *isent, const 
 	for (e = 0; e < n_ent; e++) {
 		uint32_t n = 0;
 
-		fl[e] = 0;
 		own[ent[e]] = e;
 		stk[n++] = ent[e];
 		while (n) {
@@ -89,13 +89,8 @@ static void bodies(const struct kgenome_cfg_obj *g, const uint8_t *isent, const 
 			for (uint32_t k = 0; k < 2u + g->b[b].n_sw; k++) {
 				const uint32_t t = k < 2u ? g->b[b].succ[k] : g->sw[g->b[b].sw_first + k - 2u];
 
-				if (t == KGENOME_CFG_NONE || isent[t] || own[t] == e)
+				if (t == KGENOME_CFG_NONE || isent[t] || own[t] != KGENOME_CFG_NONE)
 					continue;
-				if (own[t] != KGENOME_CFG_NONE) {
-					fl[e] |= KGENOME_FN_F_SHARED;
-					fl[own[t]] |= KGENOME_FN_F_SHARED;
-					continue;
-				}
 				own[t] = e;
 				stk[n++] = t;
 			}
@@ -159,7 +154,7 @@ static uint32_t promote_jumps(const struct promo *q)
 	for (b = 0; b < g->n_b; b++) {
 		uint32_t e, k0, k1, first, nb, i;
 
-		if (isent[b] || (e = own[b]) == KGENOME_CFG_NONE || pred[b] != 1u || (g->b[b].stack & KGENOME_CFG_OBJ_K_FREES))
+		if (isent[b] || (e = own[b]) == KGENOME_CFG_NONE || pred[b] != 1u || (g->b[b].bits & KGENOME_CFG_OBJ_K_FREES))
 			continue;
 		first = e ? cnt[e - 1u] : 0u;
 		nb = cnt[e] - first;
@@ -240,41 +235,51 @@ static int emit(const struct kgenome_cfg_obj *g, const struct one_fn *fn, struct
 }
 
 /* The passes of jump promotion one derivation may make (a DoS bound of work: an honest object needs one or two; a crafted chain of tail jumps each visible only
- * after the one before is promoted could need one per jump). Hit: the derivation says so (kgenome_fntab_derived.over, P_DERIVE_CAP) and keeps what it has. */
+ * after the one before is promoted could need one per jump). Hit: the ownership says so (kgenome_cfg_obj.fn_over, the table's P_DERIVE_CAP) and keeps what it has. */
 #define PROMOTE_PASSES 32u
 
-/* What the working arrays of functions() hold for `n` blocks: ent, own, bl, pos, the stack of bodies() (a word each), fl (two bytes), isent and pred (a byte), and
+/* What the working arrays of kgenome_fntab_blocks_own hold for `n` blocks: ent, own, bl, pos, the stack of bodies() (a word each), isent and pred (a byte), and
  * cnt (a word each and one more). */
-#define DERIVE_WORK(n) ((uint64_t)(n) * (5u * sizeof(uint32_t) + sizeof(uint16_t) + 2u) + ((uint64_t)(n) + 1u) * sizeof(uint32_t))
+#define OWN_WORK(n) ((uint64_t)(n) * (5u * sizeof(uint32_t) + 2u) + ((uint64_t)(n) + 1u) * sizeof(uint32_t))
+/* What functions() holds for `n` blocks: the entry ordinal of a block, the blocks by owner (a word each), a function's flags (two bytes), cnt (a word each and one more). */
+#define EMIT_WORK(n) ((uint64_t)(n) * (2u * sizeof(uint32_t) + sizeof(uint16_t)) + ((uint64_t)(n) + 1u) * sizeof(uint32_t))
 
-/* The functions, from the blocks. 0 when memory was refused: by the allocator, or by the walk's ledger (then d->over and status OVER_BUDGET, said as the cut
- * P_DERIVE_CAP; T1-D1's arrays, fixed 2026-11-30: they were plain malloc, charged to nothing). */
-static int functions(const struct kgenome_cfg_obj *g, struct kgenome_fntab_derived *d)
+/*
+ * THE OWNERSHIP OF THE BLOCKS (BLOCK step 1, 2026-12-07; owner: "function chính là object block rồi ... trên engine không quan tâm nữa"): which blocks are
+ * entries and which entry owns each block, written ONCE on the blocks (kgenome_cfg_obj_block.fn: the entry block's index; an entry names itself). The walk makes
+ * it as soon as its blocks are cut (diag_wrapper_reach.c), so every reader of the walk has it whether or not a function table is ever asked; the table
+ * (functions(), below) reads it and decides nothing again. A refusal of the working arrays (the ledger, then the allocator) leaves every `fn` NONE and says so
+ * (fn_status), as the derivation said it before (P_DERIVE_CAP / NOMEM on the table).
+ */
+void kgenome_fntab_blocks_own(struct kgenome_cfg_obj *g, struct kgenome_ledger *lg)
 {
 	uint32_t *ent = NULL, *own = NULL, *cnt = NULL, *bl = NULL, *pos = NULL, *stk = NULL, n_ent = 0, b, e, pass;
-	uint16_t *fl = NULL;
 	uint8_t *isent = NULL, *pred = NULL;
-	const uint64_t work = DERIVE_WORK(g->n_b);
-	int ok = 0;
+	const uint64_t work = OWN_WORK(g->n_b);
 
+	g->fn_made = 1;
+	g->fn_over = 0;
+	g->fn_status = KGENOME_OK;
+	for (b = 0; b < g->n_b; b++)
+		g->b[b].fn = KGENOME_CFG_NONE;
 	if (!g->n_b)
-		return 1;
-	if (d->lg && !kgenome_ledger_charge(d->lg, work)) {
-		d->over = 1;
-		d->status = KGENOME_OVER_BUDGET;
-		return 0;
+		return;
+	if (lg && !kgenome_ledger_charge(lg, work)) {
+		g->fn_status = KGENOME_OVER_BUDGET;
+		return;
 	}
 	stk = malloc((size_t)g->n_b * sizeof *stk);
 	ent = malloc((size_t)g->n_b * sizeof *ent);
 	own = malloc((size_t)g->n_b * sizeof *own);
 	bl = malloc((size_t)g->n_b * sizeof *bl);
 	pos = malloc((size_t)g->n_b * sizeof *pos);
-	fl = calloc(g->n_b, sizeof *fl);
 	cnt = calloc((size_t)g->n_b + 1u, sizeof *cnt);
 	isent = calloc(g->n_b, 1);
 	pred = calloc(g->n_b, 1);
-	if (!stk || !ent || !own || !bl || !pos || !fl || !cnt || !isent || !pred)
+	if (!stk || !ent || !own || !bl || !pos || !cnt || !isent || !pred) {
+		g->fn_status = KGENOME_NOMEM;
 		goto out;
+	}
 	for (b = 0; b < g->n_b; b++)
 		isent[b] = is_entry(g, b) ? 1u : 0u;
 	for (pass = 0;; pass++) {
@@ -282,7 +287,7 @@ static int functions(const struct kgenome_cfg_obj *g, struct kgenome_fntab_deriv
 		for (b = 0; b < g->n_b; b++)
 			if (isent[b])
 				ent[n_ent++] = b;
-		bodies(g, isent, ent, n_ent, own, fl, stk);
+		bodies(g, isent, ent, n_ent, own, stk);
 		/* the blocks of each function in address order: a counting sort by owner keeps the blocks' own order */
 		memset(cnt, 0, ((size_t)n_ent + 1u) * sizeof *cnt);
 		for (b = 0; b < g->n_b; b++)
@@ -299,7 +304,7 @@ static int functions(const struct kgenome_cfg_obj *g, struct kgenome_fntab_deriv
 			if (own[b] != KGENOME_CFG_NONE)
 				pos[b] -= own[b] ? cnt[own[b] - 1u] : 0u;
 		if (pass == PROMOTE_PASSES) {
-			d->over = 1;                            /* the bound of passes: what is promoted stays, said */
+			g->fn_over = 1;                         /* the bound of passes: what is promoted stays, said */
 			break;
 		}
 		{
@@ -310,38 +315,122 @@ static int functions(const struct kgenome_cfg_obj *g, struct kgenome_fntab_deriv
 		}
 	}
 	for (b = 0; b < g->n_b; b++)
-		if (own[b] != KGENOME_CFG_NONE)
-			fl[own[b]] |= block_flags(&g->b[b]);
-	for (e = 0; e < n_ent; e++) {
-		const uint32_t lo = e ? cnt[e - 1u] : 0u;
-		const struct one_fn fn = { ent[e], isent[ent[e]] == 2u, bl + lo, cnt[e] - lo, fl[e] };
-
-		if (!emit(g, &fn, d))
-			goto out;
-	}
-	ok = 1;
+		g->b[b].fn = own[b] == KGENOME_CFG_NONE ? KGENOME_CFG_NONE : ent[own[b]];
 out:
 	free(ent);
 	free(own);
 	free(cnt);
 	free(bl);
 	free(pos);
-	free(fl);
 	free(isent);
 	free(pred);
 	free(stk);
+	if (lg)
+		kgenome_ledger_release(lg, work);
+}
+
+/* A block of function `f` (its entry block) that goes into a block another entry owns, and that is no entry itself: both functions are SHARED (the block is the
+ * one of the lower entry, which reached it first). The edges are succ[0], succ[1] and the cases of a read jump table, as the ownership followed them. */
+static void shared_of(const struct kgenome_cfg_obj *g, const uint32_t *ord, uint16_t *fl)
+{
+	uint32_t b;
+
+	for (b = 0; b < g->n_b; b++) {
+		const uint32_t f = g->b[b].fn;
+
+		if (f == KGENOME_CFG_NONE)
+			continue;
+		for (uint32_t k = 0; k < 2u + g->b[b].n_sw; k++) {
+			const uint32_t t = k < 2u ? g->b[b].succ[k] : g->sw[g->b[b].sw_first + k - 2u];
+			uint32_t ft;
+
+			if (t == KGENOME_CFG_NONE || (ft = g->b[t].fn) == KGENOME_CFG_NONE || ft == t || ft == f)
+				continue;
+			fl[ord[f]] |= KGENOME_FN_F_SHARED;
+			fl[ord[ft]] |= KGENOME_FN_F_SHARED;
+		}
+	}
+}
+
+/* The functions, from the blocks' owners (kgenome_fntab_blocks_own): one per entry block, in address order. 0 when memory was refused: by the allocator, or by
+ * the walk's ledger (then d->over and status OVER_BUDGET, said as the cut P_DERIVE_CAP; T1-D1's arrays, fixed 2026-11-30: they were plain malloc, charged to
+ * nothing), or when the ownership itself was refused (its status). */
+static int functions(const struct kgenome_cfg_obj *g, struct kgenome_fntab_derived *d)
+{
+	uint32_t *ord = NULL, *cnt = NULL, *bl = NULL, n_ent = 0, b, e;
+	uint16_t *fl = NULL;
+	const uint64_t work = EMIT_WORK(g->n_b);
+	int ok = 0;
+
+	if (!g->n_b)
+		return 1;
+	if (!g->fn_made || g->fn_status != KGENOME_OK) {
+		/* no owners to read: the walk's ownership was refused (said there) or never made (a caller that cut blocks without the walk) */
+		d->over = 1;
+		d->status = g->fn_made ? g->fn_status : KGENOME_BAD_INPUT;
+		return 0;
+	}
+	if (g->fn_over)
+		d->over = 1;                            /* the ownership's bound of promotion passes fired: what it promoted stays, said */
+	if (d->lg && !kgenome_ledger_charge(d->lg, work)) {
+		d->over = 1;
+		d->status = KGENOME_OVER_BUDGET;
+		return 0;
+	}
+	ord = malloc((size_t)g->n_b * sizeof *ord);
+	bl = malloc((size_t)g->n_b * sizeof *bl);
+	fl = calloc(g->n_b, sizeof *fl);
+	cnt = calloc((size_t)g->n_b + 1u, sizeof *cnt);
+	if (!ord || !bl || !fl || !cnt)
+		goto out;
+	for (b = 0; b < g->n_b; b++)
+		if (g->b[b].fn == b)
+			ord[b] = n_ent++;
+	for (b = 0; b < g->n_b; b++)
+		if (g->b[b].fn != KGENOME_CFG_NONE)
+			cnt[ord[g->b[b].fn] + 1u]++;
+	for (e = 0; e < n_ent; e++)
+		cnt[e + 1u] += cnt[e];
+	for (b = 0; b < g->n_b; b++)
+		if (g->b[b].fn != KGENOME_CFG_NONE) {
+			const uint32_t o = ord[g->b[b].fn];
+
+			bl[cnt[o]++] = b;
+			fl[o] |= block_flags(&g->b[b]);
+		}
+	shared_of(g, ord, fl);
+	for (b = 0, e = 0; b < g->n_b; b++) {
+		if (g->b[b].fn != b)
+			continue;
+		{
+			const uint32_t lo = e ? cnt[e - 1u] : 0u;
+			/* an entry the descent did not make (no seed, call or pointer: is_entry) was promoted from a tail jump (DERIVED_JUMP) */
+			const struct one_fn fn = { b, !is_entry(g, b), bl + lo, cnt[e] - lo, fl[e] };
+
+			if (!emit(g, &fn, d))
+				goto out;
+		}
+		e++;
+	}
+	ok = 1;
+out:
+	free(ord);
+	free(cnt);
+	free(bl);
+	free(fl);
 	if (d->lg)
 		kgenome_ledger_release(d->lg, work);
 	return ok;
 }
 
-/* THE FUNCTIONS OF THE WALK (fntab_build_walk.c): every entry of the walk's blocks (a seed, a call's target, a code pointer) and the blocks it reaches. */
+/* THE FUNCTIONS OF THE WALK (fntab_build_walk.c): every entry of the walk's blocks (a seed, a call's target, a code pointer, a promoted tail-jump target) and the
+ * blocks it owns, as the walk's ownership wrote them on the blocks. */
 void kgenome_fntab_blocks_derive(const struct kgenome_cfg_obj *g, struct kgenome_fntab_derived *d)
 {
 	const uint32_t parts0 = d->parts->n;
 
 	if (!functions(g, d)) {
-		if (d->status != KGENOME_OVER_BUDGET)
+		if (d->status != KGENOME_OVER_BUDGET && d->status != KGENOME_BAD_INPUT)
 			d->status = KGENOME_NOMEM;
 		kgenome_fntab_list_free(&d->fn);
 		d->parts->n = parts0;

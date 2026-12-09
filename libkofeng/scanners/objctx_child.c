@@ -209,6 +209,10 @@ static int child_close(const struct kof_obj_ctx *ctx)
 		 * become - and after the first layer the parent is formatless,
 		 * so only the module can say. See `as_format` in kofsig.h.
 		 */
+		/* KNOWN DEFECT PIPE-20 (2026-12-06, R) [sev L]: the declared child's header is "ELF if kof_rebuild_as said ELF, else PE": with as_fmt PE and an ELF parent,
+		 * `tmpl` is the ELF view read as a kgenome_pe_info (its `valid`, then copied as the template); with as_fmt 0 and an ELF parent the header is refused
+		 * (DAMAGED) while decl_sec_to_regions used the ELF masks. Trigger: an ELF-parent module that declares an image (none in bases/: the five are PE modules).
+		 * Reproducer: none built. Fix: pick the writer and the region masks by one value, the child's format (as_fmt, else the parent's), from its routine. */
 		if (sc->pend.as_fmt == KOF_FMT_ELF) {
 			int is64 = sc->pend.as_arch == KGENOME_ARCH_X86_64;
 			uint16_t mach = (uint16_t)(is64 ? 62u : 3u);

@@ -111,7 +111,7 @@ static void t_same_answer(void)
 		memset(&in, 0, sizeof in);
 		in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = fx[i].text ? fx[i].text(TX) : x86_text(TX); in.sections = 1;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-		memset(&ctx, 0, sizeof ctx); kof_genome_obj_store(&ctx, &o);
+		memset(&ctx, 0, sizeof ctx); ctx.obj = o;
 		kgenome_diag_funcs_with_walk(&o, B, n, wk, &fs);
 		CK(fs.n >= 2);
 		for (k = 0; k < fx[i].nf; k++)
@@ -179,17 +179,22 @@ static void t_states(void)
 	memset(&in, 0, sizeof in);
 	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = rich(TX); in.sections = 1;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	memset(&ctx, 0, sizeof ctx); kof_genome_obj_store(&ctx, &o);
+	memset(&ctx, 0, sizeof ctx); ctx.obj = o;
 	memset(&rq, 0, sizeof rq);
 	rq.ctx = &ctx; rq.data = kof_buf_make(B, n); rq.off = TEXT_OFF; rq.len = 20;
 	/* this fixture (3 reachable blocks, 1 call: a mean of 2) is below the default floor (KGENOME_CFG_ANCHOR_MIN, a mean of 4, anchor-callmean-1); this test is
 	 * about decode/walk identity, not about the floor policy, so an explicit floor of 1 keeps the rest of it exercising a SIGNED function as it always did. */
 	rq.floor = 1;
 
+	/* FLIP E16 (2026-12-08): a call that keeps no graph reads the walk's stored signature and no instruction (n_insn 0); the instructions are the keeping call's */
+	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_SIGNED && cs.sign.n_blk > 0 && cs.n_insn == 0);
+	rq.keep = 1;
 	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_SIGNED && cs.sign.n_blk > 0 && cs.n_insn >= 8);
-	/* a higher floor than the function has blocks: BELOW_FLOOR, the signature still made */
+	kof_cfgsign_release(&cs, NULL);
+	rq.keep = 0;
+	/* a higher floor than the function has blocks: BELOW_FLOOR, decided early (BLOCK step 2: a call handed no walk makes the object's, whose counts decide) */
 	rq.floor = 1000;
-	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_BELOW_FLOOR && cs.sign.n_blk > 0);
+	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_BELOW_FLOOR && cs.early);
 	rq.floor = 1;
 	/* not in the object: undecodable */
 	rq.off = n; CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_UNDECODABLE);
@@ -217,7 +222,12 @@ static void t_states(void)
 	rq.off = TEXT_OFF; rq.len = 20;
 	memset(&host, 0, sizeof host); host.max_bytes = 16;
 	rq.host = &host;
+	/* FLIP E16: the allowance of one call bounds what the call makes - the keeping call's graph; a lookup makes nothing (the walk's record was made under the
+	 * walk's own allowance) */
+	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_SIGNED);
+	rq.keep = 1;
 	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_OVER_BUDGET);
+	rq.keep = 0;
 	host.max_bytes = 64 * 1024;
 	{ const enum kof_cfgsign_state s = kof_cfgsign_function(&rq, &cs); CK(s == KOF_CFGSIGN_SIGNED || s == KOF_CFGSIGN_OVER_BUDGET); }
 	host.max_bytes = 0;
@@ -246,7 +256,7 @@ static void t_states(void)
 			CK(fh.live == 0);                                        /* what the call took, it gave back */
 			if (fh.n < k) break;
 		}
-		CK(hit >= 2 && k < 100);
+		CK(rq.keep ? hit >= 2 && k < 100 : hit == 0);    /* FLIP E16: a lookup allocates nothing through the host */
 	}
 	CK(!strcmp(kof_cfgsign_state_name(KOF_CFGSIGN_SIGNED), "signed"));
 	{ int s; for (s = 0; s < 8; s++) CK(kof_cfgsign_state_name((enum kof_cfgsign_state)s)[0] != 0); }
@@ -273,16 +283,20 @@ static void t_long_function(void)
 	memset(&in, 0, sizeof in);
 	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = 0x700; in.sections = 1;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
-	memset(&ctx, 0, sizeof ctx); kof_genome_obj_store(&ctx, &o);
+	memset(&ctx, 0, sizeof ctx); ctx.obj = o;
 	memset(&rq, 0, sizeof rq);
 	rq.ctx = &ctx; rq.data = kof_buf_make(B, n); rq.off = TEXT_OFF; rq.len = 0x700;
 	rq.floor = 1;    /* this fixture is one straight-line block and a call (below KGENOME_CFG_ANCHOR_MIN, 4); the test is about allocation growth, not the floor */
+	rq.keep = 1;    /* (FLIP E16: the instructions and their allowance are the keeping call's; a lookup reads none) */
 	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_SIGNED && cs.n_insn == 0x6fcu);
-	rq.floor = 2;    /* a mean of 2 needs 4: one block and one call is below it, decided from the graph (no walk here: no early count) */
-	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_BELOW_FLOOR && !cs.early && cs.sign.n_blk == 1u);
+	kof_cfgsign_release(&cs, NULL);
+	rq.keep = 0;
+	rq.floor = 2;    /* a mean of 2 needs 4: one block and one call is below it, decided early (BLOCK step 2: the call makes the object's walk, whose counts decide) */
+	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_BELOW_FLOOR && cs.early);
 	rq.floor = 1;
 	memset(&host, 0, sizeof host); host.max_bytes = 64;             /* the second doubling does not fit the allowance */
 	rq.host = &host;
+	rq.keep = 1;
 	CK(kof_cfgsign_function(&rq, &cs) == KOF_CFGSIGN_OVER_BUDGET);
 	for (k = 1; k < 100; k++) {
 		memset(&fh, 0, sizeof fh); fh.fail_at = k;
@@ -293,6 +307,7 @@ static void t_long_function(void)
 			const enum kof_cfgsign_state st = kof_cfgsign_function(&rq, &cs);
 
 			if (fh.n >= k) { hit++; CK(st == KOF_CFGSIGN_NOMEM); } else CK(st == KOF_CFGSIGN_SIGNED);
+			if (st == KOF_CFGSIGN_SIGNED) kof_cfgsign_release(&cs, &host.mem);
 		}
 		CK(fh.live == 0);
 		if (fh.n < k) break;
@@ -303,7 +318,8 @@ static void t_long_function(void)
 /*
  * CFGCALL-P1, THE EARLY DECISION IS THE FULL BUILD'S (owner, 2026-11-30: "đếm lượng block và lượng call ngay khi phân tích ... early decision"). Random x86-64
  * objects from constructed bytes: functions of nops, `test`, direct calls to other functions, syscalls, conditional and unconditional jumps inside the function
- * and returns, each with a symbol. For every entry of the object's table: the walk's counts (kgenome_frame_count) are at least the frame's (reachable blocks;
+ * and returns, each with a symbol. For every entry of the object's table: the walk's stored counts (kgenome_diag_walk_fnsig: E17, the frame's early count is gone)
+ * are at least the graph's (reachable blocks;
  * blocks + calls that are no syscall), and the decision kof_cfgsign_function takes from them early (`early`) is the one the full build takes (keep: the graph,
  * never early). The test has teeth: early refusals happen, functions are signed, and a count that dropped the calls (the mutant) would decide otherwise.
  * Why the old tests missed it: (a) the early path did not exist.
@@ -334,7 +350,6 @@ static void t_early_property(void)
 		struct kof_obj_ctx ctx;
 		struct kgenome_diag_walk *wk;
 		struct kgenome_func_set fs;
-		struct kgenome_frame_src src;
 
 		for (f = 0; f < nf; f++) {
 			nop[f] = 2u + (uint32_t)(prng(&seed) % 38u);
@@ -378,21 +393,20 @@ static void t_early_property(void)
 		in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = pos; in.sections = 1; in.sym = sy; in.nsym = nf;
 		n = elf_build(&in, B);
 		CK(parse(B, n, &ei, &o));
-		memset(&ctx, 0, sizeof ctx); kof_genome_obj_store(&ctx, &o);
+		memset(&ctx, 0, sizeof ctx); ctx.obj = o;
 		wk = kgenome_diag_walk_new();
 		kgenome_diag_funcs_with_walk(&o, B, n, wk, &fs);
-		memset(&src, 0, sizeof src);
-		src.obj = &o; src.base = B; src.size = n; src.fs = &fs; src.wk = wk;
 		for (i = 0; i < fs.n; i++) {
 			struct kof_cfgsign_req rq;
 			struct kof_cfgsign e, full;
-			struct kgenome_frame_count fc;
-			const int covered = kgenome_frame_count(&src, fs.v[i].off, fs.v[i].len, &fc);
+			struct kgenome_diag_fnsig rec;
+			const int covered = kgenome_diag_walk_fnsig(wk, fs.v[i].off, &rec) == KGENOME_DIAG_FNSIG_OK;
+			const struct { uint32_t n_blk, n_call; } fc = { rec.sign.n_blk, rec.n_call };
 
 			if (!fs.v[i].len)
 				continue;
 			memset(&rq, 0, sizeof rq);
-			rq.ctx = &ctx; rq.data = kof_buf_make(B, n); rq.off = fs.v[i].off; rq.len = fs.v[i].len; rq.wk = wk; rq.fs = &fs;
+			rq.ctx = &ctx; rq.data = kof_buf_make(B, n); rq.off = fs.v[i].off; rq.len = fs.v[i].len; rq.wk = wk;
 			{
 				/* the caller's own floor is the one the early decision asks too (a mean of 2 and of 6 against the full build) */
 				static const uint32_t fl[2] = { 2u, 6u };
@@ -431,6 +445,11 @@ static void t_early_property(void)
 				}
 				CKM(e.state == full.state, "trial %u fn %u: early %d says %s, the full build %s", trial, (unsigned)i, e.early, kof_cfgsign_state_name(e.state),
 				    kof_cfgsign_state_name(full.state));
+				/* E16: the walk's stored signature (a lookup, nothing decoded) is the keeping call's, which lays the same blocks out over the instructions it
+				 * reads: canon and keys bit for bit (a pack's keys are fixed by them) */
+				if (e.state == KOF_CFGSIGN_SIGNED)
+					CKM(e.sign.canon == full.sign.canon && e.sign.n_blk == full.sign.n_blk && e.sign.n_key == full.sign.n_key &&
+					    !memcmp(e.sign.key, full.sign.key, sizeof e.sign.key), "trial %u fn %u: stored signature differs from the graph's", trial, (unsigned)i);
 				n_signed += full.state == KOF_CFGSIGN_SIGNED;
 				n_below += full.state == KOF_CFGSIGN_BELOW_FLOOR;
 			}

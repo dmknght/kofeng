@@ -120,6 +120,9 @@ static void sweep_run(struct kgenome_xref *map, unsigned arch, kof_buf f, uint64
 	}
 }
 
+/* KNOWN DEFECT PIPE-8 (2026-12-06, R) [sev M]: two code->data collectors: c_data_xref (engine, ELF x86 only, kgenome_xref keeps 512 addresses, XREF-CAP-1) and
+ * kgenome_range_xref_build (kofexamine, ELF+PE x86, its own kgenome_cell_decode with be=0 instead of the walk's trace). Trigger: kofexaminer --scfind or kof_data_xref.
+ * Effect: two decodes, two answers, no PE and no other architecture in the engine. Reproducer: none (read). Fix: one collector fed by the walk's decode. */
 enum kgenome_status kgenome_range_xref_build(const struct kgenome_obj *obj, kof_buf file, const struct kgenome_budget *budget,
 					     struct kgenome_xref **out)
 {
@@ -389,6 +392,8 @@ static uint32_t count_ptrs(const struct kgenome_obj *obj, kof_buf f, uint64_t of
 	return (uint32_t)n_ptr;
 }
 
+/* KNOWN DEFECT PIPE-15B (2026-12-06, R) [sev L]: range_facts.h says decode runs for x86, x86-64, ARM, AArch64 and MIPS; kgenome_range_facts also decodes PPC.
+ * Trigger: reading the header. Effect: comment and code disagree. Reproducer: none (read). Fix: list PPC in the header. */
 enum kgenome_status kgenome_range_facts(const struct kgenome_range_req *rq, struct kgenome_range_facts *f)
 {
 	enum kgenome_status st = KGENOME_OK;

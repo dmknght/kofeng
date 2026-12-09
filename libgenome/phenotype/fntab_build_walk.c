@@ -28,7 +28,7 @@ void kgenome_fntab_build_walk(struct kgenome_fntab_run *r, struct kgenome_func_s
 	n_ext = kgenome_fntab_code_extents(r->obj, r->data_n, ext, KGENOME_FNTAB_EXT_MAX);
 	if (!r->walk)
 		r->walk = r->own = kgenome_diag_walk_new();
-	if (r->walk && kgenome_diag_walk_ensure(r->walk, r->obj, r->data, r->data_n, 1))
+	if (r->walk && kgenome_diag_walk_ensure(r->walk, r->obj, r->data, r->data_n, 0))   /* (the blocks: no instruction is read after; a reader of them registers, E25) */
 		g = kgenome_diag_walk_blocks(r->walk);
 	else
 		out->status = KGENOME_NOMEM;            /* no walk could be held: the code is one NONE unit per gap, said */

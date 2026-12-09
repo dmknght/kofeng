@@ -67,7 +67,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void sym_decl_free(struct kof_scanner *sc);
 
 /*
  * WHAT A SCANNER COSTS WHEN IT IS MADE: its struct (0.24 MB, the 64 KiB pending-name buffer included) and the names quota (KOF_SCAN_NAMES, 1 MiB:
@@ -297,15 +296,15 @@ void kof_scan_free(struct kof_scanner *sc)
 	kof_match_state_free(&sc->match.msym);
 	kof_prod_unadopt(sc);
 	oc_impsearch_drop(sc);
+	oc_tables_drop(sc);
 	/* The last object's graph, which the per-object reset never reached
 	 * because there was no next object - see diag_graph. */
 	kof_scan_diag_drop(sc);
 	kof_scan_text_drop(sc);
-	sx_norm_patch_drop(sc);
+	oc_store_free(sc);              /* the store's one free site with kof_scan_trim (LIFETIME, scan_state_life.h) */
 	sx_script_score_drop(sc);
 	if (sc->obj.diag.relocs) {
-		kgenome_elf_reloc_table_free(sc->obj.diag.relocs);
-		free(sc->obj.diag.relocs);
+		kgenome_elf_reloc_table_free(sc->obj.diag.relocs);   /* its records; the header is sc->obj's own */
 		sc->obj.diag.relocs = NULL;
 	}
 	kgenome_diag_apihash_free(sc->obj.diag.apihash);
@@ -343,13 +342,10 @@ void kof_scan_free(struct kof_scanner *sc)
 	(void)caches_give(sc);
 	kof_mutation_ctx_done(&sc->mutation);
 	kgenome_xref_free(sc->obj.diag.use);
-	sym_decl_free(sc);
-	free(sc->syms.decl);
 	free(sc->syms.buf);
 	kgenome_funcs_free(&sc->obj.sym.funcs);
 	oc_script_islands_drop(sc);
 	oc_meta_drop(sc);
-	kgenome_frame_cache_free(sc->obj.diag.frames);
 	kgenome_diag_walk_free(sc->obj.diag.walk);
 	free(sc->pend.syms);
 	if (sc->pend.desc_set)
@@ -397,6 +393,8 @@ void kof_scan_trim(struct kof_scanner *sc, unsigned flags)
 		kof_scan_emu_release(sc);
 		kof_scan_kids_reset(sc);
 		sx_obj_begin(sc);
+		did |= sc->store.charged != 0;
+		oc_store_free(sc);      /* the store's capacity, kept between objects, given back */
 		/* The similarity matcher's state, and what the ledger was charged for it. */
 		did |= sc->mutation.held != 0;
 		oc_scan_release(sc, sc->mutation.ledgered);
@@ -597,17 +595,6 @@ void sx_mod_end(struct kof_scanner *sc, struct kof_result *res)
 	res->n_infected = q;
 }
 
-/* The imports a module reported for the object that has just finished. */
-static void sym_decl_free(struct kof_scanner *sc)
-{
-	uint32_t i;
-
-	for (i = 0; i < sc->obj.sym.n_decl; i++) {
-		free(sc->syms.decl[i].dll);
-		free(sc->syms.decl[i].fn);
-	}
-	sc->obj.sym.n_decl = 0;
-}
 
 /*
  * ---- THE START OF AN OBJECT: EVERYTHING THAT IS ABOUT ONE OBJECT ------------
@@ -698,10 +685,10 @@ void sx_obj_begin(struct kof_scanner *sc)
 	oc_scan_release(sc, sc->match.pix_ledgered);
 	sc->match.pix_ledgered = 0;
 	oc_impsearch_drop(sc);
+	oc_tables_drop(sc);
 	kgenome_xref_free(sc->obj.diag.use);
 	if (sc->obj.diag.relocs) {
-		kgenome_elf_reloc_table_free(sc->obj.diag.relocs);
-		free(sc->obj.diag.relocs);
+		kgenome_elf_reloc_table_free(sc->obj.diag.relocs);   /* its records; the header is sc->obj's own */
 	}
 	kgenome_diag_apihash_free(sc->obj.diag.apihash);
 	oc_emu_kept_drop(sc);
@@ -711,15 +698,13 @@ void sx_obj_begin(struct kof_scanner *sc)
 	 * anything reporting on it could still read it. */
 	kof_scan_diag_drop(sc);
 	kof_scan_text_drop(sc);
-	sx_norm_patch_drop(sc);
+	oc_store_reset(sc);             /* rows forgotten, capacity kept for the next object */
 	sx_script_score_drop(sc);
-	sym_decl_free(sc);
 	kgenome_funcs_free(&sc->obj.sym.funcs);
 	oc_script_islands_drop(sc);
 	kof_prod_sync_walk(sc);
 	if (kgenome_diag_walk_capped(sc->obj.diag.walk))
 		sc->st.trace_capped++;
-	kgenome_frame_cache_free(sc->obj.diag.frames);
 	kgenome_diag_walk_free(sc->obj.diag.walk);
 	/* (what the walk's ledger held went back to the scanner as it was released - freed above, or let go when it moved to its product: walk_account) */
 

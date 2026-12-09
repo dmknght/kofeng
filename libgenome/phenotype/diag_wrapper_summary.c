@@ -4,7 +4,7 @@
  * files share.
  */
 #include "diag_wrapper_private.h"
-#include "frame.h"
+#include <genotype/image/image_addr.h>
 
 /* ---- kgenome_diag_wrapper_summarise one wrapper ------------------------------------------------- */
 
@@ -140,57 +140,139 @@ static int summarise_end(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag
  * evaluated against every variant - so a call whose command is not known makes
  * the node either path would have made, and the nodes merge when they agree.
  */
-/* The span of the function at `entry`: its length to the next call target, never
- * less than KGENOME_DIAG_WRAPPER_SPAN_MIN - see the note there. */
-/* CONSOLIDATION FUNC-8 (2026-10-30, R): DROP -> kgenome_diag_funcs_with_walk (read the extent from the one set). It re-derives a function end as "next
- * call target" with a floor SPAN_MIN: the same rule as the entry walk's extent. Better logic here that the keeper lacks: the floor SPAN_MIN keeps a one-
- * instruction stub from getting a zero span (Inference). Prove with: a thunk-only function in tests/lib/genome diag_wrapper rows; compare the span with
- * the set. */
-static uint64_t span_of(const struct kgenome_diag_wrapper_ctx *c, uint64_t entry)
+/*
+ * THE FUNCTION IS ITS WALK BLOCKS (E11, 2026-12-08; owner: "function chính là object block rồi ... block chỉ cắt 1 lần qua walk, dispatch theo cut"):
+ * the function at `entry` is the blocks whose `fn` is the entry's block (kgenome_cfg_obj_block.fn, made once by the walk's derivation), and its span -
+ * what the per-path and per-summary bounds scale with (KGENOME_DIAG_WRAPPER_BODY_MIN and the others) - is the bytes of those blocks, never less than
+ * KGENOME_DIAG_WRAPPER_SPAN_MIN. A bound, not an extent: what a path may read is decided block by block (path_follow), never by an address range.
+ * (It was the distance to the next call target, CONSOLIDATION FUNC-8: a second derivation of a function end.)
+ */
+static uint64_t span_of(struct kgenome_diag_wrapper_ctx *c, uint32_t fn)
 {
-	uint32_t lo = 0, hi = c->wk->n_tgt;
-	uint64_t end, span;
+	uint32_t n, i;
+	const uint32_t *fb = kgenome_diag_walk_fn_blocks(c->wk, fn, &n);
+	uint64_t span = 0;
 
-	while (lo < hi) {
-		uint32_t mid = lo + (hi - lo) / 2u;
-
-		if (c->wk->tgt[mid] <= entry)
-			lo = mid + 1u;
-		else
-			hi = mid;
-	}
-	end = lo < c->wk->n_tgt ? c->wk->tgt[lo] : c->size;
-	span = end > entry ? end - entry : 0;
+	for (i = 0; i < n; i++)
+		span += c->wk->g->b[fb[i]].len;
 	return span < KGENOME_DIAG_WRAPPER_SPAN_MIN ? KGENOME_DIAG_WRAPPER_SPAN_MIN : span;
 }
 
-/* Note a direct target that was not a wrapper. */
-static void tseen_note(struct kgenome_diag_wrapper_tseen *t, uint64_t target)
+/* The function a walk block belongs to (KGENOME_CFG_NONE: none was made). */
+static uint32_t fn_of(const struct kgenome_diag_wrapper_ctx *c, uint32_t blk)
+{
+	return blk < c->wk->g->n_b ? c->wk->g->b[blk].fn : KGENOME_CFG_NONE;
+}
+
+/*
+ * MAY A PATH OF THE FUNCTION `fn`, AT A BRANCH IN BLOCK `from`, TAKE THE BRANCH TO `target`: forward and onto a walk block. `own` 1 (the rest of a
+ * function after a call of a wrapper, rest_quiet): only into the function, or into the function of the block it is in. `own` 0 (a summary's path): into
+ * any block - the path composes the records of the blocks it crosses whoever owns them, as the read did (a branch into another function's entry or
+ * middle carries the caller's whole state there: rt0_amd64's `jmp rt0_go` gave five summaries, M e11/d_v1). The block of the target is in *to.
+ */
+static int path_follow(const struct kgenome_diag_wrapper_ctx *c, uint32_t fn, uint32_t from, uint64_t at, uint64_t target, uint32_t *to, int own)
+{
+	uint32_t f;
+
+	const struct kgenome_cfg_obj *g = c->wk->g;
+	const uint32_t s0 = g->b[from].succ[0];
+
+	if (target == KGENOME_BROKEN || target <= at)
+		return 0;
+	/* the walk's edge when it is this branch's (a block's direct target is succ[0]); a search only when it is not */
+	*to = s0 < g->n_b && g->b[s0].off == target ? s0 : kgenome_diag_wrapper_blk_start(c, target);
+	if (*to == KGENOME_CFG_NONE)
+		return 0;
+	if (!own)
+		return 1;
+	f = fn_of(c, *to);
+	return f == fn || f == fn_of(c, from) || f == KGENOME_CFG_NONE;
+}
+
+/* After instruction `i` of block `blk`, the next one: the block's next, or the first of the block that starts where this one ends. */
+static void path_next(struct kgenome_diag_wrapper_ctx *c, uint32_t *blk, uint32_t *i)
+{
+	const struct kgenome_cfg_obj_block *b;
+
+	if (*blk == KGENOME_CFG_NONE)
+		return;
+	b = &c->wk->g->b[*blk];
+	if (++*i < b->n_insn)
+		return;
+	/* the blocks are in address order and do not overlap: the one that starts where this one ends is the next one, or there is none */
+	*blk = *blk + 1u < c->wk->g->n_b && b[1].off == b->off + b->len ? *blk + 1u : KGENOME_CFG_NONE;
+	*i = 0;
+}
+
+/* Note a direct target that was not a wrapper: the first SEEN in `cal`, every one after them in `over` (sorted and made unique when the attempt
+ * ends, tseen_close), its growth charged to the scan's ledger; refused, the record is `lost` and the function is retried as before. */
+static void tseen_note(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag_wrapper_tseen *t, uint64_t target)
 {
 	unsigned i;
 
 	for (i = 0; i < t->n; i++)
 		if (t->cal[i] == target)
 			return;
-	if (t->n < KGENOME_DIAG_WRAPPER_SEEN)
+	if (t->n < KGENOME_DIAG_WRAPPER_SEEN) {
 		t->cal[t->n++] = target;
-	else
-		t->more = 1;
+		return;
+	}
+	t->more = 1;
+	if (t->lost)
+		return;
+	if (t->n_over == t->cap_over) {
+		const uint32_t nc = t->cap_over ? t->cap_over * 2u : 16u;
+		uint64_t *nv;
+
+		if (nc <= t->cap_over || !kgenome_diag_wrapper_charge(c, (uint64_t)(nc - t->cap_over) * sizeof *nv)) {
+			t->lost = 1;
+			return;
+		}
+		nv = realloc(t->over, (size_t)nc * sizeof *nv);
+		if (!nv) {
+			kgenome_diag_note(c->s, KGENOME_NOMEM);
+			t->lost = 1;
+			return;
+		}
+		t->over = nv;
+		t->cap_over = nc;
+	}
+	t->over[t->n_over++] = target;
 }
 
-/* Could a new attempt at this function come out differently now. */
+/* The attempt is over: `over` sorted, each target once. */
+static void tseen_close(struct kgenome_diag_wrapper_tseen *t)
+{
+	uint32_t i, w = 0;
+
+	if (t->n_over > 1u)
+		qsort(t->over, t->n_over, sizeof *t->over, kof_cmp_u64);
+	for (i = 0; i < t->n_over; i++)
+		if (!w || t->over[w - 1u] != t->over[i])
+			t->over[w++] = t->over[i];
+	t->n_over = w;
+}
+
+static int tseen_wrapped(const struct kgenome_diag_wrapper_ctx *c, uint64_t target)
+{
+	const uint32_t lo = kgenome_diag_wrapper_summary_pos(c, target);
+
+	return lo < c->n_ws && c->ws[c->wi[lo]].entry == target;
+}
+
+/* Could a new attempt at this function come out differently now: one of the targets its last attempt met has become a wrapper. */
 int kgenome_diag_wrapper_tseen_retry(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_diag_wrapper_tseen *t)
 {
-	unsigned i;
+	uint32_t i;
 
-	if (!t->done || t->more)
+	if (!t->done || t->lost)
 		return 1;
-	for (i = 0; i < t->n; i++) {
-		uint32_t lo = kgenome_diag_wrapper_summary_pos(c, t->cal[i]);
-
-		if (lo < c->n_ws && c->ws[c->wi[lo]].entry == t->cal[i])
+	for (i = 0; i < t->n; i++)
+		if (tseen_wrapped(c, t->cal[i]))
 			return 1;
-	}
+	for (i = 0; i < t->n_over; i++)
+		if (tseen_wrapped(c, t->over[i]))
+			return 1;
 	return 0;
 }
 
@@ -231,13 +313,14 @@ static int pend_room(struct kgenome_diag_wrapper_ctx *c, unsigned n_pend)
  *
  * A function whose straight line ends in a call of a wrapper is a wrapper of that call only if the call is its whole job (diag_wrapper.c):
  * the functions it calls on the way there, and on the way from the call to its return, enter no kernel. A callee is asked through the
- * object's products, not read here: it is a FUNCTION of the table (kgenome_funcs_start, trust not NONE), and its FRAME (frame.h: the graph,
- * the reachable blocks, their calls and system calls, the facts of their instructions) has no reachable system call, no reachable block that
- * leaves the function (a tail jump, a branch through a register), no indirect call, and every direct call it makes is to a function that is
- * quiet itself or never comes back (kgenome_frame_returns: a path that calls __stack_chk_fail or abort ends there). The answer does not depend on the wrapper table, so a level that adds a wrapper never changes it (the levels stay a
- * fixpoint). Memoised per function of the table. A callee that is no function of the table (code no metadata or descent partitioned), a frame
- * that could not be made, a chain deeper than KGENOME_DIAG_WRAPPER_QUIET_DEPTH, or a function met again while it is being read (recursion) is
- * not shown quiet - the safe answer, which costs a wrapper and never makes a false one.
+ * walk's products, not read here (E12; owner: "function chính là object block rồi"): it is an ENTRY block of the walk (kgenome_cfg_obj_block.fn names
+ * itself), and the blocks it owns (kgenome_diag_walk_fn_blocks) hold no kernel entry (a record segment EV_KERNEL), no jump or branch that leaves them
+ * (a target no block of its own, a jump through a register or a table), no indirect call, and every direct call their records name is to a function
+ * that is quiet itself or never comes back (the entry's B_NORET: a path that calls __stack_chk_fail or abort ends there). The answer does not depend on
+ * the wrapper table, so a level that adds a wrapper never changes it (the levels stay a fixpoint). Memoised per entry block. A callee that is no entry
+ * block, a block with no record, a chain deeper than KGENOME_DIAG_WRAPPER_QUIET_DEPTH, or a function met again while it is being read (recursion) is
+ * not shown quiet - the safe answer, which costs a wrapper and never makes a false one. (It was the function table and the scan's frames: a second
+ * partition of the code and a second graph of it.)
  *
  * WHY (LE-D3, 2026-11-17, M: tests/lib/genome/lineage_sites.c t_truth_wrapper_job): the summary stopped at the first call of a wrapper, and
  * the socket wrapper's summary maps r8 and r9 - which it never sets - to the kernel's arguments 4 and 5, so a function that called it with
@@ -251,86 +334,76 @@ static int pend_room(struct kgenome_diag_wrapper_ctx *c, unsigned n_pend)
  * stack protector's __stack_chk_fail, abort; what it does on the way out is not the caller's job), or neither shown (BUSY). */
 enum { WQ_UNASKED = 0, WQ_QUIET, WQ_NORET, WQ_BUSY, WQ_READING };
 
-static int quiet_fn(struct kgenome_diag_wrapper_ctx *c, uint64_t fn, unsigned depth);
+static int quiet_fn(struct kgenome_diag_wrapper_ctx *c, uint64_t off, unsigned depth);
 
-/* The direct calls of the reachable blocks of a frame: each to a function that is quiet or never comes back. The instruction of a call is read
- * again through the walk's reader at its block (the frame keeps the graph, not the instructions). */
-static int quiet_calls(struct kgenome_diag_wrapper_ctx *c, const struct kgenome_frame *fr, unsigned depth)
+/* WQ_QUIET, WQ_NORET or WQ_BUSY for the function whose entry is walk block `eb`, from its blocks and their records. */
+static int quiet_blocks(struct kgenome_diag_wrapper_ctx *c, uint32_t eb, unsigned depth)
 {
-	uint32_t b, k;
+	const struct kgenome_cfg_obj *g = c->wk->g;
+	uint32_t n, i, k;
+	const uint32_t *fb = kgenome_diag_walk_fn_blocks(c->wk, eb, &n);
 
-	for (b = 0; b < fr->cfg.n_all; b++) {
-		const struct kgenome_cfg_block *bl = &fr->cfg.b[b];
-		struct kgenome_diag_wrapper_isrc it;
-		struct kgenome_diag_wrapper_insn in;
-		uint32_t at = 0;
+	if (g->b[eb].flags & KGENOME_CFG_OBJ_B_NORET)
+		return WQ_NORET;
+	if (!n)
+		return WQ_BUSY;
+	for (i = 0; i < n; i++) {
+		const struct kgenome_cfg_obj_block *b = &g->b[fb[i]];
+		uint32_t lo = 0, hi = c->wk->n_site;
 
-		if (!bl->reach || !bl->n_call)
-			continue;
-		kgenome_diag_wrapper_isrc_walk(&it, c, fr->off + bl->at);
-		for (k = bl->call_first; k < bl->call_first + bl->n_call; k++) {
-			const struct kgenome_cfg_call *cl = &fr->cfg.call[k];
+		if (b->term == KGENOME_CFG_OBJ_T_INDIRECT || b->term == KGENOME_CFG_OBJ_T_SWITCH ||
+		    ((b->term == KGENOME_CFG_OBJ_T_JUMP || b->term == KGENOME_CFG_OBJ_T_COND) && (b->succ[0] == KGENOME_CFG_NONE || g->b[b->succ[0]].fn != eb)))
+			return WQ_BUSY;         /* it leaves the function */
+		while (lo < hi) {               /* a kernel entry in the block (the walk's sites, sorted) */
+			const uint32_t mid = lo + (hi - lo) / 2u;
 
-			if (cl->kind == KGENOME_CFG_CK_INDIRECT || cl->kind == KGENOME_CFG_CK_SYSCALL || cl->insn < bl->first)
+			if (c->wk->site[mid] < b->off)
+				lo = mid + 1u;
+			else
+				hi = mid;
+		}
+		if (lo < c->wk->n_site && c->wk->site[lo] - b->off < b->len)
+			return WQ_BUSY;
+		/* its calls, from the walk's call list (a call does not end a block) */
+		for (k = 0; k < b->n_call && b->call_first + k < g->n_call; k++) {
+			const struct kgenome_cfg_obj_call *cl = &g->call[b->call_first + k];
+
+			if ((cl->flags & KGENOME_CFG_OBJ_C_INDIRECT) || cl->target == KGENOME_BROKEN)
 				return WQ_BUSY;
-			for (; at <= cl->insn - bl->first; at++)
-				if (!kgenome_diag_wrapper_isrc_next(&it, &in))
-					return WQ_BUSY;
-			if (in.op != KGENOME_CELL_CALL || (in.flags & KGENOME_CELL_F_INDIRECT) || in.target == KGENOME_BROKEN)
-				return WQ_BUSY;
-			if (in.target == in.at + in.len || in.target == fr->off)
-				continue;       /* the get-pc idiom; a call of itself */
-			if (quiet_fn(c, in.target, depth + 1u) == WQ_BUSY)
+			/* the get-pc idiom (a call of the block's own next instruction) and a call of itself are no callee */
+			if ((cl->target > cl->at && cl->target - b->off < b->len) || cl->target == g->b[eb].off)
+				continue;
+			if (quiet_fn(c, cl->target, depth + 1u) == WQ_BUSY)
 				return WQ_BUSY;
 		}
 	}
 	return WQ_QUIET;
 }
 
-static int quiet_frame(struct kgenome_diag_wrapper_ctx *c, const struct kgenome_func_set *fs, uint32_t fi, unsigned depth)
+/* WQ_QUIET, WQ_NORET or WQ_BUSY for the function that starts at `off`. */
+static int quiet_fn(struct kgenome_diag_wrapper_ctx *c, uint64_t off, unsigned depth)
 {
-	const struct kgenome_frame_src src = { .obj = c->obj, .base = c->base, .size = c->size, .fs = fs, .wk = c->wk };
-	const struct kgenome_frame *fr = kgenome_frame_get(kgenome_diag_frames(c->s), &src, fi);
-	const int back = kgenome_frame_returns(fr, &src);
-	uint32_t b;
-
-	if (back < 0)
-		return WQ_BUSY;
-	if (!back)
-		return WQ_NORET;
-	if (fr->cfg.n_sys)
-		return WQ_BUSY;
-	for (b = 0; b < fr->cfg.n_all; b++)
-		if (fr->cfg.b[b].reach && (fr->bits[b] & KGENOME_FRAME_B_LEAVES))
-			return WQ_BUSY;
-	return quiet_calls(c, fr, depth);
-}
-
-/* WQ_QUIET, WQ_NORET or WQ_BUSY for the function that starts at `fn`. */
-static int quiet_fn(struct kgenome_diag_wrapper_ctx *c, uint64_t fn, unsigned depth)
-{
-	const struct kgenome_func_set *fs = kgenome_diag_funcs(c->s, c->obj);
-	const uint32_t fi = kgenome_funcs_start(fs, fn);
+	const uint32_t eb = kgenome_diag_wrapper_blk_start(c, off);
 	int q;
 
-	if (fi == KGENOME_FUNCS_NONE || fs->v[fi].trust == KGENOME_FN_TRUST_NONE || depth > KGENOME_DIAG_WRAPPER_QUIET_DEPTH)
+	if (eb == KGENOME_CFG_NONE || fn_of(c, eb) != eb || depth > KGENOME_DIAG_WRAPPER_QUIET_DEPTH)
 		return WQ_BUSY;
 	if (!c->quiet) {
-		if (!kgenome_diag_wrapper_charge(c, fs->n))
+		if (!kgenome_diag_wrapper_charge(c, c->wk->g->n_b))
 			return WQ_BUSY;
-		c->quiet = calloc(fs->n, 1);
+		c->quiet = calloc(c->wk->g->n_b, 1);
 		if (!c->quiet) {
 			kgenome_diag_note(c->s, KGENOME_NOMEM);
 			return WQ_BUSY;
 		}
 	}
-	if (c->quiet[fi] == WQ_READING)
+	if (c->quiet[eb] == WQ_READING)
 		return WQ_BUSY;
-	if (c->quiet[fi] != WQ_UNASKED)
-		return c->quiet[fi];
-	c->quiet[fi] = WQ_READING;
-	q = quiet_frame(c, fs, fi, depth);
-	c->quiet[fi] = (uint8_t)q;
+	if (c->quiet[eb] != WQ_UNASKED)
+		return c->quiet[eb];
+	c->quiet[eb] = WQ_READING;
+	q = quiet_blocks(c, eb, depth);
+	c->quiet[eb] = (uint8_t)q;
 	return q;
 }
 
@@ -348,61 +421,124 @@ static int quiet_before(struct kgenome_diag_wrapper_ctx *c, const uint64_t *pre,
 	return 1;
 }
 
+/* rest_quiet's step from block `from` into block `to`: 1 the rest goes on there - a block of the function, or the MIDDLE of another
+ * function, whose records it reads on to that function's exits (E12, the suffix: owner "block chỉ cắt 1 lần qua walk"; it was "not quiet"); 2 it is
+ * another function's ENTRY, a tail into it that is quiet or never comes back: this path of the rest has ended; 0 not shown quiet - no block or record
+ * there, or a function that is not quiet. */
+static int rest_enter(struct kgenome_diag_wrapper_ctx *c, uint32_t fn, uint32_t from, uint32_t to)
+{
+	if (to == KGENOME_CFG_NONE)
+		return 0;
+	if (to == from || to == fn || fn_of(c, to) != to)
+		return 1;
+	return quiet_fn(c, c->wk->g->b[to].off, 0) == WQ_BUSY ? 0 : 2;
+}
+
 /*
  * From just after the call of a wrapper to the function's return: does every path enter no kernel and call nothing that does. The paths are
- * this one and the forward branches inside the span (as the summary's own), at most `room` of them queued; a jump out of the span is a tail
- * call, quiet when its target is; a path that runs out of the span or of the body bound has not reached the return, and the answer is no.
+ * this one and the forward branches inside the function (path_follow), at most KGENOME_DIAG_WRAPPER_PENDING_MIN of them queued; a jump or a fall into
+ * another function's entry is a tail call, quiet when its target is; into another function's middle the path reads on through that function's records
+ * (E12, the suffix); a path past the body bound has not reached the return, and the answer is no. Read from the block records: no instruction is read here.
  */
-static int rest_quiet(struct kgenome_diag_wrapper_ctx *c, uint64_t entry, uint64_t span, uint64_t from, unsigned body_max)
+static int rest_quiet(struct kgenome_diag_wrapper_ctx *c, uint32_t fn, uint32_t blk, uint32_t i, unsigned body_max)
 {
-	uint64_t todo[KGENOME_DIAG_WRAPPER_PENDING_MIN];
+	uint32_t todo[KGENOME_DIAG_WRAPPER_PENDING_MIN][2];
 	unsigned n_todo = 1, n_insn = 0;
+	const uint32_t call_blk = blk;
 
-	todo[0] = from;
+	/* (blk, i) is the call: the rest starts after it */
+	path_next(c, &blk, &i);
+	switch (blk == call_blk ? 1 : rest_enter(c, fn, call_blk, blk)) {
+	case 0:
+		return 0;
+	case 2:
+		return 1;
+	default:
+		break;
+	}
+	todo[0][0] = blk;
+	todo[0][1] = i;
 	while (n_todo) {
-		struct kgenome_diag_wrapper_isrc it;
-		struct kgenome_diag_wrapper_insn in;
 		int ended = 0;
 
-		kgenome_diag_wrapper_isrc_walk(&it, c, todo[--n_todo]);
+		n_todo--;
+		blk = todo[n_todo][0];
+		i = todo[n_todo][1];
 		while (!ended) {
-			if (++n_insn > body_max || !kgenome_diag_wrapper_isrc_next(&it, &in) || in.at < entry || in.at - entry >= span)
-				return 0;
-			if (kgenome_diag_wrapper_is_kernel_entry(c, &in))
-				return 0;
-			switch (in.op) {
-			case KGENOME_CELL_RET:
-				ended = 1;
-				break;
-			case KGENOME_CELL_CALL:
-				if ((in.flags & KGENOME_CELL_F_INDIRECT) || in.target == KGENOME_BROKEN)
-					return 0;
-				if (in.target != in.at + in.len) {
-					const int q = quiet_fn(c, in.target, 0);
+			struct kgenome_diag_wrapper_insn ibuf;
+			const struct kgenome_diag_wrapper_insn *in;
+			uint32_t to, from = blk;
 
-					if (q == WQ_BUSY)
+			if (blk == KGENOME_CFG_NONE || !(in = kgenome_diag_wrapper_unit_at(c, blk, i, &ibuf)))
+				return 0;
+			if (++n_insn > body_max)
+				return 0;
+			switch (kgenome_diag_wrapper_ev_of(c, in)) {
+			case KGENOME_DIAG_WRAPPER_EV_KERNEL:
+				return 0;
+			case KGENOME_DIAG_WRAPPER_EV_FLOW:
+				switch (in->op) {
+				case KGENOME_CELL_RET:
+					ended = 1;
+					continue;
+				case KGENOME_CELL_CALL:
+					if ((in->flags & KGENOME_CELL_F_INDIRECT) || in->target == KGENOME_BROKEN)
 						return 0;
-					ended = q == WQ_NORET;  /* the path stops in it: what it does on the way out is no part of the job */
-				}
-				break;
-			case KGENOME_CELL_JMP:
-				if (in.flags & KGENOME_CELL_F_INDIRECT)
-					return 0;
-				if (in.target != KGENOME_BROKEN && in.target > in.at && in.target - entry < span) {
-					kgenome_diag_wrapper_isrc_seek(&it, in.target);
+					if (in->target != in->at + in->len) {
+						const int q = quiet_fn(c, in->target, 0);
+
+						if (q == WQ_BUSY)
+							return 0;
+						if (q == WQ_NORET) {
+							ended = 1;      /* the path stops in it: what it does on the way out is no part of the job */
+							continue;
+						}
+					}
+					break;
+				case KGENOME_CELL_JMP:
+					if (in->flags & KGENOME_CELL_F_INDIRECT)
+						return 0;
+					if (path_follow(c, fn, blk, in->at, in->target, &to, 0)) {
+						switch (rest_enter(c, fn, blk, to)) {
+						case 0:
+							return 0;
+						case 2:
+							ended = 1;
+							continue;
+						default:
+							blk = to;
+							i = 0;
+							continue;
+						}
+					}
+					if (in->target == KGENOME_BROKEN || quiet_fn(c, in->target, 0) == WQ_BUSY)
+						return 0;
+					ended = 1;              /* a tail call: its return is this function's */
+					continue;
+				case KGENOME_CELL_JCC:
+				case KGENOME_CELL_LOOP:
+					if (path_follow(c, fn, blk, in->at, in->target, &to, 1)) {
+						if (n_todo == KGENOME_DIAG_WRAPPER_PENDING_MIN)
+							return 0;       /* more arms than are held: not shown quiet */
+						todo[n_todo][0] = to;
+						todo[n_todo][1] = 0;
+						n_todo++;
+					}
+					break;
+				default:
 					break;
 				}
-				if (in.target == KGENOME_BROKEN || quiet_fn(c, in.target, 0) == WQ_BUSY)
-					return 0;
-				ended = 1;              /* a tail call: its return is this function's */
 				break;
-			case KGENOME_CELL_JCC:
-			case KGENOME_CELL_LOOP:
-				if (in.target != KGENOME_BROKEN && in.target > in.at && in.target - entry < span) {
-					if (n_todo == KGENOME_DIAG_WRAPPER_PENDING_MIN)
-						return 0;       /* more arms than are held: not shown quiet */
-					todo[n_todo++] = in.target;
-				}
+			default:
+				break;
+			}
+			path_next(c, &blk, &i);
+			/* running on into the next block: the function's, another's middle (read on), or another's entry (a tail) */
+			switch (blk == from ? 1 : rest_enter(c, fn, from, blk)) {
+			case 0:
+				return 0;
+			case 2:
+				ended = 1;
 				break;
 			default:
 				break;
@@ -424,7 +560,10 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 					KGENOME_CELL_REG_BP };
 	struct kgenome_diag_wrapper_pending *pend;
 	unsigned n_pend = 0, n_out = 0, i;
-	const uint64_t span = span_of(c, entry);
+	/* the function: the walk block that starts at the entry, and the blocks its `fn` names (span_of) */
+	const uint32_t eb = kgenome_diag_wrapper_blk_start(c, entry);
+	const uint32_t fn = eb == KGENOME_CFG_NONE ? KGENOME_CFG_NONE : fn_of(c, eb) != KGENOME_CFG_NONE ? fn_of(c, eb) : eb;
+	const uint64_t span = span_of(c, fn);
 	const uint64_t step_max = 8u * span > KGENOME_DIAG_WRAPPER_STEPS_MIN ? 8u * span : KGENOME_DIAG_WRAPPER_STEPS_MIN;
 	/* The per-path bounds, as functions of the span - see KGENOME_DIAG_WRAPPER_BODY_MIN. */
 	const unsigned body_max = holds_site && span > KGENOME_DIAG_WRAPPER_BODY_MIN
@@ -441,6 +580,17 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 	c->cut = 0;
 	if (c->over_steps)
 		return 0;
+	if (eb == KGENOME_CFG_NONE) {
+		/* no walk block starts there: the walk did not reach it as code (or holds no blocks), and there is nothing to compose */
+		if (seen) {
+			seen->n = 0;
+			seen->more = 0;
+			seen->n_over = 0;
+			seen->done = 1;
+			seen->lost = 0;
+		}
+		return 0;
+	}
 	if (!c->var) {
 		if (!kgenome_diag_wrapper_charge(c, (uint64_t)KGENOME_DIAG_WRAPPER_VARIANTS_CEIL * sizeof *c->var))
 			return 0;
@@ -460,6 +610,8 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 		seen->n = 0;
 		seen->more = 0;
 		seen->done = 1;
+		seen->n_over = 0;
+		seen->lost = 0;
 	}
 	if (!pend_room(c, 0))
 		return 0;
@@ -503,7 +655,7 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 			pend[0].f.reg[pr32[i]].v = (int64_t)(KGENOME_DIAG_WRAPPER_REG_PARAM + pr32[i]);
 		}
 	}
-	pend[0].at = entry;
+	pend[0].blk = eb;
 	pend[0].n = 0;
 	pend[0].n_pre = 0;
 	pend[0].pre_more = 0;
@@ -512,8 +664,6 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 	kgenome_diag_wrapper_frame_init(&fcur);
 	while (n_pend && n_out < var_max) {
 		struct kgenome_diag_wrapper_pending *p;
-		struct kgenome_diag_wrapper_isrc it;
-		struct kgenome_diag_wrapper_insn in;
 		/*
 		 * A COPY, not the table's own entry. The entry that was just taken is
 		 * the very slot the next forward branch queues its taken path into, so
@@ -526,6 +676,7 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 		unsigned n_insn;
 		uint64_t pre[KGENOME_DIAG_WRAPPER_PRE];
 		uint8_t n_pre, pre_more;
+		uint32_t blk, ii;
 
 		pend = c->pend;         /* it may have grown since the last path */
 		p = &pend[--n_pend];
@@ -534,41 +685,54 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 		pre_more = p->pre_more;
 		memcpy(pre, p->pre, sizeof pre);
 		kgenome_diag_wrapper_frame_copy(c, &fcur, &p->f);
-		kgenome_diag_wrapper_isrc_walk(&it, c, p->at);
+		blk = p->blk;
+		ii = 0;
+		/* THE PATH, AN INSTRUCTION AT A TIME, from the group in hand (E22: diag_wrapper_unit.c): the bounds count each instruction, and the decisions are
+		 * taken at an event (kgenome_diag_wrapper_ev_of) */
 		for (;;) {
 			struct kgenome_diag_wrapper_summary *callee = NULL;
-			uint32_t v;
+			const struct kgenome_diag_wrapper_insn *ip;
+			struct kgenome_diag_wrapper_insn in;
+			uint32_t v, to;
+			unsigned ev;
 			int ended = 0;
 
-			if (++n_insn > body_max) {
+			if (blk == KGENOME_CFG_NONE || !(ip = kgenome_diag_wrapper_unit_at(c, blk, ii, &in)))
+				break;                  /* no block there, or not in hand (said) */
+			/* the bounds, as the walk meets the instructions in order: the body, the total, the object's */
+			if (n_insn >= body_max) {
 				c->cut = 1;
 				break;
 			}
-			/* THE TOTAL: every instruction of every path of this summary. */
 			if (++steps > step_max) {
 				c->cut = 1;
 				kgenome_diag_note(c->s, KGENOME_TRUNCATED);
 				n_pend = 0;     /* and no path is taken up after it */
 				break;
 			}
-			/* AND THE OBJECT'S: the caller's budget for the whole walk. */
 			if (c->s->bud.max_steps && ++c->steps > c->s->bud.max_steps) {
 				c->over_steps = 1;
 				kgenome_diag_note(c->s, KGENOME_OVER_BUDGET);
 				n_pend = 0;
 				break;
 			}
-			if (!kgenome_diag_wrapper_isrc_next(&it, &in))
-				break;
+			n_insn++;
+			ev = kgenome_diag_wrapper_ev_of(c, ip);
+			if (ev == KGENOME_DIAG_WRAPPER_EV_END) {
+				kgenome_diag_wrapper_frame_step(c, f, ip);
+				path_next(c, &blk, &ii);
+				continue;
+			}
+			/* (`in` is the instruction: ip points at it) */
 			/* A direct jump to a function already summarised is a TAIL
 			 * CALL: the same question as a call that is followed by ret. */
 			if ((in.op == KGENOME_CELL_CALL || in.op == KGENOME_CELL_JMP) &&
 			    !(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN) {
 				callee = kgenome_diag_wrapper_summary_of(c, in.target);
 				if (!callee && seen)
-					tseen_note(seen, in.target);
+					tseen_note(c, seen, in.target);
 			}
-			if (kgenome_diag_wrapper_is_kernel_entry(c, &in)) {
+			if (ev == KGENOME_DIAG_WRAPPER_EV_KERNEL) {
 				if (summarise_end(c, f, entry, &in, NULL, &out[n_out]))
 					n_out++;
 				break;
@@ -578,7 +742,7 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 			 * nothing from it to the return, enters a kernel. A jump to a wrapper is the end of the function by itself.
 			 */
 			if (callee && (!quiet_before(c, pre, n_pre, pre_more) ||
-				       (in.op == KGENOME_CELL_CALL && !rest_quiet(c, entry, span, in.at + in.len, body_max))))
+				       (in.op == KGENOME_CELL_CALL && !rest_quiet(c, fn, blk, ii, body_max))))
 				break;
 			if (callee) {
 				uint32_t base = kgenome_diag_wrapper_summary_pos(c, in.target);
@@ -625,43 +789,41 @@ unsigned kgenome_diag_wrapper_summarise(struct kgenome_diag_wrapper_ctx *c, uint
 						pre_more = 1;
 				}
 				kgenome_diag_wrapper_frame_call_unknown(c, f);
+				path_next(c, &blk, &ii);
 				continue;
 			}
-			if (in.op == KGENOME_CELL_JCC && in.target != KGENOME_BROKEN &&
-			    in.target > in.at && in.target - entry <= span &&
-			    (n_pend >= pend_max || !pend_room(c, n_pend)))
-				c->cut = 1;     /* an arm that was not queued, and the path ends */
-			if (in.op == KGENOME_CELL_JCC && in.target != KGENOME_BROKEN &&
-			    in.target > in.at && in.target - entry <= span &&
-			    n_pend < pend_max && n_pend < c->cap_pend) {
+			if (in.op == KGENOME_CELL_JCC && path_follow(c, fn, blk, in.at, in.target, &to, 0)) {
+				if (n_pend >= pend_max || !pend_room(c, n_pend)) {
+					c->cut = 1;     /* an arm that was not queued, and the path ends */
+					break;
+				}
 				/* the taken path, later; this one carries on */
 				pend = c->pend;
 				kgenome_diag_wrapper_frame_copy(c, &pend[n_pend].f, f);
-				pend[n_pend].at = in.target;
+				pend[n_pend].blk = to;
 				pend[n_pend].n = n_insn;
 				pend[n_pend].n_pre = n_pre;
 				pend[n_pend].pre_more = pre_more;
 				memcpy(pend[n_pend].pre, pre, sizeof pre);
 				n_pend++;
+				path_next(c, &blk, &ii);
 				continue;
 			}
-			if (in.op == KGENOME_CELL_JMP && !(in.flags & KGENOME_CELL_F_INDIRECT) &&
-			    in.target != KGENOME_BROKEN && in.target > in.at &&
-			    in.target - entry <= span) {
-				kgenome_diag_wrapper_isrc_seek(&it, in.target);
+			if (in.op == KGENOME_CELL_JMP && !(in.flags & KGENOME_CELL_F_INDIRECT) && path_follow(c, fn, blk, in.at, in.target, &to, 0)) {
+				blk = to;
+				ii = 0;
 				continue;
 			}
 			/* a call to something else, a return, a jump out: not this path */
-			if (in.op == KGENOME_CELL_CALL || in.op == KGENOME_CELL_JMP || in.op == KGENOME_CELL_JCC ||
-			    in.op == KGENOME_CELL_RET || in.op == KGENOME_CELL_LOOP)
-				break;
-			kgenome_diag_wrapper_frame_step(c, f, &in);
+			break;
 		}
 	}
 	/* The variants were full with paths still queued: arms never visited. */
 	kgenome_diag_wrapper_frame_free(&fcur);
 	if (n_pend && n_out >= var_max)
 		c->cut = 1;
+	if (seen)
+		tseen_close(seen);
 	return n_out;
 }
 
@@ -731,25 +893,16 @@ struct kgenome_diag_wrapper_summary *kgenome_diag_wrapper_summary_of(struct kgen
 	return lo < c->n_ws && c->ws[c->wi[lo]].entry == entry ? &c->ws[c->wi[lo]] : NULL;
 }
 
-/* The nearest call target at or before `site`: the function the site is in. No
- * distance limit - the span a summary may cover is the function's own length
- * (span_of), and a site a long way past its entry simply is not reached by
- * the bounded walk, which is reported if it leaves the site unexplained. */
+/* The function the site is in: the entry block that owns the walk block holding it (kgenome_cfg_obj_block.fn, E11). 0 when the walk has no block
+ * there or made no owner for it. */
 int kgenome_diag_wrapper_entry_of(const struct kgenome_diag_wrapper_ctx *c, uint64_t site, uint64_t *entry)
 {
-	uint32_t lo = 0, hi = c->wk->n_tgt;
+	const struct kgenome_cfg_obj *g = c->wk ? c->wk->g : NULL;
+	uint32_t b;
 
-	while (lo < hi) {
-		uint32_t mid = lo + (hi - lo) / 2u;
-
-		if (c->wk->tgt[mid] <= site)
-			lo = mid + 1u;
-		else
-			hi = mid;
-	}
-	if (!lo)
+	if (!g || !g->n_b || (b = kgenome_cfg_obj_block_at(g, site)) == KGENOME_CFG_NONE || g->b[b].fn >= g->n_b)
 		return 0;
-	*entry = c->wk->tgt[lo - 1u];
+	*entry = g->b[g->b[b].fn].off;
 	return 1;
 }
 

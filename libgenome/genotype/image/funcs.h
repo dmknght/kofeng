@@ -44,6 +44,8 @@
 #include <kofcore.h>
 #include "../../kgenome_status.h"
 
+struct kgenome_elf_tables;   /* the object's symbol records, genotype/image/elf_image.h */
+
 struct kgenome_func {
 	uint64_t off, len;
 	/* The symbol this function is, as the symbol block records it - its value and
@@ -120,6 +122,8 @@ enum kgenome_fn_end {
 	KGENOME_FN_E_INSN = 5,          /* the body IS one decoded instruction (an import stub): exact by decode */
 	KGENOME_FN_E_REACH = 6,         /* the end of what its entry reaches: inferred, not declared. A DERIVED function (fntab_derive.c): the union of its blocks (its ranges). (The disabled fntab_reach.c used it for PE x86/x64: exact when a switch table in it either had no entry at all or was resolved, and there was no unwind-only block and no data.) */
 	KGENOME_FN_E_SCRIPT = 7,        /* the closing brace a script's own declaration shape matched (kgenome_script_funcs_build): exact, unless KGENOME_FN_F_END_OPEN says the input ended first */
+	/* KNOWN DEFECT PIPE-16 (2026-12-06, M) [sev L]: KGENOME_FN_E_PCTAB and KGENOME_FN_S_GOPCLN remain after the Go table reader was removed (2026-11-30).
+	 * Trigger: none. Effect: vocabulary for a source that cannot occur. Reproducer: grep -rn -i gopcln libgenome. Fix: remove, or reuse in the Go walk phase (owner). */
 	KGENOME_FN_E_PCTAB = 8          /* the Go function table (.gopclntab): the entry of the next row, the range the Go runtime itself looks a PC up in (fntab_elf_gopcln.c): exact by the format */
 };
 
@@ -273,8 +277,9 @@ struct kgenome_func_range kgenome_funcs_range(const struct kgenome_func_set *fs,
 int kgenome_funcs_set_ranges(struct kgenome_func_set *fs, const struct kgenome_func_range *parts, uint32_t n);
 
 /* The one decision about which format's symbols feed it - see kof_syms_build. */
+/* `tabs`: an ELF's symbol records (kgenome_elf_tables_make), read by the symbol strategy; NULL for an ELF is BAD_INPUT, never a parse here. */
 void kgenome_funcs_build(uint32_t format, const uint8_t *data, uint64_t data_n,
-		     const void *info, struct kgenome_func_set *out);
+		     const void *info, const struct kgenome_elf_tables *tabs, struct kgenome_func_set *out);
 
 void kgenome_funcs_free(struct kgenome_func_set *s);
 

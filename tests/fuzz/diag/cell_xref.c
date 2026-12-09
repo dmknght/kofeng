@@ -20,14 +20,17 @@
 
 #include <celllysis/xref.h>
 #include <celllysis/trueline.h>
+#include <genotype/image/elf_image.h>
 #include <phenotype/codemap.h>
 #include <phenotype/diag_private.h>
+#include <celllysis/strings.h>
+#include <genotype/image/obj.h>
 
 static void run_cursor(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, size_t n)
 {
 	struct kgenome_cell_space sp;
-	struct kgenome_cell_cur k1, k2;
-	struct kgenome_cell_insn i1, i2;
+	struct kgenome_cell_cur k1, k2, k3;
+	struct kgenome_cell_insn i1, i2, i3;
 	uint64_t off = n ? fz_below(c->rng, n) : 0;
 	unsigned steps;
 	uint64_t h = 0;
@@ -36,17 +39,27 @@ static void run_cursor(struct fz_ctx *c, const struct kgenome_obj *obj, const ui
 	kgenome_cell_space_init(&sp, obj, in, n);
 	memset(&k1, 0, sizeof k1);
 	memset(&k2, 0, sizeof k2);
+	memset(&k3, 0, sizeof k3);
 	(void)kgenome_cell_seek(&k1, off, 0);
 	(void)kgenome_cell_seek(&k2, off, 0);
+	(void)kgenome_cell_seek(&k3, off, 0);
 	for (steps = 0; steps < 3000u; steps++) {
 		uint64_t before = k1.at, v = 0;
-		int r1, r2;
+		int r1, r2, r3;
 		uint8_t reg;
 
 		memset(&i1, 0, sizeof i1);
 		memset(&i2, 0, sizeof i2);
 		r1 = kgenome_cell_next(&k1, &sp, &i1);
 		r2 = kgenome_cell_step(&k2, &sp, &i2);
+		/* E25: the two halves of kgenome_cell_next (a reader that holds what it fetched steps it again) answer exactly what next does */
+		memset(&i3, 0, sizeof i3);
+		r3 = kgenome_cell_fetch(&k3, &sp, &i3);
+		if (r3)
+			kgenome_cell_next_fetched(&k3, &sp, &i3);
+		FZ_CHECK(c, (r1 != 0) == (r3 != 0) && (!r1 || (memcmp(&i1, &i3, sizeof i1) == 0 && k1.at == k3.at &&
+							       memcmp(&k1.st, &k3.st, sizeof k1.st) == 0)),
+			 "DIFFERENTIAL: fetch + next_fetched is not kgenome_cell_next");
 		fz_step(&c->steps, 1);
 		FZ_CHECK(c, (r1 != 0) == (r2 != 0), "kgenome_cell_next and kgenome_cell_step disagree on whether there is an instruction");
 		if (!r1 || !r2)
@@ -130,7 +143,7 @@ static void run_codemap(struct fz_ctx *c, const struct kgenome_obj *obj, const u
 	int ordered = 1;
 
 	memset(&m, 0, sizeof m);
-	if (!kgenome_codemap_build(obj, in, n, NULL, NULL, &m)) {
+	if (!kgenome_codemap_build(obj, in, n, NULL, NULL, NULL, &m)) {
 		fz_digest(c, 0xc0de);
 		kgenome_codemap_free(&m);
 		return;
@@ -248,16 +261,19 @@ static void run_trueline(struct fz_ctx *c, const struct kgenome_obj *obj, const 
 {
 	static struct kgenome_true_result r;
 	static struct kgenome_true_all a, b, h;
+	struct kgenome_elf_tables tabs;         /* the input's symbol records, made once per call (the engine's oc_tables) */
 	const struct kgenome_elf_info *e = obj->format == KGENOME_FMT_ELF ? kgenome_obj_elf(obj) : NULL;
 	uint32_t i;
+
+	(void)kgenome_elf_tables_make(&(const struct kgenome_elf_tables_req){ .file = kof_buf_make(in, n), .elf = e }, &tabs);
 
 	kgenome_true_find(kof_buf_make(in, n), e, &r);
 	FZ_CHECK(c, r.n <= KGENOME_TRUE_MAX_SPANS, "more spans than the cap (find)");
 	for (i = 0; i < r.n && i < KGENOME_TRUE_MAX_SPANS; i++)
 		FZ_CHECK(c, r.span[i].off <= n && r.span[i].len <= n - r.span[i].off, "a marker span outside the file");
-	kgenome_true_find_all(kof_buf_make(in, n), e, &a);
+	kgenome_true_find_all(kof_buf_make(in, n), e, &tabs, &a);
 	check_all(c, &a, n, 1);
-	kgenome_true_find_object(kof_buf_make(in, n), e, &b);
+	kgenome_true_find_object(kof_buf_make(in, n), e, &tabs, &b);
 	check_all(c, &b, n, 1);
 	if (e && a.n)
 		(void)kgenome_true_has_addr(e, &a, 0x400078u, 4);
@@ -281,6 +297,98 @@ static void run_trueline(struct fz_ctx *c, const struct kgenome_obj *obj, const 
 	}
 	check_all(c, &h, n, 0);
 	fz_digest(c, a.n + ((uint64_t)b.n << 16) + ((uint64_t)r.n << 32));
+	kgenome_elf_tables_free(&tabs, NULL);
+}
+
+/*
+ * STRINGS (fix_pipe P5-1): the string observer fed the cursor's instructions over hostile bytes. Held: a place said is a file offset inside
+ * the object, never the same one twice in a row; a built string is printable, at least KGENOME_STRINGS_STACK_MIN long and has end > first;
+ * a refusal stops it (OVER_BUDGET, no callback after it); kgenome_obj_ptr_size answers 0, 4 or 8.
+ */
+struct fz_str {
+	struct fz_ctx *c;
+	size_t n;
+	uint64_t last, said;
+	int refuse_at, stopped;
+};
+
+static int fz_str_place(void *u, uint64_t off)
+{
+	struct fz_str *t = u;
+
+	FZ_CHECK(t->c, !t->stopped, "STRINGS: a place said after a refusal");
+	FZ_CHECK(t->c, off < t->n, "STRINGS: a place outside the object");
+	FZ_CHECK(t->c, t->said == 0 || off != t->last, "STRINGS: the same place said twice in a row");
+	t->last = off;
+	if (t->refuse_at >= 0 && t->said == (uint64_t)t->refuse_at) {
+		t->stopped = 1;
+		return 0;
+	}
+	t->said++;
+	return 1;
+}
+
+static int fz_str_built(void *u, const struct kgenome_strings_built *b)
+{
+	struct fz_str *t = u;
+	uint32_t i;
+
+	FZ_CHECK(t->c, !t->stopped, "STRINGS: a string built after a refusal");
+	FZ_CHECK(t->c, b->n >= KGENOME_STRINGS_STACK_MIN && b->n <= KGENOME_STRINGS_RUN && b->end > b->first, "STRINGS: a built string out of shape");
+	for (i = 0; i < b->n; i++)
+		FZ_CHECK(t->c, (b->bytes[i] >= 0x20u && b->bytes[i] < 0x7fu) || b->bytes[i] == 9u || b->bytes[i] == 10u || b->bytes[i] == 13u,
+			 "STRINGS: a built string with a byte that is not text");
+	return 1;
+}
+
+static void run_strings(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, size_t n)
+{
+	struct kgenome_cell_space sp;
+	struct kgenome_cell_cur k;
+	struct kgenome_cell_insn i1;
+	struct kgenome_strings s;
+	struct kgenome_strings_req rq;
+	struct fz_str t;
+	const struct kgenome_strings_cb cb = { fz_str_place, fz_str_built, &t };
+	const unsigned ps = kgenome_obj_ptr_size(obj);
+	unsigned steps;
+	enum kgenome_status st;
+
+	FZ_CHECK(c, ps == 0u || ps == 4u || ps == 8u, "STRINGS: kgenome_obj_ptr_size outside 0/4/8");
+	FZ_CHECK(c, kgenome_strings_supported(obj->arch) == 0 || kgenome_strings_supported(obj->arch) == 1, "STRINGS: supported outside 0/1");
+	memset(&sp, 0, sizeof sp);
+	kgenome_cell_space_init(&sp, obj, in, n);
+	memset(&t, 0, sizeof t);
+	t.c = c;
+	t.n = n;
+	t.refuse_at = n ? (int)fz_below(c->rng, 64) - 16 : -1;          /* a quarter of the runs never refuse */
+	memset(&rq, 0, sizeof rq);
+	rq.arch = obj->arch;
+	rq.ptr = ps ? ps : 4u;
+	rq.be = kgenome_obj_big_endian(obj);
+	rq.base = in;
+	rq.size = n;
+	rq.off_of_va = sp.off_of_va;
+	rq.priv = sp.priv;
+	rq.gp = n ? fz_below(c->rng, n) : 0;
+	rq.cb = &cb;
+	st = rq.off_of_va ? kgenome_strings_begin(&s, &rq) : KGENOME_BAD_INPUT;
+	FZ_CHECK(c, st == KGENOME_OK || st == KGENOME_UNSUPPORTED || st == KGENOME_BAD_INPUT, "STRINGS: begin answered another status");
+	if (st != KGENOME_OK)
+		return;
+	memset(&k, 0, sizeof k);
+	(void)kgenome_cell_seek(&k, n ? fz_below(c->rng, n) : 0, 0);
+	for (steps = 0; steps < 3000u; steps++) {
+		memset(&i1, 0, sizeof i1);
+		if (!kgenome_cell_next(&k, &sp, &i1))
+			break;
+		fz_step(&c->steps, 1);
+		kgenome_strings_feed(&s, &i1, steps == 0 || (steps % 97u) == 0);
+	}
+	st = kgenome_strings_end(&s);
+	FZ_CHECK(c, st == KGENOME_OK || st == KGENOME_OVER_BUDGET, "STRINGS: end answered another status");
+	FZ_CHECK(c, (st == KGENOME_OVER_BUDGET) == (t.stopped != 0), "STRINGS: a refusal and the status disagree");
+	fz_digest(c, t.said ^ ((uint64_t)s.n_built << 32));
 }
 
 static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
@@ -291,6 +399,7 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 	run_xref(c, obj, in, n);
 	run_codemap(c, obj, in, n);
 	run_trueline(c, obj, in, n);
+	run_strings(c, obj, in, n);
 }
 
 static int run_code(struct fz_ctx *c, const uint8_t *in, size_t n)
@@ -305,6 +414,7 @@ static int run_code(struct fz_ctx *c, const uint8_t *in, size_t n)
 	run_xref(c, &st->obj, img, total);
 	run_codemap(c, &st->obj, img, total);
 	run_trueline(c, &st->obj, img, total);
+	run_strings(c, &st->obj, img, total);
 	return 0;
 }
 
@@ -312,9 +422,10 @@ FZ_ADAPTER(cell_xref_code, .name = "kgenome/diag_cell_xref_code", .covers = "", 
 	   .steps_base = 1000000u, .steps_per_byte = 64, .shape = FZ_REQ, .seeds = diag_seeds_code, .dict = diag_dict_code, .run = run_code);
 
 FZ_ADAPTER(cell_xref, .name = "kgenome/diag_cell_xref",
-	   .covers = "kgenome_cell_seek kgenome_cell_next kgenome_cell_step kgenome_cell_reg kgenome_cell_space_init "
+	   .covers = "kgenome_cell_seek kgenome_cell_next kgenome_cell_fetch kgenome_cell_next_fetched kgenome_cell_step kgenome_cell_reg kgenome_cell_space_init "
 		     "kgenome_xref_new kgenome_xref_begin kgenome_xref_feed kgenome_xref_in kgenome_xref_full kgenome_xref_startup kgenome_xref_free "
 		     "kgenome_codemap_build kgenome_codemap_free kgenome_codemap_at kgenome_codemap_to "
-		     "kgenome_true_find kgenome_true_find_all kgenome_true_find_object kgenome_true_touches kgenome_true_has_addr",
+		     "kgenome_true_find kgenome_true_find_all kgenome_true_find_object kgenome_true_touches kgenome_true_has_addr "
+		     "kgenome_strings_supported kgenome_strings_begin kgenome_strings_feed kgenome_strings_end kgenome_obj_ptr_size",
 	   .flags = FZ_MAY_HIT_CAP, .backstop_s = 3000, .steps_base = 1000000u, .steps_per_byte = 64,
 	   .shape = FZ_PARSE, .seeds = diag_seeds_bin, .dict = diag_dict_bin, .parse = diag_parse_bin, .walk = walk);

@@ -163,7 +163,6 @@ static int pe_build_guest(struct kgenome_emu *e, const uint8_t *file, uint64_t n
 			  const struct kgenome_pe_imptab *imports,
 			  uint64_t base, unsigned bits)
 {
-	struct kgenome_pe_imptab own;
 
 	if (!kgenome_emu_unp_build_stack_pe(e, bits)) {
 		return 0;
@@ -208,24 +207,9 @@ static int pe_build_guest(struct kgenome_emu *e, const uint8_t *file, uint64_t n
 		{
 			unsigned nf;
 
-			/*
-			 * THE IMPORT TABLE IS THE OBJECT'S, handed over, and
-			 * not walked again. One built from a different buffer
-			 * is not read - its offsets would index the wrong
-			 * bytes - so a caller with none, or the wrong one,
-			 * gets a table from the same builder that makes the
-			 * scanner's, for this run only.
-			 */
-			memset(&own, 0, sizeof own);
-			if (!kgenome_pe_imptab_is_of(imports,
-						 kof_buf_make(file, n))) {
-				kgenome_pe_imptab_build(kof_buf_make(file, n),
-						    info, &own);
-				imports = &own;
-			}
+			/* the object's table, checked of these bytes before the machine was made (kgenome_emu_unp_run_pe) */
 			nf = kgenome_emu_unp_fill_iat_pe(e, imports, kof_buf_make(file, n),
 					 info, base, bits);
-			kgenome_pe_imptab_free(&own);
 
 			KOF_TRACE("[emu] iat filled=%u dir=%#llx\n", nf,
 					(unsigned long long)
@@ -855,6 +839,17 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 		e = pe_resume(rq, &cfg);
 		if (e)
 			return e;
+	}
+	/*
+	 * THE IMPORT TABLE IS THE OBJECT'S, made by its owner from these bytes and handed over; the run never builds one
+	 * (PIPE-2, 2026-12-06: it built its own when the caller's was missing or of other bytes). One that is not of these
+	 * bytes cannot fill the guest's IAT (its offsets index another buffer): refused before a machine is made, and said.
+	 */
+	if (!kgenome_pe_imptab_is_of(imports, kof_buf_make(file, n))) {
+		KOF_TRACE("[emu] refused: %s\n", kgenome_emu_unp_refused_name(KGENOME_EMU_UNP_REFUSED_NO_IMPORTS));
+		if (rep)
+			rep->refused = KGENOME_EMU_UNP_REFUSED_NO_IMPORTS;
+		return NULL;
 	}
 	e = kgenome_emu_new(&cfg);
 	if (!e)

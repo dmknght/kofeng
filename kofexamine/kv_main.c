@@ -342,9 +342,10 @@ static void file_close(struct view *v)
 		free(o->lineage_in);
 		free(o->obf);
 		kgenome_funcs_free(&o->funcs);
+		kgenome_diag_walk_free(o->walk);
 		kof_codenotes_free(&o->notes);
 		kgenome_callnames_free(&o->calls, NULL);
-		kof_inspect_free(o->fmt, o->info);
+		kof_inspect_free(o->fmt, o->info, &o->ctx);
 		free(o->img);
 		free(o->sym);
 		dash_drop(o);

@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -153,14 +154,14 @@ static void t_producers(void)
 		printf("  (the hand-made ELF did not parse; producer lists not read)\n");
 		return;
 	}
-	kgenome_true_find_all(buf, &e, &got);
+	kgenome_true_find_all(buf, &e, tabs_hold(&e, buf.p, buf.n), &got);
 	CK(got.sorted == 1);
 	memcpy(&lst, &got, sizeof lst);
 	for (at = 0; at < N + 8u; at++) {
 		CK(agree(at, 1));
 		CK(agree(at, 17));
 	}
-	kgenome_true_find_object(buf, &e, &got);
+	kgenome_true_find_object(buf, &e, tabs_hold(&e, buf.p, buf.n), &got);
 	CK(got.sorted == 1 || got.n == 0);
 	memcpy(&lst, &got, sizeof lst);
 	for (at = 0; at < N + 8u; at += 3u)

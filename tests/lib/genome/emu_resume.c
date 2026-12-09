@@ -55,14 +55,20 @@ static struct kgenome_emu *run(const struct hk_pe *pe, const struct kgenome_pe_i
 {
 	static const struct kgenome_emu_oep oep = { 0x1000, 0x10 };
 	struct kgenome_budget bud;
+	struct kgenome_pe_imptab imp;
+	struct kgenome_emu *e;
 
 	kgenome_budget_default(&bud, pe->n, pe->n);
 	bud.max_insn = max_insn;
 	bud.max_bytes = 16u << 20;
 	bud.account = rs_acct;
-	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
-			.file = pe->b, .n = pe->n, .info = pi, .bud = &bud, .idle = idle,
+	/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+	kgenome_pe_imptab_build_led(kof_buf_make(pe->b, pe->n), pi, &imp, NULL);
+	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
+			.file = pe->b, .n = pe->n, .info = pi, .imports = &imp, .bud = &bud, .idle = idle,
 			.hand_back = hand_back, .oep = &oep, .n_oep = n_oep, .rep = rep, .resume = resume });
+	kgenome_pe_imptab_free(&imp);
+	return e;
 }
 
 /* The first reader: a run of `first` instructions, its machine kept as the API-resolution run keeps it. */

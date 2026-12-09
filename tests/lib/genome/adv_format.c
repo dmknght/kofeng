@@ -29,6 +29,7 @@
 #include "adv_kit.h"
 #include <celllysis/capability_ids.h>
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
 
 #define RO_VA   (ADV_BASE + 0x2000u)
 #define DATA_VA (ADV_BASE + 0x2000u)
@@ -636,7 +637,13 @@ static void e4(int plus)
 	CKR(kgenome_pe_image_parse(kof_buf_make(img, n), itab_pe(&info), &obj), "%s parse", plus ? "PE32+" : "PE32");
 	obj.file_header = &info;
 	obj.obj_size = n;
-	sc = kgenome_diag_scan_with(&obj, img, n, KGENOME_DIAG_RUN_APIHASH);
+	{
+		struct kgenome_diag_inputs in;
+
+		memset(&in, 0, sizeof in);
+		in.imports = imptab_hold(&obj, img, n);       /* the PE's one import table, as the engine hands it (PIPE-2) */
+		sc = kgenome_diag_scan_with_inputs(&obj, img, n, KGENOME_DIAG_RUN_APIHASH, &in);
+	}
 	for (i = 0; sc && i < kgenome_diag_scan_count(sc); i++)
 		nalloc += kgenome_diag_scan_at(sc, i)->cap == KGENOME_NUCLEO_ALLOC_EXEC;
 	CKR(nalloc >= 1u, "%s the hash-resolved VirtualAlloc(RWX) made %u ALLOC_EXEC nodes (scan status %d)", plus ? "PE32+" : "PE32", nalloc,

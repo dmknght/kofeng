@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "diag_scan_state.h"
+#include "diag_walk_sig.h"         /* kgenome_diag_walk_ensure */
 #include "../celllysis/cfg.h"
 
 /* The limits in force: the scan's budget, and the floors where it was never filled
@@ -79,6 +80,9 @@ void kgenome_diag_noret_settle(struct kgenome_diag_scan *s);   /* sort and dedup
 void kgenome_diag_links_settle(struct kgenome_diag_scan *s);
 /* The keep rule over a table that refused a node: drop what is on no link (and named by no diagnose), renumber, count (diag_hit.c). */
 void kgenome_diag_nodes_keep(struct kgenome_diag_scan *s);
+/* The tag a node carries for one KGENOME_DIAG_RUN_* bit, and the subset of a walk's product a scan of the routes `mask` keeps (diag_hit.c, E24). */
+uint8_t kgenome_diag_route_tag(unsigned bit);
+void kgenome_diag_nodes_of_routes(struct kgenome_diag_scan *s, unsigned mask);
 /* Rebuild the table's hash after its nodes were renumbered (merge_sites). */
 int  kgenome_diag_links_rehash(struct kgenome_diag_scan *s);
 int kgenome_diag_note_in_seen(struct kgenome_diag_scan *s, struct kgenome_diag_hit *h,
@@ -235,28 +239,45 @@ int  kgenome_diag_org_kill_stack(struct kgenome_diag_orgs *w);
  * pop takes back.
  */
 #define KGENOME_DIAG_CALLEE_INSN 64u
-#define KGENOME_DIAG_CALLEE_MEMO 64u
-struct kgenome_cell_space;
-struct kgenome_diag_callee_memo {
-	uint64_t target;
-	uint16_t writes;
-	uint16_t pop;           /* the bytes its `ret N` pops (a stdcall callee), 0 for a plain `ret` */
-	uint8_t  kind;          /* enum diag_callee_kind, 0 for an empty slot */
+/*
+ * WHAT ONE BLOCK OF THE WALK WRITES (E15 step 2c; owner: "chỉ đi 1 lần, decode 1 lần và phân tích 1 lần. Lưu vào engine rồi tái sử dụng"), made as the walk
+ * places each instruction in address order (kgenome_diag_walk_bw_insn, from kgenome_diag_wrapper_trace_store) when KGENOME_DIAG_WALK_T_CWR was wanted, for
+ * the walk's MAKING only (E22: kgenome_diag_walk_fnw_make turns it into one record per called function and gives it back): the registers its instructions write (`wr`), push before writing (`push`) and pop (`pop`), the bytes a `ret N` pops (`retn`), and
+ * KGENOME_DIAG_BW_*: its first instruction pops (a callee that fetches its return address), it ends in a return, it holds a branch or a call (a callee's
+ * other paths are not a straight line). A callee is answered by composing its entry block and the blocks that follow it in address order (callee_read,
+ * diag_origin.c); it is never decoded again (callee_scan, which decoded it, is gone).
+ */
+struct kgenome_diag_walk_bw {
+	uint16_t wr, push, pop, retn;
+	uint8_t  fl;
 };
+#define KGENOME_DIAG_BW_MADE      1u    /* the block's first instruction was placed */
+#define KGENOME_DIAG_BW_FIRST_POP 2u
+#define KGENOME_DIAG_BW_RET       4u
+#define KGENOME_DIAG_BW_CTL       8u
+/* WHAT A CALLED FUNCTION WRITES (E22): one record per call target of the walk (wk->tgt order), made once when the walk is made from the blocks' builders above
+ * (which go then), kept with the walk: the callee's answer to a call (callee_read, diag_origin.c). */
+struct kgenome_diag_walk_fnw {
+	uint16_t writes, pop;
+	uint8_t  kind;          /* KGENOME_DIAG_FNW_* */
+	uint8_t  pad_;
+};
+enum { KGENOME_DIAG_FNW_UNKNOWN = 0, KGENOME_DIAG_FNW_KNOWN, KGENOME_DIAG_FNW_GETPC };
+void kgenome_diag_walk_fnw_make(struct kgenome_diag_walk *wk);
+/* the block `b` of the walk is a called function that begins by popping its return address (0 when the walk holds no answer for it) */
+int kgenome_diag_walk_getpc(const struct kgenome_diag_walk *wk, uint32_t b);
+int kgenome_diag_walk_pops_at(void *priv, uint64_t off);
 struct kgenome_diag_callees {
-	const struct kgenome_cell_space *sp;
-	uint64_t off, n;        /* the region a callee must lie in: file offsets [off, off + n) */
+	const struct kgenome_diag_walk *wk;     /* the object's walk: its blocks and what each writes (NULL: every callee unknown) */
 	uint16_t caller_saved;  /* the registers the ABI lets a callee overwrite */
 	uint8_t  unit;          /* the stack word in bytes where a callee may pop its own arguments (i386 stdcall: 4), else 0 */
-	struct kgenome_diag_callee_memo memo[KGENOME_DIAG_CALLEE_MEMO];
 };
-void kgenome_diag_callees_init(struct kgenome_diag_callees *c, const struct kgenome_cell_space *sp, unsigned arch,
-			       uint64_t off, uint64_t n);
+void kgenome_diag_callees_init(struct kgenome_diag_callees *c, const struct kgenome_diag_walk *wk, unsigned arch);
 void kgenome_diag_org_call(struct kgenome_diag_orgs *w, struct kgenome_diag_callees *c,
 			   const struct kgenome_cell_insn *in, int target_unknown);
-/* Another path arrives with `from`: `to` becomes what both paths hold. A register with different producers
- * keeps all (the walk's own first) and is MAY; one that only one path holds is MAY. `from` NULL is the path
- * that holds nothing at all. 1 when a third distinct producer had to be dropped (the caller reports it). */
+/* Another path arrives with `from`: `to` becomes what both paths hold (ONE rule, F2 E23: every path is the program's). A register with different producers
+ * keeps all (`to`'s first) and is MAY; one that only one path holds is kept and MAY. `from` NULL is the path that holds nothing at all. 1 when a third
+ * distinct producer had to be dropped (the caller reports it). */
 int  kgenome_diag_org_merge(struct kgenome_diag_orgs *to, const struct kgenome_diag_orgs *from);
 
 /*
@@ -270,6 +291,14 @@ uint8_t kgenome_diag_role_of_arg(uint16_t cap, unsigned i);
 extern const uint8_t kgenome_diag_sysv_arg[6];
 
 /* The routines. One per KOF_DIAG_RUN_* bit, each in its own file. */
+/* The scan object as kgenome_diag_scan_with_inputs makes it, and the routes of `mask` it runs in `pass` (diag_scan.c); the routes the walk runs while it is
+ * made (an architecture's mask), and the adoption of what they made (diag_scan_prod.c, E22 S4). */
+struct kgenome_diag_scan *kgenome_diag_scan_new(const uint8_t *base, uint64_t size, uint64_t code_bytes,
+					const struct kgenome_budget *b, enum kgenome_status *refused);
+void kgenome_diag_scan_run_routes(struct kgenome_diag_scan *s, const struct kgenome_obj *obj, const uint8_t *base, uint64_t size, unsigned mask, unsigned pass);
+unsigned kgenome_diag_walk_route_mask(const struct kgenome_obj *obj, unsigned run);
+struct kgenome_diag_scan *kgenome_diag_walk_prod_take(struct kgenome_diag_walk *wk, const uint8_t *base, uint64_t size, unsigned run,
+					      const struct kgenome_budget *b);
 void kgenome_diag_run_syscall(struct kgenome_diag_scan *s,
 			  const struct kgenome_obj *obj,
 			  const uint8_t *base, uint64_t size);
@@ -278,8 +307,6 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 			 const uint8_t *base, uint64_t size);
 /* The object's relocation table of one kind (KOF_ELF_RELOC_*): for CODE the
  * borrowed one, else built on first use; DATA is built on first use. */
-/* The object's frames: the cache the caller passed, else the scan's own (made on the first ask). */
-struct kgenome_frame_cache *kgenome_diag_frames(struct kgenome_diag_scan *s);
 const struct kgenome_func_set *kgenome_diag_funcs(struct kgenome_diag_scan *s,
 					  const struct kgenome_obj *obj);
 const struct kgenome_elf_relocs *kgenome_diag_relocs(struct kgenome_diag_scan *s,
@@ -319,8 +346,6 @@ const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan 
  * diag_wrapper_walk.c. */
 int kgenome_diag_kernel_entry(const struct kgenome_obj *obj, unsigned op,
 			  int vec80, const uint8_t *p);
-int kgenome_diag_walk_ensure(struct kgenome_diag_walk *wk, const struct kgenome_obj *obj,
-			 const uint8_t *base, uint64_t size, int want_trace);
 struct kgenome_diag_walk *kgenome_diag_scan_walk(struct kgenome_diag_scan *s);
 /* A scan takes the walk (its ledger is charged for the trace), or lets go of it
  * (NULL) - see diag_wrapper_walk.c. */
@@ -332,6 +357,19 @@ const uint64_t *kgenome_diag_walk_entries(const struct kgenome_diag_walk *wk, ui
 struct kgenome_diag_stub { uint64_t at, len, slot; uint8_t iat; };
 /* The import stubs of a PE the one decode met: `*n` stubs, sorted by offset. */
 const struct kgenome_diag_stub *kgenome_diag_walk_thunks(const struct kgenome_diag_walk *wk, uint32_t *n);
+/* THE TABLES THE WALK'S DECODE MADE (E2, diag_walk_obs.c; registered with kgenome_diag_walk_want): in address order, one entry per offset. `*st`: OK;
+ * OVER_BUDGET (the walk was cut: what it read); NOMEM (an entry refused: the table stops there); UNSUPPORTED (no rules to walk the architecture: empty);
+ * BAD_INPUT (not registered before the walk was made, or no walk: NULL). */
+struct kgenome_codemap_ref;
+const struct kgenome_codemap_ref *kgenome_diag_walk_cmrefs(const struct kgenome_diag_walk *wk, uint32_t *n, enum kgenome_status *st);
+const struct kgenome_cell_xfer *kgenome_diag_walk_xfers(const struct kgenome_diag_walk *wk, uint32_t *n, enum kgenome_status *st);
+/* The walk's decode reports one instruction (diag_wrapper_reach.c on_insn); the tables put in address order when the descent is done, and given back. */
+void kgenome_diag_walk_report(struct kgenome_diag_walk *wk, const struct kgenome_obj *obj, const struct kgenome_cell_insn *in, int path_start);
+void kgenome_diag_walk_report_done(struct kgenome_diag_walk *wk);
+void kgenome_diag_walk_report_free(struct kgenome_diag_walk *wk);
+/* The codemap's reference of one instruction, before relocations (codemap.c, the one rule both its sources use): 0 when the instruction is none.
+ * `identity`: the object has no load address (a target address is a file offset). */
+int kgenome_codemap_ref_of(const struct kgenome_obj *obj, uint64_t size, int identity, const struct kgenome_cell_insn *in, struct kgenome_codemap_ref *r);
 /* The slot the stub at offset `at` goes through, or KGENOME_BROKEN when no stub starts there. */
 uint64_t kgenome_diag_walk_thunk_slot(const struct kgenome_diag_walk *wk, uint64_t at);
 void kgenome_diag_wrap_settle(struct kgenome_diag_scan *s);   /* the socketcall site list: once each, plus a sorted copy */
@@ -386,11 +424,11 @@ uint32_t kgenome_diag_extent_count(const struct kgenome_obj *obj);
 uint64_t kgenome_diag_extent(const struct kgenome_obj *obj, uint32_t i, uint64_t size,
 			 uint64_t *at);
 
-/* The blocks of an ELF's walk (the tier-1 descent, diag_wrapper_reach.c), NULL for a walk that has none (a PE's, an architecture with no control-flow rules). */
-const struct kgenome_cfg_obj *kgenome_diag_walk_blocks(const struct kgenome_diag_walk *wk);
-/* 1 when the walk was built over exactly these bytes (the same buffer and size): what it holds (trace, blocks) describes them. A view of the object is another
- * buffer, and a walk of the parent says nothing about it. */
-int kgenome_diag_walk_is_of(const struct kgenome_diag_walk *wk, const uint8_t *base, uint64_t size);
+/* (kgenome_diag_walk_blocks: public since E26, diag_walk_sig.h) */
+/* THE SCAN'S BUDGET from the caller's `b` (NULL: the default over `size` and `code_bytes`): its non-zero limits over the default, the indexes capped at
+ * KGENOME_MAX_INDEX. One rule for a scan made (kgenome_diag_scan_new) and a product taken (kgenome_diag_walk_prod_take). */
+struct kgenome_budget;
+void kgenome_diag_budget_of(const struct kgenome_budget *b, uint64_t size, uint64_t code_bytes, struct kgenome_budget *out);
 
 
 #endif /* KGENOME_DIAG_PRIVATE_H */

@@ -79,15 +79,15 @@ static int dis_default_bits(const struct object *ob)
 static unsigned dis_arch(const struct dis_src *s, int *be)
 {
 	const struct object *ob = s->ob;
-	struct kgenome_obj g;
+	const struct kgenome_obj *g;
 	const unsigned bits = s->bits;
 
 	*be = 0;
 	if (!ob || !ob->fmt)
 		return kgenome_disasm_arch(NULL, bits);
-	kof_genome_obj(&ob->ctx, &g);
-	*be = kgenome_disasm_code_be(&g);
-	return kgenome_disasm_arch(&g, bits);
+	g = &(&ob->ctx)->obj;
+	*be = kgenome_disasm_code_be(g);
+	return kgenome_disasm_arch(g, bits);
 }
 
 /* The architecture's word for the panel heading: "x86", "x64", "a32", "a64". */

@@ -70,9 +70,10 @@ static void t_blob(void)
 	CK(note(&n, 7, KOF_NOTE_FUNC) == NULL);                 /* a jump's landing is a label and never a function */
 	CK(is(note(&n, 9, KOF_NOTE_COMMENT), "-> .L-7 (backward)"));
 	CK(is(note(&n, 11, KOF_NOTE_COMMENT), "-> block_00000010"));
-	/* a call target the (empty) function table does not hold is not a function: a LABEL, spelled as the call that reaches it spells it (FUNC-12: the table is the one answer) */
-	CK(is(note(&n, 16, KOF_NOTE_LABEL), "block_00000010:  ; xrefs: b call"));
-	CK(note(&n, 16, KOF_NOTE_FUNC) == NULL);
+	/* FLIP (E26, item 7; owner: "function chính là object block rồi"): a call target the WALK makes a function is a FUNC whatever the table holds (the walk is the
+	 * one answer now; it was the table's, FUNC-12, and the (empty) table made it a LABEL). RED on the E25 tree: LABEL, no FUNC. */
+	CK(is(note(&n, 16, KOF_NOTE_FUNC), "block_00000010:  ; xrefs: b call"));
+	CK(note(&n, 16, KOF_NOTE_LABEL) == NULL);
 	CK(is(note(&n, 24, KOF_NOTE_COMMENT), "linux: execve (11)"));  /* a blob: whose table is said */
 	CK(note(&n, 26, KOF_NOTE_COMMENT) == NULL);             /* ret says nothing */
 	CK(note(&n, 8, KOF_NOTE_COMMENT) == NULL && note(&n, 8, KOF_NOTE_LABEL) == NULL);   /* a plain instruction has no note */
@@ -155,16 +156,15 @@ static void t_one_spelling(void)
 			snprintf(text, sizeof text, "-> %s", want);
 			CK(is(note(&n, 40, KOF_NOTE_COMMENT), text));         /* a call to it */
 			snprintf(text, sizeof text, "-> %s (backward)", want);
-			if (with_table)
-				CK(is(note(&n, 45, KOF_NOTE_COMMENT), text));  /* a jump to a table entry: a function, named as one */
+			CK(is(note(&n, 45, KOF_NOTE_COMMENT), text));          /* a jump to the walk's function (the call made it one): named as one, with or without a table (E26) */
 			snprintf(text, sizeof text, "%s:  ; xrefs: ", want);
 			{
 				const char *fn = note(&n, t, KOF_NOTE_FUNC);
 
 				const char *lb = note(&n, t, KOF_NOTE_LABEL);
 
-				/* a function of the table is a FUNC; a call target the table lacks is the same text as a LABEL */
-				CK(with_table ? (fn && !strncmp(fn, text, strlen(text)) && lb == NULL) : (lb && !strncmp(lb, text, strlen(text)) && fn == NULL));
+				/* FLIP (E26, item 7): the call target is a function of the WALK, so a FUNC with or without a table entry (it was a LABEL without one) */
+				CK(fn && !strncmp(fn, text, strlen(text)) && lb == NULL);
 				CK(fn == NULL || strstr(fn, "sub_") == NULL);
 			}
 			kof_codenotes_free(&n);
@@ -225,9 +225,11 @@ static void t_request(void)
 	for (i = 0; i < a.n && i < b.n && i < c.n; i++)
 		CK(a.v[i].at == b.v[i].at && a.v[i].kind == b.v[i].kind && !strcmp(kof_codenotes_text(&a, &a.v[i]), kof_codenotes_text(&b, &b.v[i])) &&
 		   a.v[i].at == c.v[i].at && !strcmp(kof_codenotes_text(&a, &a.v[i]), kof_codenotes_text(&c, &c.v[i])));
-	CK(is(note(&a, 16, KOF_NOTE_FUNC), "block_00000010:  ; xrefs: b call"));      /* the table entry that a call reaches: a function */
+	CK(is(note(&a, 16, KOF_NOTE_FUNC), "block_00000010:  ; xrefs: b call"));      /* the walk's function that a call reaches */
 	CK(note(&a, 16, KOF_NOTE_LABEL) == NULL);
-	CK(note(&a, 26, KOF_NOTE_FUNC) != NULL);                                     /* a table function nothing refers to: still a function */
+	/* FLIP (E26, item 7): a table entry the walk does not make a function (the `ret` nothing refers to) is no function: the table is read for names only.
+	 * RED on the E25 tree (it was a FUNC because the table listed it). */
+	CK(note(&a, 26, KOF_NOTE_FUNC) == NULL);
 	kof_codenotes_free(&a);
 	kof_codenotes_free(&b);
 	kof_codenotes_free(&c);

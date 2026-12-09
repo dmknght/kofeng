@@ -108,10 +108,10 @@ static void t_pages(void)
 		memset(&ctx, 0, sizeof ctx);
 		CK(kof_script_sniff(b) == 1, "%s: sniff accepts it", pages[i].name);
 		CK(kof_script_parse(b, s, &ctx) == 1, "%s: parse", pages[i].name);
-		CK(s->kind == pages[i].kind, "%s: kind %u, expected %d", pages[i].name, s->kind, pages[i].kind);
+		CK(ctx.subtype == pages[i].kind, "%s: kind %u, expected %d", pages[i].name, ctx.subtype, pages[i].kind);
 		CK(s->n_island >= pages[i].min_islands, "%s: %u islands, at least %d expected", pages[i].name, s->n_island, pages[i].min_islands);
 		CK(islands_ok(s, pages[i].n), "%s: islands are ordered, non-empty, inside the object", pages[i].name);
-		CK(ctx.format == KOF_FMT_SCRIPT && ctx.subtype == s->kind && ctx.file_header == s, "%s: the context says script, kind, and where the view is", pages[i].name);
+		CK(ctx.format == KOF_FMT_SCRIPT && ctx.file_header == s, "%s: the context says script, kind, and where the view is", pages[i].name);
 		CK(kof_script(&ctx) == s && kof_script_islands_of(&ctx) == s->n_island, "%s: the ABI accessors read the same view", pages[i].name);
 		CK(ctx.resolve_scan != NULL, "%s: the regions can be resolved", pages[i].name);
 		if (ctx.resolve_scan) {
@@ -122,7 +122,7 @@ static void t_pages(void)
 			for (k = 0; k < n; k++)
 				total += (uint32_t)out[k].len;
 			/* a language the lib lexes has no regions (the lexer reads the whole object); one that has none is cut */
-			if (kof_script_textual_lang(s->kind))
+			if (kof_script_textual_lang(ctx.subtype))
 				CK(total == 0, "%s: a lexed language declares no region (%u)", pages[i].name, total);
 			else
 				CK(total == pages[i].n, "%s: the three regions together are the whole object (%u of %zu)", pages[i].name, total, pages[i].n);
@@ -134,7 +134,7 @@ static void t_pages(void)
 		kof_buf b = kof_buf_make("hello world\n", 12);
 
 		CK(kof_script_sniff(b) == 0, "prose is not a script");
-		CK(kof_script_parse(b, s, &ctx) == 1 && s->kind == KOF_SCRIPT_ANY && s->n_island == 0, "parse never fails: an unnamed text is a script of no kind");
+		CK(kof_script_parse(b, s, &ctx) == 1 && ctx.subtype == KOF_SCRIPT_ANY && s->n_island == 0, "parse never fails: an unnamed text is a script of no kind");
 	}
 	CK(kof_script_sniff(kof_buf_make(NULL, 0)) == 0 && kof_script_sniff(kof_buf_make("#", 1)) == 0, "NULL and one byte");
 	CK(kof_script_parse(kof_buf_make(NULL, 0), s, &ctx) == 0, "an empty object does not parse");

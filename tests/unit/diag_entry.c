@@ -163,15 +163,15 @@ static struct kgenome_diag_scan *scan(const uint8_t *b, uint64_t n,
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) &&
 		    pl[i].parse && pl[i].parse(buf, view, ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 
 			/* THE SYSCALL ROUTINE AND ONLY IT. These cases are
 			 * about which byte sequences count as a way into
 			 * the kernel, which is that routine's rule; a node
 			 * from a run would be a different question counted
 			 * in the same total. */
-			kof_genome_obj(ctx, &gobj);
-			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with(&gobj, b, n,
+			gobj = &(ctx)->obj;
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with(gobj, b, n,
 						  KGENOME_DIAG_RUN_SYSCALL);
 			view_rel(ctx, view);
 			return r_;

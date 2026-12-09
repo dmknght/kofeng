@@ -195,6 +195,8 @@ int kof_exe_unwide(const uint8_t *in, uint64_t n, uint8_t *out)
 	return kof_exe_unwide_min(in, n, out, KOF_EXE_NORM_WIDE_MIN);
 }
 
+/* KNOWN DEFECT PIPE-9 (2026-12-06, R) [sev L]: UTF-16 is narrowed by three functions with three floors: kof_exe_norm_masked (LE, 8), kof_exe_unwide_min (LE, declared
+ * ranges, 1) and kgenome_endian_wide (BE, 8). Trigger: wide text. Effect: one job, three rules. Reproducer: none (read). Fix: one range narrower, LE and BE. */
 int kof_exe_unwide_min(const uint8_t *in, uint64_t n, uint8_t *out, uint64_t min)
 {
 	uint64_t i = 0;

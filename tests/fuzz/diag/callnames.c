@@ -11,6 +11,10 @@
  *   PLT     kgenome_cell_plt_* over the same instructions, 64- and 32-bit: a kind inside the enum, a STUB only for a `jmp`, a slot that is the one
  *           kgenome_cell_slot_of gives, an `endbr` only for a STUB, and the same answers when the state is fed the stream twice after a reset
  *   TWICE   building twice gives the same table (the digest takes it): the build is a pure function of the bytes
+ *   XFER    (E2) the transfer record of an instruction (kgenome_cell_xfer_of, the walk's call table keeps these) answers what the instruction answers:
+ *           kgenome_cell_xfer_slot is kgenome_cell_slot_of for every call and jmp, both widths, with and without a GOT base; kgenome_cell_plt_xfer
+ *           is kgenome_cell_plt_at's kind, slot and endbr when handed the same `endbr` fact; a non-transfer is no record; kgenome_cell_plt_endbr_at
+ *           is the bytes' answer
  */
 #include "diag_seed.h"
 
@@ -53,6 +57,33 @@ static void plt_check(struct fz_ctx *c, struct kgenome_cell_plt *p, const struct
 	fz_digest(c, site.slot ^ ((uint64_t)kind << 62));
 }
 
+/* XFER: the record answers as the instruction does (run BEFORE plt_check feeds `p` the instruction: `prev` is the instruction before it). */
+static void xfer_check(struct fz_ctx *c, const struct kgenome_cell_plt *p, const struct kgenome_cell_insn *ins)
+{
+	struct kgenome_cell_plt q = *p;
+	struct kgenome_cell_plt_site a, b;
+	struct kgenome_cell_xfer x;
+	const int endbr = p->prev_endbr && p->prev_end_va == ins->at_va;
+	int ka, kb;
+
+	if (!kgenome_cell_xfer_of(ins, &x)) {
+		FZ_CHECK(c, ins->op != KGENOME_CELL_CALL && ins->op != KGENOME_CELL_JMP, "a call or jmp with no transfer record");
+		return;
+	}
+	FZ_CHECK(c, x.at == ins->at && x.len == ins->len && x.op == ins->op, "the record is not of the instruction");
+	FZ_CHECK(c, kgenome_cell_xfer_slot(&x, 1, 0) == kgenome_cell_slot_of(ins, 1, 0) || !(ins->flags & KGENOME_CELL_F_INDIRECT),
+		 "the record's slot (64-bit) is not the instruction's");
+	FZ_CHECK(c, kgenome_cell_xfer_slot(&x, 0, 0x1000u) == kgenome_cell_slot_of(ins, 0, 0x1000u) || !(ins->flags & KGENOME_CELL_F_INDIRECT),
+		 "the record's slot (32-bit, GOT base) is not the instruction's");
+	memset(&a, 0, sizeof a);
+	memset(&b, 0, sizeof b);
+	ka = kgenome_cell_plt_at(&q, ins, &a);
+	kb = kgenome_cell_plt_xfer(p, &x, endbr, p->prev_at, p->prev_va, &b);
+	FZ_CHECK(c, ka == kb && (ka == KGENOME_CELL_PLT_NONE || (a.slot == b.slot && a.has_endbr == b.has_endbr && a.kind == b.kind)),
+		 "the record's plt answer is not the instruction's");
+	FZ_CHECK(c, !b.has_endbr || kgenome_cell_plt_endbr_at(p, p->prev_at), "an endbr the bytes do not hold");
+}
+
 static void slots(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, size_t n)
 {
 	struct kgenome_cell_space sp;
@@ -81,6 +112,8 @@ static void slots(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t
 		s1 = kgenome_cell_slot_of(&ins, 1, 0);
 		s2 = kgenome_cell_slot_of(&ins, 0, 0x1000u);
 		fz_digest(c, s1 ^ (s2 << 1));
+		xfer_check(c, &plt64, &ins);
+		xfer_check(c, &plt32, &ins);
 		plt_check(c, &plt64, &ins);
 		plt_check(c, &plt32, &ins);
 		fz_step(&c->steps, 1);
@@ -146,6 +179,7 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 
 FZ_ADAPTER(callnames, .name = "kgenome/diag_callnames",
 	   .covers = "kgenome_callnames_build kgenome_callnames_free kgenome_callnames_at kgenome_callnames_applicable kgenome_cell_slot_of "
-		   "kgenome_cell_plt_init kgenome_cell_plt_import kgenome_cell_plt_ready kgenome_cell_plt_reset kgenome_cell_plt_at",
+		   "kgenome_cell_plt_init kgenome_cell_plt_import kgenome_cell_plt_ready kgenome_cell_plt_reset kgenome_cell_plt_at "
+		   "kgenome_cell_xfer_of kgenome_cell_xfer_slot kgenome_cell_plt_xfer kgenome_cell_plt_endbr_at",
 	   .flags = FZ_MAY_HIT_CAP, .backstop_s = 3000, .steps_base = 1000000u, .steps_per_byte = 64,
 	   .shape = FZ_PARSE, .seeds = seeds, .dict = diag_dict_bin, .parse = diag_parse_bin, .walk = walk);

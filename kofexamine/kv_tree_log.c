@@ -188,7 +188,7 @@ static uint32_t log_win_pe_row(struct view *v, const struct kofevt_log_hdr *h,
 						 sizeof c->label,
 						 "%llu Img ?",
 						 (unsigned long long)id);
-				kof_inspect_free(tf, ti);
+				kof_inspect_free(tf, ti, &tc);
 			}
 			c->depth = 2;
 			c->ctx.obj_size = pe_bytes;

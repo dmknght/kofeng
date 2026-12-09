@@ -1,22 +1,19 @@
 /*
- * diag/frame - the frame of a function (phenotype/frame.h) and the one lookup in the function table (funcs.h), over code the bytes spell.
+ * diag/frame - the one lookup in the function table (funcs.h) and the object's cut, over code the bytes spell. (The frame of a function, phenotype/frame.h, was deleted
+ * by E17: what it held is the walk's - its blocks and the blocks' facts - held by the adapter kgenome/diag_walk_sig.)
  *
  * The first byte picks the architecture (x86-64, i386, ARM, AArch64, MIPS LE, MIPS BE), the second the number of functions the bytes are cut into; the rest is code.
  * The object is described to the lib at run time (an ELF header record of the byte order), nothing is parsed.
  *
  * Held:
- *   FRAME     a frame that is not OK has no bits and no graph; one that is has bits for every block, block 0 at byte 0, the blocks' byte starts rising and inside the extent,
- *             the instruction count equal to the sum of the blocks', the kept instructions (KEEP_INSN) as many as counted
- *   FROM_PRE  made from the instructions a first make kept, the frame equals the one that decoded for itself (blocks, bits)
- *   CACHE     every function of the table asked twice: one build each, the second ask the same pointer; the extent of an entry is the cache's, a shifted extent is made
- *             and given back; the bytes the cache holds are what it reports
  *   AT        kgenome_funcs_at and kgenome_funcs_start against a linear scan of the table, at every function's start, end and one byte on each side
- *   COUNT     the early count (kgenome_frame_count) answers nothing for an object with no walk, and nothing for a NULL source or result
  *   RANGES    the further ranges of a function (kgenome_funcs_set_ranges / _n_ranges / _range): each part answered by its function, in offset order, by kgenome_funcs_at too
  */
 #include "diag_seed.h"
 
-#include <phenotype/frame.h>
+#include <phenotype/diag_scan.h>
+#include <phenotype/fntab_build_private.h>
+#include <celllysis/space.h>
 #include <genotype/image/funcs.h>
 #include <genotype/image/offmap.h>
 #include "../../info_itab.h"
@@ -30,37 +27,6 @@ static void seeds(struct fz_corpus *c)
 	fz_corpus_add(c, "frame_x64", x64, sizeof x64);
 	fz_corpus_add(c, "frame_mips", mips, sizeof mips);
 	fz_corpus_add(c, "frame_arm", arm, sizeof arm);
-}
-
-static int frame_ok(struct fz_ctx *c, const struct kgenome_frame *f, uint64_t len)
-{
-	uint32_t b, sum = 0;
-
-	FZ_CHECK(c, f->state <= KGENOME_FRAME_NOMEM, "a state the call cannot give");
-	FZ_CHECK(c, kgenome_frame_state_name((enum kgenome_frame_state)f->state)[0] != '?', "a state with no name");
-	if (f->state != KGENOME_FRAME_OK) {
-		FZ_CHECK(c, !f->bits && !f->cfg.b && !kgenome_frame_facts(f, NULL), "a frame with no graph holds bits or blocks");
-		return 0;
-	}
-	FZ_CHECK(c, f->cfg.n_all > 0u && f->cfg.b[0].at == 0u, "a frame has no block, or block 0 is not at the entry");
-	for (b = 0; b < f->cfg.n_all; b++) {
-		const struct kgenome_cfg_block *k = &f->cfg.b[b];
-
-		FZ_CHECK(c, k->first == sum && k->n_insn > 0u, "the blocks do not tile the instructions");
-		sum += k->n_insn;
-		FZ_CHECK(c, (uint64_t)k->at < len, "a block starts outside the extent");
-		FZ_CHECK(c, !b || k->at > f->cfg.b[b - 1u].at, "the byte starts of the blocks do not rise");
-		FZ_CHECK(c, !f->bits || !(f->bits[b] & ~0x7fu), "a bit the frame does not publish");
-	}
-	FZ_CHECK(c, sum == f->n_insn, "the blocks hold another number of instructions than the frame counts");
-	return 1;
-}
-
-/* An observer that counts what the shared reader serves (a NULL is a byte that decoded as nothing). */
-static void count_insn(void *user, const struct kgenome_cell_insn *in)
-{
-	(void)in;
-	(*(uint64_t *)user)++;
 }
 
 static uint32_t def_at(const struct kgenome_func_set *fs, uint64_t off)
@@ -86,10 +52,11 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	struct kgenome_elf_info ei;
 	itab_elf_fz(&ei);
 	struct kgenome_obj obj;
-	struct kgenome_frame_src s;
 	struct kgenome_func v[16];
 	struct kgenome_func_set fs;
-	struct kgenome_frame_cache *cache;
+	struct kgenome_cfg_obj g;
+	struct kgenome_cfg_obj_seed sd[16];
+	struct kgenome_cell_space sp;
 	const uint8_t *code;
 	uint64_t len, cut;
 	uint32_t nf, i;
@@ -108,10 +75,6 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	obj.arch = (uint8_t)isa[a].arch;
 	obj.obj_size = len;
 	obj.file_header = &ei;
-	memset(&s, 0, sizeof s);
-	s.obj = &obj;
-	s.base = code;
-	s.size = len;
 	/* a table: the code cut into nf functions, rising by construction */
 	memset(&fs, 0, sizeof fs);
 	cut = len / nf ? len / nf : 1u;
@@ -124,90 +87,36 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 		v[i].value = 0; v[i].shndx = 0; v[i].kind = 0; v[i].end_source = 0; v[i].isa_mode = 0; v[i].source = 0; v[i].flags = 0;
 	}
 	fs.v = v;
-	s.fs = &fs;
-	/* FRAME and FROM_PRE on the whole extent */
+	/* THE CUT: the object's blocks from the table's starts, with their owners (what a walk holds); the frames below are made of them */
 	{
-		struct kgenome_frame f1, f2;
-		struct kgenome_frame_src sp = s;
-		struct kgenome_frame_insns pre;
+		const struct kgenome_cfg_obj_ext ext = { 0, len };
+		struct kgenome_cfg_obj_req rq;
 
-		(void)kgenome_frame_make(&s, 0, len, KGENOME_FRAME_KEEP_INSN, &f1);
-		if (frame_ok(c, &f1, len)) {
-			/* (the driver also runs the call with the k-th allocation refused: a refusal is a NULL answer, never a wrong one, and the rows below only compare what was made) */
-			const uint16_t *b1 = kgenome_frame_facts(&f1, f1.in);
-
-			FZ_CHECK(c, f1.in != NULL, "KEEP_INSN kept no instructions");
-			pre = (struct kgenome_frame_insns){ .v = f1.in, .n = f1.n_insn, .skipped = f1.n_skip, .off = 0, .len = len };
-			sp.pre = &pre;
-			(void)kgenome_frame_make(&sp, 0, len, 0u, &f2);
-			if (f2.state == KGENOME_FRAME_OK && b1 && kgenome_frame_facts(&f2, f1.in)) {
-				FZ_CHECK(c, f2.cfg.n_all == f1.cfg.n_all && f2.n_insn == f1.n_insn && !memcmp(f2.cfg.b, f1.cfg.b, (size_t)f1.cfg.n_all * sizeof *f1.cfg.b) &&
-					    !memcmp(f2.bits, f1.bits, (size_t)f1.cfg.n_all * sizeof *f1.bits),
-					 "the frame made from the first one's instructions is not the first");
-			}
-			kgenome_frame_release(&f2, NULL);
-			/* the same facts asked by a caller that holds no instructions: read again through the shared reader, equal to the first */
-			{
-				struct kgenome_frame f3;
-
-				(void)kgenome_frame_make(&s, 0, len, 0u, &f3);
-				if (f3.state == KGENOME_FRAME_OK && b1 && kgenome_frame_facts_of(&f3, &s)) {
-					FZ_CHECK(c, f3.cfg.n_all == f1.cfg.n_all && !memcmp(f3.bits, f1.bits, (size_t)f1.cfg.n_all * sizeof *f1.bits), "the facts read again are not the facts made with the graph");
-					{
-						/* whether it comes back is a reading of those facts: a reachable block with a ret, a jump out or a run past the end */
-						const int back = kgenome_frame_returns(&f3, &s);
-						uint32_t b;
-						int any = 0;
-
-						for (b = 0; b < f3.cfg.n_all; b++)
-							any |= f3.cfg.b[b].reach && (f3.bits[b] & (KGENOME_FRAME_B_RET | KGENOME_FRAME_B_LEAVES | KGENOME_FRAME_B_RUNS_OUT));
-						FZ_CHECK(c, back == (f3.cfg.n_all ? any : -1), "kgenome_frame_returns does not read the facts");
-					}
-				}
-				kgenome_frame_release(&f3, NULL);
-			}
-			fz_digest(c, ((uint64_t)f1.cfg.n_all << 32) ^ f1.n_insn);
+		for (i = 0; i < fs.n; i++) {
+			sd[i].off = v[i].off;
+			sd[i].src = 1u;
 		}
-		kgenome_frame_release(&f1, NULL);
+		kgenome_cell_space_init(&sp, &obj, code, len);
+		memset(&rq, 0, sizeof rq);
+		rq.sp = &sp;
+		rq.ext = &ext;
+		rq.n_ext = 1;
+		rq.seed = sd;
+		rq.n_seed = fs.n;
+		rq.anchor.root = KGENOME_BROKEN;
+		(void)kgenome_cfg_obj_build(&rq, &g);
+		kgenome_fntab_blocks_own(&g, NULL);
 	}
+	/* (E17: the frame is gone - FRAME, FROM_PRE, ONE_CUT and COUNT went with it; the walk's facts are held by kgenome/diag_walk_sig, FACTS) */
 	{
-		/* THE EARLY COUNT with no walk (this object has none: tests/lib/genome/cfg_shape.c holds it against a real one): it never answers counts, whatever the extent */
-		struct kgenome_frame_count fc;
-		const uint64_t o = in[1] % (len + 2u), l = in[2] % (len + 2u);
-
-		fc.n_blk = fc.n_call = 7u;
-		FZ_CHECK(c, !kgenome_frame_count(&s, o, l, &fc) && !fc.n_blk && !fc.n_call, "an early count with no walk");
-		FZ_CHECK(c, !kgenome_frame_count(NULL, o, l, &fc) && !kgenome_frame_count(&s, o, l, NULL), "an early count of nothing");
-	}
-	{
+		struct kgenome_cfg cg;
 		void *blk = kgenome_cfg_alloc(NULL, 24u);
 
+		FZ_CHECK(c, kgenome_cfg_of_obj(NULL, &cg) == KGENOME_BAD_INPUT && !cg.b && !cg.n_all, "a request of nothing");
 		kgenome_cfg_release(NULL, blk, 24u);              /* the one allocation through the caller's allocator (NULL: malloc and free) */
 		kgenome_cfg_release(NULL, NULL, 0u);
+		FZ_CHECK(c, !kgenome_diag_walk_is_of(NULL, code, len), "no walk is a walk of these bytes");
 	}
-	/* CACHE */
-	cache = kgenome_frame_cache_new(NULL, 0);
-	if (!cache)
-		return 0;
-	for (i = 0; i < fs.n; i++) {
-		const struct kgenome_frame *f = kgenome_frame_get(cache, &s, i), *g = kgenome_frame_get(cache, &s, i);
-		struct kgenome_frame own;
-
-		FZ_CHECK(c, f == g || !f, "the second ask answered another frame");        /* (the first may be a refused allocation) */
-		if (f) {
-			(void)frame_ok(c, f, f->len);
-			FZ_CHECK(c, f->fn == i && f->off == v[i].off && f->len == v[i].len, "the frame is not the table entry's");
-			FZ_CHECK(c, kgenome_frame_of_extent(cache, &s, v[i].off, v[i].len, &own) == f, "the extent of an entry is not the cache's frame");
-		}
-		memset(&own, 0, sizeof own);
-		if (v[i].len > 1u && kgenome_frame_of_extent(cache, &s, v[i].off, v[i].len - 1u, &own) == &own) {
-			(void)frame_ok(c, &own, own.len);
-			kgenome_frame_release(&own, NULL);
-		}
-	}
-	FZ_CHECK(c, kgenome_frame_cache_built(cache) <= fs.n && kgenome_frame_cache_hits(cache) <= 3u * fs.n && kgenome_frame_cache_refused(cache) <= 3u * fs.n, "the cache counts more than it was asked");
-	FZ_CHECK(c, kgenome_frame_cache_bytes(cache) > 0u || !kgenome_frame_cache_built(cache), "built frames and no bytes");
-	kgenome_frame_cache_free(cache);
 	/* AT */
 	for (i = 0; i < fs.n; i++) {
 		uint64_t p[4];
@@ -294,20 +203,10 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 					FZ_CHECK(c, vo.rng[k].fn < vo.n && vo.rng[k].len > 0u, "a remapped part is no function's or empty");
 				kgenome_funcs_free(&vo);
 			}
-			/* THE INSTRUCTIONS OF A FUNCTION over its ranges (kgenome_frame_code_run): every part here is past the object, so none is read - one range,
-			 * the hull the entry's own extent, and what is served is what the one extent serves without a table */
-			for (i = 0; i < fs.n; i++) {
-				uint64_t a = 0, b = 0, hull;
-				uint32_t nr = 0;
-
-				hull = kgenome_frame_code_run(&(const struct kgenome_diag_code_req){ .obj = &obj, .base = code, .size = len, .off = v[i].off, .n = v[i].len,
-					.va = v[i].off, .fn = count_insn, .user = &a }, &fs, &nr);
-				(void)kgenome_frame_code_run(&(const struct kgenome_diag_code_req){ .obj = &obj, .base = code, .size = len, .off = v[i].off, .n = v[i].len,
-					.va = v[i].off, .fn = count_insn, .user = &b }, NULL, NULL);
-				FZ_CHECK(c, nr == 1u && hull == v[i].len && a == b, "a range outside the object was read, or the one extent is not what a table entry serves");
-			}
+			/* (the frame's reader of a function's ranges went with the frame, E17: a function is the walk's blocks, read block by block) */
 		}
 		(void)kgenome_funcs_set_ranges(&fs, NULL, 0);   /* frees the parts; v[] is the stack's */
+		kgenome_cfg_obj_free(&g, NULL);
 		/* STARTS: declared starts at every function's start and middle (sorted): each function holds exactly its own, the total is every start */
 		{
 			struct kgenome_func_start st[32];
@@ -331,14 +230,14 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 			fs.st = NULL;
 			fs.n_st = 0;
 		}
-		FZ_CHECK(c, kgenome_fn_trust_name((uint8_t)in[2])[0] == (in[2] < 4u ? "-nmh"[in[2]] : '?'), "a trust name that is not the enum's");
+		/* (E17: the oracle stopped at HIGH and called DERIVED, 4, unknown; every run met the frame's mask defect FZ-FRAME-MASK first, which hid it) */
+		FZ_CHECK(c, kgenome_fn_trust_name((uint8_t)in[2])[0] == (in[2] < 5u ? "-n?hd"[in[2]] : '?'), "a trust name that is not the enum's");
 	}
 	return 0;
 }
 
 FZ_ADAPTER(frame, .name = "kgenome/diag_frame",
-	   .covers = "kgenome_frame_make kgenome_frame_release kgenome_frame_state_name kgenome_frame_cache_new kgenome_frame_get kgenome_frame_of_extent "
-		     "kgenome_frame_facts kgenome_frame_facts_of kgenome_frame_returns kgenome_cfg_alloc kgenome_cfg_release kgenome_frame_cache_built kgenome_frame_cache_hits kgenome_frame_cache_refused kgenome_frame_cache_bytes kgenome_frame_cache_free kgenome_funcs_at kgenome_funcs_start "
-		     "kgenome_funcs_n_ranges kgenome_funcs_range kgenome_funcs_set_ranges kgenome_fn_trust_name kgenome_funcs_starts_in kgenome_frame_code_run kgenome_frame_count kgenome_funcs_remap_offmap",
+	   .covers = "kgenome_cfg_of_obj kgenome_diag_walk_is_of kgenome_cfg_alloc kgenome_cfg_release kgenome_funcs_at kgenome_funcs_start "
+		     "kgenome_funcs_n_ranges kgenome_funcs_range kgenome_funcs_set_ranges kgenome_fn_trust_name kgenome_funcs_starts_in kgenome_funcs_remap_offmap",
 	   .flags = 0, .backstop_s = 300, .steps_base = 100000u, .steps_per_byte = 64,
 	   .shape = FZ_REQ, .seeds = seeds, .run = run);

@@ -33,9 +33,11 @@
 #include <string.h>
 
 #include "pe_image.h"
+#include "pe_private.h"
 #include "clr_image.h"
 #include <rangelist.h>
 #include <kgenome_budget.h>   /* kgenome_grow_cap */
+#include <kofdebug.h>
 
 
 /* Offsets within the structures, so the reads below read as the spec does. */
@@ -755,6 +757,7 @@ int kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info,
 	obj->entry_off   = KGENOME_NA;
 	obj->arch        = KGENOME_ARCH_ANY;
 	obj->file_header = 0;
+	obj->tables = NULL;     /* a new description has no tables yet: they are read from the contents after it (kgenome_obj.tables) */
 
 	if (!kof_rd_u16(file, 0, 0, &mz) || mz != KGENOME_PE_DOS_MAGIC) {
 		info->anomalies |= KGENOME_PE_ANOM_BAD_MZ;
@@ -1147,6 +1150,13 @@ uint32_t kgenome_pe_imports(kof_buf f, const struct kgenome_pe_info *p,
 			}
 			if (!val)
 				break;               /* end of this DLL */
+			if (n == KGENOME_PE_IMPEXP_CAP) {
+				/* an import that exists and is not reported: said, and the walk ends (the temporary cap, pe_image.h) */
+				KOF_TRACE("[cap] pe imports: cut at %u\n", KGENOME_PE_IMPEXP_CAP);
+				if (status)
+					*status = KGENOME_TRUNCATED;
+				return n;
+			}
 			if (!thunks_left) {
 				/* A thunk that exists and is not read: said, and the walk
 				 * ends - every later thunk is past the same budget. */
@@ -1192,20 +1202,11 @@ uint32_t kgenome_pe_imports(kof_buf f, const struct kgenome_pe_info *p,
 	return n;
 }
 
-/* The export directory, IMAGE_EXPORT_DIRECTORY: the only place that knows its
- * field offsets, as the descriptor offsets above are for the imports. */
-#define EXP_N_NAMES      24u   /* 4  NumberOfNames                         */
-#define EXP_FUNCS        28u   /* 4  AddressOfFunctions                    */
-#define EXP_NAMES        32u   /* 4  AddressOfNames                        */
-#define EXP_ORDS         36u   /* 4  AddressOfNameOrdinals                 */
+/* The export directory, IMAGE_EXPORT_DIRECTORY: its field offsets and its one reader are in pe_private.h, shared with the export-address-table
+ * strategy of the function table (fntab_pe_export.c). */
 
-/*
- * How many exported names one walk reports. NumberOfNames is a field the file
- * writes and a hostile one claims as many as it likes, so the walk is bounded and
- * `status` says KGENOME_TRUNCATED when it was cut - the bound is the DoS bound,
- * not a statement about the file.
- */
-#define EXP_NAMES_MAX 4096u
+/* How many exported names one walk reports: KGENOME_PE_IMPEXP_CAP (pe_image.h; NumberOfNames is a field the file writes and a hostile
+ * one claims as many as it likes). `status` says KGENOME_TRUNCATED when it was cut. */
 
 /*
  * True when `rva` lies inside the export directory's own [rva, rva+size) range: the
@@ -1238,13 +1239,21 @@ uint32_t kgenome_pe_exports(kof_buf f, const struct kgenome_pe_info *p,
 	/* KGENOME_BROKEN is "resolves nowhere", and adding to it wraps to a small offset */
 	if (!p->dir[KGENOME_PE_DIR_EXPORT].rva || !d || d >= f.n)
 		return 0;
-	if (!kof_rd_u32(f, d + EXP_N_NAMES, 0, &n_names) ||
-	    !kof_rd_u32(f, d + EXP_NAMES,   0, &a_names) ||
-	    !kof_rd_u32(f, d + EXP_ORDS,    0, &a_ords)  ||
-	    !kof_rd_u32(f, d + EXP_FUNCS,   0, &a_funcs))
-		return 0;
-	if (n_names > EXP_NAMES_MAX) {
-		n_names = EXP_NAMES_MAX;
+	{
+		/* every field this walk reads, or nothing (the table strategy asks for the whole header instead: each keeps its own test) */
+		const unsigned need = KGENOME_PE_EXPF_N_NAMES | KGENOME_PE_EXPF_NAMES | KGENOME_PE_EXPF_ORDS | KGENOME_PE_EXPF_FUNCS;
+		struct kgenome_pe_expdir x;
+
+		if ((kgenome_pe_expdir_read(f, d, &x) & need) != need)
+			return 0;
+		n_names = x.n_names;
+		a_names = x.a_names;
+		a_ords = x.a_ords;
+		a_funcs = x.a_funcs;
+	}
+	if (n_names > KGENOME_PE_IMPEXP_CAP) {
+		KOF_TRACE("[cap] pe exports: NumberOfNames %u cut at %u\n", n_names, KGENOME_PE_IMPEXP_CAP);
+		n_names = KGENOME_PE_IMPEXP_CAP;
 		if (status)
 			*status = KGENOME_TRUNCATED;
 	}
@@ -1357,6 +1366,10 @@ static void imptab_add(void *user, uint64_t slot, const char *dll,
 	e->dll = t->n_dll - 1u;
 }
 
+/* KNOWN DEFECT PIPE-2 (2026-12-06, R) [sev M]: the PE import directory is walked again outside the engine's table (oc_pe_imports) by the readers left:
+ * kof_pe_syms_with (tab NULL), kofmeta walk_imports (no table of these bytes), callnames cn_pe_gather (diagnose, apihash and the emulated run read the handed table).
+ * Trigger: a tool or on-request path with no object table. Effect: a second table built and charged. Reproducer: none (read).
+ * Fix: these readers take the object's one table (an input of kof_syms_build, kgenome_callnames_req, kof_meta_desc; parked with P4-NAME). */
 void kgenome_pe_imptab_build(kof_buf f, const struct kgenome_pe_info *p,
 			 struct kgenome_pe_imptab *t)
 {

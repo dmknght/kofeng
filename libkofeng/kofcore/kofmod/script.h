@@ -305,7 +305,7 @@ static inline const char *kof_script_type_name(uint8_t v)
 #define KOF_SCRIPT_ANOM_ISLANDS_FULL (1u << 0)
 
 struct kof_script_info {
-	uint8_t  kind;          /* enum kof_script_type */
+	/* (`kind` was here: the script's kind is ctx->subtype, written once by the parse - PIPE-36b, fixed 2026-12-06. Layout changed, no ABI version bump: owner.) */
 	uint8_t  from_shebang;  /* 1 when a "#!" line named it */
 	uint16_t n_island;      /* 0 for anything that is not a server page */
 	/*

@@ -306,7 +306,7 @@ static void obj_lib_find(const struct object *o, struct kgenome_true_all *out)
 		return;
 	e = (const struct kgenome_elf_info *)o->info;
 	/* One place picks the tier - see kgenome_true_find_object. */
-	kgenome_true_find_object(o->buf, e, out);
+	kgenome_true_find_object(o->buf, e, o->ctx.obj.tables, out);
 }
 
 static struct mtn_slot *mtn_slot_of(struct mtn_cut *c, uint32_t mask)
@@ -399,8 +399,9 @@ static int mtn_take_cb(void *user, uint32_t mask, uint64_t off, uint64_t len,
 	 * or the function that holds a piece of code - the hashed piece, which had none (MTN-NAME-1). It does not make the row a
 	 * function row: `first` is passed on as it came. */
 	{
-		const struct kof_unit_name_req nq = { mtn_funcs(c->v, c->o), first, off, len, c->o->ctx.format, c->o->sym, c->o->sym_n,
-						      c->o->buf.p, c->o->buf.n };
+		const struct kgenome_func_set *fs = mtn_funcs(c->v, c->o);    /* (first: it makes the object's walk, the holder below) */
+		const struct kof_unit_name_req nq = { fs, first, off, len, c->o->ctx.format, c->o->sym, c->o->sym_n,
+						      c->o->buf.p, c->o->buf.n, c->o->walk };
 
 		(void)kof_unit_name(&nq, sym, sizeof sym);
 	}
@@ -437,21 +438,28 @@ const struct kgenome_func_set *mtn_funcs(struct view *v, struct object *o)
 			const struct object *anc[MAX_OBJ];
 			uint32_t n = obj_ancestors(v, o, anc, MAX_OBJ);
 
+			/* KNOWN DEFECT E29-UNITNAME-VIEW (2026-12-08, R) [sev L]: a normalised view gets no walk here (its functions are the parent's remapped), so
+			 * kof_unit_name finds no holder for a view's hashed piece and the row has no name (E29 removed the table-holder path). Trigger: the Blocks
+			 * table of a normalised view. Effect: a piece row there is unnamed (function rows keep their names). Reproducer: none (read).
+			 * Fix: map the piece's offset to the parent through the view's offmap and ask the parent's walk (kgenome_diag_walk_fn_of on o->walk of par). */
 			if (n) {
 				struct object *par = &v->obj[anc[n - 1u] - v->obj];
 
-				struct kgenome_obj pobj;
+				const struct kgenome_obj *pobj;
 
-				kof_genome_obj(&par->ctx, &pobj);
-				kgenome_diag_funcs_of_view(&pobj, par->buf,
+				pobj = &(&par->ctx)->obj;
+				kgenome_diag_funcs_of_view(pobj, par->buf,
 						       mtn_funcs(v, par), o->buf,
 						       &o->funcs);
 			}
 		} else {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 
-			kof_genome_obj(&o->ctx, &gobj);
-			kgenome_diag_funcs_of(&gobj, o->buf.p, o->buf.n, &o->funcs);
+			gobj = &(&o->ctx)->obj;
+			/* the walk the table is made with is KEPT with the object: the holder of a piece is the walk's function (kof_unit_name, E29) - one walk,
+			 * made here on request, not a second one for the names */
+			o->walk = kgenome_diag_walk_new();
+			kgenome_diag_funcs_with_walk(gobj, o->buf.p, o->buf.n, o->walk, &o->funcs);
 		}
 	}
 	return &o->funcs;

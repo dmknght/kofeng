@@ -294,6 +294,10 @@ void kof_scan_text_drop(struct kof_scanner *sc);
 /* The symbol block the engine completed for this object, or NULL when it added
  * nothing - see kof_result.syms. */
 const uint8_t *kof_scan_served_syms(const struct kof_obj_ctx *ctx, uint32_t *n);
+/* The symbol block the result carries (kof_result.syms, the explain report): what was declared on `src`, else the block the engine
+ * completed, read in place in the scanner (no copy). Valid until the object's callback returns. NULL and 0 when neither. */
+struct kof_objsrc;
+const uint8_t *kof_scan_result_syms(const struct kof_scanner *sc, const struct kof_objsrc *src, uint32_t *n);
 
 void kof_scan_diag_force(const struct kof_obj_ctx *);
 

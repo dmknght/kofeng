@@ -4,10 +4,11 @@ Every entry below was checked by reading, not assumed: a name with no reference 
 definition and declaration, over .c .h .py .sh Makefile and the docs, with kofexamine/ counted
 as a user.
 
-1. TESTS-ONLY EXPORTS (104). Public functions whose only callers are tests. They are the
+1. TESTS-ONLY EXPORTS (105). Public functions whose only callers are tests. They are the
    surface a test drives (a boundary of the lib or the engine unit), and a function the test
    reaches by a name cannot be made static. Listed by defining file:
 
+  libgenome/celllysis/strings.c: kgenome_strings_supported, kgenome_strings_begin, kgenome_strings_feed, kgenome_strings_end (the string observer of the walk, fix_pipe P5-1; the engine calls it from P5-2 on; tests/lib/genome/strings_arch.c drives it)
   libgenome/celllysis/cfg_sign.c: kgenome_cfg_sign, kgenome_cfg_pct (the per-function shape signature and its similarity; the engine integration is the next step, tests/lib/genome/cfg_*.c drive them)
   libgenome/celllysis/cfg_anchor.c: kgenome_cfg_anchor (is a function worth hashing; same)
   libgenome/celllysis/cfg_view.c: kgenome_cfg_view_make, kgenome_cfg_view_free (what the viewer's CFG dialog will draw; same)

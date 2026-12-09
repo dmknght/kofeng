@@ -1045,7 +1045,8 @@ static void t_harvest(void)
 
 static void t_docinfo_obj(void)
 {
-	struct kgenome_obj o, back;
+	const struct kgenome_obj *back;
+	const struct kgenome_obj *o;
 	struct kof_obj_ctx ctx, ctx2;
 	static const long long view = 5;
 	unsigned i;
@@ -1066,17 +1067,17 @@ static void t_docinfo_obj(void)
 	ctx.obj_size = 0x1234567890ull;
 	ctx.entry_off = 0x400;
 	ctx.file_header = &view;
-	kof_genome_obj(&ctx, &o);
-	CK(o.format == KOF_FMT_ELF && o.arch == KOF_ARCH_X86_64 && o.subtype == 3 && o.obj_size == 0x1234567890ull && o.entry_off == 0x400 &&
-	   o.file_header == &view && o.reserved == 0, "kof_genome_obj copies the descriptor out of the context");
+	o = &ctx.obj;
+	/* ONE CARRIER (fix_pipe SUBTYPE, PIPE-7): the lib's descriptor IS the context's head - the same bytes, not a copy (was: kof_genome_obj copied
+	 * the fields out and kof_genome_obj_store wrote them back; both are gone) */
+	CK(o->format == KOF_FMT_ELF && o->arch == KOF_ARCH_X86_64 && o->subtype == 3 && o->obj_size == 0x1234567890ull && o->entry_off == 0x400 &&
+	   o->file_header == &view, "the descriptor reads the context's own fields");
+	CK((const void *)&o->subtype == (const void *)&ctx.subtype && (const void *)&o->file_header == (const void *)&ctx.file_header,
+	   "and they are the same storage");
 	memset(&ctx2, 0xaa, sizeof ctx2);
-	kof_genome_obj_store(&ctx2, &o);
-	kof_genome_obj(&ctx2, &back);
-	CK(memcmp(&o, &back, sizeof o) == 0 || (o.format == back.format && o.arch == back.arch && o.subtype == back.subtype &&
-	   o.obj_size == back.obj_size && o.entry_off == back.entry_off && o.file_header == back.file_header),
-	   "store then read is the identity");
-	CK(ctx2.format == KOF_FMT_ELF && ctx2.file_header == &view, "and store put the fields where the context keeps them");
-	CK(ctx2.resolve_scan == NULL || 1, "store leaves the context's other members alone");
+	ctx2.obj = *o;
+	back = &ctx2.obj;
+	CK(ctx2.format == KOF_FMT_ELF && ctx2.file_header == &view && back->subtype == 3, "a descriptor written through obj is the context's");
 }
 
 int main(void)

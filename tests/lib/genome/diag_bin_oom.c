@@ -11,6 +11,10 @@
  *   kgenome_diag_apihash_run        NULL, or the same calls, or a status that says it was cut
  *   kgenome_diag_funcs_of           the same function table, or status NOMEM
  *   kgenome_codemap_build           0 with status NOMEM, or the same refs
+ *   kgenome_pe_imptab_build_led     the same table, or status NOMEM (the PE seed's table is its owner's, built before the scan and the API-hash
+ *                                   run are armed and handed to them: PIPE-2, they build none of their own)
+ *   kgenome_elf_reloc_table_led     the same CODE table, or status NOMEM (the ELF seed's table is its owner's, built before the scan is armed
+ *                                   and handed to it: PIPE-6, the scan builds no CODE table of its own; its DATA table is still swept inside "scan")
  * kgenome_diag_apihash_run answers NULL both for "not a PE" and for a refused allocation (it has no `refused` channel: F6), so a NULL there is not a
  * silent answer; its other answers are compared. malloc, calloc and realloc are wrapped at link time (UNIT_LIBS_diag_bin_oom), armed only around the call, so the harness's own allocations
  * are never refused. The budget is small (a few thousand instructions) so that every k is cheap; the seeds are the programs of
@@ -170,18 +174,28 @@ static void build(void)
 /* ---- one seed ------------------------------------------------------------------------------------------------------------- */
 
 static struct diag_st st;
+/* The PE seed's one import table, made by its owner before any call is armed (PIPE-2: the scan and the API-hash run build none of their
+ * own, so the allocations of the build are swept on their own, "imptab", and not inside theirs). */
+static struct kgenome_pe_imptab seed_imp;
+/* The ELF seed's one CODE relocation table, made by its owner the same way (PIPE-6: the scan builds none of its own; its build is swept on its
+ * own, "reltab"). */
+static struct kgenome_elf_relocs seed_rel;
 
 static int parse(const struct seed *s)
 {
 	memset(&st, 0, sizeof st);
+	kgenome_pe_imptab_free(&seed_imp);
+	kgenome_elf_reloc_table_free(&seed_rel);
 	if (s->pe) {
 		if (!kgenome_pe_image_parse(kof_buf_make(s->img, s->n), itab_pe(&st.pi), &st.obj))
 			return 0;
 		st.obj.file_header = &st.pi;
+		kgenome_pe_imptab_build_led(kof_buf_make(s->img, s->n), &st.pi, &seed_imp, NULL);
 	} else {
 		if (!kgenome_elf_image_parse(kof_buf_make(s->img, s->n), itab_elf(&st.ei), &st.obj))
 			return 0;
 		st.obj.file_header = &st.ei;
+		(void)kgenome_elf_reloc_table_led(kof_buf_make(s->img, s->n), &st.ei, KGENOME_ELF_RELOC_CODE, &seed_rel, NULL);
 	}
 	return 1;
 }
@@ -211,6 +225,8 @@ static struct outcome scan_once(const struct seed *s)
 	in.budget = &bud;
 	in.refused = &refused;
 	in.lineage_stages = KGENOME_LINEAGE_S_ALL;
+	in.imports = s->pe ? &seed_imp : NULL;
+	in.relocs = s->pe ? NULL : &seed_rel;
 	sc = kgenome_diag_scan_with_inputs(&st.obj, s->img, s->n, KGENOME_DIAG_RUN_ALL, &in);
 	if (!sc) {
 		o.nomem_said = refused == KGENOME_NOMEM;
@@ -237,7 +253,7 @@ static struct outcome codemap_once(const struct seed *s)
 	uint32_t i;
 
 	memset(&m, 0, sizeof m);
-	if (!kgenome_codemap_build(&st.obj, s->img, s->n, NULL, NULL, &m)) {
+	if (!kgenome_codemap_build(&st.obj, s->img, s->n, NULL, NULL, NULL, &m)) {
 		o.nomem_said = m.status == KGENOME_NOMEM;
 		return o;
 	}
@@ -268,6 +284,43 @@ static struct outcome funcs_once(const struct seed *s)
 	return o;
 }
 
+/* The CODE relocation table's own build: the same table, or a status that says it was cut (NOMEM). */
+static struct outcome reltab_once(const struct seed *s)
+{
+	struct outcome o = { 0, 0, 0, 0 };
+	struct kgenome_elf_relocs t;
+	uint32_t i;
+
+	(void)kgenome_elf_reloc_table_led(kof_buf_make(s->img, s->n), &st.ei, KGENOME_ELF_RELOC_CODE, &t, NULL);
+	o.have = 1;
+	o.status = (int)t.status;
+	o.nomem_said = t.status == KGENOME_NOMEM;
+	o.sig = mix(17, t.n);
+	for (i = 0; i < t.n; i++)
+		o.sig = mix(mix(mix(mix(o.sig, t.v[i].where), t.v[i].sym), t.v[i].nameoff),
+			    ((uint64_t)t.v[i].type << 32) ^ ((uint64_t)t.v[i].call << 16) ^ ((uint64_t)t.v[i].code << 8) ^ t.v[i].defined ^ (uint64_t)t.v[i].addend);
+	kgenome_elf_reloc_table_free(&t);
+	return o;
+}
+
+/* The import table's own build: the same table, or a status that says it was cut (NOMEM). */
+static struct outcome imptab_once(const struct seed *s)
+{
+	struct outcome o = { 0, 0, 0, 0 };
+	struct kgenome_pe_imptab t;
+	uint32_t i;
+
+	kgenome_pe_imptab_build_led(kof_buf_make(s->img, s->n), &st.pi, &t, NULL);
+	o.have = 1;
+	o.status = (int)t.status;
+	o.nomem_said = t.status == KGENOME_NOMEM;
+	o.sig = mix(mix(13, t.n), t.n_dll);
+	for (i = 0; i < t.n; i++)
+		o.sig = mix(mix(mix(o.sig, t.v[i].slot), t.v[i].nameoff), ((uint64_t)t.v[i].ordinal << 32) ^ t.v[i].dll);
+	kgenome_pe_imptab_free(&t);
+	return o;
+}
+
 static struct outcome apihash_once(const struct seed *s)
 {
 	struct outcome o = { 0, 0, 0, 0 };
@@ -277,7 +330,7 @@ static struct outcome apihash_once(const struct seed *s)
 
 	kgenome_budget_default(&bud, s->n, kgenome_diag_code_bytes(&st.obj, s->n));
 	bud.max_insn = bud.max_insn_resolve = 3000;
-	a = kgenome_diag_apihash_run(&st.obj, s->img, s->n, NULL, &bud);
+	a = kgenome_diag_apihash_run(&st.obj, s->img, s->n, &seed_imp, &bud);
 	if (!a)
 		return o;
 	o.have = 1;
@@ -429,9 +482,15 @@ int main(int argc, char **argv)
 		sweep("scan", s, scan_once);
 		sweep("codemap", s, codemap_once);
 		sweep("funcs", s, funcs_once);
-		if (s->pe)
+		if (s->pe) {
+			sweep("imptab", s, imptab_once);
 			sweep("apihash", s, apihash_once);
+		}
+		if (!s->pe)
+			sweep("reltab", s, reltab_once);
 	}
+	kgenome_pe_imptab_free(&seed_imp);
+	kgenome_elf_reloc_table_free(&seed_rel);
 	{
 		unsigned q;
 

@@ -27,8 +27,9 @@ enum kgenome_start_src {
 	KGENOME_START_PREINIT = 2,      /* ELF DT_PREINIT_ARRAY (the main program only) */
 	KGENOME_START_INIT    = 3,      /* ELF DT_INIT */
 	KGENOME_START_INITARR = 4,      /* ELF DT_INIT_ARRAY (or .init_array when the object has no dynamic table) */
-	KGENOME_START_MODINIT = 5,      /* ELF kernel module: init_module */
-	KGENOME_START_TLS     = 6       /* PE TLS callback */
+	KGENOME_START_MODINIT = 5,      /* ELF kernel module: struct module's init (its relocation in .gnu.linkonce.this_module) */
+	KGENOME_START_TLS     = 6,      /* PE TLS callback */
+	KGENOME_START_MODEXIT = 7       /* ELF kernel module: struct module's exit (appended, E18) */
 };
 
 /* A cost bound: an emulated run takes v[0]; the rest are kept for a reader that wants them. A longer list is said (`cut`). */

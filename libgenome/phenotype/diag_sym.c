@@ -48,6 +48,7 @@
 
 #include "diag_scan.h"
 #include "diag_private.h"
+#include "diag_wrapper_private.h"     /* kgenome_diag_walk_fn_blocks: the blocks of a walk function */
 #include <kofcore.h>
 #include <celllysis/capability.h>
 #include <genotype/image/elf_image.h>
@@ -215,14 +216,14 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 			 const uint8_t *base, uint64_t size)
 {
 	struct relsite  *sites;
-	const struct kgenome_func *fns;
 	uint16_t        *node_of = NULL;
 	struct site_at  *by_at = NULL;
 	const struct kgenome_elf_relocs *rt;
 	struct kgenome_cell_space sp;
 	struct kgenome_diag_callees ce;
 	struct relgather g;
-	const struct kgenome_func_set *fg;
+	struct kgenome_diag_walk *wk;
+	const struct kgenome_cfg_obj *gw;
 	const struct kgenome_elf_info *ei;
 	struct sym_join *pj = NULL;
 	uint32_t i, j;
@@ -327,8 +328,6 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 	}
 	qsort(by_at, g.n, sizeof *by_at, site_at_cmp);
 
-	fg = kgenome_diag_funcs(s, obj);
-	fns = fg->v;
 
 	/*
 	 * ---- ONE WALK PER FUNCTION ---------------------------------------
@@ -339,12 +338,31 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 	 * the next call reads it, and no link can form at all.
 	 *
 	 * A FUNCTION IS THE RIGHT UNIT because it is the scope a register
-	 * means anything in. The symbol table states where each one begins
-	 * and ends, so this costs no search; and it bounds the walk, which a
-	 * sweep of the section would not.
+	 * means anything in. It is the WALK'S (E18, owner: "function chính là object
+	 * block rồi"): an entry block and the blocks it owns, read block by block in
+	 * address order, so the padding between them is not read and a function
+	 * the function table cut at its first gap (a relocatable object's table
+	 * since its walk has blocks: hacked_kill of a Diamorphine build lost the
+	 * symbol its last call names, M e18/reld) is read whole.
 	 */
 	kgenome_cell_space_init(&sp, obj, base, size);
-	kgenome_diag_callees_init(&ce, &sp, obj->arch, 0, size);
+	/* what a callee writes is what the walk stored for its blocks (E15 step 2c): the walk is the one decode; none, and every callee is unknown, said */
+	{
+		wk = kgenome_diag_scan_walk(s);
+		const int have = wk && kgenome_diag_walk_ensure(wk, obj, base, size, 1);
+
+		if (!have)
+			kgenome_diag_note(s, s->led.status != KGENOME_OK ? s->led.status : KGENOME_NOMEM);
+		kgenome_diag_callees_init(&ce, have ? wk : NULL, obj->arch);
+		if (!have)
+			wk = NULL;
+		gw = wk ? kgenome_diag_walk_blocks(wk) : NULL;
+		/* F3 (E23): the instructions are the walk's, read from its trace while the walk is made (this route runs in the making, S4): no second decode */
+		if (wk)
+			(void)kgenome_diag_walk_hold(&sp, wk);
+		if (wk && (!gw || !gw->fn_made))
+			kgenome_diag_note(s, KGENOME_TRUNCATED);        /* (a walk with no functions: no site of this route is read, said) */
+	}
 	/* NULL is a valid, safe degraded state: every jcc then takes the demote fallback below,
 	 * same as before this fix - reported once, not a crash and not a silent wrong answer. */
 	{
@@ -359,198 +377,211 @@ void kgenome_diag_run_symbol(struct kgenome_diag_scan *s,
 		if (!pj)
 			kgenome_diag_note(s, room ? KGENOME_NOMEM : KGENOME_OVER_BUDGET);
 	}
-	for (j = 0; j < fg->n; j++) {
+	for (j = 0; gw && j < gw->n_b; j++) {
 		struct kgenome_cell_cur k;
 		struct kgenome_cell_insn in;
 		struct kgenome_diag_orgs w;
-		uint64_t lo, hi;
-		uint32_t r, npj = 0;
+		const uint32_t *fb;
+		uint64_t hi;
+		uint32_t r, npj = 0, m = 0, q;
 
-		lo = fns[j].off;         /* a file offset, as above */
-		if (lo >= size)
+		if (gw->b[j].fn != j)
+			continue;               /* (an entry block names itself) */
+		if (!(fb = kgenome_diag_walk_fn_blocks(wk, j, &m)) || !m) {
+			kgenome_diag_note(s, KGENOME_NOMEM);    /* (the index refused: said on the walk's ledger too) */
 			continue;
-		hi = lo + fns[j].len;
+		}
+		hi = gw->b[fb[m - 1u]].off + gw->b[fb[m - 1u]].len;     /* (the blocks are in address order) */
 		if (hi > size)
 			hi = size;
-
 		memset(&k, 0, sizeof k);
 		memset(&w, 0, sizeof w);
 		for (r = 0; r < 16u; r++)
 			w.reg[r].node = KGENOME_DIAG_ORG_NONE;
-		if (!kgenome_cell_seek(&k, lo, 0))
-			continue;
+		for (q = 0; q < m; q++) {
+			const uint64_t be = gw->b[fb[q]].off + gw->b[fb[q]].len;
 
-		while (k.at < hi && kgenome_cell_step(&k, &sp, &in)) {
-			uint64_t tva;
+			if (gw->b[fb[q]].off >= size || !kgenome_cell_seek(&k, gw->b[fb[q]].off, 0))
+				continue;
+			while (k.at < be && k.at < hi && kgenome_cell_step(&k, &sp, &in)) {
+				uint64_t tva;
 
-			/* A PATH REJOINS HERE: merge what an earlier forward jcc left waiting for this
-			 * address, before this address's own instruction is read at all. */
-			if (npj) {
-				uint32_t ji;
+				/* A PATH REJOINS HERE: merge what an earlier forward jcc left waiting for this
+				 * address, before this address's own instruction is read at all. */
+				if (npj) {
+					uint32_t ji;
 
-				for (ji = 0; ji < npj; ji++) {
-					if (pj[ji].at != in.at)
-						continue;
-					if (kgenome_diag_org_merge(&w, &pj[ji].w))
-						kgenome_diag_note(s, KGENOME_TRUNCATED);
-					pj[ji] = pj[--npj];
-					break;
-				}
-			}
-
-			/*
-			 * A CALL OR A TAIL JUMP TO AN IMPORT: the site is the
-			 * branch instruction's first byte (kgenome_diag_relcalls
-			 * decoded it once), the same convention as every other
-			 * route's node (kgenome_diag_hit.at). It was compared
-			 * through the hole's target, the NEXT instruction, and
-			 * the node sat there (LGC-1, lgfix1).
-			 */
-			if (in.op != KGENOME_CELL_CALL && in.op != KGENOME_CELL_JMP) {
-				kgenome_diag_org_step(&w, &in);
-				/*
-				 * A `ret` ENDS THE LINE, and the decoder writes no register for it, so nothing was
-				 * cleared. What follows in the same function is reached by a branch from earlier
-				 * in it, which this walk does not model: what is carried is reached, not shown -
-				 * the sweep's rule for the code after a jmp that no join reaches.
-				 *
-				 * A `jcc` IS A FORK: its OTHER side (the target) is a path this linear walk
-				 * never reads directly, so what it carries past the branch is only PROVEN
-				 * when the target side agrees - which is exactly the join above, run in
-				 * reverse: remember the live map at the target (pj[]), merged in once the
-				 * walk's own reading reaches it. SYM-BRANCH-1 (2026-11-12, fixed): a forward,
-				 * resolved target inside this function is tracked that way; anything this
-				 * walk cannot place a join for (backward, indirect, unresolved, or the small
-				 * table full) falls back to the same demote a ret gets - never silently
-				 * PROVEN past a fork it did not account for.
-				 */
-				if (in.op == KGENOME_CELL_RET)
-					kgenome_diag_org_demote(&w, 0xffffu);
-				if (in.op == KGENOME_CELL_JCC) {
-					int tracked = 0;
-
-					if (pj && !(in.flags & KGENOME_CELL_F_INDIRECT) &&
-					    in.target != KGENOME_BROKEN &&
-					    in.target > in.at && in.target < hi) {
-						uint32_t ji;
-
-						for (ji = 0; ji < npj; ji++)
-							if (pj[ji].at == in.target)
-								break;
-						if (ji < npj) {
-							if (kgenome_diag_org_merge(&pj[ji].w, &w))
-								kgenome_diag_note(s, KGENOME_TRUNCATED);
-							tracked = 1;
-						} else if (npj < SYM_JOIN_MAX) {
-							pj[npj].at = in.target;
-							pj[npj].w = w;
-							npj++;
-							tracked = 1;
-						} else {
+					for (ji = 0; ji < npj; ji++) {
+						if (pj[ji].at != in.at)
+							continue;
+						if (kgenome_diag_org_merge(&w, &pj[ji].w))
 							kgenome_diag_note(s, KGENOME_TRUNCATED);
+						pj[ji] = pj[--npj];
+						break;
+					}
+				}
+
+				/*
+				 * A CALL OR A TAIL JUMP TO AN IMPORT: the site is the
+				 * branch instruction's first byte (kgenome_diag_relcalls
+				 * decoded it once), the same convention as every other
+				 * route's node (kgenome_diag_hit.at). It was compared
+				 * through the hole's target, the NEXT instruction, and
+				 * the node sat there (LGC-1, lgfix1).
+				 */
+				if (in.op != KGENOME_CELL_CALL && in.op != KGENOME_CELL_JMP) {
+					kgenome_diag_org_step(&w, &in);
+					/*
+					 * A `ret` ENDS THE LINE, and the decoder writes no register for it, so nothing was
+					 * cleared. What follows in the same function is reached by a branch from earlier
+					 * in it, which this walk does not model: what is carried is reached, not shown -
+					 * the sweep's rule for the code after a jmp that no join reaches.
+					 *
+					 * A `jcc` IS A FORK: its OTHER side (the target) is a path this linear walk
+					 * never reads directly, so what it carries past the branch is only PROVEN
+					 * when the target side agrees - which is exactly the join above, run in
+					 * reverse: remember the live map at the target (pj[]), merged in once the
+					 * walk's own reading reaches it. SYM-BRANCH-1 (2026-11-12, fixed): a forward,
+					 * resolved target inside this function is tracked that way; anything this
+					 * walk cannot place a join for (backward, indirect, unresolved, or the small
+					 * table full) falls back to the same demote a ret gets - never silently
+					 * PROVEN past a fork it did not account for.
+					 */
+					if (in.op == KGENOME_CELL_RET)
+						kgenome_diag_org_demote(&w, 0xffffu);
+					if (in.op == KGENOME_CELL_JCC) {
+						int tracked = 0;
+
+						if (pj && !(in.flags & KGENOME_CELL_F_INDIRECT) &&
+						    in.target != KGENOME_BROKEN &&
+						    in.target > in.at && in.target < hi) {
+							uint32_t ji;
+
+							for (ji = 0; ji < npj; ji++)
+								if (pj[ji].at == in.target)
+									break;
+							if (ji < npj) {
+								if (kgenome_diag_org_merge(&pj[ji].w, &w))
+									kgenome_diag_note(s, KGENOME_TRUNCATED);
+								tracked = 1;
+							} else if (npj < SYM_JOIN_MAX) {
+								pj[npj].at = in.target;
+								pj[npj].w = w;
+								npj++;
+								tracked = 1;
+							} else {
+								kgenome_diag_note(s, KGENOME_TRUNCATED);
+							}
+						}
+						if (!tracked)
+							kgenome_diag_org_demote(&w, 0xffffu);
+					}
+					if (w.stk_cut) {
+						w.stk_cut = 0;
+						kgenome_diag_note(s, KGENOME_TRUNCATED);
+					}
+					note_symref(&w, rt, &in);
+					continue;
+				}
+				tva = in.at;            /* a file offset, both sides */
+				{
+					/* the first site at this address that has a node */
+					uint32_t a0 = 0, a1 = g.n;
+
+					while (a0 < a1) {
+						uint32_t mid = a0 + (a1 - a0) / 2u;
+
+						if (by_at[mid].at < tva)
+							a0 = mid + 1u;
+						else
+							a1 = mid;
+					}
+					i = g.n;
+					for (; a0 < g.n && by_at[a0].at == tva; a0++)
+						if (node_of[by_at[a0].idx] != 0xffffu) {
+							i = by_at[a0].idx;
+							break;
+						}
+				}
+				if (i < g.n) {
+					struct kgenome_diag_hit *h;
+					unsigned a;
+
+					h = kgenome_diag_hit_of(s, node_of[i]);
+					for (a = 0; a < 6u && h; a++) {
+						uint8_t role = sites[i].argrole[a];
+
+						if (role == KGENOME_DIAG_ROLE_NONE)
+							continue;
+						/* the origin map holds only what a
+						 * call RETURNED - this route states
+						 * provenance and nothing else - and how sure it is: a link
+						 * the walk reached but did not show is MAY (the same one
+						 * place that turns an origin into links as the sweep). */
+						kgenome_diag_org_link(s, h, &w, kgenome_diag_sysv_arg[a], role,
+								      KGENOME_DIAG_KIND_PRODUCED);
+						/*
+						 * AND WHICH SYMBOL IT NAMED, if the
+						 * relocation table said - see
+						 * KGENOME_DIAG_H_SYMREF. The first such
+						 * argument stands: a call takes one
+						 * object, and a second would be a
+						 * different relation wearing the
+						 * same word.
+						 */
+						if (!(h->bits & KGENOME_DIAG_H_SYMREF)) {
+							int32_t ad = 0;
+							uint32_t so =
+							  kgenome_diag_org_sym(&w,
+							    kgenome_diag_sysv_arg[a], &ad);
+
+							if (so) {
+								h->symref = so;
+								h->symadd = ad;
+								h->bits |= KGENOME_DIAG_H_SYMREF;
+							}
 						}
 					}
-					if (!tracked)
-						kgenome_diag_org_demote(&w, 0xffffu);
 				}
+				kgenome_diag_org_step(&w, &in);
+				/*
+				 * WHAT A CALL DID TO THE REGISTERS THE WALK CARRIES, which the step does not say: the decoder gives
+				 * a CALL no written register (X2: the comment here claimed the step cleared rax, and it cleared
+				 * nothing, so an origin survived every call that was not itself a capability). The answer is the
+				 * sweep's (kgenome_diag_org_call): a callee this object resolves by itself is read, any other
+				 * is unknown, and an unknown callee may have overwritten what the ABI lets it. A call that
+				 * carries a relocation has a hole where its displacement is, which decodes as `call next`, so
+				 * its target is not known and must not be read as the program counter being fetched.
+				 */
+				if (in.op == KGENOME_CELL_CALL)
+					kgenome_diag_org_call(&w, &ce, &in, in.target == in.at + in.len);
 				if (w.stk_cut) {
 					w.stk_cut = 0;
 					kgenome_diag_note(s, KGENOME_TRUNCATED);
 				}
-				note_symref(&w, rt, &in);
-				continue;
-			}
-			tva = in.at;            /* a file offset, both sides */
-			{
-				/* the first site at this address that has a node */
-				uint32_t a0 = 0, a1 = g.n;
-
-				while (a0 < a1) {
-					uint32_t mid = a0 + (a1 - a0) / 2u;
-
-					if (by_at[mid].at < tva)
-						a0 = mid + 1u;
+				/*
+				 * AND WHAT IT HANDS BACK, after the call's effect.
+				 * The result is the one thing a call does NOT
+				 * clobber, and writing it last is how both facts
+				 * are kept.
+				 */
+				if (i < g.n && node_of[i] != 0xffffu) {
+					if (kgenome_nucleo_call_hands_on(sites[i].cap, sites[i].name))
+						kgenome_diag_org_set(&w, KGENOME_CELL_REG_AX,
+								 node_of[i]);
 					else
-						a1 = mid;
+						kgenome_diag_org_clear(&w, KGENOME_CELL_REG_AX);
 				}
-				i = g.n;
-				for (; a0 < g.n && by_at[a0].at == tva; a0++)
-					if (node_of[by_at[a0].idx] != 0xffffu) {
-						i = by_at[a0].idx;
-						break;
-					}
-			}
-			if (i < g.n) {
-				struct kgenome_diag_hit *h;
-				unsigned a;
-
-				h = kgenome_diag_hit_of(s, node_of[i]);
-				for (a = 0; a < 6u && h; a++) {
-					uint8_t role = sites[i].argrole[a];
-
-					if (role == KGENOME_DIAG_ROLE_NONE)
-						continue;
-					/* the origin map holds only what a
-					 * call RETURNED - this route states
-					 * provenance and nothing else - and how sure it is: a link
-					 * the walk reached but did not show is MAY (the same one
-					 * place that turns an origin into links as the sweep). */
-					kgenome_diag_org_link(s, h, &w, kgenome_diag_sysv_arg[a], role,
-							      KGENOME_DIAG_KIND_PRODUCED);
-					/*
-					 * AND WHICH SYMBOL IT NAMED, if the
-					 * relocation table said - see
-					 * KGENOME_DIAG_H_SYMREF. The first such
-					 * argument stands: a call takes one
-					 * object, and a second would be a
-					 * different relation wearing the
-					 * same word.
-					 */
-					if (!(h->bits & KGENOME_DIAG_H_SYMREF)) {
-						int32_t ad = 0;
-						uint32_t so =
-						  kgenome_diag_org_sym(&w,
-						    kgenome_diag_sysv_arg[a], &ad);
-
-						if (so) {
-							h->symref = so;
-							h->symadd = ad;
-							h->bits |= KGENOME_DIAG_H_SYMREF;
-						}
-					}
-				}
-			}
-			kgenome_diag_org_step(&w, &in);
-			/*
-			 * WHAT A CALL DID TO THE REGISTERS THE WALK CARRIES, which the step does not say: the decoder gives
-			 * a CALL no written register (X2: the comment here claimed the step cleared rax, and it cleared
-			 * nothing, so an origin survived every call that was not itself a capability). The answer is the
-			 * sweep's (kgenome_diag_org_call): a callee this object resolves by itself is read, any other
-			 * is unknown, and an unknown callee may have overwritten what the ABI lets it. A call that
-			 * carries a relocation has a hole where its displacement is, which decodes as `call next`, so
-			 * its target is not known and must not be read as the program counter being fetched.
-			 */
-			if (in.op == KGENOME_CELL_CALL)
-				kgenome_diag_org_call(&w, &ce, &in, in.target == in.at + in.len);
-			if (w.stk_cut) {
-				w.stk_cut = 0;
-				kgenome_diag_note(s, KGENOME_TRUNCATED);
-			}
-			/*
-			 * AND WHAT IT HANDS BACK, after the call's effect.
-			 * The result is the one thing a call does NOT
-			 * clobber, and writing it last is how both facts
-			 * are kept.
-			 */
-			if (i < g.n && node_of[i] != 0xffffu) {
-				if (kgenome_nucleo_call_hands_on(sites[i].cap, sites[i].name))
-					kgenome_diag_org_set(&w, KGENOME_CELL_REG_AX,
-							 node_of[i]);
-				else
-					kgenome_diag_org_clear(&w, KGENOME_CELL_REG_AX);
 			}
 		}
 	}
+	/* A SITE NO WALK FUNCTION HOLDS was not read (its links are not looked for): said, never a silent OK (E23: an ET_REL function no relocation named was
+	 * not walked until E24 seeded the code sections, and its write lost its link with the scan OK; the rule stays for any site the walk does not hold) */
+	for (i = 0; gw && i < g.n; i++)
+		if (node_of[i] != 0xffffu && kgenome_cfg_obj_block_at(gw, sites[i].at) == KGENOME_CFG_NONE) {
+			kgenome_diag_note(s, KGENOME_TRUNCATED);
+			break;
+		}
 out:
 	kgenome_ledger_release(&s->led, held + (uint64_t)g.cap_n * sizeof *g.site);       /* what this route charged */
 	free(sites);

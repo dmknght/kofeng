@@ -31,6 +31,8 @@
 #include <kofcore.h>
 #include "../../kgenome_budget.h"
 
+struct kgenome_elf_tables;   /* the object's symbol records, genotype/image/elf_image.h */
+
 struct kgenome_pe_info;
 struct kgenome_pe_imptab;
 struct kgenome_elf_info;
@@ -72,6 +74,7 @@ struct kgenome_impsearch_req {
 	const struct kgenome_pe_info *pe;       /* a PE: its parsed header, and */
 	const struct kgenome_pe_imptab *imp;    /* the import table the caller already walked (kgenome_pe_imptab_build): not walked again */
 	const struct kgenome_elf_info *elf;     /* an ELF: its parsed header (the undefined FUNC / NOTYPE symbols of .dynsym) */
+	const struct kgenome_elf_tables *tables; /* an ELF: the object's symbol records, parsed once (kgenome_elf_tables_make); NULL: KGENOME_BAD_INPUT, never parsed here */
 	const char *const *names;               /* a rule's set: names already normalised by kgenome_impsearch_name */
 	uint32_t n_names;
 	struct kgenome_ledger *lg;
@@ -87,7 +90,8 @@ struct kgenome_impsearch_req {
  */
 uint32_t kgenome_impsearch_name(const char *dll, const char *func, uint32_t ordinal, char *out, uint32_t cap);
 
-/* Make the set from the request. KGENOME_OK, KGENOME_OVER_BUDGET (the ledger refused: state OVER_BUDGET, nothing held) or KGENOME_NOMEM. */
+/* Make the set from the request. KGENOME_OK, KGENOME_TRUNCATED (a walk stopped at its cap, KGENOME_ELF_DYNSYM_CAP: the set is held, state PARTIAL),
+ * KGENOME_OVER_BUDGET (the ledger refused: state OVER_BUDGET, nothing held) or KGENOME_NOMEM. */
 enum kgenome_status kgenome_impsearch_make(const struct kgenome_impsearch_req *rq, struct kgenome_impsearch *out);
 /* What `s` holds (n hashes of 8 bytes): the one place its size is said, read by whoever charged it. */
 static inline uint64_t kgenome_impsearch_bytes(const struct kgenome_impsearch *s)

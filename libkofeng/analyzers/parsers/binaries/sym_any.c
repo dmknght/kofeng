@@ -13,40 +13,29 @@
 #include "pe/pe_parse.h"
 #include "funcs.h"
 #include "../scripts/script_sym.h"
+#include <phenotype/diag_scan.h>
+#include <phenotype/diag_walk_sig.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static uint32_t kof_syms_declared(uint32_t format, const uint8_t *data, uint64_t data_n,
-			   const void *info);
+			   const void *info, const struct kgenome_elf_tables *tabs);
 
-static uint32_t kof_syms_build_with(uint32_t format, const uint8_t *data,
-			     uint64_t data_n, const void *info,
-			     const struct kgenome_pe_imptab *imports,
-			     uint8_t *out, uint32_t cap);
-
-uint32_t kof_syms_build(uint32_t format, const uint8_t *data, uint64_t data_n,
-			const void *info, uint8_t *out, uint32_t cap)
+uint32_t kof_syms_build(const struct kof_syms_req *rq, uint8_t *out, uint32_t cap)
 {
-	return kof_syms_build_with(format, data, data_n, info, NULL, out, cap);
-}
+	kof_buf b;
 
-static uint32_t kof_syms_build_with(uint32_t format, const uint8_t *data,
-			     uint64_t data_n, const void *info,
-			     const struct kgenome_pe_imptab *imports,
-			     uint8_t *out, uint32_t cap)
-{
-	kof_buf b = kof_buf_make(data, data_n);
-
-	if (!info || !out || cap < KOF_SYM_HDRLEN)
+	if (!rq || !rq->info || !out || cap < KOF_SYM_HDRLEN)
 		return 0;
-	if (format == KOF_FMT_ELF)
-		return kof_elf_syms(b, info, out, cap);
-	if (format == KOF_FMT_PE)
-		return kof_pe_syms_with(b, info, imports, out, cap);
-	/* A script: the names it calls - see script_sym.c. */
-	if (format == KOF_FMT_SCRIPT)
-		return kof_script_syms(b, info, out, cap);
+	b = kof_buf_make(rq->data, rq->data_n);
+	if (rq->format == KOF_FMT_ELF)
+		return kof_elf_syms(b, rq->info, rq->elf_tables, out, cap);
+	if (rq->format == KOF_FMT_PE)
+		return kof_pe_syms_with(b, rq->info, rq->imports, out, cap);
+	/* A script: the names it calls in ITS language, which is the object's subtype (PIPE-36b: the parse view keeps no copy) - see script_sym.c. */
+	if (rq->format == KOF_FMT_SCRIPT)
+		return kof_script_syms(b, rq->subtype, out, cap);
 	/* Any other format has no symbols to give, which a reader takes as a
 	 * count of zero - the same answer a stripped ELF gives. */
 	return 0;
@@ -113,28 +102,23 @@ static uint32_t syms_grow(syms_builder build, void *bctx, uint32_t decl, uint8_t
 	}
 }
 
-struct build_obj {
-	uint32_t format;
-	const uint8_t *data;
-	uint64_t data_n;
-	const void *info;
-	const struct kgenome_pe_imptab *imports;
-};
-
 static uint32_t build_obj_fn(void *ctx, uint8_t *out, uint32_t cap)
 {
-	const struct build_obj *o = ctx;
-
-	return kof_syms_build_with(o->format, o->data, o->data_n, o->info, o->imports, out, cap);
+	return kof_syms_build((const struct kof_syms_req *)ctx, out, cap);
 }
 
-uint32_t kof_syms_build_grow(uint32_t format, const uint8_t *data, uint64_t data_n,
-			     const void *info,
-			     const struct kgenome_pe_imptab *imports,
-			     uint8_t **buf, uint32_t *cap, uint32_t *passes)
+/* TODO(owner-decided, 2026-12-06): this block is a COPY of the object's names (the matcher's input for SYM_IMP / SYM_EXP), kept for now
+ * (owner: "match sym imp, exp tạm thời giữ lại copy nhưng phải có comment và phương pháp xử lý sau khi thay đổi"). It is the one place
+ * name bytes are copied in a scan. After the change (with the region redesign, DESIGN_REGION_VERDICT_LOOKUP_2026-12-06.md): the match
+ * reads each name in place through its extent (offset, length), per record, the library and the attributes from the record's fields,
+ * and no block is built; tests/sigs are re-checked then (SPEC fix_pipe P4-NAME). */
+uint32_t kof_syms_build_grow(const struct kof_syms_req *rq, uint8_t **buf, uint32_t *cap, uint32_t *passes)
 {
-	struct build_obj o = { format, data, data_n, info, imports };
-	uint32_t decl = kof_syms_declared(format, data, data_n, info);
+	uint32_t decl;
+
+	if (!rq)
+		return 0;
+	decl = kof_syms_declared(rq->format, rq->data, rq->data_n, rq->info, rq->elf_tables);
 
 	/* A PE's imports are counted by the table the caller already built (not
 	 * re-derived here) and ADDED to whatever kof_syms_declared knows from the
@@ -142,12 +126,12 @@ uint32_t kof_syms_build_grow(uint32_t format, const uint8_t *data, uint64_t data
 	 * replace the other. Exports still are not known up front. Saturating: a
 	 * file would need to be implausibly large for this to wrap, but a sizing
 	 * hint never gets to claim more than fits in uint32_t. */
-	if (format == KOF_FMT_PE && imports) {
-		uint32_t add = imports->n;
+	if (rq->format == KOF_FMT_PE && rq->imports) {
+		uint32_t add = rq->imports->n;
 
 		decl = decl > 0xffffffffu - add ? 0xffffffffu : decl + add;
 	}
-	return syms_grow(build_obj_fn, &o, decl, buf, cap, passes);
+	return syms_grow(build_obj_fn, (void *)(uintptr_t)rq, decl, buf, cap, passes);
 }
 
 struct build_script {
@@ -183,12 +167,12 @@ uint32_t kof_syms_build_grow_script(kof_script_names_fn feed, void *feed_user, u
  * block until the builder says it was not cut.
  */
 static uint32_t kof_syms_declared(uint32_t format, const uint8_t *data, uint64_t data_n,
-			   const void *info)
+			   const void *info, const struct kgenome_elf_tables *tabs)
 {
 	if (!info)
 		return 0;
 	if (format == KOF_FMT_ELF)
-		return kof_elf_syms_declared(kof_buf_make(data, data_n), info);
+		return kof_elf_syms_declared(kof_buf_make(data, data_n), info, tabs);
 	if (format == KOF_FMT_PE)
 		return kgenome_pe_coff_count(kof_buf_make(data, data_n), info);
 	return 0;
@@ -326,6 +310,17 @@ int kof_func_name(const struct kgenome_func *f, const uint8_t *blk, uint32_t n,
 	return 0;
 }
 
+int kof_entry_name(const struct kgenome_func_set *names, uint64_t entry, const uint8_t *sym, uint32_t sym_n,
+		   const uint8_t *data, uint64_t data_n, char *out, size_t cap)
+{
+	const uint32_t i = names ? kgenome_funcs_start(names, entry) : KGENOME_FUNCS_NONE;
+
+	if (i != KGENOME_FUNCS_NONE && i < names->n)
+		return kof_func_name(&names->v[i], sym, sym_n, data, data_n, out, cap);
+	kof_fcn_name(entry, out, cap);
+	return 0;
+}
+
 /* KNOWN DEFECT MTN-NAME-2 (2026-11-26, M) [sev M]: a hashed piece outside every function gets no name.
  * Trigger: CODE bytes before .text or between bodies (s00ae: 426 of 722 hashed units, e.g. off 0x270). Effect: the Blocks row
  * and kofexaminer --blocks show no func=. Reproducer: kofexaminer --blocks --db build/release/databases on the s00ae copy in
@@ -350,7 +345,12 @@ int kof_unit_name(const struct kof_unit_name_req *rq, char *out, size_t cap)
 		blk.kind = KGENOME_FN_SCRIPT;
 		return kof_func_name(&blk, NULL, 0, rq->data, rq->data_n, out, cap);
 	}
-	if (rq->fs && rq->fs->n && (i = kgenome_funcs_at(rq->fs, rq->off)) != KGENOME_FUNCS_NONE && i < rq->fs->n)
-		return kof_func_name(&rq->fs->v[i], rq->sym, rq->sym_n, rq->data, rq->data_n, out, cap);
+	/* THE HOLDER OF A PIECE IS THE WALK'S FUNCTION (E29, E26-UNITNAME-TABLE fixed; owner: function = the walk's object block, the table only maps NAMES on
+	 * the viewer): the entry block of the walk block that holds the piece (kgenome_diag_walk_fn_of), named by the one naming (kof_entry_name: the table's
+	 * entry at that offset, or fcn_<offset>). No walk of these bytes, or no walk block holds the piece (bytes no path reached): no holder, no name.
+	 * tests/unit/mutation_units.c unit_name_walk. */
+	if (rq->wk && kgenome_diag_walk_is_of(rq->wk, rq->data, rq->data_n) &&
+	    (i = kgenome_diag_walk_fn_of(rq->wk, rq->off)) != KGENOME_CFG_NONE)
+		return kof_entry_name(rq->fs, kgenome_diag_walk_blocks(rq->wk)->b[i].off, rq->sym, rq->sym_n, rq->data, rq->data_n, out, cap);
 	return 0;
 }

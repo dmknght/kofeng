@@ -606,8 +606,6 @@ static const struct adv_known KNOWN[] = {
 	{ "ADV-A5e", "ADV-ISASWITCH" },
 	/* KNOWN DEFECT ADV-ISASWITCH (2026-12-01, M): row ADV-A5f pins it */
 	{ "ADV-A5f", "ADV-ISASWITCH" },
-	/* KNOWN DEFECT ADV-ALIGN (2026-12-01, M): row ADV-A6 pins it */
-	{ "ADV-A6", "ADV-ALIGN" },
 };
 
 int main(int argc, char **argv)

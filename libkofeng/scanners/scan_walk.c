@@ -530,9 +530,10 @@ static void tree_report(struct walk *w, const struct layer *cur,
 		kof_buf ob = kof_src_buf(cur->src);
 
 		/* What the producer declared this object is to be read
-		 * with, passed on rather than rebuilt by the host -
-		 * see kof_result.syms. */
-		res->syms = kof_src_syms_of(cur->src, &res->n_syms);
+		 * with, or the block the engine completed for it, passed on
+		 * in place rather than rebuilt by the host - see
+		 * kof_result.syms and kof_scan_result_syms. */
+		res->syms = kof_scan_result_syms(w->sc, cur->src, &res->n_syms);
 		res->fixed = kof_src_fixed_of(cur->src, &res->n_fixed);
 		/* The packer of THIS object as two values - the name the
 		 * module that opened it declared, and the version it read

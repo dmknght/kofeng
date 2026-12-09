@@ -112,6 +112,7 @@ struct kof_scanner {
 	struct kof_scan_cache cache;   /* views and decompressor states, kept for the scanner */
 	struct kof_scan_match match;   /* the matchers' state */
 	struct kof_scan_syms syms;   /* the symbol block's allocations */
+	struct kof_scan_store store; /* the object's store: rows per object (oc_store_reset), capacity per scanner (oc_store_free) */
 	struct kof_scan_diag diag;   /* the diagnose pools */
 };
 

@@ -296,7 +296,15 @@ static void h5(int c64)
 			rq.info = &p.info;
 			rq.bud = &bud;
 			rq.rep = &p.rep;
-			p.e = kgenome_emu_unp_run_pe(&rq);
+			{
+				struct kgenome_pe_imptab imp;
+
+				/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+				kgenome_pe_imptab_build_led(kof_buf_make(rq.file, rq.n), rq.info, &imp, NULL);
+				rq.imports = &imp;
+				p.e = kgenome_emu_unp_run_pe(&rq);
+				kgenome_pe_imptab_free(&imp);
+			}
 			p.stop = p.e ? kgenome_emu_last_stop(p.e) : p.rep.stop;
 		}
 		CKR(p.e && rd32(p.e, D(0)) == 0x600d, "%s PE %s: not loaded and run as Windows would (machine %d, stop %s)", mname(c64),

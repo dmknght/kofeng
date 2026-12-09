@@ -58,8 +58,13 @@ const struct kof_parser *kof_inspect_identify(kof_buf, struct kof_obj_ctx *,
 						   void **view_out);
 
 /* Free a view identify or declare handed back - its tables first, for the formats whose
- * view owns any (zip, pdf). `fmt` is what they answered, NULL when there is no view. */
-void kof_inspect_free(const struct kof_parser *fmt, void *view);
+ * view owns any (zip, pdf). `fmt` is what they answered, NULL when there is no view. `ctx` is the
+ * context they filled (NULL: none): the object's symbol records they made (ctx->obj.tables) go with it. */
+void kof_inspect_free(const struct kof_parser *fmt, void *view, struct kof_obj_ctx *ctx);
+
+/* The object's tables, gathered once after its description is known (identify and declare call it; a caller that replaces the description
+ * calls it again after kof_inspect_free): an ELF's symbol records on ctx->obj.tables, as the scanner's oc_tables makes them. */
+void kof_inspect_tables(kof_buf buf, struct kof_obj_ctx *ctx);
 
 /* The subtype in the format's own vocabulary - ET_EXEC, DLL - or NULL. A number
  * would be no use: the same value means REL for an ELF and DLL for a PE. */

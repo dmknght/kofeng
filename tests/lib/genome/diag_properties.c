@@ -27,6 +27,8 @@
  */
 #include "../../fuzz/diag/diag_seed.h"
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
+#include "../../reltab_hold.h"
 
 static uint64_t mix(uint64_t h, uint64_t v)
 {
@@ -135,6 +137,8 @@ static uint64_t bin_sig(const uint8_t *img, size_t n, int pe, int et_rel)
 	memset(&in, 0, sizeof in);
 	in.budget = &bud;
 	in.lineage_stages = KGENOME_LINEAGE_S_ALL;
+	in.imports = imptab_hold(&o, img, n);   /* the PE's one import table, as the engine hands it (PIPE-2) */
+	in.relocs = reltab_hold(&o, img, n);    /* the ELF's one CODE relocation table, as the engine hands it (PIPE-6) */
 	s = kgenome_diag_scan_with_inputs(&o, img, n, KGENOME_DIAG_RUN_ALL, &in);
 	if (!s)
 		return 3;
@@ -344,7 +348,8 @@ static void p2(void)
 		memset(&ei, 0, sizeof ei); itab_elf(&ei);
 		CK(kgenome_elf_image_parse(kof_buf_make(img, n), itab_elf(&ei), &o));
 		o.file_header = &ei;
-		s = kgenome_diag_scan_with(&o, img, n, KGENOME_DIAG_RUN_SYSCALL);
+		s = kgenome_diag_scan_with_inputs(&o, img, n, KGENOME_DIAG_RUN_SYSCALL,
+						  &(const struct kgenome_diag_inputs){ .relocs = reltab_hold(&o, img, n) });   /* PIPE-6 */
 		CK(s != NULL);
 		if (s) {
 			b = bag(s, &cnt);
@@ -432,6 +437,7 @@ static void p3_p4(void)
 		memset(&in, 0, sizeof in);
 		in.walk = wk;
 		in.lineage_stages = KGENOME_LINEAGE_S_ALL;
+		in.relocs = reltab_hold(&o, img, n);    /* the ELF's one CODE relocation table (PIPE-6) */
 		s = kgenome_diag_scan_with_inputs(&o, img, n, KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE, &in);
 		CK(s != NULL);
 		if (s) {
@@ -486,6 +492,7 @@ static uint64_t walk_sig(const uint8_t *img, size_t n, int cap, uint32_t *nodes,
 	memset(&in, 0, sizeof in);
 	in.walk = wk;
 	in.lineage_stages = KGENOME_LINEAGE_S_ALL;
+	in.relocs = reltab_hold(&o, img, n);    /* the ELF's one CODE relocation table (PIPE-6) */
 	s = kgenome_diag_scan_with_inputs(&o, img, n, KGENOME_DIAG_RUN_ALL, &in);
 	*had_trace = !kgenome_diag_walk_capped(wk);
 	if (s) {

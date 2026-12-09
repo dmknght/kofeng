@@ -268,6 +268,34 @@ struct kgenome_cell_insn {
 uint64_t kgenome_cell_slot_of(const struct kgenome_cell_insn *in, int wide, uint64_t gotbase);
 
 /*
+ * ONE CALL OR JMP, AS THE SLOT AND STUB QUESTIONS READ IT (E2, 2026-12-07; owner: "báo với engine và dùng lại kết quả"): what of the instruction
+ * kgenome_cell_slot_of and kgenome_cell_plt_at read, taken from it once (kgenome_cell_xfer_of), so a table of these - the walk's (kgenome_diag_walk_xfers)
+ * - answers the same questions without the instruction. Those two are these over an instruction: one rule. `mem` says how the memory operand of an
+ * indirect transfer names its address (KGENOME_CELL_XM_*), `disp` its displacement; `target_va` is a direct transfer's target, KGENOME_BROKEN otherwise.
+ */
+#define KGENOME_CELL_XM_NONE  0u        /* no memory operand: a register, or a direct transfer */
+#define KGENOME_CELL_XM_RIP   1u        /* [rip+disp] */
+#define KGENOME_CELL_XM_ABS   2u        /* [disp]: no base register */
+#define KGENOME_CELL_XM_BX    3u        /* [ebx+disp]: the i386 GOT register when the object's lowest slot says where it points */
+#define KGENOME_CELL_XM_OTHER 4u        /* any other base, an index, or fs:/gs: (thread data): no fixed slot */
+
+struct kgenome_cell_xfer {
+	uint64_t at, at_va;
+	uint64_t target_va;
+	int64_t  disp;
+	uint8_t  op;                    /* KGENOME_CELL_CALL or KGENOME_CELL_JMP */
+	uint8_t  len;
+	uint8_t  flags;                 /* the instruction's flags (KGENOME_CELL_F_INDIRECT) */
+	uint8_t  mem;                   /* KGENOME_CELL_XM_* */
+	uint32_t pad_;
+};
+
+/* `in` as a transfer: 1 for a call or a jmp (filled), 0 for anything else. */
+int kgenome_cell_xfer_of(const struct kgenome_cell_insn *in, struct kgenome_cell_xfer *x);
+/* The slot a transfer goes through (kgenome_cell_slot_of's rule), or KGENOME_BROKEN. */
+uint64_t kgenome_cell_xfer_slot(const struct kgenome_cell_xfer *x, int wide, uint64_t gotbase);
+
+/*
  * THE CALLS THAT GO THROUGH AN IMPORT TABLE - what a reader of an ELF's PLT/GOT or a PE's IAT has to decide for every instruction, and the one place
  * that decides it. The ELF import route (diag_elfimp.c) and the call-name table (callnames.c) both read the same code for the same thing, a `call`/`jmp`
  * through a slot that the loader fills; each keeps its own import list (the route only the names the vocabulary has a word for, the table every named
@@ -317,5 +345,11 @@ void kgenome_cell_plt_ready(struct kgenome_cell_plt *p, const struct kgenome_elf
 void kgenome_cell_plt_reset(struct kgenome_cell_plt *p);
 /* One instruction (NULL resets). Returns the kind; `out` is filled for a STUB or a SLOT. */
 int kgenome_cell_plt_at(struct kgenome_cell_plt *p, const struct kgenome_cell_insn *in, struct kgenome_cell_plt_site *out);
+/* The same question of a transfer a table kept (kgenome_cell_plt_at asks it of every call and jmp it is fed). `endbr` 1: an `endbr` at
+ * [endbr_at, endbr_at + 4), address endbr_va, ends where the transfer begins (a table's reader asks kgenome_cell_plt_endbr_at and the walk's starts). */
+int kgenome_cell_plt_xfer(const struct kgenome_cell_plt *p, const struct kgenome_cell_xfer *x, int endbr, uint64_t endbr_at, uint64_t endbr_va,
+			  struct kgenome_cell_plt_site *out);
+/* The four bytes at file offset `off` are an `endbr64` / `endbr32`. */
+int kgenome_cell_plt_endbr_at(const struct kgenome_cell_plt *p, uint64_t off);
 
 #endif /* KGENOME_CELL_H */

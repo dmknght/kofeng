@@ -127,7 +127,6 @@ static uint32_t pe_resolve_scan(const struct kof_obj_ctx *ctx, uint32_t mask,
  */
 int kof_pe_parse(kof_buf file, struct kgenome_pe_info *info, struct kof_obj_ctx *ctx)
 {
-	struct kgenome_obj obj;
 	int ok;
 
 	if (!info || !ctx)
@@ -135,9 +134,7 @@ int kof_pe_parse(kof_buf file, struct kgenome_pe_info *info, struct kof_obj_ctx 
 	/* Cleared on the way in, as the genome parse used to: a failed
 	 * identification must not leave a resolver from a previous file. */
 	ctx->resolve_scan = 0;
-	kof_genome_obj(ctx, &obj);
-	ok = kgenome_pe_image_parse(file, info, &obj);
-	kof_genome_obj_store(ctx, &obj);
+	ok = kgenome_pe_image_parse(file, info, &ctx->obj);       /* the lib writes the descriptor in place: one carrier (kofctx.h) */
 	if (ok)
 		ctx->resolve_scan = pe_resolve_scan;
 	return ok;

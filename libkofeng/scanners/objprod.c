@@ -8,6 +8,7 @@
 #include "scan_int.h"
 #include "objctx_int.h"
 #include <phenotype/diag_scan.h>
+#include <genotype/image/elf_image.h>
 #include "objprod.h"
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,10 @@ struct kof_prod {
 	struct kgenome_diag_apihash_set   *apihash;
 	/* The parent's import set (oc_impsearch), adopted by the view: an import set is the parent's, the view's bytes moved */
 	struct kgenome_impsearch *impsearch;
+	/* The parent's symbol records (oc_tables, fix_pipe package 8), adopted by the view: the records are the parent's file's, the view is not
+	 * parsed again (its header is the parent's over bytes that moved). A view reads values from them, no name (R: the view's symbol block is the
+	 * parent's, declared; its library spans are declared; embed does not open a view). */
+	struct kgenome_elf_tables *tables;
 	/* The routes the graph was made by (sc->obj.diag.run): it goes with the graph, or a view's nucleo gate would read a
 	 * graph without knowing what made it (objctx_diag_gate.c). */
 	unsigned run;
@@ -50,6 +55,10 @@ void kof_prod_unref(struct kof_prod *p)
 	if (p->impsearch) {
 		kgenome_impsearch_free(p->impsearch, NULL);
 		free(p->impsearch);
+	}
+	if (p->tables) {
+		kgenome_elf_tables_free(p->tables, NULL);
+		free(p->tables);
 	}
 	free(p->bits);
 	free(p->n_bind);
@@ -123,6 +132,11 @@ static struct kof_prod *prod_take(struct kof_scanner *sc)
 		oc_scan_release(sc, kgenome_impsearch_bytes(p->impsearch));
 		sc->obj.impsearch = NULL;
 	}
+	if (sc->obj.tables && !sc->cur.prod_borrowed) {
+		p->tables = sc->obj.tables;             /* moved, as the import set: the scanner's charge goes back now, the product holds the records */
+		oc_scan_release(sc, kgenome_elf_tables_bytes(p->tables));
+		sc->obj.tables = NULL;
+	}
 	if (sc->obj.diag.apihash && !sc->cur.prod_borrowed) {
 		p->apihash = sc->obj.diag.apihash;
 		if (!p->src && sc->cur.src)
@@ -187,6 +201,8 @@ void kof_prod_adopt(struct kof_scanner *sc, const struct kof_prod *p)
 	sc->obj.diag.apihash = p->apihash;
 	sc->obj.impsearch = p->impsearch;
 	sc->obj.latch[KOF_OL_IMPSEARCH] = 1;    /* the parent's: not made again from the view's bytes */
+	sc->obj.tables = p->tables;
+	sc->obj.latch[KOF_OL_TABLES] = 1;       /* the parent's records: not parsed again from the view's bytes (oc_tables) */
 	sc->cur.prod_borrowed = 1;
 }
 
@@ -197,6 +213,7 @@ void kof_prod_unadopt(struct kof_scanner *sc)
 	sc->obj.diag.graph = NULL;
 	sc->obj.diag.apihash = NULL;
 	sc->obj.impsearch = NULL;
+	sc->obj.tables = NULL;
 	sc->cur.prod = NULL;
 	sc->cur.prod_borrowed = 0;
 }

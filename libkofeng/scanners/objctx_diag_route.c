@@ -8,6 +8,7 @@
 
 #include <kofmod/elf.h>
 #include <phenotype/diag_scan.h>
+#include <phenotype/diag_walk_sig.h>
 
 #include "objctx_int.h"
 
@@ -58,20 +59,11 @@ unsigned oc_diag_servable(const struct kof_obj_ctx *ctx)
 {
 	if (oc_text_served(ctx))                /* a script whose language has a table of names */
 		return KGENOME_DIAG_RUN_TEXT;
-	if (ctx->format == KOF_FMT_PE)
-		return KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_APIHASH;
-	if (ctx->format == KOF_FMT_ELF) {
-		const struct kgenome_elf_info *ei = kof_elf(ctx);
+	{
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
 
-		if (!ei || !ei->valid)
-			return 0;
-		/* By the object's kind (elf_kind.c): an object file or a module, or one that asks for an interpreter, has
-		 * its calls named by symbols; a static program is served by the syscall route too. */
-		if (kgenome_elf_kind_relocatable(ei->kind) || kgenome_elf_kind_interp(ei->kind))
-			return KGENOME_DIAG_RUN_SYMBOL;
-		return KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_SYSCALL;
+		return r && r->servable ? r->servable(ctx) : 0;
 	}
-	return 0;
 }
 
 /*
@@ -110,4 +102,67 @@ static unsigned analysis_runs(unsigned analysis)
 unsigned oc_diag_routes(const struct kof_diag *d, const struct kof_obj_ctx *ctx)
 {
 	return analysis_runs(d->analysis) & oc_diag_servable(ctx);
+}
+
+/* THE ROUTES THE OPEN DIAGNOSES DECLARED, where the file offers them (and EMULATE for one written for it); with `author`, every route the format serves
+ * (an explain caller, or a form whose gate waits for the analysis: oc_diag_gate_defer). The UNION, because the database decides together - one diagnose
+ * asking is reason enough to run it - and the lineage follows the routes that make nodes. */
+unsigned oc_diag_run_of(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, int author)
+{
+	unsigned run = 0;
+	uint32_t i;
+
+	for (i = 0; i < sc->eng->n_diag; i++) {
+		if (!oc_diag_gate_open(sc, ctx, i))      /* a diagnose whose signs are absent asks for no route - see diag_gates, objctx_diag.c */
+			continue;
+		run |= oc_diag_routes(&sc->eng->diag[i], ctx);
+		if (sc->eng->diag[i].analysis & KOF_DIAG_USES_EMU)
+			run |= KGENOME_DIAG_RUN_EMULATE;
+	}
+	if (sc->diag.explain || author)
+		run |= oc_diag_author_routes(ctx);
+	if (run & (KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_APIHASH))
+		run |= KGENOME_DIAG_RUN_LINEAGE;
+	return run;
+}
+
+/* WHAT A DIAGNOSE SCAN OF THIS OBJECT COULD RUN, known before the walk is made (E2b): who asks, and when, is not (a rule in any stage, the verdict, a
+ * form's gate), but what it would run is - the open gates and whether a form could defer. A superset of the routes oc_diag_ready runs, so a table the
+ * scan reads is never missing; nothing open, nothing made. */
+unsigned oc_diag_run_bound(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	if (!sc->eng || !sc->eng->n_diag)
+		return 0;
+	return oc_diag_run_of(sc, ctx, sc->obj.diag.author || oc_diag_form_may_defer(sc, ctx));
+}
+
+/*
+ * THE ROUTES THE WALK RUNS WHILE IT IS MADE (E22, S4; owner: "chỉ đi 1 lần, decode 1 lần và phân tích 1 lần. Lưu vào engine rồi tái sử dụng"): the static
+ * syscall and symbol routes a diagnose scan of the object could run (oc_diag_run_bound) run INSIDE the walk's making, while its instructions are in hand, on
+ * the object's inputs (its code relocations `relocs`, a PE's import table, the capabilities the node table keeps) and under the scanner's room, charged as it
+ * is taken (oc_ledger_account); the diagnose scan adopts what they made (kgenome_diag_scan_with_inputs). Registered once, before the walk is made (oc_walk).
+ */
+void oc_walk_routes(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kgenome_elf_relocs *relocs)
+{
+	const unsigned bound = oc_diag_run_bound(sc, ctx) & (KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL);
+	struct kgenome_diag_walk_routes r;
+	const kof_buf b = oc_mc(ctx)->data;
+	uint16_t *keep;
+
+	memset(&r, 0, sizeof r);
+	r.relocs = relocs;              /* (registered with no route too: the walk's seeds of a relocatable object read the object's one CODE table, E23) */
+	if (!bound) {
+		(void)kgenome_diag_walk_routes(sc->obj.diag.walk, &r);
+		return;
+	}
+	r.run = bound;
+	r.imports = (sx_routine_of(ctx->format) && sx_routine_of(ctx->format)->import_table && ctx->file_header)
+		    ? oc_pe_imports(sc, ctx) : NULL;
+	r.keep_caps = keep = oc_diag_keep_caps(sc, &r.n_keep_caps);
+	kgenome_budget_default(&r.budget, b.n, kgenome_diag_code_bytes(&ctx->obj, b.n));
+	r.budget.max_bytes = oc_lib_allow(oc_scan_room(sc));
+	r.budget.led_account = oc_ledger_account;
+	r.budget.led_account_user = sc;
+	(void)kgenome_diag_walk_routes(sc->obj.diag.walk, &r);
+	free(keep);         /* (the walk keeps its own copy) */
 }

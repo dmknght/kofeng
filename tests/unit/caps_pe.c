@@ -98,10 +98,14 @@ static unsigned alloc_after(unsigned rounds, unsigned round_iters,
 	for (q = 0; q < np && !s; q++)
 		if (pl[q].sniff && pl[q].sniff(buf) &&
 		    pl[q].parse && pl[q].parse(buf, view, &ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 
-			kof_genome_obj(&ctx, &gobj);
-			s = kgenome_diag_scan_with(&gobj, img, len, KGENOME_DIAG_RUN_APIHASH);
+			struct kgenome_diag_inputs in;
+
+			gobj = &(&ctx)->obj;
+			memset(&in, 0, sizeof in);
+			in.imports = imptab_hold(gobj, img, len);       /* the PE's one import table, as the engine hands it (PIPE-2) */
+			s = kgenome_diag_scan_with_inputs(gobj, img, len, KGENOME_DIAG_RUN_APIHASH, &in);
 			view_rel(&ctx, view);
 		}
 	c = cf_count_cap(s, KGENOME_NUCLEO_ALLOC_EXEC);
@@ -295,6 +299,42 @@ static struct imp_walk walk_imports(uint64_t len, const char *want_dll,
 	return w;
 }
 
+/*
+ * THE CAPPED TABLE IS CHARGED (RP-L1), checked on the table itself (fix_pipe P5): ledger_outside measured "heap outside the ledger" on a
+ * 150000-entry table; under the temporary cap the table is 2048 entries (48 KiB), which that measure no longer resolves (a mutant that
+ * never charges the table passed it, M 2026-12-06). So: build the table on a ledger and read the ledger back - every byte of its
+ * capacity charged while it lives, all of it given back when it is freed.
+ */
+static int imptab_charged(uint64_t len)
+{
+	struct kof_obj_ctx ctx;
+	const struct kof_parser *pl;
+	uint32_t np, q;
+	kof_buf buf;
+	int good = 0;
+
+	memset(view, 0, sizeof view);
+	memset(&ctx, 0, sizeof ctx);
+	buf.p = img;
+	buf.n = len;
+	pl = kof_parser_list(&np);
+	for (q = 0; q < np; q++)
+		if (pl[q].sniff && pl[q].sniff(buf) && pl[q].parse && pl[q].parse(buf, view, &ctx)) {
+			struct kgenome_ledger led;
+			struct kgenome_pe_imptab t;
+
+			kgenome_ledger_init(&led, 1u << 30);
+			kgenome_pe_imptab_build_led(buf, kof_pe(&ctx), &t, &led);
+			good = t.n == KGENOME_PE_IMPEXP_CAP && led.used > 0 &&
+			       led.used == (uint64_t)t.cap * sizeof *t.v + (uint64_t)t.cap_dll * sizeof *t.dll;
+			kgenome_pe_imptab_free(&t);
+			good &= led.used == 0;
+			view_rel(&ctx, view);
+			break;
+		}
+	return good;
+}
+
 static void imports(void)
 {
 	struct imp_walk w;
@@ -317,20 +357,30 @@ static void imports(void)
 	w = walk_imports(len, "kernel32.dll", "VirtualAlloc");
 	CK(w.saw_last_fn && w.st == KGENOME_OK);
 
-	/* thunks: the 4096th import of the first DLL, and the 4097th */
-	len = pe32_imports(img, sizeof img, 1, 4096, NULL, "VirtualAlloc");
+	/*
+	 * THE TEMPORARY CAP (KGENOME_PE_IMPEXP_CAP, owner 2026-12-06: 2048 imports): the 2048th import is read whole; the 2049th is
+	 * not, and the walk SAYS so (KGENOME_TRUNCATED), which IMP_MAX_THUNKS never did. These rows were 4096 / 4097 = whole and OK
+	 * until the cap (the old IMP_MAX_THUNKS boundary, then inside the thunk budget).
+	 */
+	len = pe32_imports(img, sizeof img, 1, KGENOME_PE_IMPEXP_CAP, NULL, "VirtualAlloc");
 	w = walk_imports(len, NULL, "VirtualAlloc");
-	CK(w.n == 4096 && w.saw_last_fn);
-	len = pe32_imports(img, sizeof img, 1, 4097, NULL, "VirtualAlloc");
+	CK(w.n == KGENOME_PE_IMPEXP_CAP && w.saw_last_fn && w.st == KGENOME_OK);
+	len = pe32_imports(img, sizeof img, 1, KGENOME_PE_IMPEXP_CAP + 1u, NULL, "VirtualAlloc");
 	w = walk_imports(len, NULL, "VirtualAlloc");
-	CK(w.saw_last_fn && w.n == 4097 && w.st == KGENOME_OK);   /* was IMP_MAX_THUNKS */
+	CK(!w.saw_last_fn && w.n == KGENOME_PE_IMPEXP_CAP && w.st == KGENOME_TRUNCATED);
+	CK(imptab_charged(len));         /* the 2049-import fixture: the capped table is charged, then given back */
+	/* the cap is on the whole directory, not one DLL's: 1950 imports of the first DLL and one of each of 99 more is 2049 */
+	len = pe32_imports(img, sizeof img, 100, 1950, NULL, NULL);
+	w = walk_imports(len, NULL, NULL);
+	CK(w.n == KGENOME_PE_IMPEXP_CAP && w.st == KGENOME_TRUNCATED);
 
 	/*
 	 * THE NEW BOUNDARY: a hostile directory. 200 descriptors, every one pointing
 	 * at descriptor 0's table of 3000 thunks - 600000 thunks to read from a file
 	 * of ~60 KB, which holds 15000 pointer-sized words. The walk stops at the
-	 * budget (file bytes / 4), says KGENOME_TRUNCATED, and costs what the FILE
-	 * costs and not what the directory claims.
+	 * budget (file bytes / 4) or at the cap (KGENOME_PE_IMPEXP_CAP), whichever
+	 * comes first, says KGENOME_TRUNCATED, and costs what the FILE costs and not
+	 * what the directory claims.
 	 */
 	{
 		const unsigned hdr = 0x400;
@@ -343,7 +393,7 @@ static void imports(void)
 		}
 		w = walk_imports(len, NULL, "no_such_function");
 		CK(w.st == KGENOME_TRUNCATED);
-		CK(w.n > 3000u && w.n <= len / 4u);
+		CK(w.n >= 2048u && w.n <= len / 4u && w.n <= KGENOME_PE_IMPEXP_CAP);
 	}
 }
 

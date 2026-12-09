@@ -62,6 +62,8 @@ int main(int argc, char **argv)
 	int quiet = 0;
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;
+	struct kgenome_pe_imptab imp;
+	struct kgenome_elf_relocs rel;
 	struct kgenome_diag_scan *s;
 	struct kgenome_diag_lineage_stats st;
 	struct timespec t0, t1;
@@ -108,6 +110,18 @@ int main(int argc, char **argv)
 	}
 	memset(&in, 0, sizeof in);
 	in.lineage_stages = stages;
+	/* a PE's one import table, made by its owner and handed over (PIPE-2: the scan builds none of its own) */
+	memset(&imp, 0, sizeof imp);
+	if (obj.format == KGENOME_FMT_PE) {
+		kgenome_pe_imptab_build_led(kof_buf_make(b, (uint64_t)n), &pi, &imp, NULL);
+		in.imports = &imp;
+	}
+	/* an ELF's one CODE relocation table, made by its owner and handed over (PIPE-6: the scan builds none of its own) */
+	memset(&rel, 0, sizeof rel);
+	if (obj.format == KGENOME_FMT_ELF) {
+		(void)kgenome_elf_reloc_table_led(kof_buf_make(b, (uint64_t)n), &ei, KGENOME_ELF_RELOC_CODE, &rel, NULL);
+		in.relocs = &rel;
+	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	s = kgenome_diag_scan_with_inputs(&obj, b, (uint64_t)n, bits, &in);
 	clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -170,6 +184,8 @@ int main(int argc, char **argv)
 		}
 		printf(" ms=%.3f\n", (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6);
 		kgenome_diag_scan_free(s);
+		kgenome_pe_imptab_free(&imp);
+		kgenome_elf_reloc_table_free(&rel);
 		free(b);
 		return 0;
 	}
@@ -219,6 +235,8 @@ int main(int argc, char **argv)
 		printf("\n");
 	}
 	kgenome_diag_scan_free(s);
+	kgenome_pe_imptab_free(&imp);
+	kgenome_elf_reloc_table_free(&rel);
 	free(b);
 	return 0;
 }

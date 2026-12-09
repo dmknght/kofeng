@@ -125,15 +125,12 @@ static uint32_t elf_resolve_scan(const struct kof_obj_ctx *ctx, uint32_t mask,
 int kof_elf_parse(kof_buf file, struct kgenome_elf_info *info,
 		  struct kof_obj_ctx *ctx)
 {
-	struct kgenome_obj obj;
 	int ok;
 
 	/* Cleared on the way in: a failed identification must not leave a resolver
 	 * from a previous file on a reused context. */
 	ctx->resolve_scan = 0;
-	kof_genome_obj(ctx, &obj);
-	ok = kgenome_elf_image_parse(file, info, &obj);
-	kof_genome_obj_store(ctx, &obj);
+	ok = kgenome_elf_image_parse(file, info, &ctx->obj);       /* the lib writes the descriptor in place: one carrier (kofctx.h) */
 	if (ok)
 		ctx->resolve_scan = elf_resolve_scan;
 	return ok;

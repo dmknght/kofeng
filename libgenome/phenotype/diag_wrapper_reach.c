@@ -4,7 +4,8 @@
  * byte (the old pass_a) for every reader of the walk: the trace, the call targets, the kernel-entry sites (x86 ELF), the import stubs (PE), and the blocks
  * the function table is made of.
  *
- * WHAT IS READ. One recursive descent (celllysis/cfg_obj.c, kgenome_cfg_obj_build) over every executable section (kgenome_fntab_code_extents), from:
+ * WHAT IS READ. One recursive descent (celllysis/cfg_obj.c, kgenome_cfg_obj_build) over every executable section (kgenome_fntab_code_extents), from the
+ * seeds diag_wrapper_seed.c chooses (an ELF's by the row of its kind - a relocatable object's from its relocations, E18 - a PE's by its tables):
  *   ELF: the entry point and main (main found in the start routine's call: the first argument of its first real call, find_main); every pointer-sized
  *        word of a loaded segment outside the code and the unwind table that is the address of code (a callback, a vtable, init_array, the GOT); every
  *        RELATIVE relocation's addend that is the address of code (RELA, and REL with the addend in place); every defined function of .dynsym;
@@ -22,8 +23,7 @@
  *
  * ONE DECODE. Every instruction the descent decodes is handed to on_insn once: packed into a record in the order read, then put into the walk's trace in
  * address order (each record's place is the rank of its offset in `starts`, the bitmap of every reached instruction start: no sort; nothing is decoded
- * again). The trace then holds EVERY instruction that was reached and NOTHING else,
- * so an offset it does not hold is not code (`reach`; kgenome_diag_walk_hold answers it as such, kgenome_diag_code_run steps over it): unreached code is
+ * again), and to the readers registered on the walk (E2). The trace then holds EVERY instruction that was reached and NOTHING else, so an offset it does not hold is not code (`reach`; kgenome_diag_walk_hold answers it as such, kgenome_diag_code_run steps over it): unreached code is
  * not decoded by any reader (owner decision D3), counted where a reader meets it. The few instructions main's finder reads first are handed to the descent
  * through the space's `held`, so they too are decoded once.
  *
@@ -245,6 +245,9 @@ static int first_call_arg(const struct kgenome_cell_space *sp, struct pre *pre, 
 
 /* main (*main) and the start routine (*start), file offsets or KGENOME_BROKEN: main is the first argument of the entry's call; when that is no code, the
  * argument of the callee's own first call (a start routine that wraps the library's). */
+/* KNOWN DEFECT L-F3-1b (2026-12-07, M) [sev M]: find_main() has no rule for the uClibc A32 _start, which loads main from a literal-pool word (`ldr r0,[pc,#imm]`) before `bl __uClibc_main`.
+ * Trigger: a stripped uClibc A32 ELF. Effect: main and what only main reaches are not seeded; base reached them only via a misaligned garbage path F3 refuses.
+ * Reproducer: one/fixp/f3corp/corp/a32_le_3b5b523cd8d70ca700dc19849e127124 (fix_pipe). Fix: F4 (owner: later): read the A32 literal word given as the first argument. */
 static void find_main(const struct kgenome_cell_space *sp, struct pre *pre, const struct kgenome_obj *obj, uint64_t *main_off, uint64_t *start)
 {
 	uint64_t arg = KGENOME_BROKEN, cal = KGENOME_BROKEN, a2 = KGENOME_BROKEN, c2 = KGENOME_BROKEN, m;
@@ -262,6 +265,23 @@ static void find_main(const struct kgenome_cell_space *sp, struct pre *pre, cons
 		*main_off = m;
 		*start = c2;
 	}
+}
+
+/* main's finder as the seeds ask it (kgenome_diag_wrapper_seed_req.main_find): what it decodes is kept and handed to the descent through the space's `held`
+ * (two searches may cross the same bytes, and the descent reads them after it: decoded once). */
+struct mainf {
+	struct kgenome_cell_space *sp;
+	struct pre *pre;
+	const struct kgenome_obj *obj;
+};
+
+static void main_find(void *user, uint64_t *main_off, uint64_t *start)
+{
+	struct mainf *m = user;
+
+	m->sp->held = pre_held;
+	m->sp->held_priv = m->pre;
+	find_main(m->sp, m->pre, m->obj, main_off, start);
 }
 
 /* ---- MIPS: the callee of `jalr $t9` (CN-5's Fix, its three parts; moved here from the linear walk, read in the descent's straight line) ---- */
@@ -317,8 +337,8 @@ static int mips_got_target(const struct kgenome_diag_wrapper_ctx *c, uint64_t gp
 }
 
 /* Part 3: a function that recomputes its own $gp from $t9 at its start (`lui $gp,hi; addiu $gp,$gp,lo; addu $gp,$gp,$t9`): there $t9 is the function's
- * own address (the caller's `jalr $t9` put it there). `o[1].reg == 0` is what tells `lui` from a load into $gp (the decoder gives both one shape); the
- * sequence must start a path and run straight, and the slot read of part 2 still gates the answer. */
+ * own address (the caller's `jalr $t9` put it there). `lui` is the one three-operand MOV (rt, $zero, the shifted half; a load is rt and a memory
+ * operand since FIXP1 F2); the sequence must start a path and run straight, and the slot read of part 2 still gates the answer. */
 static int mips_is_lui_gp(const struct kgenome_cell_insn *in)
 {
 	return in->op == KGENOME_CELL_MOV && in->n_op == 3u && in->o[0].kind == KGENOME_CELL_O_REG && in->o[0].reg == MIPS_REG_GP &&
@@ -354,9 +374,9 @@ static uint64_t mips_step(struct reach *z, const struct kgenome_cell_insn *in, i
 		z->t9_known = z->pgp_known = z->prev_cti = 0;
 		z->pgp_state = 0;
 	}
-	if (in->op == KGENOME_CELL_MOV && in->n_op == 3u && in->o[0].kind == KGENOME_CELL_O_REG && in->o[0].reg == MIPS_REG_T9 &&
-	    in->o[1].kind == KGENOME_CELL_O_REG && in->o[1].reg == MIPS_REG_GP && in->o[2].kind == KGENOME_CELL_O_IMM) {
-		z->t9_off = in->o[2].imm;
+	if (in->op == KGENOME_CELL_MOV && in->n_op == 2u && in->o[0].kind == KGENOME_CELL_O_REG && in->o[0].reg == MIPS_REG_T9 &&
+	    in->o[1].kind == KGENOME_CELL_O_MEM && in->o[1].reg == MIPS_REG_GP && in->o[1].index == KGENOME_CELL_REG_NONE) {
+		z->t9_off = (uint64_t)in->o[1].disp;
 		z->t9_known = 1;
 	} else if (in->wmask & (1ull << MIPS_REG_T9)) {
 		z->t9_known = 0;
@@ -535,6 +555,11 @@ static void tmp_yield(void *user)
 	}
 }
 
+/* KNOWN DEFECT E29-HELD-OBJECT (2026-12-08, M) [sev M]: every instruction the descent reads is packed here into `tmp` and held until the WHOLE object is read
+ * (then trace_build, the routes in the making, given back): held instructions follow the object, not the callee-first groups still open. Trigger: any walk with
+ * routes or T_CODEMAP. Effect: corp300 019/056/292 walk ledger peak 72.5/83.9/90.5 MB inside the descent, of which tmp 18.9/19.9/22.0 MB (e29/w PROBE lines).
+ * Reproducer: e29/w/m0.sh + the E29P probe. Fix: a function-level DFS descent with Tarjan (coordinator decision, design in PROGRESS E29), each group analysed
+ * at its close (CFG, wrapper summary + pass B, sweep, codemap) and its records given back; REV-D3 goes with it. */
 static uint64_t on_insn(void *user, const struct kgenome_cell_insn *in, int path_start)
 {
 	struct reach *z = user;
@@ -618,385 +643,8 @@ facts:
 		z->nomem = 1;
 	if (z->pe && in->op == KGENOME_CELL_JMP && (in->flags & KGENOME_CELL_F_INDIRECT) && !pe_stub(z, in))
 		z->nomem = 1;
+	if (c->wk->want || c->wk->n_obs) kgenome_diag_walk_report(c->wk, c->obj, in, path_start);  /* the walk's readers (E2, diag_walk_obs.c); none registered, no call (E2b) */
 	return z->mips ? mips_step(z, in, path_start) : KGENOME_BROKEN;
-}
-
-/* ---- the seeds the loader's tables give ---- */
-
-struct seeds {
-	struct kgenome_cfg_obj_seed *v;
-	uint32_t n, cap;
-	struct kgenome_ledger *lg;      /* the walk's ledger: the list is charged to it as it grows (M6, 2026-12-01: it was charged to nothing) */
-	uint64_t charged;
-	int over;                       /* the ledger refused the list's growth: the seeds after it are not read, and the walk says it was cut (OVER_BUDGET) */
-	int nomem;
-	int a32;                        /* ARM: the space reads A32 only; an odd address is Thumb code (T1-D4) */
-};
-
-/* KNOWN DEFECT ADV-ALIGN (2026-12-01, M) [sev M]: seed_add() takes a seed of a fixed-width ISA at any offset: alignment is not a fact checked before a start.
- * Trigger: a data word or symbol naming text + 2 on PPC, MIPS, ARM A32, AArch64. Effect: a block and a derived function start at a misaligned offset.
- * Reproducer: tests/lib/genome/adv_decode.c row ADV-A6. Fix: refuse (and count) a seed that is not aligned to the instruction width of its ISA. */
-static void seed_add(struct seeds *s, uint64_t off, uint32_t src)
-{
-	if (off == KGENOME_BROKEN || (s->a32 && (off & 1u)))
-		return;                 /* (T1-D4) a Thumb place is not read as A32: one instruction set per space, a named limit of the walk */
-	if (s->n == s->cap) {
-		const uint32_t nc = kgenome_grow_cap(s->cap, 256u);
-		const uint64_t add = nc ? (uint64_t)(nc - s->cap) * sizeof *s->v : 0u;
-		struct kgenome_cfg_obj_seed *t;
-
-		if (!nc) {
-			s->nomem = 1;
-			return;
-		}
-		if (s->lg && !kgenome_ledger_charge(s->lg, add)) {
-			s->over = 1;    /* (said on the ledger by the charge, and by the walk's status below) */
-			return;
-		}
-		if (!(t = realloc(s->v, (size_t)nc * sizeof *t))) {
-			if (s->lg)
-				kgenome_ledger_release(s->lg, add);
-			s->nomem = 1;
-			return;
-		}
-		s->charged += add;
-		s->v = t;
-		s->cap = nc;
-	}
-	s->v[s->n].off = off;
-	s->v[s->n++].src = src;
-}
-
-static uint64_t rd_word(const uint8_t *p, unsigned w, int be)
-{
-	uint64_t v = 0;
-	unsigned i;
-
-	for (i = 0; i < w; i++)
-		v |= (uint64_t)p[i] << (8u * (be ? w - 1u - i : i));
-	return v;
-}
-
-/* A pointer-sized word at `p` (4 or 8 bytes; any other width through rd_word). Written so the compiler makes one load (and a byte swap for the other
- * order) of it (2026-11-30, perf idea 4: the byte loop of rd_word was 80% of the data-word scan, 2.6% of a walk). */
-static inline uint64_t rd_ptr(const uint8_t *p, unsigned w, int be)
-{
-	if (w == 8u && !be)
-		return (uint64_t)p[0] | (uint64_t)p[1] << 8 | (uint64_t)p[2] << 16 | (uint64_t)p[3] << 24 | (uint64_t)p[4] << 32 | (uint64_t)p[5] << 40 |
-		       (uint64_t)p[6] << 48 | (uint64_t)p[7] << 56;
-	if (w == 4u && !be)
-		return (uint64_t)p[0] | (uint64_t)p[1] << 8 | (uint64_t)p[2] << 16 | (uint64_t)p[3] << 24;
-	if (w == 8u)
-		return (uint64_t)p[7] | (uint64_t)p[6] << 8 | (uint64_t)p[5] << 16 | (uint64_t)p[4] << 24 | (uint64_t)p[3] << 32 | (uint64_t)p[2] << 40 |
-		       (uint64_t)p[1] << 48 | (uint64_t)p[0] << 56;
-	if (w == 4u)
-		return (uint64_t)p[3] | (uint64_t)p[2] << 8 | (uint64_t)p[1] << 16 | (uint64_t)p[0] << 24;
-	return rd_word(p, w, be);
-}
-
-/* A word of the file that names code: the code's address span first (two compares), then the map. */
-struct cspan {
-	uint64_t lo, hi;                /* the code's address span */
-};
-
-static uint64_t code_at(const struct kgenome_diag_wrapper_ctx *c, const struct cspan *cs, uint64_t v)
-{
-	if (v < 0x1000u || v < cs->lo || v >= cs->hi)
-		return KGENOME_BROKEN;
-	return c->sp.off_of_va(c->sp.priv, v);
-}
-
-/* The RELATIVE relocation type of the machine (the addend is a load address the loader adds the base to), 0 when not read. */
-static unsigned relative_type(unsigned machine)
-{
-	switch (machine) {
-	case 3u:        /* i386 */
-	case 62u:       /* x86-64 */
-		return 8u;
-	case 40u:       /* ARM */
-		return 23u;
-	case 183u:      /* AArch64 */
-		return 1027u;
-	case 20u:       /* PowerPC */
-	case 21u:       /* PowerPC64 */
-		return 22u;
-	default:
-		return 0u;      /* MIPS has no RELATIVE type (REL32 against symbol 0, read through the GOT): not read */
-	}
-}
-
-/* The RELATIVE relocations of PT_DYNAMIC (DT_RELA / DT_REL tables): each addend (RELA) or the word in place (REL) that names code. */
-static void seeds_rel(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_elf_info *e, const struct cspan *cs, struct seeds *s)
-{
-	const unsigned ps = e->elf_class == KGENOME_ELFCLASS_64 ? 8u : 4u, ty8 = relative_type(e->e_machine);
-	const int be = e->elf_data == KGENOME_ELFDATA_BE;
-	uint32_t i;
-
-	if (!ty8)
-		return;
-	for (i = 0; i < e->seg_count && i < KGENOME_ELF_MAX_SEGMENTS; i++) {
-		const struct kgenome_elf_seg *g = &e->seg[i];
-		uint64_t tab[2] = { 0, 0 }, sz[2] = { 0, 0 }, ent[2] = { 3u * ps, 2u * ps }, d;
-		unsigned t;
-
-		if (g->type != 2u /* PT_DYNAMIC */ || g->file_off >= c->size)
-			continue;
-		for (d = g->file_off; d + 2u * ps <= g->file_off + g->file_size && d + 2u * ps <= c->size; d += 2u * ps) {
-			const uint64_t tag = rd_word(c->base + d, ps, be), val = rd_word(c->base + d + ps, ps, be);
-
-			if (!tag)
-				break;
-			if (tag == 7u)
-				tab[0] = val;
-			else if (tag == 8u)
-				sz[0] = val;
-			else if (tag == 9u)
-				ent[0] = val;
-			else if (tag == 17u)
-				tab[1] = val;
-			else if (tag == 18u)
-				sz[1] = val;
-			else if (tag == 19u)
-				ent[1] = val;
-		}
-		for (t = 0; t < 2u; t++) {
-			uint64_t ro, q;
-
-			if (!tab[t] || !sz[t] || ent[t] < (t ? 2u : 3u) * ps || !kgenome_elf_va_to_off(e, tab[t], 0, &ro) || ro >= c->size)
-				continue;
-			for (q = 0; q + ent[t] <= sz[t] && ro + q + ent[t] <= c->size; q += ent[t]) {
-				const uint64_t info = rd_word(c->base + ro + q + ps, ps, be);
-				const unsigned ty = ps == 8u ? (unsigned)(info & 0xffffffffu) : (unsigned)(info & 0xffu);
-				uint64_t add, wo;
-
-				if (ty != ty8)
-					continue;
-				if (!t) {
-					add = rd_word(c->base + ro + q + 2u * ps, ps, be);
-				} else {                /* REL: the addend is the word the relocation patches */
-					const uint64_t r_off = rd_word(c->base + ro + q, ps, be);
-
-					if (!kgenome_elf_va_to_off(e, r_off, ps, &wo) || wo + ps > c->size)
-						continue;
-					add = rd_word(c->base + wo, ps, be);
-				}
-				seed_add(s, code_at(c, cs, add), KGENOME_FN_S_POINTER);
-			}
-		}
-	}
-}
-
-/* Every pointer-sized word of the `n` file bytes at `a` (loaded at `va0`), aligned in address, outside the code extents and the unwind table [eh_off,
- * eh_off + eh_n), that names code: a callback, a vtable, an init array, the GOT, an import's thunk table. One loop for an ELF's segments and a PE's sections. */
-struct wordscan {
-	const struct kgenome_fntab_extent *ext;         /* the code extents, left out */
-	uint32_t n_ext;
-	struct kgenome_fntab_extent skip[4];            /* left out too: an ELF's .eh_frame, its file header, its program header table and its section header
-							 * table (T1-D3: e_entry, the segments' and the sections' addresses are words that name code and are no pointer of the
-							 * program; a PT_LOAD that maps the section table read .text's sh_addr as a pointer, audit_pmeta_elf PMA-7); len 0 none */
-	unsigned ps;                                    /* the pointer size */
-	int be;
-};
-
-static void words_in(const struct kgenome_diag_wrapper_ctx *c, const struct cspan *cs, const struct wordscan *w, uint64_t a, uint64_t n, uint64_t va0,
-		     struct seeds *s)
-{
-	const struct kgenome_fntab_extent *ext = w->ext;
-	const uint32_t n_ext = w->n_ext;
-	const unsigned ps = w->ps;
-	const int be = w->be;
-	uint64_t end;
-	uint32_t x;
-
-	if (a >= c->size)
-		return;
-	end = n < c->size - a ? a + n : c->size;        /* (sizes are the file's: no sum that can wrap) */
-	if (va0 % ps)
-		a += ps - va0 % ps;
-	while (a + ps <= end) {
-		uint64_t b = end, skip = 0;
-
-		/* the next stretch with no code extent and no unwind table in it */
-		for (x = 0; x < n_ext + 4u; x++) {
-			const struct kgenome_fntab_extent *q = x < n_ext ? &ext[x] : &w->skip[x - n_ext];
-			const uint64_t xa = q->at, xb = q->at + q->len;
-
-			if (xb <= xa)
-				continue;
-			if (a >= xa && a < xb)
-				skip = xb > skip ? xb : skip;
-			else if (xa > a && xa < b)
-				b = xa;
-		}
-		if (skip) {
-			a += (skip - a + ps - 1u) / ps * ps;
-			continue;
-		}
-		for (; a + ps <= b; a += ps) {
-			const uint64_t v = rd_ptr(c->base + a, ps, be);
-
-			if (v >= cs->lo && v < cs->hi)          /* (code_at's first test, here so a word outside the code costs no call) */
-				seed_add(s, code_at(c, cs, v), KGENOME_FN_S_POINTER);
-		}
-		if (a < b)
-			a = b;          /* a stretch shorter than a word before the next extent: on to it (T1-D2: this loop did not end there) */
-	}
-}
-
-/* Every loaded segment of an ELF, outside the code and .eh_frame. */
-/* KNOWN DEFECT ADV-SEEDWORD (2026-12-01, M) [sev M]: seeds_words() seeds every loaded word that is a code address, with no decode check of what it names.
- * Trigger: a data word equal to the address of ASCII text inside .text. Effect: the text becomes a derived function.
- * Reproducer: tests/lib/genome/adv_codedata.c row ADV-C3c. Fix: a seed from a word is suspect until its bytes decode as a plausible run (no long printable run, no rare opcodes). */
-static void seeds_words(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_elf_info *e, const struct cspan *cs, const struct kgenome_fntab_extent *ext,
-			uint32_t n_ext, struct seeds *s)
-{
-	struct wordscan w;
-	uint32_t i;
-
-	memset(&w, 0, sizeof w);
-	w.ext = ext;
-	w.n_ext = n_ext;
-	w.ps = e->elf_class == KGENOME_ELFCLASS_64 ? 8u : 4u;
-	w.be = e->elf_data == KGENOME_ELFDATA_BE;
-	(void)kgenome_elf_eh_frame(kof_buf_make(c->base, c->size), e, &w.skip[0].at, &w.skip[0].len);
-	w.skip[1].len = e->elf_class == KGENOME_ELFCLASS_64 ? 64u : 52u;
-	w.skip[2].at = e->phoff;
-	w.skip[2].len = e->phoff < c->size ? (uint64_t)e->phnum * e->phentsize : 0u;
-	w.skip[3].at = e->shoff;
-	w.skip[3].len = e->shoff < c->size ? (uint64_t)e->shnum * e->shentsize : 0u;
-	for (i = 0; i < e->seg_count && i < KGENOME_ELF_MAX_SEGMENTS; i++) {
-		const struct kgenome_elf_seg *g = &e->seg[i];
-
-		if (g->type == 1u /* PT_LOAD */)
-			words_in(c, cs, &w, g->file_off, g->file_size, g->mem_addr, s);
-	}
-}
-
-/* ---- the seeds a PE's tables give (tier 1 for a PE, 2026-11-30: the same descent as an ELF's, its own tables) ---- */
-
-/* The code at `rva` of the image, as a seed (an RVA the image declares; 0 is no address). */
-static void seed_rva(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_pe_info *p, const struct cspan *cs, uint64_t rva, uint32_t src,
-		     struct seeds *s)
-{
-	if (rva)
-		seed_add(s, code_at(c, cs, p->image_base + rva), src);
-}
-
-/* The base relocations (HIGHLOW on x86, DIR64 on x64): the word each one fixes, in data AND in code (an instruction's absolute address, a table in .text),
- * when it is the address of code. Every read is bounded by the directory and the file. */
-static void seeds_pe_reloc(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_pe_info *p, const struct cspan *cs, struct seeds *s)
-{
-	const struct kgenome_pe_dir *d;
-	uint64_t ro, end, q;
-
-	if (p->n_dirs <= KGENOME_PE_DIR_BASERELOC)
-		return;
-	d = &p->dir[KGENOME_PE_DIR_BASERELOC];
-	if (!d->size || (ro = kgenome_pe_rva_to_off(p, d->rva)) == KGENOME_BROKEN || ro >= c->size)
-		return;
-	end = d->size < c->size - ro ? ro + d->size : c->size;
-	for (q = ro; q + 8u <= end;) {
-		const uint64_t page = rd_word(c->base + q, 4u, 0), bs = rd_word(c->base + q + 4u, 4u, 0);
-		uint64_t e;
-
-		if (bs < 8u || bs > end - q)
-			break;                  /* a block that does not fit its directory: the rest is not read */
-		for (e = q + 8u; e + 2u <= q + bs; e += 2u) {
-			const unsigned w = (unsigned)rd_word(c->base + e, 2u, 0), ty = w >> 12, sz = ty == 10u ? 8u : ty == 3u ? 4u : 0u;
-			uint64_t lo;
-
-			if (!sz || (lo = kgenome_pe_rva_to_off(p, page + (w & 0xfffu))) == KGENOME_BROKEN || lo >= c->size || c->size - lo < sz)
-				continue;
-			seed_add(s, code_at(c, cs, rd_word(c->base + lo, sz, 0)), KGENOME_FN_S_POINTER);
-		}
-		q += bs;
-	}
-}
-
-/* x64: the language handler every UNWIND_INFO of the exception table names (flags EHANDLER / UHANDLER, not a chained entry) and, read as a C scope table
- * (count, then {begin, end, filter, target} records), each scope's filter (a value above 1: 1 is EXCEPTION_EXECUTE_HANDLER) and target. A handler of another
- * language reads its own data there: a scope table is taken only while its records are ranges (end above begin) and its count is at most SCOPE_MAX, and every
- * value must still be the address of code (code_at). No function is taken from the table's own entries (owner 2026-11-30: the walk, not the metadata, finds
- * the functions); these are code the loader's unwinder calls, which no instruction names. */
-#define SCOPE_MAX 64u
-static void seeds_pe_unwind(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_pe_info *p, const struct cspan *cs, struct seeds *s)
-{
-	const kof_buf f = kof_buf_make(c->base, c->size);
-	const struct kgenome_pe_dir *d;
-	uint64_t po, i, n;
-
-	if (!p->pe32_plus || p->machine != 0x8664u || p->n_dirs <= KGENOME_PE_DIR_EXCEPTION)
-		return;
-	d = &p->dir[KGENOME_PE_DIR_EXCEPTION];
-	if (!d->size || (po = kgenome_pe_rva_to_off(p, d->rva)) == KGENOME_BROKEN || po >= c->size)
-		return;
-	n = d->size / 12u;
-	for (i = 0; i < n && c->size - po >= 12u * (i + 1u); i++) {
-		uint32_t ur, h, cnt, k;
-		uint8_t fl, nc;
-		uint64_t uo, ho;
-
-		if (!kof_rd_u32(f, po + 12u * i + 8u, 0, &ur) || (uo = kgenome_pe_rva_to_off(p, ur & ~1u)) == KGENOME_BROKEN ||
-		    !kof_rd_u8(f, uo, &fl) || !kof_rd_u8(f, uo + 2u, &nc))
-			continue;
-		fl = (uint8_t)(fl >> 3);
-		if (!(fl & 3u) || (fl & 4u))
-			continue;               /* no handler, or a chained entry (its handler is its root's) */
-		ho = uo + 4u + 2u * (uint64_t)((nc + 1u) & ~1u);
-		if (!kof_rd_u32(f, ho, 0, &h))
-			continue;
-		seed_rva(c, p, cs, h, KGENOME_FN_S_PDATA, s);
-		if (!kof_rd_u32(f, ho + 4u, 0, &cnt) || !cnt || cnt > SCOPE_MAX)
-			continue;
-		for (k = 0; k < cnt; k++) {
-			uint32_t b, e, fi, t;
-
-			if (!kof_rd_u32(f, ho + 8u + 16u * k, 0, &b) || !kof_rd_u32(f, ho + 12u + 16u * k, 0, &e) ||
-			    !kof_rd_u32(f, ho + 16u + 16u * k, 0, &fi) || !kof_rd_u32(f, ho + 20u + 16u * k, 0, &t) || e <= b)
-				break;          /* not a scope table */
-			if (fi > 1u)
-				seed_rva(c, p, cs, fi, KGENOME_FN_S_PDATA, s);
-			seed_rva(c, p, cs, t, KGENOME_FN_S_PDATA, s);
-		}
-	}
-}
-
-/* A start-only table of the image (the export address table, the TLS callbacks, the load configuration's CF guard and SafeSEH lists): its entries as seeds,
- * each with the table's own source bit. */
-static void seeds_pe_list(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_pe_info *p,
-			  void (*fn)(kof_buf, const struct kgenome_pe_info *, struct kgenome_fntab_list *), struct seeds *s)
-{
-	struct kgenome_fntab_list l;
-	uint32_t i;
-
-	memset(&l, 0, sizeof l);
-	fn(kof_buf_make(c->base, c->size), p, &l);
-	for (i = 0; i < l.n; i++)
-		seed_add(s, l.v[i].off, l.v[i].source);
-	if (l.status == KGENOME_NOMEM)
-		s->nomem = 1;
-	kgenome_fntab_list_free(&l);
-}
-
-/* The seeds of a PE: its declared tables, every word of a section outside the code that names code, and its base relocations. */
-static void seeds_pe(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_pe_info *p, const struct cspan *cs, const struct kgenome_fntab_extent *ext,
-		     uint32_t n_ext, struct seeds *s)
-{
-	struct wordscan w;
-	uint32_t i;
-
-	memset(&w, 0, sizeof w);
-	w.ext = ext;
-	w.n_ext = n_ext;
-	w.ps = p->pe32_plus ? 8u : 4u;
-
-	for (i = 0; i < p->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++)
-		words_in(c, cs, &w, p->sec[i].file_off, p->sec[i].file_size, p->image_base + p->sec[i].mem_rva, s);
-	seeds_pe_reloc(c, p, cs, s);
-	seeds_pe_unwind(c, p, cs, s);
-	seeds_pe_list(c, p, kgenome_fntab_pe_export, s);
-	seeds_pe_list(c, p, kgenome_fntab_pe_tls, s);
-	seeds_pe_list(c, p, kgenome_fntab_pe_cfg, s);
 }
 
 /* ---- the trace in address order ---- */
@@ -1252,7 +900,7 @@ static void trace_build(struct reach *z, const struct kgenome_fntab_extent *seg,
 	 * added 12 bytes for EVERY record that said neither: 30.4 MB of the ledger for the 20.9 MB python3.14's trace holds (M). A stream where two instructions overlap
 	 * outgrows this and the store's own growth takes over (trace_store), so the bound is a first allocation and never a limit. */
 	c->tr_need = z->n_tmp + 12u * ((uint64_t)z->n_pos / KGENOME_DIAG_WRAPPER_TRACE_EVERY + n_seg + 1u);
-	for (i = 0; i < n_seg; i++) {
+	for (i = 0, c->wk->n_tseg = n_seg; i < n_seg; i++) {        /* the segments the trace keeps (WH-1): these, with their ranges */
 		struct kgenome_diag_wrapper_seg *g = &c->wk->tseg[i];
 
 		g->lo = seg[i].at;
@@ -1316,17 +964,16 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	struct kgenome_cell_space sp;
 	struct kgenome_budget bud;
 	struct reach z;
-	struct seeds sd;
-	struct cspan cs;
-	struct kgenome_fntab_list l;
+	struct kgenome_diag_wrapper_seeds sd;
+	struct kgenome_diag_wrapper_cspan cs;
+	struct mainf mf;
 	uint64_t main_off = KGENOME_BROKEN, start = KGENOME_BROKEN;
 	uint32_t n_ext, n_seg = 0, i;
-	int ok = 0;
+	unsigned want = 0;
+	int ok = 0, anchor = 0;
 
 	memset(&z, 0, sizeof z);
 	memset(&sd, 0, sizeof sd);
-	memset(&l, 0, sizeof l);
-	sd.a32 = e && obj->arch == KGENOME_ARCH_ARM;
 	z.c = c;
 	z.keep = c->wk->tr_on;
 	z.mips = e && c->wk->arch == KGENOME_ARCH_MIPS;
@@ -1334,7 +981,7 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	sd.lg = c->wk->lg;
 	/* main's finder's cache and the bitmap below are the walk's memory too: through its allocator, charged to its ledger (M6, 2026-12-01) */
 	z.pre.wk = c->wk;
-	if ((!e && !pe) || !(c->wk->g = calloc(1, sizeof *c->wk->g)))
+	if (!(c->wk->g = calloc(1, sizeof *c->wk->g)))
 		goto out;
 	c->wk->mips_gp_known = (uint8_t)(z.mips && mips_gp_of(obj, &c->wk->mips_gp));
 	n_ext = kgenome_fntab_code_extents(obj, c->size, ext, KGENOME_DIAG_WALK_SEGS);
@@ -1388,36 +1035,31 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 		}
 	}
 	sp = c->sp;
-	/* the seeds; the descent reads the last one first (a worklist): main, then the entry, then what the tables name */
-	if (e) {
-		/* main and the start routine, from the instructions they are found in (kept, and handed to the descent: read once). A PE's main is not
-		 * looked for: it is reached from the entry like any callee, and no library anchor is read from it (a PE links its runtime statically
-		 * without a libc to set apart: no anchor) */
-		sp.held = pre_held;     /* the finder reads what it decoded already (two searches may cross the same bytes), and so does the descent after it */
-		sp.held_priv = &z.pre;
-		find_main(&sp, &z.pre, obj, &main_off, &start);
-		seeds_rel(c, e, &cs, &sd);
-		seeds_words(c, e, &cs, seg, n_seg, &sd);
-		/* TODO(owner): default applied 2026-11-30 (D12): only .dynsym FUNC symbols (the exports the loader resolves) are seeds; an ET_REL object (.o, .ko) has no
-		 * entry and no .dynsym, so its .symtab FUNC symbols seed nothing and the walk reads only what relocations and data words name (audit_pmeta_elf
-		 * PMA-4). The alternative is .symtab FUNC (global, or every one) as seeds of an ET_REL. */
-		/* KNOWN DEFECT D3-081 (2026-12-01, R) [sev M]: the seeds read .dynsym only (D12 above), so a function nothing calls and only .symtab names is never
-		 * read (owner decision D3: unreached code is not decoded). Trigger: corp300/081 (identd), whose identifying function is named in .symtab only. Effect:
-		 * the function is not in the table, the diagnose built on it does not match, the file lost its verdict at the tier-1 merge (S1 identity A/B).
-		 * Reproducer: kofscanner -v on corp300/081, main before and after tier1-walk. Fix: .symtab FUNC as seeds (D12's alternative) - owner decision. */
-		kgenome_fntab_symtab(kof_buf_make(c->base, c->size), e, 1, &l);
-		for (i = 0; i < l.n; i++)
-			seed_add(&sd, l.v[i].off, KGENOME_FN_S_DYNSYM);
-		if (l.status == KGENOME_NOMEM)
-			sd.nomem = 1;           /* the exports could not be listed: refused, not a walk short of them */
-		kgenome_fntab_list_free(&l);
-	} else {
-		seeds_pe(c, pe, &cs, seg, n_seg, &sd);
+	/* the seeds (diag_wrapper_seed.c: the one dispatch, an ELF's by its kind) */
+	{
+		struct kgenome_diag_wrapper_seed_req x;
+
+		memset(&x, 0, sizeof x);
+		x.c = c;
+		x.e = e;
+		x.pe = pe;
+		x.cs = &cs;
+		x.seg = seg;
+		x.n_seg = n_seg;
+		x.main_find = main_find;
+		x.main_user = &mf;
+		x.sd = &sd;
+		mf.sp = &sp;
+		mf.pre = &z.pre;
+		mf.obj = obj;
+		kgenome_diag_wrapper_seed(&x);
+		main_off = x.main_off;
+		start = x.start;
+		want = x.want;
+		anchor = x.anchor;
 	}
 	c->wk->main_off = main_off;
 	c->wk->start_off = start;
-	seed_add(&sd, obj->entry_off < (uint64_t)-2 ? obj->entry_off : KGENOME_BROKEN, KGENOME_FN_S_ENTRY);
-	seed_add(&sd, main_off, KGENOME_FN_S_POINTER);
 	if (sd.nomem)
 		goto out;
 	memset(&rq, 0, sizeof rq);
@@ -1426,10 +1068,10 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	rq.n_ext = n_seg;
 	rq.seed = sd.v;
 	rq.n_seed = sd.n;
-	rq.want = KGENOME_CFG_OBJ_Q_CODEPTR | KGENOME_CFG_OBJ_Q_SWITCH;
+	rq.want = want;
 	rq.anchor.root = KGENOME_BROKEN;
 	/* an executable with no interpreter (static, static-pie): its library is above the anchor */
-	if (e && (e->kind == KGENOME_ELF_K_EXEC || e->kind == KGENOME_ELF_K_PIE_STATIC) && start != KGENOME_BROKEN) {
+	if (anchor && start != KGENOME_BROKEN) {
 		rq.anchor.root = start;
 		rq.anchor.floor = obj->entry_off;
 		rq.anchor.main = main_off;

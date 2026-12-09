@@ -1105,16 +1105,18 @@ static int script_build(kof_buf file, struct kof_script_info *info,
 {
 	uint64_t look, tag;
 	int obj_fam = FAM_NONE;
+	/* THE KIND, detected here (the step after the sniff) and written ONCE, to ctx->subtype below: the parse view no longer keeps a
+	 * second copy (PIPE-36b, fixed 2026-12-06: kof_script_info.kind removed, owner "không copy sang. ABI đổi được"). */
+	uint8_t lang = KOF_SCRIPT_ANY;
 
 	memset(info, 0, sizeof *info);
-	info->kind = KOF_SCRIPT_ANY;
 
 	if (!file.p || !file.n)
 		return 0;
 	look = file.n < SCRIPT_LOOK ? file.n : SCRIPT_LOOK;
 
 	if (f->sheb) {
-		info->kind = f->sheb_kind;
+		lang = f->sheb_kind;
 		info->from_shebang = 1;
 		info->tag_off = 0;
 		info->tag_len = (uint32_t)f->sheb_end;
@@ -1212,13 +1214,13 @@ static int script_build(kof_buf file, struct kof_script_info *info,
 		 * to say to a file whose language is written on line one.
 		 */
 		if (tag != (uint64_t)-1 && info->from_shebang &&
-		    info->kind != KOF_SCRIPT_ANY &&
+		    lang != KOF_SCRIPT_ANY &&
 		    (guessed || kind == KOF_SCRIPT_ANY))
 			tag = (uint64_t)-1;
 		if (tag != (uint64_t)-1 && info->from_shebang &&
-		    info->kind != KOF_SCRIPT_ANY && info->kind != kind &&
+		    lang != KOF_SCRIPT_ANY && lang != kind &&
 		    file.n <= 0xffffffffu &&
-		    !kof_script_is_code_at(info->kind, file.p,
+		    !kof_script_is_code_at(lang, file.p,
 					   (uint32_t)file.n, (uint32_t)tag))
 			tag = (uint64_t)-1;
 		if (tag != (uint64_t)-1) {
@@ -1251,7 +1253,7 @@ static int script_build(kof_buf file, struct kof_script_info *info,
 			 * answers from ONE decision rather than two decisions.
 			 */
 			obj_fam = fam;
-			info->kind = kind;
+			lang = kind;
 			if (!info->tag_len) {
 				info->tag_off = (uint32_t)tag;
 				info->tag_len = tl;
@@ -1349,7 +1351,7 @@ static int script_build(kof_buf file, struct kof_script_info *info,
 	 * [tag_len, obj_size) and every parser's resolver measures against it. */
 	ctx->obj_size = file.n;
 	ctx->format = KOF_FMT_SCRIPT;
-	ctx->subtype = info->kind;
+	ctx->subtype = lang;
 	/* A parsed script's code is entered at its tag, or it has no tags: never "code from byte 0", which is what a producer declares
 	 * (kof_script_from_code, script_route.h). Set here because a context a tool zeroes would otherwise say 0. */
 	ctx->entry_off = KOF_NA;

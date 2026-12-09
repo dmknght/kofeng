@@ -91,6 +91,7 @@ static int addrs(uint64_t *vp, uint64_t *gt)
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
+	struct kgenome_pe_imptab imp;
 
 	pe_build(f, 0, 0);
 	memset(&o, 0, sizeof o);
@@ -98,7 +99,10 @@ static int addrs(uint64_t *vp, uint64_t *gt)
 	bud.max_insn = 4;
 	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(&pi), &o))
 		return 0;
-	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = f, .n = F_LEN, .info = &pi, .bud = &bud, .rep = &rep });
+	/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+	kgenome_pe_imptab_build_led(kof_buf_make(f, F_LEN), &pi, &imp, NULL);
+	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = f, .n = F_LEN, .info = &pi, .imports = &imp, .bud = &bud, .rep = &rep });
+	kgenome_pe_imptab_free(&imp);
 	if (!e)
 		return 0;
 	*vp = kgenome_emu_win_addr_of(e, "VirtualProtect");

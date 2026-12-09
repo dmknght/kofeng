@@ -254,6 +254,8 @@ static struct kgenome_diag_scan *scans[3];
 static struct kgenome_obj sobj;
 static struct kgenome_elf_info sei;
 static uint8_t simg[DS_CODE_MAX + 0x100];
+/* the ELF's one CODE relocation table, made by its owner and handed to scans[0], kept as long as it (PIPE-6: the scan builds none) */
+static struct kgenome_elf_relocs srel;
 
 static void make_scans(void)
 {
@@ -269,7 +271,9 @@ static void make_scans(void)
 	n = ds_elf64(simg, &code, 0x3e);
 	if (kgenome_elf_image_parse(kof_buf_make(simg, n), itab_elf_fz(&sei), &sobj)) {
 		sobj.file_header = &sei;
-		scans[0] = kgenome_diag_scan_with(&sobj, simg, n, KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL);
+		(void)kgenome_elf_reloc_table_led(kof_buf_make(simg, n), &sei, KGENOME_ELF_RELOC_CODE, &srel, NULL);
+		scans[0] = kgenome_diag_scan_with_inputs(&sobj, simg, n, KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL,
+							 &(const struct kgenome_diag_inputs){ .relocs = &srel });
 	}
 	ds_prog(&code, 2);
 	n = ds_elf64(simg + 0x400, &code, 0x3e);

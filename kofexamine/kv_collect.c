@@ -314,6 +314,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	free(o->obf);
 	free(o->pretty_p);
 	kgenome_funcs_free(&o->funcs);
+	kgenome_diag_walk_free(o->walk);
 	kof_codenotes_free(&o->notes);
 	kgenome_callnames_free(&o->calls, NULL);
 	dash_drop(o);
@@ -1119,7 +1120,8 @@ static void sym_build(struct object *o)
 	o->sym = malloc(KOF_SYM_MAX_BYTES);
 	if (!o->sym)
 		return;
-	o->sym_n = kof_syms_build(o->ctx.format, o->buf.p, o->buf.n, o->info,
+	o->sym_n = kof_syms_build(&(const struct kof_syms_req){ .format = o->ctx.format, .subtype = o->ctx.subtype, .data = o->buf.p,
+						      .data_n = o->buf.n, .info = o->info, .elf_tables = o->ctx.obj.tables },
 				  o->sym, KOF_SYM_MAX_BYTES);
 	if (!kof_sym_count(o->sym, o->sym_n)) {
 		free(o->sym);
@@ -1144,14 +1146,14 @@ static void sym_build(struct object *o)
  */
 static int scfind_object(struct object *o, struct kofscfind *f)
 {
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 
 	if (o->sc_done || !o->fmt || !o->info ||
 	    o->ctx.format != KOF_FMT_ELF || !o->ctx.file_header)
 		return 0;
 	o->sc_done = 1;
-	kof_genome_obj(&o->ctx, &gobj);
-	if (kofscfind_find(&gobj, o->buf.p, o->buf.n, f) != KGENOME_OK ||
+	gobj = &(&o->ctx)->obj;
+	if (kofscfind_find(gobj, o->buf.p, o->buf.n, f) != KGENOME_OK ||
 	    !f->found)
 		return 0;
 	o->payload_at = f->va;
@@ -1302,11 +1304,12 @@ static int examine_one(struct view *v, uint32_t i)
 
 			if (own && (o->img_fmt == KOF_FMT_PE ? kgenome_pe_info_unpack(own, o->img, o->img_len)
 								 : kgenome_elf_info_unpack(own, o->img, o->img_len))) {
-				kof_inspect_free(o->fmt, o->info);
+				kof_inspect_free(o->fmt, o->info, &o->ctx);
 				o->info = own;
 				own = NULL;
 				o->ctx.file_header = o->info;
 				o->ctx.entry_off = o->img_entry;
+				kof_inspect_tables(o->buf, &o->ctx);    /* the tables are the declared image's, as the scanner's (oc_tables after the image) */
 				o->img_declared = 1;
 			}
 			free(own);

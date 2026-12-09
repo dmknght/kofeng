@@ -950,10 +950,10 @@ void kof_src_declare_syms(struct kof_objsrc *s, uint8_t **take, uint32_t n)
 {
 	if (!s || !take || !*take || !n)
 		return;
-	/* KNOWN DEFECT SYMS-COPIES (2026-12-02, R) [sev M]: one object's symbol block lives in several buffers by ROLE: the scanner's sc->syms.buf (kept, reused per object), sc->pend.syms (kept, sized to the parent's block WHOLE, scan_norm.c), this source's, and a copy made from sc->syms.buf at st_serve (scan_pipeline.c).
-	 * Root cause: no object owns "its symbols": the block is scratch that is copied when it changes role; scripts name theirs through kof_syms_build_grow_script into the same sc->syms.buf, so a script and a binary share one path by accident of the buffer, not by design.
-	 * Trigger: a normalised view of anything with a symbol block (an ELF .symtab block can be MBs). Effect: the view's copy is gone (the pend buffer is moved here); the st_serve copy and the two kept buffers remain, not measured. Reproducer: LD_PRELOAD shim (NOTE_STATE_2026-12-02.md section 8), a big ELF.
-	 * Fix: one block per object, owned by its source and read by index; recheck the script naming (scan_norm_syms.c, objctx_textscan.c) against it when the scripting logic is improved. */
+	/* KNOWN DEFECT SYMS-COPIES (2026-12-02, R) [sev M]: (the st_serve copy was removed 2026-12-06, P4-SYMBOL) a view's symbol block is a copy of its parent's: the scanner's sc->syms.buf (kept, reused per object) is written again into sc->pend.syms (pe_norm_syms whole, elf_norm_syms filtered) and taken by this source.
+	 * Root cause: no object owns "its symbols": the block is scratch, rebuilt for the next object before the view is scanned; scripts name theirs through kof_syms_build_grow_script into the same sc->syms.buf.
+	 * Trigger: a normalised view of anything with a symbol block. Effect: one copy per view (M fix_pipe work/psym run_cnt: pe corpus 637 views 11.5 MB, s164 91 views 34.8 MB). Reproducer: tests/unit/syms_in_place.c (the view carries its parent's block whole).
+	 * Fix: owner decision, TODO(owner-decided) at pe_norm_syms and elf_norm_syms (options B, C); the ELF filtered block is a copy the KSYM layout requires. */
 	free(s->syms);
 	s->syms = src_take((void **)take, n);
 	s->n_syms = n;

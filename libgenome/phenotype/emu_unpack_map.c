@@ -139,6 +139,7 @@ const char *kgenome_emu_unp_refused_name(unsigned refused)
 	switch (refused) {
 	case KGENOME_EMU_UNP_REFUSED_PAST_BYTES: return "the entry point is past the bytes the file actually holds";
 	case KGENOME_EMU_UNP_REFUSED_NO_ENTRY:   return "the object has no start point (no entry, constructor or TLS callback)";
+	case KGENOME_EMU_UNP_REFUSED_NO_IMPORTS: return "no import table of these bytes was handed over";
 	default:                                 return "-";
 	}
 }

@@ -29,6 +29,8 @@
 
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
+#include "../../reltab_hold.h"
 
 static int fails;
 
@@ -400,13 +402,18 @@ static void pe_exports(void)
 	}
 	CK(pe_parse());
 	ex_n = 0;
-	/* EXP_NAMES_MAX (4096) pe_image.c:1055: the walk is cut AND says so. */
-	CK(kgenome_pe_exports(kof_buf_make(pe_a, sizeof pe_a), &pe_info, ex_cb, NULL, &st) == 4096u);
-	CK(ex_n == 4096u && st == KGENOME_TRUNCATED);
-	/* at the limit it is whole */
-	p32(pe_a, RAW(0x1000) + 24, 4096);
+	/* KGENOME_PE_IMPEXP_CAP (2048, the temporary cap; it was EXP_NAMES_MAX 4096): the walk is cut AND says so. */
+	CK(kgenome_pe_exports(kof_buf_make(pe_a, sizeof pe_a), &pe_info, ex_cb, NULL, &st) == KGENOME_PE_IMPEXP_CAP);
+	CK(ex_n == KGENOME_PE_IMPEXP_CAP && st == KGENOME_TRUNCATED);
+	/* one past the cap is cut */
+	p32(pe_a, RAW(0x1000) + 24, KGENOME_PE_IMPEXP_CAP + 1u);
 	ex_n = 0;
-	CK(kgenome_pe_exports(kof_buf_make(pe_a, sizeof pe_a), &pe_info, ex_cb, NULL, &st) == 4096u);
+	CK(kgenome_pe_exports(kof_buf_make(pe_a, sizeof pe_a), &pe_info, ex_cb, NULL, &st) == KGENOME_PE_IMPEXP_CAP);
+	CK(st == KGENOME_TRUNCATED);
+	/* at the cap it is whole */
+	p32(pe_a, RAW(0x1000) + 24, KGENOME_PE_IMPEXP_CAP);
+	ex_n = 0;
+	CK(kgenome_pe_exports(kof_buf_make(pe_a, sizeof pe_a), &pe_info, ex_cb, NULL, &st) == KGENOME_PE_IMPEXP_CAP);
 	CK(st == KGENOME_OK);
 }
 
@@ -1107,6 +1114,7 @@ static struct kgenome_diag_scan *dscan(uint64_t len)
 
 	dobj(len, &obj);
 	memset(&in, 0, sizeof in);
+	in.relocs = reltab_hold(&obj, dimg, len);       /* the ELF's one CODE relocation table, as the engine hands it (PIPE-6) */
 	return kgenome_diag_scan_with_inputs(&obj, dimg, len, KGENOME_DIAG_RUN_SYSCALL, &in);
 }
 
@@ -1490,6 +1498,7 @@ static unsigned kmod_run(unsigned n_fill, unsigned fill_sym, int *linked, unsign
 	if (!kgenome_elf_image_parse(kof_buf_make(kmod, len), itab_elf(&kinfo), &obj))
 		return 99;
 	memset(&in, 0, sizeof in);
+	in.relocs = reltab_hold(&obj, kmod, len);       /* PIPE-6 */
 	s = kgenome_diag_scan_with_inputs(&obj, kmod, len,
 					  KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_EMULATE, &in);
 	if (!s)
@@ -1510,6 +1519,8 @@ static void diag_rel_tables(void)
 	int lin = -1;
 	unsigned nodes = 0, st;
 
+	/* FLIPPED E24 (E23-REL-UNSEEDED fixed: the REL row seeds the first byte of every code section, diag_wrapper_seed.c sd_code_sections): the walk holds the
+	 * module's function again and the old rows are back (E23 pinned: lin 0, TRUNCATED; E18-E22: lin 0, OK - a silent loss). */
 	/* the control: a few producers, the value through memory is followed */
 	st = kmod_run(3, 1, &lin, &nodes);
 	CK(nodes == 5u);                            /* four mallocs and the write */
@@ -1566,6 +1577,7 @@ static unsigned pe_resolve_run(const uint8_t *code, uint32_t n, unsigned *selfre
 	if (!kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), itab_pe(&pe_info), &obj))
 		return 99;
 	memset(&in, 0, sizeof in);
+	in.imports = imptab_hold(&obj, pe_a, sizeof pe_a);      /* the PE's one import table, as the engine hands it (PIPE-2) */
 	s = kgenome_diag_scan_with_inputs(&obj, pe_a, sizeof pe_a, KGENOME_DIAG_RUN_APIHASH, &in);
 	if (!s)
 		return 98;
@@ -1687,6 +1699,7 @@ static void emu_pe_sections(void)
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_budget bud;
 	struct kgenome_emu *em;
+	struct kgenome_pe_imptab imp;
 	unsigned nsec, k;
 	uint64_t rip = 0;
 	uint32_t hops = 0;
@@ -1730,11 +1743,14 @@ static void emu_pe_sections(void)
 		memset(&bud, 0, sizeof bud);
 		bud.max_insn = 100000;
 		memset(&rep, 0, sizeof rep);
+		/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+		kgenome_pe_imptab_build_led(kof_buf_make(pe_many, 0x800u + 0x1000u * nsec), &info, &imp, NULL);
 		em = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 			.file = pe_many, .n = 0x800u + 0x1000u * nsec, .info = &info,
-			.imports = NULL, .bud = &bud, .idle = 0, .hand_back = 0,
+			.imports = &imp, .bud = &bud, .idle = 0, .hand_back = 0,
 			.extensions = 0u, .oep = NULL, .n_oep = 0, .decl = NULL, .rep = &rep,
 		});
+		kgenome_pe_imptab_free(&imp);
 		CK(em != NULL);
 		if (!em)
 			continue;
@@ -1821,6 +1837,7 @@ static unsigned klk_run(unsigned len, uint32_t *kept, uint32_t *refused)
 	if (!kgenome_elf_image_parse(kof_buf_make(kmod, sh + 6u * 64u), itab_elf(&kinfo), &obj))
 		return 99;
 	memset(&in, 0, sizeof in);
+	in.relocs = reltab_hold(&obj, kmod, sh + 6u * 64u);     /* PIPE-6 */
 	s = kgenome_diag_scan_with_inputs(&obj, kmod, sh + 6u * 64u,
 					  KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_EMULATE, &in);
 	if (!s)
@@ -1837,6 +1854,8 @@ static void diag_guest_name(void)
 	uint32_t kept = 0, refused = 0;
 	unsigned st;
 
+	/* FLIPPED E24 (E23-REL-UNSEEDED fixed, sd_code_sections): the module's function is walked and the emulate route runs it; the old rows are back (E23 pinned:
+	 * kept 0, TRUNCATED; E18-E22: kept 0, OK - a silent loss). */
 	st = klk_run(40, &kept, &refused);
 	CK(kept == 1u && refused == 0u && st == (unsigned)KGENOME_OK);   /* the control */
 	st = klk_run(256, &kept, &refused);

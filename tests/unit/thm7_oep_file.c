@@ -104,6 +104,7 @@ static uint64_t addr_of(const char *name)
 	struct kgenome_obj o;
 	struct kgenome_budget bud;
 	struct kgenome_emu *e;
+	struct kgenome_pe_imptab imp;
 	uint64_t a = 0;
 
 	pe_new(f);
@@ -113,7 +114,10 @@ static uint64_t addr_of(const char *name)
 	bud.max_insn = 4;
 	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(&pi), &o) || !pi.valid)
 		return 0;
-	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = f, .n = F_LEN, .info = &pi, .bud = &bud });
+	/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+	kgenome_pe_imptab_build_led(kof_buf_make(f, F_LEN), &pi, &imp, NULL);
+	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = f, .n = F_LEN, .info = &pi, .imports = &imp, .bud = &bud });
+	kgenome_pe_imptab_free(&imp);
 	if (e) {
 		a = kgenome_emu_win_addr_of(e, name);
 		kgenome_emu_free(e);

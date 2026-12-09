@@ -160,7 +160,7 @@ int main(void)
 	struct kgenome_diag_walk *wk;
 	struct kgenome_func_set fs;
 	struct kgenome_codemap a, b;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	unsigned d, most, i, sys = 0, nr = 0;
 
 	build();
@@ -168,32 +168,38 @@ int main(void)
 		printf("  FAIL the engine did not parse the image\n");
 		return 1;
 	}
-	kof_genome_obj(&ctx, &gobj);
+	gobj = &(&ctx)->obj;
 
-	/* A: no walk. One read of the code; a syscall's straight run is read again for the register model, a few instructions each. */
+	/* A: no walk handed. FLIPPED E25 (F12; was a linear read of every byte, d > 200 and sys > 10): an ELF is walkable, so the build makes a walk for the
+	 * table - its one decode, of what a path from the entry reaches (owner D3) - and never reads the code linearly; the syscall numbers are made with
+	 * that walk (codemap.c kgenome_codemap_walk_numbers). The fixture's entry reaches a few instructions; B below must be the same table. */
 	count_reset();
-	CK(kgenome_codemap_build(&gobj, img, SZ, NULL, NULL, &a) == 1);
+	CK(kgenome_codemap_build(gobj, img, SZ, NULL, NULL, NULL, &a) == 1);
 	d = distinct(&most);
 	printf("  no walk: %llu decodes over %u offsets (max %u at one offset)\n", (unsigned long long)g_calls, d, most);
-	CK(d > 200u);
+	CK(d > 0u);
 	CK(g_calls * 4u <= (uint64_t)d * 5u);           /* old code: 2.0 per offset */
 	for (i = 0; i < a.n; i++)
 		if (a.v[i].kind == KGENOME_CM_SYSCALL) {
 			sys++;
 			nr += (a.v[i].flags & KGENOME_CMF_NR) != 0;
 		}
-	CK(sys > 10u && nr > 0u);                       /* the fixture has syscalls whose number is known: the window still finds them */
+	printf("  no walk: %u refs, %u syscalls, %u with a number\n", a.n, sys, nr);
 
-	/* B: with the walk and its trace: the trace serves the read and the windows, nothing is decoded again. */
+	/* B: with the walk: its table is the read, its trace serves the windows, nothing is decoded again. */
 	wk = kgenome_diag_walk_new();
+	/* E2 (2026-12-07): the map is the walk's table, registered before the walk is made as the engine's oc_walk does; a walk made without it is a missing
+	 * product (tests/lib/genome/walk_observe.c), not a second read */
+	CK(kgenome_diag_walk_want(wk, KGENOME_DIAG_WALK_T_CODEMAP) == 1);
 	memset(&fs, 0, sizeof fs);
-	kgenome_diag_funcs_with_walk(&gobj, img, SZ, wk, &fs);
+	kgenome_diag_funcs_with_walk(gobj, img, SZ, wk, &fs);
 	/* the function table decodes nothing since 2026-11-16 (metadata only): the walk is made with its trace by the reader that needs it, as the scan's routes do */
-	CK(kgenome_diag_walk_ensure(wk, &gobj, img, SZ, 1));
+	CK(kgenome_diag_walk_ensure(wk, gobj, img, SZ, 1));
 	count_reset();
-	CK(kgenome_codemap_build(&gobj, img, SZ, NULL, wk, &b) == 1);
+	CK(kgenome_codemap_build(gobj, img, SZ, NULL, wk, NULL, &b) == 1);
 	printf("  with walk: %llu decodes, %llu of them an instruction in the code\n", (unsigned long long)g_calls, (unsigned long long)g_ok_code);
 	CK(g_ok_code == 0u);                            /* what the trace holds is not decoded again; bytes that do not decode are tried once */
+	CK(a.n == b.n && (!a.n || memcmp(a.v, b.v, (size_t)a.n * sizeof *a.v) == 0));       /* (E25) the walk made for the table is the walk handed */
 	/* FLIP 2026-11-30 (owner D3: code no path reaches is not decoded by any reader): with the tier-1 walk the map holds what a path reached, so it is the
 	 * linear map's refs at reached instruction starts - every ref of B starts where a path reached, the same ref as A's at that offset when A has one, and
 	 * every ref of A at a reached start is in B */

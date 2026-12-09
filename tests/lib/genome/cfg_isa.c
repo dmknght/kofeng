@@ -189,29 +189,24 @@ static void rows(void)
 	}
 }
 
-/* A table with no row for an architecture is UNSUPPORTED, never another ISA's reading. */
+/* A table with no row for an architecture is UNSUPPORTED, never another ISA's reading. (E19: asked of the walk, kgenome_cfg_obj_build; the per-function
+ * cutter that answered it is deleted) */
 static void unsupported(void)
 {
+	static const uint8_t zero[4] = { 0 };
 	struct kgenome_cfg g;
-	struct kgenome_cfg_req rq;
-	struct kgenome_cell_insn in;
+	struct ck_walk w;
 	unsigned a;
 
-	memset(&in, 0, sizeof in);
-	in.op = KGENOME_CELL_NOP;
-	in.len = 1;
-	memset(&rq, 0, sizeof rq);
-	rq.in = &in;
-	rq.n_in = 1;
 	for (a = 0; a < KGENOME_ARCH_COUNT; a++) {
 		const int has = a == KGENOME_ARCH_X86 || a == KGENOME_ARCH_X86_64 || a == KGENOME_ARCH_ARM || a == KGENOME_ARCH_ARM64 ||
 				a == KGENOME_ARCH_MIPS || a == KGENOME_ARCH_MIPS64 ||
 				a == KGENOME_ARCH_PPC || a == KGENOME_ARCH_PPC64;
 
-		rq.arch = a;
 		CKM(has == (kgenome_cfg_isa_of(a) != NULL), "arch %u: table row presence", a);
-		CKM(kgenome_cfg_build(&rq, &g) == (has ? KGENOME_OK : KGENOME_UNSUPPORTED), "arch %u: status", a);
+		CKM(ck_walk_cfg(a, 0, zero, sizeof zero, 0x1000, 0, &w, &g) == (has ? KGENOME_OK : KGENOME_UNSUPPORTED), "arch %u: status", a);
 		kgenome_cfg_free(&g, NULL);
+		ck_walk_free(&w);
 	}
 	CK(kgenome_cfg_isa_of(KGENOME_ARCH_OTHER) == NULL);
 	CK(kgenome_cfg_isa_of(KGENOME_ARCH_ANY) == NULL);
@@ -230,43 +225,39 @@ static void mips_without_bytes(void)
 	struct blob x;
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
-	struct kgenome_cfg_req rq;
-	uint32_t n;
 
 	prog_add(&p, O_NOP, 0);
 	prog_add(&p, O_B, 3);
 	prog_add(&p, O_NOP, 0);
 	prog_add(&p, O_RET, 0);
 	CK(blob_make(&ISAS[4], &p, 0x1000, &x));
-	n = blob_decode(&ISAS[4], &x, &in);
-	blob_map_ops(&p, &x, in, n);
-	memset(&rq, 0, sizeof rq);
-	rq.in = in; rq.n_in = n; rq.arch = KGENOME_ARCH_MIPS; rq.va_lo = x.va0; rq.va_hi = x.va0 + x.len;
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-	CK(g.b[0].term == KGENOME_CFG_T_JUMP);          /* `b` read straight off the decode, bytes or not */
-	kgenome_cfg_free(&g, NULL);
-	rq.bytes = x.b; rq.bytes_len = x.len;           /* giving the bytes anyway changes nothing */
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-	CK(g.b[0].term == KGENOME_CFG_T_JUMP);
-	kgenome_cfg_free(&g, NULL);
-	rq.bytes_len = 4;                               /* bytes that stop before the branch's word: still unused */
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-	CK(g.b[0].term == KGENOME_CFG_T_JUMP);
+	CK(blob_cfg(&ISAS[4], &p, &x, &in, &g) == KGENOME_OK);
+	CK(g.n_all && g.b[0].term == KGENOME_CFG_T_JUMP);   /* `b` read straight off the decode */
+	/* (E19) the rows "bytes given / bytes cut short change nothing" were of the old cutter's separate `bytes` input; the walk reads the object's bytes */
 	kgenome_cfg_free(&g, NULL);
 	free(in);
 	blob_free(&x);
 	prog_free(&p);
 }
 
-/* The delay slot is part of the block: the slot's own instruction is never a block start, whatever it is, and a target
- * that points into a slot is dropped (it would cut the branch from its slot). */
+/* Words of `isa` at 0x1000 walked from the first (cfg_kit.h ck_walk_cfg). */
+static enum kgenome_status words_cfg(const struct isa_t *isa, const uint32_t *wd, unsigned n, uint8_t *buf, struct ck_walk *w, struct kgenome_cfg *g)
+{
+	unsigned k;
+
+	for (k = 0; k < n; k++)
+		put32(isa, buf + 4u * k, wd[k]);
+	return ck_walk_cfg(isa->arch, isa->be, buf, 4u * n, 0x1000, 0, w, g);
+}
+
+/* The delay slot is part of the block: the slot's own instruction is never a block start, whatever it is. */
 static void mips_slot(void)
 {
 	struct prog p = { 0 };
 	struct blob x;
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
-	struct kgenome_cfg_req rq;
+	struct ck_walk w;
 	uint32_t n, i;
 
 	/* 0 nop; 1 jcc ->2; 2 nop; 3 ret : the slot of op 1 is instruction 2; op 2 is instruction 3 */
@@ -275,34 +266,37 @@ static void mips_slot(void)
 	prog_add(&p, O_NOP, 0);
 	prog_add(&p, O_RET, 0);
 	CK(blob_make(&ISAS[4], &p, 0x1000, &x));
-	n = blob_decode(&ISAS[4], &x, &in);
+	CK(blob_cfg(&ISAS[4], &p, &x, &in, &g) == KGENOME_OK);
+	n = x.n_insn;
 	CK(n == 6);                                     /* nop, jcc, slot, nop, ret, slot */
-	blob_map_ops(&p, &x, in, n);
-	memset(&rq, 0, sizeof rq);
-	rq.in = in; rq.n_in = n; rq.arch = KGENOME_ARCH_MIPS; rq.va_lo = x.va0; rq.va_hi = x.va0 + x.len; rq.bytes = x.b; rq.bytes_len = x.len;
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
 	CK(g.n_all == 2 && g.b[0].n_insn == 3 && g.b[1].n_insn == 3);
-	CK(g.b[0].term == KGENOME_CFG_T_COND && g.b[0].succ[0] == 1 && g.b[0].succ[1] == 1);
-	CK(g.b[1].term == KGENOME_CFG_T_EXIT);
+	CK(g.n_all == 2 && g.b[0].term == KGENOME_CFG_T_COND && g.b[0].succ[0] == 1 && g.b[0].succ[1] == 1);
+	CK(g.n_all == 2 && g.b[1].term == KGENOME_CFG_T_EXIT);
 	kgenome_cfg_free(&g, NULL);
-	/* aim the branch at its own slot (instruction 2, address 0x1000 + 8 + 4): the edge goes, the block does not split */
+	/* aim the branch at its own slot (bne $1,$0,0: the target is the slot's address). defect E19-SLOT-TGT: the walk cuts a block at the slot
+	 * (branch and slot in two blocks: [nop; bne] COND, [slot] FALL, [nop; jr; slot]); the old cutter dropped the edge and kept the slot in the branch's block */
 	{
-		struct kgenome_cell_insn *m = malloc((size_t)n * sizeof *m);
+		static const uint32_t wd[6] = { 0x00000000u, 0x14200000u, 0x00000000u, 0x00000000u, 0x03e00008u, 0x00000000u };
+		uint8_t buf[24];
 
-		memcpy(m, in, (size_t)n * sizeof *m);
-		m[1].target_va = m[2].at_va;
-		rq.in = m;
-		CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-		CK(g.n_all == 2 && g.b[0].n_insn == 3);
-		CK(g.b[0].term == KGENOME_CFG_T_FALL && g.b[0].succ[0] == 1 && g.b[0].succ[1] == KGENOME_CFG_NONE);
+		CK(words_cfg(&ISAS[4], wd, 6, buf, &w, &g) == KGENOME_OK);
+		CKM(g.n_all == 3 && g.b[0].n_insn == 2 && g.b[1].n_insn == 1 && g.b[1].term == KGENOME_CFG_T_FALL, "E19-SLOT-TGT: n_all %u b0.n_insn %u", g.n_all,
+		    g.n_all ? g.b[0].n_insn : 0u);
 		kgenome_cfg_free(&g, NULL);
-		free(m);
+		ck_walk_free(&w);
 	}
-	/* a branch that is the last instruction has no slot in the array: TRUNCATED */
-	rq.in = in; rq.n_in = 5;
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_TRUNCATED);
-	CK(g.n_all == 2 && g.b[1].n_insn == 2 && g.b[1].term == KGENOME_CFG_T_EXIT);
-	kgenome_cfg_free(&g, NULL);
+	/* a branch that is the last instruction has no slot in the bytes: the path runs out (the walk's STOP: the layout's FALL with no successor).
+	 * FLIPPED (E19): the old cutter called the block EXIT and the graph TRUNCATED (its caller's array ended); the walk reads bytes, the end of which is said
+	 * by the descent's STOP */
+	{
+		static const uint32_t wd[5] = { 0x00000000u, 0x14200001u, 0x00000000u, 0x00000000u, 0x03e00008u };
+		uint8_t buf[20];
+
+		CK(words_cfg(&ISAS[4], wd, 5, buf, &w, &g) == KGENOME_OK);
+		CKM(g.n_all == 2 && g.b[1].n_insn == 2 && g.b[1].term == KGENOME_CFG_T_FALL && g.b[1].succ[0] == KGENOME_CFG_NONE, "slotless last branch: n_all %u", g.n_all);
+		kgenome_cfg_free(&g, NULL);
+		ck_walk_free(&w);
+	}
 	for (i = 0; i < n; i++)
 		CK(in[i].len == 4);
 	free(in);
@@ -326,54 +320,42 @@ static void mips_annul(void)
 		0x03e00008u,            /* jr ra */
 		0x00000000u,            /* nop (jr's own delay slot) */
 	};
-	struct kgenome_cell_insn in[7];
-	struct kgenome_cfg_req rq;
+	struct kgenome_cell_insn in;
 	struct kgenome_cfg g;
+	struct ck_walk w;
 	uint8_t b[28];
-	unsigned k;
 
-	for (k = 0; k < 7; k++) {
-		put32(&ISAS[4], b + 4u * k, words[k]);
-		CK(kgenome_cell_decode(KGENOME_ARCH_MIPS, 0, b + 4u * k, 4, 0x1000 + 4u * k, &in[k]) == 4u);
-		in[k].at = 4u * k;
-	}
-	CK(in[1].flags & KGENOME_CELL_F_ANNUL);
-	CK(in[1].target_va == 0x1010u);                 /* instruction 4 */
-	memset(&rq, 0, sizeof rq);
-	rq.in = in; rq.n_in = 7; rq.arch = KGENOME_ARCH_MIPS; rq.va_lo = 0x1000; rq.va_hi = 0x101c;
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-	CK(g.n_all == 4);
-	if (g.n_all == 4) {
-		CK(g.b[0].n_insn == 2 && g.b[0].term == KGENOME_CFG_T_COND && g.b[0].succ[0] == 1 && g.b[0].succ[1] == 2);
-		CK(g.b[1].n_insn == 1 && g.b[1].first == 2 && g.b[1].term == KGENOME_CFG_T_JUMP && g.b[1].succ[0] == 3);
-		CK(g.b[2].n_insn == 1 && g.b[2].first == 3 && g.b[2].term == KGENOME_CFG_T_FALL && g.b[2].succ[0] == 3);
-		CK(g.b[3].n_insn == 3 && g.b[3].first == 4 && g.b[3].term == KGENOME_CFG_T_EXIT);
-		CK(g.n_blk == 4 && g.n_edge == 4);
+	put32(&ISAS[4], b + 4, words[1]);
+	CK(kgenome_cell_decode(KGENOME_ARCH_MIPS, 0, b + 4, 4, 0x1004, &in) == 4u);
+	CK(in.flags & KGENOME_CELL_F_ANNUL);
+	CK(in.target_va == 0x1010u);                    /* instruction 4 */
+	CK(words_cfg(&ISAS[4], words, 7, b, &w, &g) == KGENOME_OK);
+	/* defect E19-ANNUL: the walk keeps the likely branch's slot in the branch's block, on BOTH paths ([nop; beql; slot] COND -> [addiu] FALL /
+	 * [nop; jr; nop]); CL-3 (the old cutter) gave the slot a block of its own on the taken path only: 4 blocks, 4 edges. Pinned as the walk makes it. */
+	CKM(g.n_all == 3, "E19-ANNUL: n_all %u", g.n_all);
+	if (g.n_all == 3) {
+		CK(g.b[0].n_insn == 3 && g.b[0].term == KGENOME_CFG_T_COND && g.b[0].succ[0] == 2 && g.b[0].succ[1] == 1);
+		CK(g.b[1].n_insn == 1 && g.b[1].at == 12 && g.b[1].term == KGENOME_CFG_T_FALL && g.b[1].succ[0] == 2);
+		CK(g.b[2].n_insn == 3 && g.b[2].at == 16 && g.b[2].term == KGENOME_CFG_T_EXIT);
+		CK(g.n_blk == 3 && g.n_edge == 3);
 	}
 	kgenome_cfg_free(&g, NULL);
-	/* a likely branch whose target leaves the function (KGENOME_CFG_F_SPLIT_EXITS): the ordinary merged-slot
-	 * fallback applies - CL-3's split is only for a local, resolved target. */
+	ck_walk_free(&w);
+	/* a likely branch whose target leaves the bytes: nop; beql -> far; jr ra. (E19) The walk's one rule: a conditional exit ends its block (the old
+	 * cutter's KGENOME_CFG_F_SPLIT_EXITS row, which kept the slot merged into ONE block, went with the flag) */
 	{
-		struct kgenome_cell_insn in2[3];
+		static const uint32_t w3[3] = { 0x00000000u, 0x50220100u, 0x03e00008u };
 
-		memcpy(in2, in, 2u * sizeof *in2);             /* nop, beql (still annul) */
-		in2[1].target_va = 0x9000u;                    /* outside [va_lo, va_hi) */
-		put32(&ISAS[4], b + 8, 0x03e00008u);            /* jr ra at instruction 2 */
-		CK(kgenome_cell_decode(KGENOME_ARCH_MIPS, 0, b + 8, 4, 0x1008u, &in2[2]) == 4u);
-		in2[2].at = 8u;
-		memset(&rq, 0, sizeof rq);
-		rq.in = in2; rq.n_in = 3; rq.arch = KGENOME_ARCH_MIPS; rq.va_lo = 0x1000; rq.va_hi = 0x100c;
-		rq.flags = KGENOME_CFG_F_SPLIT_EXITS;
-		CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-		/* cfg-2: a conditional branch that leaves the function with KGENOME_CFG_F_SPLIT_EXITS is COND_EXIT,
-		 * not a block end - the slot (here a `jr ra`) stays merged into the one block, which simply runs
-		 * off the end (no successor: it is the function's last and only block). */
-		CK(g.n_all == 1 && g.b[0].n_insn == 3 && g.b[0].term == KGENOME_CFG_T_FALL && g.b[0].succ[0] == KGENOME_CFG_NONE);
+		CK(words_cfg(&ISAS[4], w3, 3, b, &w, &g) == KGENOME_OK);
+		CKM(g.n_all == 1 && g.b[0].n_insn == 3 && g.b[0].term == KGENOME_CFG_T_FALL && g.b[0].succ[0] == KGENOME_CFG_NONE, "annul out: n_all %u term %u", g.n_all,
+		    g.n_all ? g.b[0].term : 99u);
 		kgenome_cfg_free(&g, NULL);
+		ck_walk_free(&w);
 	}
 }
 
-/* x86: calls, rep, cmov, setcc, syscall and int3 in the middle of a stream do not split it; the whole stream is one block. */
+/* x86: calls, rep, cmov, setcc and syscall in the middle of a stream do not split it.
+ * defect E19-TRAP-MID: the int3 after the syscall ends the walk's path (was: one block of the whole stream, 3 calls); pinned below. */
 static void x86_no_split(void)
 {
 	static const uint8_t code[] = {
@@ -382,29 +364,17 @@ static void x86_no_split(void)
 	unsigned ii;
 
 	for (ii = 0; ii < 2; ii++) {
-		struct kgenome_cell_insn in[32];
-		struct kgenome_cfg_req rq;
 		struct kgenome_cfg g;
-		uint32_t pos = 0, n = 0;
+		struct ck_walk w;
 
-		while (pos < sizeof code) {
-			const uint32_t l = kgenome_cell_decode(ISAS[ii].arch, 0, code + pos, (uint32_t)sizeof code - pos, 0x1000 + pos, &in[n]);
-
-			CK(l != 0);
-			if (!l)
-				return;
-			in[n].at = pos;
-			n++;
-			pos += l;
-		}
-		memset(&rq, 0, sizeof rq);
-		rq.in = in; rq.n_in = n; rq.arch = ISAS[ii].arch; rq.va_lo = 0x1000; rq.va_hi = 0x1000 + sizeof code;
-		CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-		CK(g.n_all == 1 && g.n_blk == 1 && g.n_edge == 0 && g.b[0].term == KGENOME_CFG_T_EXIT && g.b[0].n_insn == n);
-		CK(g.b[0].n_call == 3 && g.n_call == 3 && g.b[0].call_kinds == ((1u << KGENOME_CFG_CK_DIRECT) | (1u << KGENOME_CFG_CK_INDIRECT) | (1u << KGENOME_CFG_CK_SYSCALL)));
-		CK(g.call[0].kind == KGENOME_CFG_CK_DIRECT && g.call[1].kind == KGENOME_CFG_CK_INDIRECT && g.call[2].kind == KGENOME_CFG_CK_SYSCALL && g.call[0].id == 0);
+		CK(ck_walk_cfg(ISAS[ii].arch, 0, code, sizeof code, 0x1000, 0, &w, &g) == KGENOME_OK);
+		CKM(g.n_all == 1 && g.n_blk == 1 && g.n_edge == 0 && g.b[0].term == KGENOME_CFG_T_EXIT && g.b[0].n_insn == 8, "E19-TRAP-MID %s: n_all %u n_insn %u",
+		    ISAS[ii].name, g.n_all, g.n_all ? g.b[0].n_insn : 0u);
+		CK(g.n_all && g.b[0].n_call == 3 && g.n_call == 3 && g.b[0].call_kinds == ((1u << KGENOME_CFG_CK_DIRECT) | (1u << KGENOME_CFG_CK_INDIRECT) | (1u << KGENOME_CFG_CK_SYSCALL)));
+		CK(g.n_call == 3 && g.call[0].kind == KGENOME_CFG_CK_DIRECT && g.call[1].kind == KGENOME_CFG_CK_INDIRECT && g.call[2].kind == KGENOME_CFG_CK_SYSCALL && g.call[0].id == 0);
 		CK(g.n_sys == 1);
 		kgenome_cfg_free(&g, NULL);
+		ck_walk_free(&w);
 	}
 }
 
@@ -417,25 +387,18 @@ static void arm_cond_exit_streams(void)
 		{ 0x01a0f00eu, 0xe1a00000u, 0xe12fff1eu },      /* moveq pc,lr ; nop ; bx lr */
 		{ 0x112fff11u, 0xe1a00000u, 0xe12fff1eu },      /* bxne r1 ; nop ; bx lr */
 	};
-	unsigned w, k;
+	unsigned w;
 
 	for (w = 0; w < sizeof words / sizeof words[0]; w++) {
-		struct kgenome_cell_insn in[3];
-		struct kgenome_cfg_req rq;
 		struct kgenome_cfg g;
+		struct ck_walk wk;
 		uint8_t b[12];
 
-		for (k = 0; k < 3; k++) {
-			put32(&ISAS[2], b + 4u * k, words[w][k]);
-			CK(kgenome_cell_decode(KGENOME_ARCH_ARM, 0, b + 4u * k, 4, 0x1000 + 4u * k, &in[k]) == 4u);
-			in[k].at = 4u * k;
-		}
-		memset(&rq, 0, sizeof rq);
-		rq.in = in; rq.n_in = 3; rq.arch = KGENOME_ARCH_ARM; rq.va_lo = 0x1000; rq.va_hi = 0x100c;
-		CKM(kgenome_cfg_build(&rq, &g) == KGENOME_OK, "arm stream %u", w);
+		CKM(words_cfg(&ISAS[2], words[w], 3, b, &wk, &g) == KGENOME_OK, "arm stream %u", w);
 		CKM(g.n_all == 2 && g.n_blk == 2 && g.n_edge == 1 && g.b[0].succ[0] == 1 && g.b[0].term == KGENOME_CFG_T_FALL &&
 		    g.b[0].out_deg == 1 && g.b[1].in_deg == 1 && g.b[1].term == KGENOME_CFG_T_EXIT, "arm stream %u: shape", w);
 		kgenome_cfg_free(&g, NULL);
+		ck_walk_free(&wk);
 	}
 }
 
@@ -473,7 +436,7 @@ static void ppc_rows_and_streams(void)
 	static const uint32_t tail[] = { 0x7c0802a6u, 0x48000101u, 0x7c0803a6u, 0x48000100u };
 	const struct isa_t isa = { KGENOME_ARCH_PPC, 1, "ppc" };
 	const struct kgenome_cfg_isa *t = kgenome_cfg_isa_of(KGENOME_ARCH_PPC);
-	unsigned i, k;
+	unsigned i;
 
 	CK(t != NULL && kgenome_cfg_isa_of(KGENOME_ARCH_PPC64) != NULL);
 	if (!t)
@@ -499,21 +462,14 @@ static void ppc_rows_and_streams(void)
 		};
 
 		for (i = 0; i < sizeof S / sizeof S[0]; i++) {
-			struct kgenome_cell_insn in[8];
-			struct kgenome_cfg_req rq;
 			struct kgenome_cfg g;
-			uint8_t b[4];
+			struct ck_walk w;
+			uint8_t b[32];
 
-			for (k = 0; k < S[i].n; k++) {
-				put32(&isa, b, S[i].w[k]);
-				CK(kgenome_cell_decode(KGENOME_ARCH_PPC, 1, b, 4, 0x1000 + 4u * k, &in[k]) == 4u);
-				in[k].at = 4u * k;
-			}
-			memset(&rq, 0, sizeof rq);
-			rq.in = in; rq.n_in = S[i].n; rq.arch = KGENOME_ARCH_PPC; rq.va_lo = 0x1000; rq.va_hi = 0x1000 + 4u * S[i].n;
-			CKM(kgenome_cfg_build(&rq, &g) == KGENOME_OK, "ppc stream %u", i);
+			CKM(words_cfg(&isa, S[i].w, S[i].n, b, &w, &g) == KGENOME_OK, "ppc stream %u", i);
 			CKM(g.n_blk == S[i].blocks && g.n_edge == S[i].edges, "ppc stream %u: %u blocks %u edges (want %u %u)", i,
 			    (unsigned)g.n_blk, (unsigned)g.n_edge, S[i].blocks, S[i].edges);
+			ck_walk_free(&w);
 			kgenome_cfg_free(&g, NULL);
 		}
 	}

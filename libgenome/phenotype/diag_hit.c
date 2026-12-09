@@ -60,6 +60,7 @@ struct kgenome_diag_hit *kgenome_diag_hit_add(struct kgenome_diag_scan *s, uint6
 	h->cap = cap;
 	h->flags = flags;
 	h->nr_from = KGENOME_DIAG_ORG_NONE;     /* (a number's producer: none until the lineage stage names one) */
+	h->route = kgenome_diag_route_tag(s->route_now);
 	return h;
 }
 
@@ -555,57 +556,11 @@ static int cap_named(const struct kgenome_diag_scan *s, uint16_t cap)
 	return 0;
 }
 
-/*
- * THE KEEP RULE (owner, 2026-11-15: "keep only nodes that have a link and connect to nucleo"): when the table refused a node (nodes_full),
- * the table keeps a node that is on a link (it has an input or is the producer of one) AND carries a capability; and, whatever links it, a
- * node whose capability a loaded diagnose names (keep_caps: a HEAD-only diagnose - docs/disabled/diagnoses/kernel_selfhide_00 - needs its
- * one node unlinked). Every other node is dropped and counted by class (drops.unlinked, drops.nocap): never silent. The anomaly facts are
- * links (a system call's NUMBER input, the TARGET of an exec of produced memory), so the rule keeps them (measured on msfvenom's
- * cleartext: 5 of 6 nodes kept, nanosleep - linked to nothing - dropped).
- *
- * MEASURED, the rule over the 348 executables of the 356-file set (fix_lgtab/scratch/nf.txt): 89033 nodes, 7291 kept, 70261 with a capability
- * and no link, 284 with neither - which is why it runs ONLY when the table was full, after the lineage, and not on every scan: the table
- * never filled there (26.8% of the index space at most), and the viewer and the code notes show the unlinked nodes.
- *
- * The nodes are renumbered (their links, the inputs past their views, the names read at them, the number producers and the lineage's
- * unresolved set follow); a dropped node is on no kept node's input (the producers of kept nodes are kept, AUD-6), so no link loses an end.
- *
- * TODO(owner): decision 2 of fix_lgtab/owner_decisions.txt - a node index is 16 bits (KGENOME_MAX_INDEX) in the module ABI's graph block
- * (kofmod/kofdiagtree.h kof_gr_in.from). Default implemented: no ABI change, the table is bounded by the index space and managed by this
- * rule. Alternative A: past 0xfffd nodes, per-function graphs whose local indices stay below 0xfffe and a cross-graph link table read
- * through a new accessor kof_gr_xlink (KOFMOD_ABI minor +1, old modules unaffected). Alternative B: kof_gr_in.from of 32 bits (the record
- * grows, KOFMOD_ABI major +1, every module rebuilt).
- */
-void kgenome_diag_nodes_keep(struct kgenome_diag_scan *s)
+/* A KEPT NODE'S INPUTS KEEP BOTH ENDS: every producer an input (or a number) of a node marked 2 in `on` names is marked 2, and so on back; `stack` holds n_hit. */
+static void keep_closure(const struct kgenome_diag_scan *s, uint8_t *on, uint32_t *stack)
 {
-	uint32_t *map, i, k, n = 0;
-	uint8_t *on;
+	uint32_t i, k;
 
-	if (!s || !s->nodes_full || !s->n_hit)
-		return;
-	map = malloc((size_t)s->n_hit * sizeof *map);
-	on = calloc(s->n_hit, 1);
-	if (!map || !on) {
-		free(map);
-		free(on);
-		kgenome_diag_note(s, KGENOME_NOMEM);    /* the table stays as it is: nothing dropped, nothing lost */
-		return;
-	}
-	/* who is on a link: every node with an input, and every producer an input names */
-	for (i = 0; i < s->n_hit; i++)
-		for (k = 0; k < kgenome_diag_in_count(s, i); k++) {
-			const struct kgenome_diag_in *x = kgenome_diag_in_at(s, i, k);
-
-			on[i] = 1;
-			if (x->from < s->n_hit)
-				on[x->from] = 1;
-		}
-	/* on[] from here: 2 = kept by the rule, then every producer a kept node's input names (closure, below) */
-	for (i = 0; i < s->n_hit; i++) {
-		const struct kgenome_diag_hit *h = &s->hit[i];
-
-		on[i] = (uint8_t)(((on[i] && h->cap != KGENOME_NUCLEO_NONE) || (h->cap != KGENOME_NUCLEO_NONE && cap_named(s, h->cap))) ? 2u : 0u);
-	}
 	/*
 	 * A KEPT NODE'S INPUTS KEEP BOTH ENDS (audit AUD-6, 2026-11-16, M): a producer with no capability (a system call whose number was not read, an opaque
 	 * call) that feeds a kept node is kept with it, and so on back. Before, it was dropped and the consumer's `from` was renumbered to (uint16_t)UINT32_MAX
@@ -618,42 +573,32 @@ void kgenome_diag_nodes_keep(struct kgenome_diag_scan *s)
 
 		for (i = 0; i < s->n_hit; i++)
 			if (on[i] == 2u)
-				map[top++] = i;
+				stack[top++] = i;
 		while (top) {
-			const uint32_t c = map[--top];
+			const uint32_t c = stack[--top];
 
 			for (k = 0; k < kgenome_diag_in_count(s, c); k++) {
 				const struct kgenome_diag_in *x = kgenome_diag_in_at(s, c, k);
 
 				if (x->from < s->n_hit && on[x->from] != 2u) {
 					on[x->from] = 2u;
-					map[top++] = x->from;
+					stack[top++] = x->from;
 				}
 			}
 			if (s->hit[c].nr_from < s->n_hit && on[s->hit[c].nr_from] != 2u) {    /* the producer of its number, the same */
 				on[s->hit[c].nr_from] = 2u;
-				map[top++] = s->hit[c].nr_from;
+				stack[top++] = s->hit[c].nr_from;
 			}
 		}
 	}
-	for (i = 0; i < s->n_hit; i++) {
-		const struct kgenome_diag_hit *h = &s->hit[i];
+}
 
-		if (on[i] == 2u) {
-			map[i] = n++;
-			continue;
-		}
-		map[i] = UINT32_MAX;
-		if (h->cap == KGENOME_NUCLEO_NONE)
-			s->drops.nocap++;
-		else
-			s->drops.unlinked++;
-	}
-	if (n == s->n_hit) {
-		free(map);
-		free(on);
-		return;
-	}
+/* THE NODES RENUMBERED: `map[i]` is node i's new index, UINT32_MAX when it goes; `n` are kept. Its links, the inputs past the views, the names read at
+ * it, the number producers and the lineage's unresolved set follow (one renumbering for every caller: the keep rule, a route's subset). */
+static void nodes_renumber(struct kgenome_diag_scan *s, uint32_t *map, uint32_t n)
+{
+	uint32_t i, k;
+
 	/* the links, the inputs past the views, the number producers: renumbered (a kept node's producer is kept: it is on a link) */
 	for (i = 0; i < s->n_hit; i++) {
 		struct kgenome_diag_hit *h = &s->hit[i];
@@ -712,6 +657,127 @@ void kgenome_diag_nodes_keep(struct kgenome_diag_scan *s)
 	s->n_hit = n;
 	(void)kgenome_diag_links_rehash(s);
 	kgenome_diag_links_settle(s);
+}
+
+/*
+ * THE KEEP RULE (owner, 2026-11-15: "keep only nodes that have a link and connect to nucleo"): when the table refused a node (nodes_full),
+ * the table keeps a node that is on a link (it has an input or is the producer of one) AND carries a capability; and, whatever links it, a
+ * node whose capability a loaded diagnose names (keep_caps: a HEAD-only diagnose - docs/disabled/diagnoses/kernel_selfhide_00 - needs its
+ * one node unlinked). Every other node is dropped and counted by class (drops.unlinked, drops.nocap): never silent. The anomaly facts are
+ * links (a system call's NUMBER input, the TARGET of an exec of produced memory), so the rule keeps them (measured on msfvenom's
+ * cleartext: 5 of 6 nodes kept, nanosleep - linked to nothing - dropped).
+ *
+ * MEASURED, the rule over the 348 executables of the 356-file set (fix_lgtab/scratch/nf.txt): 89033 nodes, 7291 kept, 70261 with a capability
+ * and no link, 284 with neither - which is why it runs ONLY when the table was full, after the lineage, and not on every scan: the table
+ * never filled there (26.8% of the index space at most), and the viewer and the code notes show the unlinked nodes.
+ *
+ * The nodes are renumbered (their links, the inputs past their views, the names read at them, the number producers and the lineage's
+ * unresolved set follow); a dropped node is on no kept node's input (the producers of kept nodes are kept, AUD-6), so no link loses an end.
+ *
+ * TODO(owner): decision 2 of fix_lgtab/owner_decisions.txt - a node index is 16 bits (KGENOME_MAX_INDEX) in the module ABI's graph block
+ * (kofmod/kofdiagtree.h kof_gr_in.from). Default implemented: no ABI change, the table is bounded by the index space and managed by this
+ * rule. Alternative A: past 0xfffd nodes, per-function graphs whose local indices stay below 0xfffe and a cross-graph link table read
+ * through a new accessor kof_gr_xlink (KOFMOD_ABI minor +1, old modules unaffected). Alternative B: kof_gr_in.from of 32 bits (the record
+ * grows, KOFMOD_ABI major +1, every module rebuilt).
+ */
+void kgenome_diag_nodes_keep(struct kgenome_diag_scan *s)
+{
+	uint32_t *map, i, k, n = 0;
+	uint8_t *on;
+
+	if (!s || !s->nodes_full || !s->n_hit)
+		return;
+	map = malloc((size_t)s->n_hit * sizeof *map);
+	on = calloc(s->n_hit, 1);
+	if (!map || !on) {
+		free(map);
+		free(on);
+		kgenome_diag_note(s, KGENOME_NOMEM);    /* the table stays as it is: nothing dropped, nothing lost */
+		return;
+	}
+	/* who is on a link: every node with an input, and every producer an input names */
+	for (i = 0; i < s->n_hit; i++)
+		for (k = 0; k < kgenome_diag_in_count(s, i); k++) {
+			const struct kgenome_diag_in *x = kgenome_diag_in_at(s, i, k);
+
+			on[i] = 1;
+			if (x->from < s->n_hit)
+				on[x->from] = 1;
+		}
+	/* on[] from here: 2 = kept by the rule, then every producer a kept node's input names (closure, below) */
+	for (i = 0; i < s->n_hit; i++) {
+		const struct kgenome_diag_hit *h = &s->hit[i];
+
+		on[i] = (uint8_t)(((on[i] && h->cap != KGENOME_NUCLEO_NONE) || (h->cap != KGENOME_NUCLEO_NONE && cap_named(s, h->cap))) ? 2u : 0u);
+	}
+	keep_closure(s, on, map);
+	for (i = 0; i < s->n_hit; i++) {
+		const struct kgenome_diag_hit *h = &s->hit[i];
+
+		if (on[i] == 2u) {
+			map[i] = n++;
+			continue;
+		}
+		map[i] = UINT32_MAX;
+		if (h->cap == KGENOME_NUCLEO_NONE)
+			s->drops.nocap++;
+		else
+			s->drops.unlinked++;
+	}
+	if (n == s->n_hit) {
+		free(map);
+		free(on);
+		return;
+	}
+	nodes_renumber(s, map, n);
+	free(map);
+	free(on);
+}
+
+/* The tag a node carries for the route bit `bit` (kgenome_diag_hit.route): its index + 1, 0 for none. */
+uint8_t kgenome_diag_route_tag(unsigned bit)
+{
+	uint8_t i = 0;
+
+	if (!bit)
+		return 0;
+	while (!(bit & 1u)) {
+		bit >>= 1;
+		i++;
+	}
+	return (uint8_t)(i + 1u);
+}
+
+/*
+ * A WALK'S PRODUCT GIVES A SCAN ITS OWN ROUTES (E24, REV-WALK-REMAKE fixed): the product is made once, for every route a scan of the object could run, and a
+ * scan that runs fewer keeps the nodes the routes in `mask` made (and those made outside a route) and every producer one of them names (a kept node's
+ * inputs keep both ends: keep_closure). The others go, not counted as drops: they were never asked for. Nothing is decoded again.
+ */
+void kgenome_diag_nodes_of_routes(struct kgenome_diag_scan *s, unsigned mask)
+{
+	uint32_t *map, i, n = 0;
+	uint8_t *on;
+
+	if (!s || !s->n_hit)
+		return;
+	map = malloc((size_t)s->n_hit * sizeof *map);
+	on = calloc(s->n_hit, 1);
+	if (!map || !on) {
+		free(map);
+		free(on);
+		kgenome_diag_note(s, KGENOME_NOMEM);    /* the other routes' nodes stay: said */
+		return;
+	}
+	for (i = 0; i < s->n_hit; i++) {
+		const unsigned r = s->hit[i].route;
+
+		on[i] = (uint8_t)((!r || (r <= 32u && (mask & (1u << (r - 1u))))) ? 2u : 0u);
+	}
+	keep_closure(s, on, map);
+	for (i = 0; i < s->n_hit; i++)
+		map[i] = on[i] == 2u ? n++ : UINT32_MAX;
+	if (n != s->n_hit)
+		nodes_renumber(s, map, n);
 	free(map);
 	free(on);
 }

@@ -152,14 +152,14 @@ static unsigned run(struct kgenome_diag_walk *wk, const struct kof_obj_ctx *ctx,
 		    uint64_t off, uint64_t n, uint64_t va,
 		    struct kgenome_diag_code_run_stats *st, struct rec *keep)
 {
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 
 	n_out = 0;
 	memset(st, 0, sizeof *st);
-	kof_genome_obj(ctx, &gobj);
+	gobj = &(ctx)->obj;
 	kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
 			.wk = wk,
-			.obj = &gobj,
+			.obj = gobj,
 			.base = img,
 			.size = SZ,
 			.off = off,
@@ -247,7 +247,7 @@ int main(void)
 	struct kof_obj_ctx ctx;
 	struct kgenome_diag_walk *wk;
 	struct kgenome_diag_code_run_stats st;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	uint64_t va0 = 0x400000u + CODE;
 
 	build();
@@ -257,8 +257,8 @@ int main(void)
 	}
 	wk = kgenome_diag_walk_new();
 	CK(wk != NULL);
-	kof_genome_obj(&ctx, &gobj);
-	CK(kgenome_diag_walk_ensure(wk, &gobj, img, SZ, 1));
+	gobj = &(&ctx)->obj;
+	CK(kgenome_diag_walk_ensure(wk, gobj, img, SZ, 1));
 
 	/* The whole segment past the headers, aligned with the walk's start. */
 	same("aligned", wk, &ctx, CODE, SZ - CODE, va0, 1);

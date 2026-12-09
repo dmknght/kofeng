@@ -35,6 +35,8 @@ static const struct kgenome_elf_sec *sec_strtab_of(const struct kgenome_elf_info
 	return &p->sec[l];
 }
 
+/* THE LOCATOR. The records it locates are parsed once per object, by the walker (kgenome_elf_tables_make, elf_tables.c: PIPE-5 fixed
+ * 2026-12-06); a reader reads that product, and only a lookup by index (a relocation's r_sym) calls kgenome_elf_symbol_at itself. */
 int kgenome_elf_symtab_of(kof_buf f, const struct kgenome_elf_info *p,
 		      enum kgenome_elf_symtab_want want,
 		      struct kgenome_elf_symtab *t)
@@ -254,14 +256,18 @@ static uint64_t rel_target(const struct kgenome_elf_info *p, uint32_t i, int *is
 }
 
 static int reloc_section(const struct kgenome_elf_info *p, uint32_t i,
-			 unsigned want, uint64_t *tgt_off, int *is_code)
+			 unsigned want, uint32_t of, uint64_t *tgt_off, int *is_code)
 {
 	*is_code = 0;
 	if (p->sec[i].type != KGENOME_ELF_SHT_RELA)
 		return 0;               /* REL has no addend to report */
+	if (of && p->sec_info[i] != of)
+		return 0;               /* (one section's relocations asked: kgenome_elf_reloc_table_of) */
 	*tgt_off = rel_target(p, i, is_code);
 	if (!*tgt_off)
 		return 0;
+	if ((want & KGENOME_ELF_RELOC_LOADED) && !(p->sec[p->sec_info[i]].flags & KGENOME_ELF_SHF_ALLOC))
+		return 0;               /* (a section the loader does not load: KGENOME_ELF_RELOC_LOADED) */
 	return (want & (*is_code ? KGENOME_ELF_RELOC_CODE : KGENOME_ELF_RELOC_DATA)) != 0;
 }
 
@@ -324,8 +330,28 @@ uint32_t kgenome_elf_reloc_table(kof_buf f, const struct kgenome_elf_info *p,
 	return kgenome_elf_reloc_table_led(f, p, want, out, NULL);
 }
 
+static uint32_t reloc_build(kof_buf f, const struct kgenome_elf_info *p, unsigned want, uint32_t of, struct kgenome_elf_relocs *out,
+			    struct kgenome_ledger *led);
+
 uint32_t kgenome_elf_reloc_table_led(kof_buf f, const struct kgenome_elf_info *p, unsigned want, struct kgenome_elf_relocs *out,
 				     struct kgenome_ledger *led)
+{
+	return reloc_build(f, p, want, 0, out, led);
+}
+
+uint32_t kgenome_elf_reloc_table_of(kof_buf f, const struct kgenome_elf_info *p, uint32_t sec, struct kgenome_elf_relocs *out,
+				    struct kgenome_ledger *led)
+{
+	if (!sec) {
+		*out = (struct kgenome_elf_relocs){ .led = led, .status = KGENOME_OK };
+		return 0;
+	}
+	return reloc_build(f, p, KGENOME_ELF_RELOC_CODE | KGENOME_ELF_RELOC_DATA, sec, out, led);
+}
+
+/* The one builder: every RELA section of the kinds in `want` (and, `of` not 0, only those that patch section `of`). */
+static uint32_t reloc_build(kof_buf f, const struct kgenome_elf_info *p, unsigned want, uint32_t of, struct kgenome_elf_relocs *out,
+			    struct kgenome_ledger *led)
 {
 	struct kgenome_elf_symtab t;
 	uint32_t i, total = 0, n = 0;
@@ -338,7 +364,7 @@ uint32_t kgenome_elf_reloc_table_led(kof_buf f, const struct kgenome_elf_info *p
 		uint64_t tgt_off;
 		int is_code;
 
-		if (!reloc_section(p, i, want, &tgt_off, &is_code))
+		if (!reloc_section(p, i, want, of, &tgt_off, &is_code))
 			continue;
 		total += (uint32_t)(kof_clip_len(f.n, p->sec[i].file_off,
 						 p->sec[i].file_size) /
@@ -366,7 +392,7 @@ uint32_t kgenome_elf_reloc_table_led(kof_buf f, const struct kgenome_elf_info *p
 		uint64_t k, step, have, tgt_off;
 		int is_code;
 
-		if (!reloc_section(p, i, want, &tgt_off, &is_code))
+		if (!reloc_section(p, i, want, of, &tgt_off, &is_code))
 			continue;
 		step = REL_STEP(&t, 1);
 		have = kof_clip_len(f.n, p->sec[i].file_off,

@@ -8,6 +8,9 @@
  */
 
 #include "kofinspect_private.h"
+#include <genotype/image/elf_image.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 /*
  * kofinspect.c - see kofinspect.h.
@@ -149,13 +152,34 @@ static void inspect_arm(const struct kof_parser *p, void *view)
 		o->mem(view)->room = KOF_ENGINE_MEM_CAP;
 }
 
-void kof_inspect_free(const struct kof_parser *fmt, void *view)
+void kof_inspect_free(const struct kof_parser *fmt, void *view, struct kof_obj_ctx *ctx)
 {
 	const struct kof_view_ops *o = fmt && view ? kof_view_ops_of(fmt->format) : NULL;
 
 	if (o)
 		o->release(view);
 	free(view);
+	if (ctx && ctx->obj.tables) {
+		struct kgenome_elf_tables *t = (struct kgenome_elf_tables *)(uintptr_t)ctx->obj.tables;
+
+		kgenome_elf_tables_free(t, NULL);
+		free(t);
+		ctx->obj.tables = NULL;
+	}
+}
+
+/*
+ * THE OBJECT'S TABLES, gathered once after the parse, as the scanner does (oc_tables): an ELF's symbol records (kgenome_elf_tables_make), which
+ * every reader the examiner reaches reads from ctx->obj.tables. A tool has no ledger: memory refused leaves the readers with nothing, said by them.
+ */
+void kof_inspect_tables(kof_buf buf, struct kof_obj_ctx *ctx)
+{
+	struct kgenome_elf_tables *t;
+
+	if (ctx->format != KOF_FMT_ELF || !ctx->file_header || !(t = calloc(1, sizeof *t)))
+		return;
+	(void)kgenome_elf_tables_make(&(const struct kgenome_elf_tables_req){ .file = buf, .elf = ctx->file_header }, t);
+	ctx->obj.tables = t;
 }
 
 /*
@@ -219,9 +243,10 @@ const struct kof_parser *kof_inspect_declare(kof_buf buf, uint8_t format,
 	memset(view, 0, p->view_size);
 	inspect_arm(p, view);
 	if (!p->parse(buf, view, ctx)) {
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, NULL);
 		return NULL;
 	}
+	kof_inspect_tables(buf, ctx);
 	*view_out = view;
 	return p;
 }
@@ -250,6 +275,7 @@ const struct kof_parser *kof_inspect_identify(kof_buf buf,
 			inspect_arm(&parsers[i], view);
 		}
 		if (view && parsers[i].parse(buf, view, ctx)) {
+			kof_inspect_tables(buf, ctx);
 			*view_out = view;
 			return &parsers[i];
 		}
@@ -257,7 +283,7 @@ const struct kof_parser *kof_inspect_identify(kof_buf buf,
 		 * sniff accepted and whose parse refused is not the answer, and the
 		 * next row is asked. What the refusing parse left in ctx goes with
 		 * it. */
-		kof_inspect_free(&parsers[i], view);
+		kof_inspect_free(&parsers[i], view, NULL);
 		memset(ctx, 0, sizeof *ctx);
 	}
 	return NULL;

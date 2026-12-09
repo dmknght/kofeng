@@ -644,7 +644,7 @@ static int cfg_crash1_child(void *arg)
 	struct kof_obj_ctx ctx;
 	void *view = NULL;
 	const struct kof_parser *p;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	struct kgenome_func_set fs;
 	struct kof_range extv[KOF_SCAN_MAX_EXTENTS];
 	struct kof_ext_buf eb = kof_ext_fixed(extv, KOF_SCAN_MAX_EXTENTS);
@@ -676,19 +676,19 @@ static int cfg_crash1_child(void *arg)
 	memset(&ctx, 0, sizeof ctx);
 	p = kof_inspect_identify(kof_buf_make(o.b, o.n), &ctx, &view);
 	if (!p || ctx.format != KOF_FMT_ELF) {
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 21;       /* the fixture itself did not identify as a real ELF: not the scenario under test */
 	}
 	if (kof_scan_of(&ctx) != NULL) {
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 22;       /* the precondition is wrong, not the bug: fail loudly rather than pass by accident */
 	}
 
 	/* THE FUNCTION TABLE, no scanner - kgenome_diag_funcs_of, exactly kv_mutation.c's mtn_funcs()
 	 * and kofexaminer_blocks.c's kex_print_blocks() build it for a plain ELF/PE object. */
 	memset(&fs, 0, sizeof fs);
-	kof_genome_obj(&ctx, &gobj);
-	kgenome_diag_funcs_of(&gobj, o.b, o.n, &fs);
+	gobj = &(&ctx)->obj;
+	kgenome_diag_funcs_of(gobj, o.b, o.n, &fs);
 	{
 		uint32_t i, decl = 0;
 
@@ -701,7 +701,7 @@ static int cfg_crash1_child(void *arg)
 	}
 	if (!fs.n) {
 		kgenome_funcs_free(&fs);
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 23;       /* the fixture did not produce the two functions this test needs */
 	}
 	b = kof_buf_make(o.b, o.n);
@@ -711,7 +711,7 @@ static int cfg_crash1_child(void *arg)
 	n = kof_scan_resolve_range(&ctx, KOF_SCAN_ALL, &eb);
 	if (n == 0 || eb.v[0].len != o.n) {
 		kgenome_funcs_free(&fs);
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 24;
 	}
 	(void)kof_scan_resolve_range(&ctx, KOF_SCAN_ELF_CODE, &eb);
@@ -729,7 +729,7 @@ static int cfg_crash1_child(void *arg)
 		kof_scan_mutation_units(&ctx, b, 0xffffffffu, &cut, &eb, cfg_crash1_unit_cb, &seen);
 		if (seen.n_nosig < 2u || seen.n_signed || seen.n_below_floor) {      /* round 2: the undeclared entries are unsigned units too, so at least the two */      /* FLIPPED 2026-11-15: was `!seen.n_signed || !seen.n_below_floor` */
 			kgenome_funcs_free(&fs);
-			kof_inspect_free(p, view);
+			kof_inspect_free(p, view, &ctx);
 			return 25;       /* both functions are listed with no signature (KGENOME_MUTATION_SIG_NONE), none signed */
 		}
 	}
@@ -746,13 +746,13 @@ static int cfg_crash1_child(void *arg)
 	set = kof_mutation_build(&mblk, 1, pool5, 5);
 	if (!set) {
 		kgenome_funcs_free(&fs);
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 26;
 	}
 	if (!kof_mutation_ctx_init(&mc, set)) {
 		kof_mutation_set_free(set);
 		kgenome_funcs_free(&fs);
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 27;
 	}
 	kof_mutation_begin(&mc);
@@ -766,7 +766,7 @@ static int cfg_crash1_child(void *arg)
 	kof_mutation_ctx_done(&mc);
 	kof_mutation_set_free(set);
 	kgenome_funcs_free(&fs);
-	kof_inspect_free(p, view);
+	kof_inspect_free(p, view, &ctx);
 	return 0;
 }
 
@@ -906,22 +906,22 @@ static int php_feed_noscan_child(void *arg)
 	memset(&ctx, 0, sizeof ctx);
 	p = kof_inspect_identify(b, &ctx, &view);
 	if (!p || ctx.format != KOF_FMT_SCRIPT || !kof_obj_regionless(&ctx)) {
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 21;      /* not a php script the lib lexes: not the scenario */
 	}
 	if (kof_scan_of(&ctx) != NULL) {
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 22;
 	}
 	memset(&k, 0, sizeof k);
 	k.p = b.p;
 	kof_scan_mutation_units(&ctx, b, 0xffffffffu, NULL, &eb, php_unit_cb, &k);
 	if (!k.n_units || k.n_hash < KGENOME_MUTATION_MIN_HASH) {
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 		return 23;      /* no unit with a sketch a block can be made of */
 	}
 	pct = php_feed_pct(&ctx, b, &k);        /* the crash site, before the fix */
-	kof_inspect_free(p, view);
+	kof_inspect_free(p, view, &ctx);
 	return pct == 100u ? 0 : 24;
 }
 

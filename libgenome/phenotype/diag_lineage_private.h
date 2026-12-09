@@ -28,7 +28,6 @@
 #include <celllysis/cfg.h>
 #include "emu.h"
 #include "codemap.h"
-#include "frame.h"
 
 /*
  * HOW MANY TOKENS A VALUE HOLDS: as many as reach it. The first KGENOME_LINEAGE_VAL_INLINE are in the value itself (t[]), the rest in the
@@ -242,9 +241,8 @@ struct kgenome_lineage {
 	/* THE FUNCTIONS: the engine's table, read by index (`fs`) */
 	const struct kgenome_func_set *fs;
 	struct kgenome_func_set own;
-	/* THE FRAMES (phenotype/frame.h): the cache of the object's, and what a frame is made from. `fsrc.fs` is the table the cache is keyed by: a function that is an entry of it is read from the cache, any other (an extent the table clamps) is made and given back after its solve. */
-	struct kgenome_frame_cache *frames;
-	struct kgenome_frame_src fsrc;
+	/* (E17) the frame of a function is gone: the solve lays out the walk's blocks of the function over the instructions it reads (kgenome_lineage_blocks), the facts
+	 * of the blocks and the no-return answer are the walk's (kgenome_diag_fn_bits from the instructions in hand, kgenome_diag_walk_fn_returns) */
 	uint64_t own_charged;
 	uint32_t n_fn;
 	struct kgenome_lineage_fnva { uint64_t va; uint32_t fn; } *by_va;   /* the entry address of each function the stage can read, with its index, sorted by address (the first member: kofcmp.h) */
@@ -266,6 +264,7 @@ struct kgenome_lineage {
 	struct kgenome_cell_insn *in;
 	uint32_t n_in, cap_in;
 	uint64_t n_skip;                /* bytes of the function in hand that decoded as nothing */
+	struct kgenome_diag_code_run_stats dec; /* what its reads cost: decoded again vs read from a trace (E17-LIN-DECODE, E29: no trace on the scan path) */
 	/* every function's summary, in the wrapper's own format and the wrapper's own pool functions */
 	struct kgenome_diag_wrapper_ctx sums;
 	/* what reaches each consumer: the object's table, the function-in-hand's, and the one adds go to */
@@ -357,8 +356,10 @@ void kgenome_lineage_uncharge(struct kgenome_lineage *L, uint64_t n);
  */
 struct kgenome_lineage_cfg {
 	uint32_t nb;
-	const struct kgenome_frame *fr; /* the function's frame (phenotype/frame.h), read only: its graph is `cfg`, its facts of each block `fr->bits` */
-	struct kgenome_cfg cfg;         /* the frame's graph (a copy of the header; the arrays are the frame's): `first`, `n_insn` and successors as block indices; nb == cfg.n_all */
+	/* (E17, the frame deleted) the function's graph: the walk's blocks the function owns inside the ranges read (kgenome_lineage_blocks) laid out over the instructions
+	 * read (kgenome_cfg_of_obj): `first`, `n_insn` and successors as block indices; nb == cfg.n_all; the facts of each block, made from the function's instructions in hand (kgenome_diag_fn_bits, E22) */
+	struct kgenome_cfg cfg;
+	uint16_t *bits;
 	struct kgenome_lineage_state *bs;
 	uint32_t *wl;                   /* the blocks to look at, a ring of nb */
 	uint8_t  *inq;
@@ -380,7 +381,7 @@ void kgenome_lineage_cfg_enter(struct kgenome_lineage_cfg *g, uint32_t b, struct
 void kgenome_lineage_seed(struct kgenome_lineage *L, struct kgenome_lineage_cfg *g, int all);
 /* Is this call one the program does not come back from. */
 int  kgenome_lineage_call_noreturn(struct kgenome_lineage *L, const struct kgenome_cell_insn *in);
-/* Has function `fi` no way to return: read from its FRAME's reachable blocks, once (a memo in `noret_fn`). */
+/* Has function `fi` no way to return: read from the walk's facts of its blocks, once (a memo in `noret_fn`). */
 int  kgenome_lineage_noret(struct kgenome_lineage *L, uint32_t fi);
 /* How the site at instruction `in` (node `node`) takes its inputs. */
 enum kgenome_lineage_conv kgenome_lineage_site_conv(const struct kgenome_lineage *L, const struct kgenome_cell_insn *in, uint32_t node);
@@ -410,8 +411,6 @@ const struct kgenome_codemap_ref *kgenome_lineage_reloc_ref(const struct kgenome
 uint32_t kgenome_lineage_fn_of_insn(const struct kgenome_lineage *L, const struct kgenome_cell_insn *in);
 /* The function `fi` as the stage reads it; 0 when it has no code the stage can read (outside the object, no length, no address). */
 int kgenome_lineage_fn_get(const struct kgenome_lineage *L, uint32_t fi, struct kgenome_lineage_fn *out);
-/* What a frame of a function is made from (the allocator is the lineage's ledger): `table` is the engine's function table, the cache's key. */
-void kgenome_lineage_frame_src(struct kgenome_lineage *L, const struct kgenome_func_set *table);
 /* The function of each end of every reference of `cm`, decided once (L->ref_from, L->ref_to); 0 when memory or the ledger refused. Idempotent. */
 int kgenome_lineage_refs(struct kgenome_lineage *L, const struct kgenome_codemap *cm);
 /* The cell of `key` ((node + 1) << 8 | role) in a table of what reaches the consumers, or NULL: a lookup, nothing inserted. */
@@ -422,6 +421,11 @@ void kgenome_lineage_agg_add(struct kgenome_lineage *L, uint32_t node, uint8_t r
 int  kgenome_lineage_slot_pop(const struct kgenome_lineage *L, uint64_t slot);
 /* The decoded body of function `fi`, into L->in. 0 when memory ran out. */
 int  kgenome_lineage_decode(struct kgenome_lineage *L, const struct kgenome_lineage_fn *f);
+/* THE WALK'S BLOCKS OF FUNCTION `f` as the frame took them (E17: moved here with the frame's deletion, the rule unchanged): the blocks the owner of the walk block at
+ * f->off owns that lie whole inside a range the lineage reads of the function (its entry's range and its further ranges, kgenome_funcs_range), address order, entry
+ * first; malloc'd and charged (kgenome_lineage_blocks_free), *n 0 and NULL when the walk holds no block of a function there or memory was refused (said). */
+uint32_t *kgenome_lineage_blocks(struct kgenome_lineage *L, const struct kgenome_lineage_fn *f, uint32_t *n);
+void kgenome_lineage_blocks_free(struct kgenome_lineage *L, uint32_t *fb, uint32_t n);
 
 /* The object's codemap, built on the first ask (NULL when memory or the ledger refused). */
 const struct kgenome_codemap *kgenome_lineage_codemap(struct kgenome_lineage *L);

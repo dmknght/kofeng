@@ -61,7 +61,7 @@ _Static_assert(KOF_DIAG_REPORT_GATE == KOF_DIAG_MAX_WHEN, "a report holds every 
 const uint8_t *oc_fact_syms(const struct kof_obj_ctx *ctx, uint32_t *n)
 {
 	*n = 0;
-	if (!ctx || !kof_scan_of(ctx) || (ctx->format != KOF_FMT_ELF && ctx->format != KOF_FMT_PE))
+	if (!ctx || !kof_scan_of(ctx) || !sx_routine_of(ctx->format))
 		return NULL;
 	return oc_syms(ctx, n);
 }
@@ -99,22 +99,14 @@ static int fact_value(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t *v)
  * import, export count with each operator ==, >, <, >=, <=; entry point; entry point attribute), each present and absent, from constructed bytes. */
 int oc_diag_fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t want)
 {
-	const struct kgenome_elf_info *ei = NULL;
-	const struct kgenome_pe_info *pi = NULL;
+	const struct kof_scan_routine *r;
 	uint64_t v = 0;
-	uint32_t i;
 
 	if (!ctx)
 		return 0;
-	if (ctx->format == KOF_FMT_ELF) {
-		ei = kof_elf(ctx);
-		if (!ei || !ei->valid)
-			return 0;
-	} else if (ctx->format == KOF_FMT_PE) {
-		pi = kof_pe(ctx);
-		if (!pi)
-			return 0;
-	}
+	r = sx_routine_of(ctx->format);
+	if (r && !r->fact_view(ctx))
+		return 0;
 
 	/* A numeric fact carries its comparison in the fact word (kof_diag_fact_op): the switch is on the fact without it. */
 	switch (kof_diag_fact_base(fact)) {
@@ -123,23 +115,8 @@ int oc_diag_fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t wa
 		 * answer is not a yes. */
 		return fact_value(ctx, fact, &v) && (v & want) == want;
 	case KOF_FACT_MAP_PERM:
-		if (ei) {
-			for (i = 0; i < ei->seg_count &&
-				    i < KGENOME_ELF_MAX_SEGMENTS; i++)
-				if (ei->seg[i].type == 1u &&      /* PT_LOAD */
-				    ((uint64_t)ei->seg[i].perm & want) == want)
-					return 1;
-			return 0;
-		}
-		if (pi) {
-			/* A section, which is where PE declares the same
-			 * thing about a mapping. */
-			for (i = 0; i < pi->sec_count; i++)
-				if (((uint64_t)pi->sec[i].perm & want) == want)
-					return 1;
-			return 0;
-		}
-		return 0;
+		/* a mapping with every bit named: the routine's (an ELF's PT_LOAD, a PE's section) */
+		return r && r->map_perm ? r->map_perm(ctx, want) : 0;
 	case KOF_FACT_SECTIONS:
 	case KOF_FACT_SEGMENTS:
 	case KOF_FACT_IMPORTS:
@@ -152,9 +129,9 @@ int oc_diag_fact_holds(const struct kof_obj_ctx *ctx, uint16_t fact, uint64_t wa
 		/* Equality with the one carrier's value (kof_diag_fact_value); an object with no answer does not hold it. */
 		return fact_value(ctx, fact, &v) && v == want;
 	case KOF_FACT_OBJ_KIND:
-		if (ei)
-			return (uint64_t)ei->e_type == want;
-		if (ctx->format == KOF_FMT_SCRIPT || ctx->format == KOF_FMT_PE)  /* BUG FIX 2026-11-10 */
+		if (r)
+			return r->obj_kind(ctx) == want;        /* BUG FIX 2026-11-10: a PE's is its subtype (the routine's slot) */
+		if (ctx->format == KOF_FMT_SCRIPT)
 			return (uint64_t)ctx->subtype == want;
 		return 0;
 	case KOF_FACT_FORMAT:
@@ -259,8 +236,8 @@ static uint8_t nucleo_state(const struct kof_scanner *sc, const struct kof_obj_c
 	return KOF_GATE_NO;
 }
 
-/* Does form diagnose `i` state a nucleo condition. */
-static int has_nucleo(const struct kof_diag *d)
+/* Does form diagnose `d` state a nucleo condition: its gate waits for the analysis (oc_diag_gate_defer). */
+int oc_diag_gate_waits(const struct kof_diag *d)
 {
 	uint8_t k;
 
@@ -279,7 +256,7 @@ static int has_nucleo(const struct kof_diag *d)
  */
 int oc_diag_gate_defer(struct kof_scanner *sc, uint32_t i)
 {
-	if (!sc || !sc->eng || i >= sc->eng->n_diag || !has_nucleo(&sc->eng->diag[i]))
+	if (!sc || !sc->eng || i >= sc->eng->n_diag || !oc_diag_gate_waits(&sc->eng->diag[i]))
 		return 0;
 	sc->obj.diag.ask = 1;
 	sc->obj.diag.author = 1;
@@ -322,7 +299,7 @@ void oc_diag_gate_settle(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 
 		/* waiting: the expression said yes, the gate has not answered (neither a hit nor a refusal yet) */
 		if (!d->form || !(sc->diag.fexpr[i >> 3] & bit) || ((sc->diag.fhit[i >> 3] | sc->diag.fgate[i >> 3]) & bit) ||
-		    !has_nucleo(d))
+		    !oc_diag_gate_waits(d))
 			continue;
 		if (gate_after(sc, ctx, i))
 			sc->diag.fhit[i >> 3] |= bit;

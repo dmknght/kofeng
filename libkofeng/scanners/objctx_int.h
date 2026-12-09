@@ -26,6 +26,7 @@
 #define KOF_OBJCTX_INT_H
 
 #include "scan.h"
+#include "scan_routine.h"
 #include "../kofcore/kofdebug.h"
 
 /* ---- the boundary (objctx.c) -------------------------------------------- */
@@ -188,6 +189,8 @@ void oc_entry_begin(struct kof_scanner *sc);
 const uint8_t *oc_graph(const struct kof_obj_ctx *ctx, uint32_t *nbytes);
 /* The capabilities the loaded diagnoses name (their nodes' and their sequences'), for the node table's keep rule; NULL / 0 when none or refused (objctx_diag_query.c). */
 uint16_t *oc_diag_keep_caps(struct kof_scanner *sc, uint32_t *n);
+/* The routes the object's walk runs while it is made (E22, S4: objctx_diag_route.c), registered by oc_walk before the walk is made. */
+void oc_walk_routes(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kgenome_elf_relocs *relocs);
 const uint8_t *oc_syms(const struct kof_obj_ctx *ctx, uint32_t *nbytes);
 /* The functions of the object, built once - see funcs.h. Never NULL. */
 const struct kgenome_func_set *oc_funcs(const struct kof_obj_ctx *ctx);
@@ -200,8 +203,7 @@ void oc_script_parts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 void oc_script_islands_drop(struct kof_scanner *sc);
 /* The metadata entropy cache of the object (objctx_diag_form.c): given back to the ledger and freed at the end of the object. */
 void oc_meta_drop(struct kof_scanner *sc);
-/* The object's frames (the cache, made on the first ask), and the allocator they are charged to: the scanner's ledger, refused when the object's share has no room. */
-struct kgenome_frame_cache *oc_frames(const struct kof_obj_ctx *ctx);
+/* The allocator of what a stage charges to the scanner's ledger for the object (the signing's graph): refused when the object's share has no room. */
 void *oc_cfg_alloc(void *user, size_t n);
 void oc_cfg_release(void *user, void *p, size_t n);
 int oc_diag(const struct kof_obj_ctx *ctx, uint16_t id);
@@ -226,9 +228,16 @@ static inline struct kof_match_ctx *oc_mc(const struct kof_obj_ctx *ctx)
  * (objctx_diag.c). Every reader of it - the symbol block, the PE diagnose, the
  * API-hash run and the emulator's IAT - takes this one table. */
 struct kgenome_pe_imptab;
-/* The object's import set, made once in the FACTS stage (objctx_diag.c); oc_impsearch_drop gives it back with the object (not a view's: borrowed). */
+/* The object's import set, made once at step 2 (oc_contents, objctx_diag.c); oc_impsearch_drop gives it back with the object (not a view's: borrowed). */
 const struct kgenome_impsearch *oc_impsearch(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 void oc_impsearch_drop(struct kof_scanner *sc);
+/* The object's tables, gathered once (objctx_tables.c: an ELF's symbol records, a PE's import table), put on ctx->obj.tables and returned (NULL:
+ * none, or a PE, whose table is oc_pe_imports'); asked at step 2 (oc_contents). oc_tables_drop gives them back with the object. */
+const struct kgenome_elf_tables *oc_tables(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
+/* STEP 2, THE CONTENTS, one entry (objctx_tables.c): the tables, the import set, the library spans, each latched; the CONTENTS row runs it, and the
+ * walk asks it first when it is built before that row. */
+void oc_contents(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
+void oc_tables_drop(struct kof_scanner *sc);
 const struct kgenome_pe_imptab *oc_pe_imports(struct kof_scanner *sc,
 					  const struct kof_obj_ctx *ctx);
 
@@ -253,6 +262,37 @@ uint64_t oc_unpack_chain(const struct kof_obj_ctx *ctx, uint32_t index);
 const void *oc_view_next(const struct kof_obj_ctx *ctx, uint32_t *cursor);
 /* What a range of the object holds once decrypted, for its view (scan_norm_patch.c) - see norm_patch in kofcontent.h. */
 int oc_norm_patch(const struct kof_obj_ctx *ctx, uint64_t off, uint64_t len, const void *bytes, uint32_t n);
+
+/*
+ * THE OBJECT'S STORE (objctx_store.c, sc->store): ONE request a submission, checked, copied once and charged. 1 kept (or, for a
+ * kind kept once, already held), 0 refused - a refusal the ceiling made is said (OC_LIMIT), one the record's own shape made is traced.
+ */
+struct kof_store_rec {
+	uint8_t kind;                   /* enum kof_store_kind */
+	uint64_t off, len;              /* the object's range; 0, 0 for a kind with no place */
+	const void *value;              /* copied once into the pool; NULL when n is 0 */
+	uint64_t n;
+	const void *tail;               /* optional second part, copied right after `value` in the same row: a value made of two
+					 * strings (IMPORT "dll\0fn\0") is stored without the caller first copying them together */
+	uint64_t n_tail;
+};
+int oc_store_submit(const struct kof_obj_ctx *ctx, const struct kof_store_rec *r);
+void oc_store_reset(struct kof_scanner *sc);
+void oc_store_free(struct kof_scanner *sc);
+/* Reading: the rows of one kind in the order they were kept, and a row's value (valid until the next oc_store_submit, oc_store_reset or
+ * oc_store_free: a submission may move either buffer; see LIFETIME at struct kof_scan_store). */
+static inline uint32_t oc_store_n(const struct kof_scanner *sc, enum kof_store_kind k)
+{
+	return sc->store.tab[k].n;
+}
+static inline const struct kof_store_row *oc_store_row(const struct kof_scanner *sc, enum kof_store_kind k, uint32_t i)
+{
+	return &sc->store.tab[k].r[i];
+}
+static inline const uint8_t *oc_store_value(const struct kof_scanner *sc, const struct kof_store_row *r)
+{
+	return sc->store.pool + r->at;
+}
 
 /* ---- shared helpers (objctx.c) ---- */
 void oc_scan_release(struct kof_scanner *sc, uint64_t produced);
@@ -469,6 +509,12 @@ unsigned oc_diag_routes(const struct kof_diag *d, const struct kof_obj_ctx *ctx)
 unsigned oc_diag_servable(const struct kof_obj_ctx *ctx);
 /* The routines an author's list is made by: oc_diag_servable and EMULATE for a binary (objctx_diag_route.c). */
 unsigned oc_diag_author_routes(const struct kof_obj_ctx *ctx);
+/* Does diagnose `i` pass this object's gate (objctx_diag.c, diag_gates: the signs it needs are present, its routes are served). */
+int oc_diag_gate_open(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t i);
+/* The routes of a diagnose scan of this object: the union over the open gates, all the format serves with `author`, the lineage with the routes that
+ * make nodes (oc_diag_ready runs it); and its bound before the walk is made, `author` being "a form could defer" (objctx_diag_route.c). */
+unsigned oc_diag_run_of(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, int author);
+unsigned oc_diag_run_bound(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 
 /*
  * THE GATE OF A SIGNATURE (objctx_diag_gate.c): KOF_FACT_ANOMALY and KOF_FACT_NUCLEO, each YES, NO or UNKNOWN
@@ -490,6 +536,10 @@ const uint8_t *oc_fact_syms(const struct kof_obj_ctx *ctx, uint32_t *n);
  * (kof_meta_query), as a diagnose's KOF_META leaf is (objctx_diag_form.c). */
 int oc_meta_query(const struct kof_obj_ctx *ctx, const char *const *words, uint32_t n);
 int oc_diag_gate_defer(struct kof_scanner *sc, uint32_t i);
+/* Does form diagnose `d` state a nucleo condition, so its gate waits for the analysis (objctx_diag_gate.c). */
+int oc_diag_gate_waits(const struct kof_diag *d);
+/* Could a form diagnose ask for the analysis of this object with the author's routes (objctx_diag_form.c): read before the walk is made. */
+int oc_diag_form_may_defer(const struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 void oc_diag_gate_settle(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 void oc_diag_gate_report(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t i, struct kof_diag_report *out);
 

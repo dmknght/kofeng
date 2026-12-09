@@ -222,7 +222,7 @@ static void t_site_noreturn(void)
 }
 
 /*
- * WHICH FUNCTIONS NEVER RETURN, decided from the bytes of each case (kgenome_lineage_noret, diag_lineage_summ.c): none of the reachable blocks ends in a `ret`, leaves the extent, or runs out of it
+ * WHICH FUNCTIONS NEVER RETURN, decided from the bytes of each case (kgenome_lineage_noret, diag_lineage_summ.c; the walk's facts since E17): none of the reachable blocks ends in a `ret`, leaves the extent, or runs out of it
  * into the next function's code. A function of `ud2` alone is a trap and does not return; a loop with no exit never leaves; one that is a call and ends there is a call that does not come back
  * (the compiler ends a function that way when the callee does not return); `nop; nop` runs into whatever follows and returns; so does `mov eax,1`, a jump through a register (a thunk: control
  * goes on elsewhere) and a `ret`. The earlier rule asked for a call or a system call in a reachable block: it called `ud2` alone and `jmp $` functions that return (RED), and a function that
@@ -243,62 +243,88 @@ static void t_noret_rule(void)
 		{ "jz over ud2; ret", { 0x74, 0x02, 0x0f, 0x0b, 0xc3 }, 5, 0 },
 		{ "jz over ret; ud2", { 0x74, 0x01, 0xc3, 0x0f, 0x0b }, 5, 0 },
 	};
-	enum { N = sizeof row / sizeof row[0], NX = N + 2 };
-	uint8_t code[N * 16u];
-	struct kgenome_func v[NX];
-	struct kgenome_func_set fs;
-	struct kgenome_elf_info ei;
-	itab_elf(&ei);
-	struct kgenome_obj obj;
-	struct kgenome_lineage L;
+	enum { N = sizeof row / sizeof row[0] };
 	unsigned i;
 
-	memset(code, 0xcc, sizeof code);
-	memset(&ei, 0, sizeof ei); itab_elf(&ei);
-	ei.elf_data = 1;
-	ei.e_type = KGENOME_ELF_REL; ei.kind = KGENOME_ELF_K_REL;                         /* no address map: a function's address is its offset */
-	memset(&obj, 0, sizeof obj);
-	obj.format = KGENOME_FMT_ELF;
-	obj.arch = KGENOME_ARCH_X86_64;
-	obj.obj_size = sizeof code;
-	obj.file_header = &ei;
-	memset(v, 0, sizeof v);
+	/* (E17: the frame is gone) each row is a payload of its own bytes and nothing after them, its one table entry the whole row, walked with the blocks' facts: the
+	 * no-return answer is the walk's facts over the walk's blocks of the function (kgenome_lineage_blocks, kgenome_diag_walk_fn_returns). The two table entries with
+	 * no code (no length; past the object) answer "returns" as before: fn_get refuses them (t_noret_nocode below). */
 	for (i = 0; i < N; i++) {
-		memcpy(code + 16u * i, row[i].b, row[i].n);
-		v[i].off = 16u * i;
-		v[i].len = row[i].n;
-	}
-	v[N].off = 0;                                        /* an entry with no length, and one that starts past the object: nothing to read, so a function that returns */
-	v[N].len = 0;
-	v[N + 1u].off = sizeof code + 64u;
-	v[N + 1u].len = 8;
-	memset(&fs, 0, sizeof fs);
-	fs.v = v;
-	fs.n = NX;
-	memset(&L, 0, sizeof L);
-	L.obj = &obj;
-	L.base = code;
-	L.size = sizeof code;
-	L.fs = &fs;
-	L.n_fn = NX;
-	L.noret_fn = calloc(NX, 1);
-	L.fsrc.obj = &obj;
-	L.fsrc.base = code;
-	L.fsrc.size = sizeof code;
-	L.fsrc.fs = &fs;
-	L.fsrc.facts = 1;
-	CK(L.noret_fn != NULL);
-	for (i = 0; L.noret_fn && i < N; i++) {
-		const int got = kgenome_lineage_noret(&L, i);
+		struct kgenome_obj obj;
+		struct kgenome_lineage L;
+		struct kgenome_func v[1];
+		struct kgenome_func_set fs;
+		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+		uint8_t buf[12];
+		int got;
 
-		if (got != row[i].noret)
-			printf("  %s: %s, wanted %s\n", row[i].name, got ? "never returns" : "returns", row[i].noret ? "never returns" : "returns");
-		CK(got == row[i].noret);
-		CK(kgenome_lineage_noret(&L, i) == row[i].noret);        /* the memo says the same */
+		memcpy(buf, row[i].b, row[i].n);
+		memset(&obj, 0, sizeof obj);
+		obj.format = KGENOME_FMT_NONE;
+		obj.arch = KGENOME_ARCH_X86_64;
+		obj.obj_size = row[i].n;
+		obj.entry_off = 0;
+		CK(wk && kgenome_diag_walk_ensure(wk, &obj, buf, row[i].n, 1));
+		memset(v, 0, sizeof v);
+		v[0].off = 0;
+		v[0].len = row[i].n;
+		v[0].trust = KGENOME_FN_TRUST_DERIVED;
+		memset(&fs, 0, sizeof fs);
+		fs.v = v;
+		fs.n = 1;
+		memset(&L, 0, sizeof L);
+		L.obj = &obj;
+		L.base = buf;
+		L.size = row[i].n;
+		L.fs = &fs;
+		L.n_fn = 1;
+		L.wk = wk;
+		L.noret_fn = calloc(1, 1);
+		L.s = kgenome_diag_scan_empty(buf, row[i].n, NULL, NULL);
+		CK(L.noret_fn != NULL && L.s != NULL);
+		if (L.noret_fn && L.s) {
+			got = kgenome_lineage_noret(&L, 0);
+			if (got != row[i].noret)
+				printf("  %s: %s, wanted %s\n", row[i].name, got ? "never returns" : "returns", row[i].noret ? "never returns" : "returns");
+			CK(got == row[i].noret);
+			CK(kgenome_lineage_noret(&L, 0) == row[i].noret);        /* the memo says the same */
+		}
+		free(L.noret_fn);
+		kgenome_diag_scan_free(L.s);
+		kgenome_diag_walk_free(wk);
 	}
-	for (i = N; L.noret_fn && i < NX; i++)
-		CK(!kgenome_lineage_noret(&L, i));
-	free(L.noret_fn);
+	/* the entries with no code: no length, past the object - nothing to read, so a function that returns */
+	{
+		static const uint8_t ud2[] = { 0x0f, 0x0b };
+		struct kgenome_obj obj;
+		struct kgenome_lineage L;
+		struct kgenome_func v[2];
+		struct kgenome_func_set fs;
+
+		memset(&obj, 0, sizeof obj);
+		obj.format = KGENOME_FMT_NONE;
+		obj.arch = KGENOME_ARCH_X86_64;
+		obj.obj_size = sizeof ud2;
+		memset(v, 0, sizeof v);
+		v[0].off = 0;
+		v[0].len = 0;
+		v[1].off = sizeof ud2 + 64u;
+		v[1].len = 8;
+		memset(&fs, 0, sizeof fs);
+		fs.v = v;
+		fs.n = 2;
+		memset(&L, 0, sizeof L);
+		L.obj = &obj;
+		L.base = ud2;
+		L.size = sizeof ud2;
+		L.fs = &fs;
+		L.n_fn = 2;
+		L.noret_fn = calloc(2, 1);
+		CK(L.noret_fn != NULL);
+		for (i = 0; L.noret_fn && i < 2u; i++)
+			CK(!kgenome_lineage_noret(&L, i));
+		free(L.noret_fn);
+	}
 }
 
 /* WP9-F16: a reason bit past the word is no reason. `1u << bit` for bit >= 32 is undefined (x86 takes it mod 32, so bit 32 answered the stage of bit 0).

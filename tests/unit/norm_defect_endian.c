@@ -28,6 +28,7 @@
 #include "../../libkofeng/kofcore/kofmod/kofentry.h"
 #include "notes.h"
 #include "../info_itab.h"
+#include "../tabs_hold.h"
 
 #define MAXV 16384u
 
@@ -96,7 +97,7 @@ int main(int argc, char **argv)
 	CK(kgenome_elf_image_parse(kof_buf_make(be.b, be.n), itab_elf(&info), &g));
 	g.file_header = &info;
 	CK(kgenome_endian_plan_build(kof_buf_make(be.b, be.n), &g, &plan) == KGENOME_OK);
-	kgenome_true_find_all(kof_buf_make(be.b, be.n), &info, &lib);
+	kgenome_true_find_all(kof_buf_make(be.b, be.n), &info, tabs_hold(&info, be.b, be.n), &lib);
 	printf("  library spans of the parent: %u\n", lib.n);
 	CK(lib.n >= 1u);
 

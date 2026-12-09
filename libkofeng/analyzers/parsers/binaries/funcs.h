@@ -17,16 +17,14 @@
 
 /* The PE import table a caller may already hold for this object. */
 struct kgenome_pe_imptab;
+struct kgenome_diag_walk;
 
 /*
  * The block for an object, in a buffer that is sized by the table and grown until
  * the block was not cut - see the definition. `*buf` and `*cap` are kept by the
  * caller and only grow.
  */
-uint32_t kof_syms_build_grow(uint32_t format, const uint8_t *data, uint64_t data_n,
-			     const void *info,
-			     const struct kgenome_pe_imptab *imports,
-			     uint8_t **buf, uint32_t *cap, uint32_t *passes);
+uint32_t kof_syms_build_grow(const struct kof_syms_req *rq, uint8_t **buf, uint32_t *cap, uint32_t *passes);
 /* The same block, grown the same way, for a script whose names the engine took from a scan it made (script_sym.h: kof_script_syms_with). */
 uint32_t kof_syms_build_grow_script(kof_script_names_fn feed, void *feed_user, uint8_t **buf, uint32_t *cap, uint32_t *passes);
 
@@ -58,6 +56,15 @@ int kof_func_name(const struct kgenome_func *f, const uint8_t *blk, uint32_t n,
 		  const uint8_t *data, uint64_t data_n, char *out, size_t cap);
 /* The made-up name alone, for an address that is a call target and not an entry of the function table. */
 void kof_fcn_name(uint64_t off, char *out, size_t cap);
+/*
+ * THE NAME OF THE FUNCTION THAT STARTS AT `entry` (E26, ONE place: the CFG dialog's title and callees, the code notes' FUNC rows and branch targets). WHICH
+ * offsets are functions is the walk's answer (kgenome_diag_walk_blocks / kgenome_diag_walk_fn_of), never the table's; `names`, the object's function table,
+ * is read here ONLY for the name its entry that starts at `entry` carries (a symbol, a script's identifier: kof_func_name), as the viewer maps names (brief,
+ * 2026-12-08: "the function table stays only for the viewer's mapping of names"). No such entry, or no table: `block_<offset>` (kof_fcn_name). Returns
+ * kof_func_name's answer: 1 a real name, 0 a made-up one.
+ */
+int kof_entry_name(const struct kgenome_func_set *names, uint64_t entry, const uint8_t *sym, uint32_t sym_n,
+		   const uint8_t *data, uint64_t data_n, char *out, size_t cap);
 
 /*
  * THE NAME OF A MUTATION UNIT (a row of the blocks table, a unit of kofexaminer --blocks): ONE decision, which both used to
@@ -81,6 +88,7 @@ struct kof_unit_name_req {
 	uint32_t                       sym_n;
 	const uint8_t                 *data;     /* the object's bytes */
 	uint64_t                       data_n;
+	const struct kgenome_diag_walk *wk;      /* the walk of `data` (THE HOLDER of a piece: kgenome_diag_walk_fn_of), or NULL: no holder */
 };
 int kof_unit_name(const struct kof_unit_name_req *rq, char *out, size_t cap);
 

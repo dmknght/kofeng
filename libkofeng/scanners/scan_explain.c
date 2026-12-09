@@ -100,9 +100,7 @@ static uint32_t func_hold(const struct xwalk *w, const struct xpend *p, const st
 	rq.off = first->off;
 	rq.len = first->len;
 	rq.host = w->cfg;
-	rq.wk = kof_scan_of(w->ctx)->obj.diag.walk;     /* the table's decode and the object's frames, as the feed reads them */
-	rq.fs = oc_funcs(w->ctx);
-	rq.frames = oc_frames(w->ctx);
+	rq.wk = kof_scan_of(w->ctx)->obj.diag.walk;     /* the object's blocks and the table's decode, as the feed reads them */
 	*id = 0;
 	if (kof_cfgsign_function(&rq, &cs) != KOF_CFGSIGN_SIGNED)
 		return 0;
@@ -277,7 +275,7 @@ void oc_explain_parts(const struct kof_obj_ctx *ctx, uint32_t i, struct kof_diag
 
 		w.bytes = b.p;
 		w.n_bytes = b.n;
-		w.syms = kof_src_syms_of(sc->cur.src, &w.n_syms);
+		w.syms = kof_scan_result_syms(sc, sc->cur.src, &w.n_syms);
 		if (!b.p)
 			return;
 		if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_UNPACK) {

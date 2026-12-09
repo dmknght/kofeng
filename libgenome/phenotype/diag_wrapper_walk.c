@@ -7,6 +7,7 @@
 #include "diag_wrapper_private.h"
 #include <kofdebug.h>
 #include <celllysis/cfg_private.h>      /* kgenome_cfg_isa_of: delay slots */
+#include "fntab_build_private.h"        /* kgenome_fntab_blocks_own: the owner of every block */
 
 /* ---- pass A: call targets and syscall sites -------------------------------- */
 
@@ -56,10 +57,9 @@ int kgenome_diag_wrapper_is_kernel_entry(const struct kgenome_diag_wrapper_ctx *
  * offset the trace does not hold is decoded exactly as before. The code below has
  * ONE decoder, kgenome_cell_step: the walk takes the instruction it returns and packs it
  * into the record as it stands (kgenome_diag_wrapper_trace_pack reads a struct kgenome_cell_insn;
- * nothing is converted to another form first), and kgenome_diag_wrapper_decode() is the same
- * call turned into the form the readers use, for an offset the trace does not hold.
+ * nothing is converted to another form first).
  *
- * WHO READS IT. The wrapper resolution (pass_b, summarise: diag_wrapper_trace.c, isrc),
+ * WHO READS IT. The walk itself once, as it places the records (the block records of the wrapper resolution, E12),
  * the xref sweep (kgenome_diag_code_run) and the syscall sweep (diag_sweep.c), which gets
  * it as the decode source of its own cursor (kgenome_diag_walk_hold). MEASURED over 254
  * static ELF before the sweep read it: 66.6 M decode calls, 59.9 M distinct offsets, and
@@ -273,6 +273,8 @@ void kgenome_diag_wrapper_trace_store(struct kgenome_diag_wrapper_ctx *c, unsign
 	const int first = !(g->n % W_TRACE_EVERY);
 	uint8_t cut[W_REC_MAX];
 
+	if (c->cw.on)           /* what each block writes (E15): each instruction once, as it is placed */
+		kgenome_diag_walk_bw_insn(c, rec, at, delta);
 	if (g->given_up)
 		return;
 	/* THE STORED RECORD SAYS ITS OFFSET AND ITS ADDRESS DELTA WHEN THE READER CANNOT CARRY THEM (2026-11-30): at the first record of an index stride, and where
@@ -312,7 +314,9 @@ as_is:
 		size_t nc = c->wk->cap_tr ? (size_t)c->wk->cap_tr * 2u : c->tr_need && c->tr_need <= UINT32_MAX ? (size_t)c->tr_need : 1u << 16;
 		uint8_t *nt;
 
-		const size_t lim = c->wk->cap_bytes && c->wk->cap_bytes < W_TRACE_BYTES
+		/* the caller's cap bounds the trace it KEEPS; while routes registered with the walk read it in the making (S4) only the walk's own bound and the
+		 * ledger do (E23: a trace refused by the cap made the routes' groups miss every block, decode_held:621, diag_properties:583) */
+		const size_t lim = c->wk->cap_bytes && !c->wk->rt.run && c->wk->cap_bytes < W_TRACE_BYTES
 				 ? (size_t)c->wk->cap_bytes : (size_t)W_TRACE_BYTES;
 
 		if (nc > lim)
@@ -440,7 +444,7 @@ static void code_run(const struct kgenome_diag_code_req *rq)
 	have_tr = wk && wk->built && wk->has_trace && wk->tr && wk->base == base && wk->size == size;
 	/* A run that begins before the walk did (the headers, the bytes before an entry) is decoded up to the first record and read from the trace from there; a run
 	 * that crosses several of the walk's segments (an ELF's walk keeps one per run of executable sections) goes on in the next one when a segment's records end. */
-	for (i = 0; have_tr && i < KGENOME_DIAG_WALK_SEGS; i++) {
+	for (i = 0; have_tr && i < wk->n_tseg; i++) {
 		const struct kgenome_diag_wrapper_seg *g = &wk->tseg[i];
 
 		if (g->end > g->pos && off < g->hi && end > g->lo && kgenome_diag_wrapper_trace_lower(wk, g, off, &nx)) {
@@ -463,7 +467,7 @@ static void code_run(const struct kgenome_diag_code_req *rq)
 				continue;
 			}
 			pk_ok = 0;
-			while (++i < KGENOME_DIAG_WALK_SEGS) {
+			while (++i < wk->n_tseg) {
 				const struct kgenome_diag_wrapper_seg *g = &wk->tseg[i];
 
 				if (g->end > g->pos && at < g->hi && end > g->lo && kgenome_diag_wrapper_trace_lower(wk, g, at, &nx)) {
@@ -560,6 +564,56 @@ static void code_run(const struct kgenome_diag_code_req *rq)
  * the rules' business. It is freed with the walk, or when a walk made without
  * one is made again.
  */
+uint32_t kgenome_diag_wrapper_blk_start(const struct kgenome_diag_wrapper_ctx *c, uint64_t off)
+{
+	const struct kgenome_cfg_obj *g = c->wk ? c->wk->g : NULL;
+	uint32_t b;
+
+	if (!g || !g->n_b)
+		return KGENOME_CFG_NONE;
+	b = kgenome_cfg_obj_block_at(g, off);
+	return b != KGENOME_CFG_NONE && g->b[b].off == off ? b : KGENOME_CFG_NONE;
+}
+
+/* The blocks entry block `fn` owns, in address order (*n of them; NULL when the index could not be held, said NOMEM to the walk's ledger): one counting sort
+ * of the walk's blocks by owner, made ONCE on the first ask through the walk's allocator and given back with the walk only (F13: it was freed at the end
+ * of the diagnose scan and made again by the next asker); read by every question about a function: the sweep's (diag_sweep.c), ONE JOB's, the
+ * summaries', the groups' (diag_wrapper_unit.c), the signatures' (diag_walk_sig.c). */
+const uint32_t *kgenome_diag_walk_fn_blocks(struct kgenome_diag_walk *wk, uint32_t fn, uint32_t *n)
+{
+	const struct kgenome_cfg_obj *g = wk ? wk->g : NULL;
+	uint32_t i;
+
+	*n = 0;
+	if (!g || fn >= g->n_b)
+		return NULL;
+	if (!wk->fnb) {
+		uint32_t *b0 = kgenome_diag_wrapper_walk_alloc(wk, ((size_t)g->n_b + 2u) * sizeof *b0);
+		uint32_t *b = b0 ? kgenome_diag_wrapper_walk_alloc(wk, ((size_t)g->n_b + 1u) * sizeof *b) : NULL;
+
+		if (!b) {
+			if (b0)
+				kgenome_diag_wrapper_walk_release(wk, b0, ((size_t)g->n_b + 2u) * sizeof *b0);
+			if (wk->lg)
+				kgenome_ledger_note(wk->lg, KGENOME_NOMEM);
+			return NULL;
+		}
+		memset(b0, 0, ((size_t)g->n_b + 2u) * sizeof *b0);
+		for (i = 0; i < g->n_b; i++)
+			if (g->b[i].fn < g->n_b)
+				b0[g->b[i].fn + 2u]++;
+		for (i = 2; i < g->n_b + 2u; i++)
+			b0[i] += b0[i - 1u];
+		for (i = 0; i < g->n_b; i++)
+			if (g->b[i].fn < g->n_b)
+				b[b0[g->b[i].fn + 1u]++] = i;
+		wk->fnb0 = b0;
+		wk->fnb = b;
+	}
+	*n = wk->fnb0[fn + 1u] - wk->fnb0[fn];
+	return wk->fnb + wk->fnb0[fn];
+}
+
 struct kgenome_diag_walk *kgenome_diag_walk_new(void)
 {
 	return calloc(1, sizeof(struct kgenome_diag_walk));
@@ -580,6 +634,7 @@ void kgenome_diag_wrapper_walk_drop_trace(struct kgenome_diag_walk *wk)
 	wk->has_trace = 0;
 	wk->h_p = wk->h_end = NULL;     /* the cursor's place in a stream that is gone */
 	memset(wk->tseg, 0, sizeof wk->tseg);
+	wk->n_tseg = 0;
 }
 
 static void walk_reset(struct kgenome_diag_walk *wk)
@@ -589,8 +644,23 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	const uint64_t cap_bytes = wk->cap_bytes;
 	const uint32_t capped = wk->capped;
 	const int held = wk->held;
+	const unsigned want = wk->want;
+	const uint32_t n_obs = wk->n_obs;
+	struct kgenome_diag_walk_obs obs[KGENOME_DIAG_WALK_OBS_MAX];
+	struct kgenome_diag_walk_routes rt;
+	uint16_t *rt_keep;
+	struct kgenome_diag_scan *const into = wk->prod_into;
 
+	kgenome_diag_walk_prod_free(wk);        /* (first: the product's scan reads the walk) */
 	kgenome_diag_wrapper_walk_drop_trace(wk);
+	kgenome_diag_walk_report_free(wk);      /* (first: its bytes are in g_charged, which the release below gives back whole) */
+	if (wk->g && wk->fnb) {                 /* (and the index of each function's blocks, through the same allocator) */
+		kgenome_diag_wrapper_walk_release(wk, wk->fnb0, ((size_t)wk->g->n_b + 2u) * sizeof *wk->fnb0);
+		kgenome_diag_wrapper_walk_release(wk, wk->fnb, ((size_t)wk->g->n_b + 1u) * sizeof *wk->fnb);
+	}
+	wk->fnb = wk->fnb0 = NULL;
+	kgenome_diag_walk_bw_free(wk);         /* (and what each called function writes) */
+	kgenome_diag_walk_fsig_free(wk);        /* (and the functions' signatures) */
 	if (wk->g) {
 		kgenome_cfg_obj_free(wk->g, &(const struct kgenome_cfg_mem){ kgenome_diag_wrapper_walk_alloc, kgenome_diag_wrapper_walk_release, wk, kgenome_diag_wrapper_walk_resize });
 		free(wk->g);
@@ -601,12 +671,24 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	free(wk->tgt);
 	free(wk->site);
 	free(wk->thk);
+	memcpy(obs, wk->obs, sizeof obs);
+	rt = wk->rt;
+	rt_keep = wk->rt_keep;
 	memset(wk, 0, sizeof *wk);
+	wk->rt = rt;                    /* nor which routes run while it is made (kgenome_diag_walk_routes) */
+	wk->rt_keep = rt_keep;
+	/* nor the scan the routes' product is made in (E28: the reset at the making cleared it, so the product was always made in a scan of its own beside the
+	 * scan that asked, each on its own ledger with the whole allowance - one carrier of the allowance in two; tests/lib/genome/diag_graph_bin.c
+	 * t_small_allowance: the trace could no longer be evicted for the product's room and the link was lost under the one-room rule) */
+	wk->prod_into = into;
 	wk->lg = lg;                    /* who holds the walk is not part of what it holds */
 	wk->runs = runs;                /* nor how many times it has been made */
 	wk->cap_bytes = cap_bytes;      /* nor what its caller allows it */
 	wk->capped = capped;
 	wk->held = held;
+	wk->want = want;                /* nor who reads its decode (kgenome_diag_walk_want, kgenome_diag_walk_observe) */
+	wk->n_obs = n_obs;
+	memcpy(wk->obs, obs, sizeof obs);
 }
 
 /*
@@ -673,7 +755,9 @@ void kgenome_diag_walk_free(struct kgenome_diag_walk *wk)
 {
 	if (!wk)
 		return;
+	wk->n_obs = 0;                  /* (freed, not made again: an observer is not told to start over) */
 	walk_reset(wk);
+	free(wk->rt_keep);
 	if (wk->lg && wk->lg->evict_user == wk) {      /* the ledger outlives the walk: it must not ask a freed walk to evict */
 		wk->lg->evict = NULL;
 		wk->lg->evict_user = NULL;
@@ -703,35 +787,58 @@ uint32_t kgenome_diag_walk_runs(const struct kgenome_diag_walk *wk)
 }
 
 /* THE WALK OF AN OBJECT: the descent from what runs (diag_wrapper_reach.c, tier 1) for an ELF and a PE, each from its own tables (owner 2026-11-30: "đáng lẽ
- * giờ này là PE cũng phải dùng thuật toán mới luôn rồi"), whichever architecture celllysis has control-flow rules for. Kernel-entry sites are x86 ELF's.
+ * giờ này là PE cũng phải dùng thuật toán mới luôn rồi"), and of a payload with no format, whichever architecture celllysis has control-flow rules for.
+ * The kernel entries are recorded for every one (the sweep's candidates).
  * 1 when it holds the answer. */
-int kgenome_diag_walk_ensure(struct kgenome_diag_walk *wk, const struct kgenome_obj *obj,
-			 const uint8_t *base, uint64_t size, int want_trace)
+int kgenome_diag_walkable(const struct kgenome_obj *obj)
 {
-	struct kgenome_diag_wrapper_ctx c;
-	int x86;
+	const int x86 = obj && (obj->arch == KGENOME_ARCH_X86 || obj->arch == KGENOME_ARCH_X86_64);
 
-	if (!wk || !obj)
+	if (!obj)
 		return 0;
-	x86 = obj->arch == KGENOME_ARCH_X86 || obj->arch == KGENOME_ARCH_X86_64;
 	if (obj->format == KGENOME_FMT_ELF) {
 		const struct kgenome_elf_info *e = kgenome_obj_elf(obj);
 
-		if (!e || !e->valid)
-			return 0;
-	} else if (obj->format == KGENOME_FMT_PE) {
+		return e && e->valid;
+	}
+	if (obj->format == KGENOME_FMT_PE) {
 		/* A PE is walked as x86 / x64 only: every PE route (imports, API hashes, the lineage's import slots) reads the trace with x86 rules; an ARM64 PE
 		 * has no sample in the corpora to measure a lifted gate on (fntab_pe_select.c) */
 		const struct kgenome_pe_info *p = kgenome_obj_pe(obj);
 
-		if (!p || !p->valid || !x86)
-			return 0;
-	} else {
-		return 0;
+		return p && p->valid && x86;
 	}
-	if (wk->built && wk->base == base && wk->size == size &&
-	    (wk->has_trace || !want_trace))
+	/* a payload with no format: whichever architecture it was given (the descent says UNSUPPORTED where celllysis has no control-flow rules) */
+	return obj->format == KGENOME_FMT_NONE && obj->arch != KGENOME_ARCH_ANY && obj->arch != KGENOME_ARCH_OTHER;
+}
+
+int kgenome_diag_walk_ensure(struct kgenome_diag_walk *wk, const struct kgenome_obj *obj,
+			 const uint8_t *base, uint64_t size, int want_trace)
+{
+	struct kgenome_diag_wrapper_ctx c;
+	uint32_t i;
+	int keep;
+
+	if (!wk || !kgenome_diag_walkable(obj))
+		return 0;
+	/* A MADE WALK IS NEVER MADE AGAIN FOR ITS TRACE (E25, REV-WALK-RETRACE fixed: a built walk whose trace was dropped was made a second time when a later
+	 * caller asked for it, a second decode of the object). A tool that reads instructions after the making asks `want_trace` at the call that makes the
+	 * walk (on request: the viewer's display); one that asks later reads the code through
+	 * a cursor of its own (the walk's `reach` still says what is not code), and the ask is counted (late_trace) and said in a DEBUG build. Only other bytes
+	 * (another buffer or size: a view) make a walk again (tests/lib/genome/walk_observe.c "asked after", runs 1). */
+	if (wk->built && wk->base == base && wk->size == size) {
+		if (want_trace && !wk->has_trace) {
+			wk->late_trace++;
+			KOF_TRACE("[walk] trace asked after the making: not made again (late %u)\n", wk->late_trace);
+		}
 		return 1;
+	}
+	for (i = 0; wk->runs && i < wk->n_obs; i++)    /* made again: what an observer kept is of the walk that goes */
+		if (wk->obs[i].reset)
+			wk->obs[i].reset(wk->obs[i].user);
+	/* one line a making: `make 1` is the object's walk, a higher number is a second decode of it (E24: the 5 corpora count them, owner "decode 1 lần") */
+	KOF_TRACE("[walk] make %u size %llu why %s\n", wk->runs + 1u, (unsigned long long)size,
+		  !wk->runs ? "first" : !wk->built ? "unbuilt" : "bytes");
 	walk_reset(wk);
 	wk->runs++;
 	memset(&c, 0, sizeof c);
@@ -740,21 +847,54 @@ int kgenome_diag_walk_ensure(struct kgenome_diag_walk *wk, const struct kgenome_
 	kgenome_cell_space_init(&c.sp, obj, base, size);
 	c.sp.raw = 1;                   /* the trace holds what the decoder writes */
 	c.size = size;
+	/* KNOWN DEFECT PTRW-ARCH-1B (2026-12-07, R) [sev M]: kgenome_diag_walk_ensure sets the wrapper context's width from the arch NAME (x86-64 only): an ARM64,
+	 * PPC64 or MIPS64 walk gets c.w = 4, unlike kgenome_cfg_wide and kgenome_obj_ptr_size (obj.h). Trigger: a 64-bit RISC ELF walk. Effect not measured
+	 * (Inference: values the wrapper state loads through c.w truncated). Reproducer: none (read). Fix: c.w = kgenome_obj_ptr_size(obj), c.wide = c.w == 8. */
 	c.wide = obj->arch == KGENOME_ARCH_X86_64;
 	c.w = c.wide ? 8 : 4;
 	c.wk = wk;
 	wk->base = base;
 	wk->size = size;
 	wk->arch = obj->arch;
-	wk->sites = x86 && obj->format == KGENOME_FMT_ELF;
-	wk->has_trace = want_trace;
+	wk->sites = 1;          /* the kernel entries of every architecture and format: the sweep's candidates (E14) */
+	c.cw.on = (wk->want & KGENOME_DIAG_WALK_T_CWR) ? 2u : 0u;       /* what each called function writes: its blocks' builders begun at the first record placed (diag_origin.c) */
+	/* THE TRACE IS MADE ONLY ON REQUEST (E39; owner: "giờ có cfg thì giữ cái decode làm cái lồn gì? tao đã bảo lineage kệ mẹ nó không đụng vào rồi"):
+	 * the walk builds it only for a caller that makes the walk asking `want_trace` (a tool on request: the viewer's CFG dialog, the code notes), and keeps it
+	 * within the caller's cap. The routes and the codemap's numbers run without it, on the path each already has when the walk holds no trace. */
+	keep = want_trace;
+	wk->has_trace = keep;
 	wk->tr_on = wk->has_trace && size <= 0xffffffffu;
 	if (!kgenome_diag_wrapper_reach(&c)) {
 		walk_reset(wk);
 		return 0;
 	}
 	kgenome_diag_wrapper_tgt_unique(&c);
+	kgenome_diag_walk_fnw_make(wk);         /* what each called function writes, from the blocks' builders, which go now (diag_origin.c) */
+	kgenome_diag_walk_report_done(wk);      /* the tables the decode reported, in address order (diag_walk_obs.c) */
+	/* THE FUNCTION OF EVERY BLOCK (BLOCK step 1, owner: "function chính là object block rồi"): the walk's entries and the blocks each owns, written on the blocks
+	 * once, after the descent's scratch and the read-order records are given back (the working arrays do not add to the descent's peak); every reader of the
+	 * walk has it, whether or not a function table is asked. Charged to the walk's ledger while it runs; a refusal is the blocks' fn_status, said by the table. */
+	if (wk->g && (wk->g->status == KGENOME_OK || wk->g->status == KGENOME_OVER_BUDGET))
+		kgenome_fntab_blocks_own(wk->g, wk->lg);
 	wk->built = 1;
+	/* THE CODEMAP'S SYSCALL NUMBERS ARE MADE NOW, while the trace is in hand: each window read once (codemap.c; E25) */
+	if (wk->want & KGENOME_DIAG_WALK_T_CODEMAP)
+		kgenome_codemap_walk_numbers(wk, obj);
+	/* THE ROUTES REGISTERED WITH THE WALK RUN NOW, while its instructions are in hand (S4, diag_scan.c): what they make is kept on the walk for the
+	 * diagnose scan to adopt */
+	if (wk->rt.run)
+		kgenome_diag_walk_prod_make(wk, obj, base, size);
+	/* what each called function writes is read by the routes above (the sweep's and the symbol route's callees, in the groups): given back once they ran, not
+	 * kept with the walk (E23, REV-FNW-STORE fixed: it was 4 bytes a called function for the walk's life; tests/lib/genome/frame.c "fnw after the making").
+	 * A walk made with no route registered keeps it for the caller that asked for it (KGENOME_DIAG_WALK_T_CWR: a test of the callee rule, diag_graph_bin). */
+	if (wk->rt.run)
+		kgenome_diag_walk_bw_free(wk);
+	if ((wk->tr || wk->ix || wk->n_tseg) && (!keep || (wk->cap_bytes && (uint64_t)wk->cap_tr + (uint64_t)wk->cap_ix * sizeof *wk->ix > wk->cap_bytes))) {
+		kgenome_diag_wrapper_walk_drop_trace(wk);
+		if (keep)
+			wk->capped = 1;         /* said: past the caller's cap, the trace is not kept */
+	}
+	wk->has_trace = keep;
 	KOF_MEM_TRACE("walk made: size %llu insn %llu trace %llu bytes, ledger used %llu peak %llu", (unsigned long long)size,
 		      (unsigned long long)(wk->g ? wk->g->n_insn : 0u), (unsigned long long)wk->n_tr, (unsigned long long)(wk->lg ? wk->lg->used : 0u),
 		      (unsigned long long)(wk->lg ? wk->lg->peak : 0u));
@@ -795,6 +935,9 @@ struct kgenome_diag_walk *kgenome_diag_scan_walk(struct kgenome_diag_scan *s)
 	if (!s->walk) {
 		s->own_walk = kgenome_diag_walk_new();
 		s->walk = s->own_walk;
+		/* the routes and the codemap read the tables of the walk's decode, not the code again (E2): registered for what this scan runs (a table no
+		 * route of the scan reads is memory the scan's allowance does not owe) */
+		(void)kgenome_diag_walk_want(s->walk, kgenome_diag_walk_tables_for(s->run));
 		kgenome_diag_walk_bind(s->walk, &s->led);
 	}
 	return s->walk;

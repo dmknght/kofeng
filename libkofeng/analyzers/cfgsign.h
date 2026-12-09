@@ -5,13 +5,14 @@
  * WHAT IT DECIDES AND WHAT IT DOES NOT. It makes the signature the lib defines (cfg.h) for a function of the object and says whether
  * it counts: SIGNED (the function is of a code region and the mean of its reachable blocks and calls is at least KGENOME_CFG_ANCHOR_MIN, 4,
  * measured - anchor-callmean-1, cfg.h), BELOW_FLOOR (below the floor, or the caller asked for a higher `floor`: the unit stays listed and
- * unsigned; `early` says it was decided from the walk's counts before any graph was made, and `sign` is then empty), UNDECODABLE, UNSUPPORTED (no rule table for the architecture),
+ * unsigned; `early` says it was decided from the walk's stored record (no graph made for the call), and `sign` is then empty), UNDECODABLE, UNSUPPORTED (no rule table for the architecture),
  * OVER_BUDGET (the lib's allowance for one call: the function holds more instructions or blocks than it may) and NOMEM. Each is a
  * per-function REASON a viewer prints; none is silent. Which functions are offered at all is the CUT's decision (kgenome_mutation_units:
  * the library's functions are not units), not this function's: every unit it is asked about is signed. Big-endian objects are read in their own byte order (kgenome_diag_code_run).
  *
- * COST. A call decodes `len` bytes once and builds the graph once. There is no work allowance of its own (the cost is measured, not
- * capped); memory goes through the host's allocator, which charges the scan's ledger as every other allocation, and is released before
+ * COST (E16). A call that does not keep the graph is a lookup of the walk's record (kgenome_diag_walk_fnsig: every function's signature made once, from
+ * the walk's blocks, on the first ask; nothing decoded); `n_insn` and `n_skip` are then 0. A call that keeps it reads the function's instructions once
+ * (kgenome_diag_fn_view_make). There is no work allowance of its own (the cost is measured, not capped); memory goes through the host's allocator, which charges the scan's ledger as every other allocation, and is released before
  * the call returns unless the caller asked to KEEP the graph (the viewer), then kof_cfgsign_release gives it back.
  */
 #ifndef KOFENG_CFGSIGN_H
@@ -23,7 +24,6 @@
 #include <kofmod/kofsig.h>
 #include <genotype/image/funcs.h>
 #include <celllysis/cfg.h>
-#include <phenotype/frame.h>
 
 enum kof_cfgsign_state {
 	KOF_CFGSIGN_SIGNED = 0,
@@ -50,16 +50,14 @@ struct kof_cfgsign_host {
 struct kof_cfgsign_req {
 	const struct kof_obj_ctx *ctx;  /* the object: architecture, parsed header (byte order, address map) */
 	kof_buf data;                   /* the object's bytes */
-	uint64_t off, len;              /* the function: file offset and size */
+	uint64_t off, len;              /* the function: file offset (its entry: the walk function that starts there, E16) and size (checked to lie in the object; the blocks are the walk's) */
 	uint32_t floor;                 /* (reachable blocks + calls) / 2 needed to be SIGNED; 0 = KGENOME_CFG_ANCHOR_MIN (4) */
 	int      keep;                  /* 1: hand back the instructions, the graph and the labels (kof_cfgsign_release) */
 	const struct kof_cfgsign_host *host;    /* may be NULL */
-	/* The object's walk, when it has one: its trace is the decode of the code (x86), so the function is READ from it and not decoded again. NULL decodes. */
+	/* The object's walk: its functions' signatures (kgenome_diag_walk_fnsig, made once from its blocks) and, for a keeping call, the trace its instructions are read
+	 * from. NULL (a tool on request that holds none): the object's walk is made for this call and given back. No function table is read (E16: a function is the
+	 * walk's entry block and the blocks it owns). */
 	struct kgenome_diag_walk *wk;
-	/* The object's function table and the cache of its frames (libgenome/phenotype/frame.h): when the function is an entry of the table its frame is asked from the cache, so
-	 * the graph is built once for every reader (the lineage reads the same). NULL for both: the frame is made here and given back. */
-	const struct kgenome_func_set *fs;
-	struct kgenome_frame_cache *frames;
 };
 
 struct kof_cfgsign {
@@ -71,7 +69,7 @@ struct kof_cfgsign {
 	int      be;                            /* the object's code byte order */
 	int      mapped;                        /* the address map was used */
 	uint64_t func_va;
-	int      early;                         /* 1: BELOW_FLOOR decided from the walk's counts (kgenome_frame_count): no frame was made, `sign` and the counts above are 0 */
+	int      early;                         /* 1: BELOW_FLOOR decided from the walk's stored record (kgenome_diag_walk_fnsig) with no graph kept: `sign`, n_insn and n_skip are 0 */
 	/* kept when `keep` was asked: */
 	struct kgenome_cell_insn *in;
 	struct kgenome_cfg g;

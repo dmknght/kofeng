@@ -33,6 +33,7 @@ static __attribute__((unused)) uint32_t n_derived(const struct kgenome_func_set 
 
 #include <genotype/image/pe_types.h>
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 /* ---- the allocation wrap: fail the Nth allocation ----------------------------------------------------------------------------- */
 
@@ -324,7 +325,7 @@ static void t_symtab_oracle(void)
 		if (rel) { ei.e_type = KGENOME_ELF_REL; ei.kind = KGENOME_ELF_K_REL; }
 		nx = sym_expect(&in, &sc, (int)rel, n, X);
 		memset(&l, 0, sizeof l);
-		kgenome_fntab_symtab(kof_buf_make(B, n), &ei, (int)dyn, &l);
+		kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_slot(&ei, B, n), (int)dyn, &l);
 		if (l.n != nx) {
 			printf("  [sym iter %u rel=%u dyn=%u em=%u] got %u want %u\n", iter, rel, dyn, in.em, l.n, nx);
 			fails++;
@@ -361,19 +362,19 @@ static void t_symtab_edges(void)
 	n = elf_build(&in, B);
 	CK(parse(B, n, &ei, &o));
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_slot(&ei, B, n), 0, &l);
 	CK(l.n == 3 && l.v[1].len == 0x10);             /* z runs to b */
 	kgenome_fntab_list_free(&l);
 	/* NULL file, NULL info, invalid info: nothing, no crash */
-	kgenome_fntab_symtab(kof_buf_make(NULL, 0), &ei, 0, &l); CK(l.n == 0);
-	kgenome_fntab_symtab(kof_buf_make(B, n), NULL, 0, &l); CK(l.n == 0);
-	itab_elf_copy(&e2, &ei); e2.valid = 0; kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0);
+	kgenome_fntab_symtab(kof_buf_make(NULL, 0), &ei, tabs_slot(&ei, NULL, 0), 0, &l); CK(l.n == 0);
+	kgenome_fntab_symtab(kof_buf_make(B, n), NULL, tabs_slot(NULL, B, n), 0, &l); CK(l.n == 0);
+	itab_elf_copy(&e2, &ei); e2.valid = 0; kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l); CK(l.n == 0);
 	/* the .dynsym asked of a file that has none */
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 1, &l); CK(l.n == 0);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_slot(&ei, B, n), 1, &l); CK(l.n == 0);
 	/* the file cut inside the symbol table: what the reader refuses is not read */
 	for (k = 0; k <= n; k += 1) {
 		memset(&l, 0, sizeof l);
-		kgenome_fntab_symtab(kof_buf_make(B, k), &ei, 0, &l);
+		kgenome_fntab_symtab(kof_buf_make(B, k), &ei, tabs_slot(&ei, B, k), 0, &l);
 		CK(l.n <= 3);
 		kgenome_fntab_list_free(&l);
 	}
@@ -382,7 +383,7 @@ static void t_symtab_edges(void)
 	sy[2].size = 0; n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	itab_elf_copy(&e2, &ei); e2.sec[1].file_size = 0x1000000u;
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l);
 	CK(l.n == 3);
 	for (t = 0; t < l.n; t++)
 		if (l.v[t].off == TEXT_OFF + 0x20) CK(l.v[t].off + l.v[t].len == n);
@@ -390,7 +391,7 @@ static void t_symtab_edges(void)
 	/* a size-0 symbol at the very end of its section: length 0 (the ends step then closes it); and above the section's end */
 	sy[2].value = 0x400000u + TEXT_OFF + 0x40; n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_slot(&ei, B, n), 0, &l);
 	for (t = 0; t < l.n; t++)
 		if (l.v[t].off == TEXT_OFF + 0x40) CK(l.v[t].len == 0 && l.v[t].end_source == KGENOME_FN_E_NEXT_START);
 	kgenome_fntab_list_free(&l);
@@ -398,7 +399,7 @@ static void t_symtab_edges(void)
 	CK(parse(B, n, &ei, &o));
 	memset(&l, 0, sizeof l);
 	l.n = KGENOME_FNTAB_MAX;
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_slot(&ei, B, n), 0, &l);
 	CK(l.n == KGENOME_FNTAB_MAX && (l.partial & KGENOME_FNTAB_P_CAP));
 	l.n = 0;
 	/* every allocation of the size-0 pass fails once */
@@ -406,7 +407,7 @@ static void t_symtab_edges(void)
 	for (k = 1; k < 8; k++) {
 		memset(&l, 0, sizeof l);
 		alloc_seen = 0; fail_at = k;
-		kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+		kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_slot(&ei, B, n), 0, &l);
 		if (!fail_at) { hit++; CK(l.status == KGENOME_NOMEM || l.n < 3); }
 		fail_at = 0;
 		kgenome_fntab_list_free(&l);
@@ -1218,15 +1219,15 @@ static void t_funcs_build_wrappers(void)
 	in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.sections = 1; in.sym = sy; in.nsym = 2;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	/* NULL info, a format that has no symbols, a PE with no .pdata */
-	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(KGENOME_FMT_ELF, B, n, NULL, &fs); CK(fs.n == 0 && fs.v == NULL);
-	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(0, B, n, &ei, &fs); CK(fs.n == 0 && fs.v == NULL);
-	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(255, B, n, &ei, &fs); CK(fs.n == 0 && fs.v == NULL);
-	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(KGENOME_FMT_PE, B, n, pe, &fs); CK(fs.n == 0 && fs.v == NULL);
+	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(KGENOME_FMT_ELF, B, n, NULL, NULL, &fs); CK(fs.n == 0 && fs.v == NULL);
+	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(0, B, n, &ei, NULL, &fs); CK(fs.n == 0 && fs.v == NULL);
+	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(255, B, n, &ei, NULL, &fs); CK(fs.n == 0 && fs.v == NULL);
+	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(KGENOME_FMT_PE, B, n, pe, NULL, &fs); CK(fs.n == 0 && fs.v == NULL);
 	pe->valid = 1; pe->machine = 0x8664; pe->pe32_plus = 1;
-	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(KGENOME_FMT_PE, B, n, pe, &fs); CK(fs.n == 0 && fs.v == NULL);
+	memset(&fs, 0xaa, sizeof fs); kgenome_funcs_build(KGENOME_FMT_PE, B, n, pe, NULL, &fs); CK(fs.n == 0 && fs.v == NULL);
 	free(pe);
 	/* the whole path: two symbols, the table of the symbol strategy alone */
-	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, &fs); CK(fs.n == 2 && fs.v[0].len == 8);
+	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, tabs_slot(&ei, B, n), &fs); CK(fs.n == 2 && fs.v[0].len == 8);
 	kgenome_funcs_free(&fs); CK(fs.v == NULL && fs.n == 0);
 	kgenome_funcs_free(&fs);                          /* twice: nothing */
 	kgenome_funcs_free(NULL);
@@ -1238,12 +1239,12 @@ static void t_funcs_build_wrappers(void)
 
 		itab_elf_copy(&e2, &ei); e2.sec[k].file_size += 24u * 1000u;
 		memset(&l, 0, sizeof l);
-		kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
+		kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l);
 		CK(l.n <= 2);
 		kgenome_fntab_list_free(&l);
 		itab_elf_copy(&e2, &ei); e2.sec[k].file_size = 24u * 2u;      /* two records of three: the last symbol is not read */
 		memset(&l, 0, sizeof l);
-		kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
+		kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l);
 		CK(l.n == 1);
 		kgenome_fntab_list_free(&l);
 	}
@@ -1347,9 +1348,9 @@ static void t_symtab_round2(void)
 	sy[0].shndx = 6;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	itab_elf_copy(&e2, &ei); e2.sec[6].flags = KGENOME_ELF_SHF_EXEC; e2.sec_count = 6;
-	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
+	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
 	e2.sec_count = 7;                                              /* one more: the section is in the object, and executable here: the symbol is found */
-	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 1); kgenome_fntab_list_free(&l);
+	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l); CK(l.n == 1); kgenome_fntab_list_free(&l);
 	sy[0].shndx = 1;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	/* the section index is the table's size or above, with the count claiming more */
@@ -1360,7 +1361,7 @@ static void t_symtab_round2(void)
 			sy[0].shndx = (uint16_t)idx[j];
 			n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 			itab_elf_copy(&e2, &ei); e2.sec_count = 300; e2.sec[KGENOME_ELF_MAX_SECTIONS - 1].flags = KGENOME_ELF_SHF_EXEC;
-			memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
+			memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l);
 			CK(l.n == (j == 0 ? 1u : 0u));                 /* 127 is the last slot: read; 128 and 129 are past the table: never */
 			kgenome_fntab_list_free(&l);
 		}
@@ -1375,7 +1376,7 @@ static void t_symtab_round2(void)
 		itab_elf_copy(&e2, &ei); e2.sec_count = 300;
 		memset(&fake, 0, sizeof fake); fake.flags = KGENOME_ELF_SHF_EXEC;
 		memcpy(e2.sec + KGENOME_ELF_MAX_SECTIONS, &fake, sizeof fake);
-		memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
+		memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
 		sy[0].shndx = 1;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	}
@@ -1387,7 +1388,7 @@ static void t_symtab_round2(void)
 		sy[0].value = (uint64_t)n - 1u + k;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 		itab_elf_copy(&e2, &ei); e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = 0;
-		memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l);
+		memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l);
 		CK(l.n == (k < 2 ? 1u : 0u));                              /* value n-1: in the file; n: the end, size 0: kept; n+1: past it */
 		kgenome_fntab_list_free(&l);
 	}
@@ -1396,7 +1397,7 @@ static void t_symtab_round2(void)
 	sy[0].value = 0; sy[0].size = 1;
 	n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 	itab_elf_copy(&e2, &ei); e2.e_type = KGENOME_ELF_REL; e2.kind = KGENOME_ELF_K_REL; e2.sec[1].file_off = n;     /* the section starts at the end: one byte is not in the file */
-	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
+	memset(&l, 0, sizeof l); kgenome_fntab_symtab(kof_buf_make(B, n), &e2, tabs_slot(&e2, B, n), 0, &l); CK(l.n == 0); kgenome_fntab_list_free(&l);
 	sy[0].value = va; sy[0].size = 8;
 }
 
@@ -1419,7 +1420,7 @@ static void t_symtab_256(void)
 		in.c64 = 1; in.em = 62; in.base = 0x400000u; in.text = TX; in.text_n = x86_text(TX); in.sections = 1; in.sym = sy; in.nsym = cnt < 256 ? cnt : 256;
 		n = elf_build(&in, B); CK(parse(B, n, &ei, &o));
 		memset(&l, 0, sizeof l);
-		kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+		kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_slot(&ei, B, n), 0, &l);
 		CK(l.n == in.nsym);
 		kgenome_fntab_list_free(&l);
 	}
@@ -1561,7 +1562,8 @@ static int walk_same(const struct kgenome_diag_walk *a, const struct kgenome_dia
 	if (ga->n_b != gb->n_b)
 		return 0;
 	for (i = 0; i < ga->n_b; i++)
-		if (ga->b[i].off != gb->b[i].off || ga->b[i].len != gb->b[i].len || ga->b[i].n_insn != gb->b[i].n_insn || ga->b[i].term != gb->b[i].term)
+		if (ga->b[i].off != gb->b[i].off || ga->b[i].len != gb->b[i].len || ga->b[i].n_insn != gb->b[i].n_insn || ga->b[i].term != gb->b[i].term ||
+		    (ga->fn_status == KGENOME_OK && gb->fn_status == KGENOME_OK && ga->b[i].fn != gb->b[i].fn))
 			return 0;
 	return 1;
 }
@@ -1596,8 +1598,16 @@ static void t_walk_first_alloc_strict(void)
 			alloc_seen = 0; fail_at = k;
 			r = kgenome_diag_walk_ensure(wk, &o, B, n, 0);
 			if (!fail_at) {                         /* a refused allocation: the walk does not hold the answer, or holds the whole one */
-				soft += r != 0;
+				const struct kgenome_cfg_obj *wg = kgenome_diag_walk_blocks(wk);
+				/* FLIP 2026-12-07 (BLOCK step 1): the blocks' owners are made by the walk (kgenome_fntab_blocks_own, plain allocations as the derivation's were):
+				 * a refusal there leaves the walk whole and is SAID on the blocks (fn_status), every owner NONE; only a refusal nothing says is soft */
+				const int said = r != 0 && wg && wg->fn_made && wg->fn_status != KGENOME_OK;
+
+				soft += r != 0 && !said;
 				CK(r == 0 || walk_same(wk, whole));
+				if (said)
+					for (uint32_t q = 0; q < wg->n_b; q++)
+						CK(wg->b[q].fn == KGENOME_CFG_NONE);
 			} else { fail_at = 0; CK(r == 1 && walk_same(wk, whole)); kgenome_diag_walk_free(wk); break; }
 			fail_at = 0;
 			kgenome_diag_walk_free(wk);

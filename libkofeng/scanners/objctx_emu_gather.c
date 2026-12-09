@@ -670,6 +670,9 @@ static void emu_gather_exec_snapshots(const struct kof_obj_ctx *ctx,
  * The written-memory fallback: what a finished run wrote, when nothing was
  * made executable.
  */
+/* KNOWN DEFECT PIPE-19 (2026-12-06, R) [sev L]: emu_gather_written copies every written emulator region (malloc + memcpy, not charged) because kgenome_emu_next_written
+ * lends a buffer that its next call replaces. Trigger: an emulated unpack that writes. Effect: each region exists twice while gathered.
+ * Reproducer: none (read). Fix: a lending API that keeps the page until the reader ends, and charge the copy until then. */
 static void emu_gather_written(const struct kof_obj_ctx *ctx,
 			       struct kof_scanner *sc, struct kgenome_emu *e,
 			       const struct kgenome_emu_unp_report *rep,

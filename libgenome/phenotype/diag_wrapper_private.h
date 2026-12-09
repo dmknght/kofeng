@@ -100,7 +100,10 @@
 #define KGENOME_DIAG_WRAPPER_SLOTS_MIN  64u
 #define KGENOME_DIAG_WRAPPER_SLOTS_MAX  65536u
 
-enum { KGENOME_DIAG_WRAPPER_V_UNK = 0, KGENOME_DIAG_WRAPPER_V_CONST, KGENOME_DIAG_WRAPPER_V_NODE, KGENOME_DIAG_WRAPPER_V_SADDR, KGENOME_DIAG_WRAPPER_V_PARAM, KGENOME_DIAG_WRAPPER_V_SET };
+/* KGENOME_DIAG_WRAPPER_V_GLOB (E24): what the global at address `v` holds, read in pass B before any function stored a node there - a placeholder, carried
+ * like any value; a call node that takes it as an argument is linked to the node a function stores there later, in any group (kgenome_diag_wrapper_gpend) */
+enum { KGENOME_DIAG_WRAPPER_V_UNK = 0, KGENOME_DIAG_WRAPPER_V_CONST, KGENOME_DIAG_WRAPPER_V_NODE, KGENOME_DIAG_WRAPPER_V_SADDR, KGENOME_DIAG_WRAPPER_V_PARAM, KGENOME_DIAG_WRAPPER_V_SET,
+       KGENOME_DIAG_WRAPPER_V_GLOB };
 
 struct kgenome_diag_wrapper_val {
 	uint8_t  t;
@@ -116,7 +119,8 @@ struct kgenome_diag_wrapper_slot {
 	struct kgenome_diag_wrapper_val v;
 };
 
-/* The most bytes a frame's stack counter may hold, either way (see frame_step's SUB/ADD). */
+/* The most bytes a frame's stack counter may hold, either way (a frame no real function has; the sample's immediates overflowed a 32-bit counter
+ * under UBSan): a segment's stack delta is held to it (diag_wrapper_blkrec.c). */
 #define KGENOME_DIAG_WRAPPER_SP_LIM (1 << 30)
 
 /* The symbolic state of ONE function. */
@@ -146,11 +150,37 @@ struct kgenome_diag_wrapper_frame {
  * they are written is the realistic ceiling, and a full table only means the
  * second round runs, as it always did. */
 #define KGENOME_DIAG_WRAPPER_GMISS_WORDS 64u
+/* the bit of `gmiss` a global's address sets (diag_wrapper_state.c load; the block record sets it when it reads the load: diag_wrapper_blkrec.c) */
+#define KGENOME_DIAG_WRAPPER_GMISS_BIT(a) ((kof_hash64_slot((uint64_t)(a)) >> 20) & 4095u)
 
-/* One global that holds the result of a node. */
+/* One global that holds the result of a node, and the piece of pass B that stored it (`who`: its unit + 1). */
 struct kgenome_diag_wrapper_glob {
 	uint64_t addr;
 	struct kgenome_diag_wrapper_val v;
+	uint32_t who;
+};
+
+/* A call node that took a global's placeholder (KGENOME_DIAG_WRAPPER_V_GLOB) as an input of role `role`: linked when a node is stored at `addr` (E24). */
+struct kgenome_diag_wrapper_gpend {
+	uint64_t addr;
+	uint32_t hit;
+	uint8_t  role;
+};
+
+/* One piece of pass B's first round in the group in hand (kgenome_diag_wrapper_ctx.pb): its unit, its run of the unit's blocks (fn_blocks[i0, i0 + n)), and
+ * its reads and writes in `pbio`. Kept for the group only (S3). */
+struct kgenome_diag_wrapper_pbrec {
+	uint32_t key, i0, n;
+	uint32_t io0, n_io;
+};
+#define KGENOME_DIAG_WRAPPER_PB_RGLOB  1u       /* a global's value taken, before the piece wrote it */
+#define KGENOME_DIAG_WRAPPER_PB_RFRET  2u       /* what a helper hands back, taken at a call of it */
+#define KGENOME_DIAG_WRAPPER_PB_WGLOB  3u       /* a global written (kgenome_diag_wrapper_glob_put, as made) */
+#define KGENOME_DIAG_WRAPPER_PB_WFRET  4u       /* what the piece's function hands back, set */
+struct kgenome_diag_wrapper_pbio {
+	uint64_t key;                   /* the global's address, or the helper's index in the walk's targets */
+	struct kgenome_diag_wrapper_val v;      /* the value (RFRET/WFRET: V_NODE, or V_UNK for none) */
+	uint8_t  kind;
 };
 
 /* A path of a summary waiting to be walked: the state at the branch, where it
@@ -158,7 +188,7 @@ struct kgenome_diag_wrapper_glob {
 #define KGENOME_DIAG_WRAPPER_PRE 4u     /* calls before the end a path records to ask later (a COST bound of the pending record, not measured): a call past it is asked at once (diag_wrapper_summary.c), so the bound moves WHEN a callee is asked, never the answer */
 struct kgenome_diag_wrapper_pending {
 	struct kgenome_diag_wrapper_frame f;
-	uint64_t at;
+	uint32_t blk;           /* the walk block it starts at (E11: a path is composed from block records) */
 	unsigned n;
 	/* the direct calls of functions that are not wrappers the path made on its way (diag_wrapper_summary.c, ONE JOB); `pre_more`: one through a
 	 * register, or one past the record that was asked at once and is not quiet - the path is then not shown to be one job */
@@ -174,16 +204,23 @@ struct kgenome_diag_wrapper_pending {
  * wrapper. The fixpoint over the levels retries a function exactly then, instead
  * of walking every function again at every level (which is what a level was):
  * the same answers, a fraction of the walks. `more` is set when the walk met
- * more than KGENOME_DIAG_WRAPPER_SEEN, and such a function is always retried - the filter is exact
- * or it is not applied.
+ * more than KGENOME_DIAG_WRAPPER_SEEN: the worklist then asks the function at every level that follows an
+ * addition (its dependency edges are the first SEEN only, diag_wrapper.c wl_record), and the targets past
+ * them are kept in `over`, so the ask reads the function again only when one of THEM became a wrapper (E3,
+ * 2026-12-07; owner: "chỉ đi 1 lần ... phân tích 1 lần"): such a function was read again at every level
+ * though nothing it met had changed - one offset read 1,764 times, M one/e2/s2_hist_e2final.txt. `lost`:
+ * `over` could not grow (the allowance, memory): the function is retried, the old rule.
  */
 #define KGENOME_DIAG_WRAPPER_SEEN 6u
 
 struct kgenome_diag_wrapper_tseen {
 	uint64_t cal[KGENOME_DIAG_WRAPPER_SEEN];
+	uint64_t *over;         /* the targets met past `cal`, sorted and each once after an attempt */
+	uint32_t n_over, cap_over;
 	uint8_t  n;
 	uint8_t  more;
 	uint8_t  done;          /* attempted at least once */
+	uint8_t  lost;
 };
 
 /* What a wrapper is. */
@@ -240,6 +277,69 @@ struct kgenome_diag_wrapper_insn {
 	struct kgenome_diag_wrapper_op o[3];
 };
 
+/* WHAT AN INSTRUCTION IS TO A PATH (diag_wrapper_summary.c, pass B): it runs on (END), it is a control transfer the path decides at (FLOW), or a
+ * kernel entry (KERNEL). Asked of each instruction of the group in hand (kgenome_diag_wrapper_ev_of). */
+enum { KGENOME_DIAG_WRAPPER_EV_END = 0, KGENOME_DIAG_WRAPPER_EV_FLOW = 2, KGENOME_DIAG_WRAPPER_EV_KERNEL = 3 };
+struct kgenome_diag_wrapper_ctx;
+
+/* THE GROUPS OF THE WALK, CALLEE FIRST (diag_wrapper_unit.c): the units (an entry block, or a block no entry owns) group by group, key[g0[k], g0[k + 1]),
+ * and each unit's group (gid, UINT32_MAX for a block that is no unit); for the analysis's life, charged to the scan's ledger. */
+struct kgenome_diag_wrapper_units {
+	uint32_t *key, *g0, *gid;
+	uint32_t n_key, n_g;
+	uint64_t bytes;
+};
+
+/*
+ * THE FACTS OF AN INSTRUCTION (the frame's rules, E17): what needs no other input than the instruction. E22: made for the function in hand by its reader
+ * (kgenome_diag_fn_bits, from the lineage's instructions) and kept nowhere; whether a function comes back is the walk's blocks' (kgenome_diag_walk_fn_returns).
+ */
+#define KGENOME_DIAG_BF_MEMCELL  0x0001u        /* a memory operand that is not the stack pointer's own nor [rbp+x] (that one is BPCELL) */
+#define KGENOME_DIAG_BF_MEMSTORE 0x0002u        /* ... that the instruction writes (not a call, jump, compare, test or push through it) */
+#define KGENOME_DIAG_BF_PUSH     0x0004u        /* a push */
+#define KGENOME_DIAG_BF_CALL     0x0008u        /* a call (direct or not) */
+#define KGENOME_DIAG_BF_JMP      0x0010u        /* a jump of the unconditional kind */
+#define KGENOME_DIAG_BF_BPCELL   0x0200u        /* a memory operand [rbp+x] (no index): a slot of the frame when the function has a frame pointer, else a cell */
+#define KGENOME_DIAG_BF_BPSTORE  0x0400u        /* ... that the instruction writes */
+#define KGENOME_DIAG_BF_BPW_ANY  0x0800u        /* an instruction of the block writes rbp (an operand-less one and a pop aside), the `mov rbp, rsp` included */
+/* THE FRAME POINTER, by position (the frame's rule reads the FUNCTION's first four instructions in address order, which may cross a block: a shrink-wrapped prologue
+ * `test rdi,rdi; je out; push rbp; mov rbp,rsp` is framed - measured, libGLdispatch 0x42280): bit k of each nibble is the block's k-th instruction (k < 4). */
+#define KGENOME_DIAG_BF_PUSHBP(k) (0x0001u << (k))      /* `push rbp` */
+#define KGENOME_DIAG_BF_MOVBP(k)  (0x0010u << (k))      /* `mov rbp, rsp` */
+#define KGENOME_DIAG_BF_BPWR(k)   (0x0100u << (k))      /* a write of rbp (an operand-less one and a pop aside), the `mov rbp, rsp` included */
+#define KGENOME_DIAG_BF_BPW_TAIL  0x1000u       /* ... at the block's fifth instruction or after */
+/* THE SEEDS OF THE WALK (diag_wrapper_seed.c, the one dispatch; read by the descent, diag_wrapper_reach.c). */
+struct kgenome_diag_wrapper_seeds {
+	struct kgenome_cfg_obj_seed *v;
+	uint32_t n, cap;
+	struct kgenome_ledger *lg;      /* the walk's ledger: the list is charged to it as it grows (M6, 2026-12-01: it was charged to nothing) */
+	uint64_t charged;
+	int over;                       /* the ledger refused the list's growth, or a source of seeds stopped at its cap (the .dynsym cap): the seeds after it are not read, and the walk says it was cut (OVER_BUDGET) */
+	int nomem;
+};
+
+/* The code's address span (a word of the file that names code: the span first, two compares, then the map). */
+struct kgenome_diag_wrapper_cspan {
+	uint64_t lo, hi;                /* the code's address span */
+};
+
+struct kgenome_diag_wrapper_seed_req {
+	const struct kgenome_diag_wrapper_ctx *c;
+	const struct kgenome_elf_info *e;
+	const struct kgenome_diag_wrapper_cspan *cs;
+	const struct kgenome_fntab_extent *seg;         /* the code, merged extents (file offsets) */
+	uint32_t n_seg;
+	const struct kgenome_pe_info *pe;
+	void (*main_find)(void *user, uint64_t *main_off, uint64_t *start);    /* the descent's finder of main (diag_wrapper_reach.c) */
+	void *main_user;
+	struct kgenome_diag_wrapper_seeds *sd;
+	uint64_t main_off, start;                       /* main_find's answer, KGENOME_BROKEN when none */
+	unsigned want;                                  /* answers: what the descent asks (KGENOME_CFG_OBJ_Q_*), and the library anchor (an executable with no interpreter) */
+	int anchor;
+};
+void kgenome_diag_wrapper_seed(struct kgenome_diag_wrapper_seed_req *x);
+
+
 /*
  * ---- THE WALK, A PRODUCT OF THE OBJECT --------------------------------------
  *
@@ -275,6 +375,7 @@ struct kgenome_diag_walk {
 	uint32_t runs;                  /* decode passes made, over the walk's life */
 	int      built;                 /* tgt and site are the answer */
 	int      has_trace;             /* the trace was asked for when it was built */
+	uint32_t late_trace;            /* asks for the trace after the making, not answered by a second making (E25: a reader that did not register) */
 	int      sites;                 /* x86: kernel entries were recorded */
 	/* MIPS PIC's $gp, fixed once from the object's own .got section (CN-5: pass_a reads it to
 	 * resolve `jalr $t9` through its preceding `lw $t9, off($gp)`). 0/unset when the object has
@@ -291,6 +392,10 @@ struct kgenome_diag_walk {
 	struct kgenome_diag_wrapper_index *ix;                /* every W_TRACE_EVERY-th record */
 	uint32_t n_ix, cap_ix;
 	struct kgenome_diag_wrapper_seg tseg[KGENOME_DIAG_WALK_SEGS];
+	/* THE SEGMENTS THE TRACE KEEPS: tseg[0, n_tseg), set with their ranges (diag_wrapper_reach.c trace_build), 0 with no trace. Every lookup of a record
+	 * looks at these alone (WH-1, fixed 2026-12-07: walk_held and the wrapper reader's seek looked at all KGENOME_DIAG_WALK_SEGS slots, ~2,100 Ir an
+	 * ask the trace did not answer; corp300 sigs: 396 k such asks, and 20.3 M = 43.1 G Ir when the trace was off, M callgrind). */
+	uint32_t n_tseg;
 	struct kgenome_diag_stub *thk;  /* PE: every `jmp [slot]` through a fixed slot the walk reached (diag_wrapper_reach.c pe_stub), sorted by offset: the PE route and the lineage read the slot */
 	uint32_t n_thk, cap_thk;
 	uint64_t pk_end, pk_delta;      /* the packer's: where the last record ended */
@@ -350,13 +455,67 @@ struct kgenome_diag_walk {
 	struct kgenome_cfg_pdir starts;
 	uint64_t starts_lo, starts_n;
 	int starts_ok;
+	/* WHAT THE ONE DECODE REPORTS (E2, diag_walk_obs.c): the readers registered before the walk is made - the lib's tables `want`
+	 * (KGENOME_DIAG_WALK_T_*) and a caller's observers obs[0, n_obs) - kept for the walk's life like `lg` (a remake reports again); the tables,
+	 * through the walk's allocator, in address order once the descent is done (cm: the codemap's references; xf: every call and jmp); `t_status`
+	 * OK or NOMEM (an entry refused: the table stops there), `t_dup` second entries at one offset dropped. */
+	unsigned want;
+	uint32_t n_obs;
+	struct kgenome_diag_walk_obs obs[KGENOME_DIAG_WALK_OBS_MAX];
+	struct kgenome_codemap_ref *cm;
+	uint32_t n_cm, cap_cm;
+	struct kgenome_cell_xfer *xf;
+	uint32_t n_xf, cap_xf;
+	enum kgenome_status t_status;
+	uint32_t t_dup;
+	/* what the tables hold, charged to `lg` once the walk is made (diag_walk_obs.c: they grow outside the descent's allowance) */
+	uint64_t t_charged;
+	/* the blocks each entry block owns, by owner: fnb[fnb0[fn], fnb0[fn + 1]) (kgenome_diag_walk_fn_blocks: made ONCE, on the first ask, through the walk's
+	 * allocator, and given back with the walk only: F13, a second build of one index) */
+	uint32_t *fnb, *fnb0;
+	/* what each block of `g` writes (KGENOME_DIAG_WALK_T_CWR, struct kgenome_diag_walk_bw in diag_private.h): the builder, while the walk is made only; then
+	 * `fnw`, what each called function writes (n_fnw == n_tgt, wk->tgt order), while the walk is made (given back after its routes ran, E23); through the walk's allocator; NULL: not made or given back */
+	struct kgenome_diag_walk_bw *bw;
+	struct kgenome_diag_walk_fnw *fnw;
+	uint32_t n_fnw;
+	/* THE CFG SIGNATURE OF EVERY FUNCTION OF THE WALK (E16, diag_walk_sig.c): one record per entry block, in address order, made once from the blocks (no
+	 * instruction) on the first ask and kept for the walk's life; `fsig_made` 1 once made, `fsig_status` OK or why there are none (NOMEM, OVER_BUDGET) */
+	/* THE ROUTES RUN WHILE THE WALK IS MADE (E22, S4: kgenome_diag_walk_routes): what was registered (`rt`, its keep_caps copied into rt_keep), and what they
+	 * made - a scan object holding their nodes, links, wrapper notes and status - until a diagnose scan adopts it (`prod`, kgenome_diag_walk_prod_take);
+	 * `prod_making` while it is made (a route's own walk_ensure answers the walk as made) */
+	struct kgenome_diag_walk_routes rt;
+	uint16_t *rt_keep;
+	struct kgenome_diag_scan *prod;
+	struct kgenome_diag_scan *prod_into;    /* a scan that asks the walk made while it waits: the product is made in it (its ledger holds the walk) */
+	int prod_making;
+	struct kgenome_diag_walk_fsig *fsig;
+	uint32_t n_fsig;
+	int fsig_made;
+	enum kgenome_status fsig_status;
 };
+
+/* One function's signature as the walk keeps it (diag_walk_sig.c): the entry block, the counts the floor reads, the shape's canonical hash and sketch. */
+struct kgenome_diag_walk_fsig {
+	uint32_t blk;                   /* the entry block (kgenome_cfg_obj_block.fn names it) */
+	uint32_t n_blk;                 /* reachable blocks */
+	uint32_t n_call;                /* calls of reachable blocks that are nodes of the shape (kgenome_cfg_shape_call) */
+	uint32_t n_key;
+	uint64_t canon;
+	uint32_t key[KGENOME_CFG_KEYS];
+	uint8_t  state;                 /* enum kgenome_diag_fnsig_state */
+	uint8_t  status;                /* enum kgenome_status of the graph and the signing */
+	uint8_t  pad_[6];
+};
+/* Given back with the walk (walk_reset). */
+void kgenome_diag_walk_fsig_free(struct kgenome_diag_walk *wk);
 
 /* THE WALK'S ALLOCATOR (diag_wrapper_walk.c), the kgenome_cfg_mem of its descent and of the blocks it keeps: every byte is charged to the ledger that holds the walk
  * (`lg`; none: nothing to charge) and counted in g_bytes / g_charged. A refused charge is a refused allocation (NULL); the descent's own allowance is sized from the
  * ledger's room before it starts (diag_wrapper_reach.c), so it is cut OVER_BUDGET before its allocator would refuse. `user` is the walk. */
 void *kgenome_diag_wrapper_walk_alloc(void *user, size_t n);
 void kgenome_diag_wrapper_walk_release(void *user, void *p, size_t n);
+/* The codemap's syscall numbers, made while the walk is made (codemap.c; called by kgenome_diag_walk_ensure for a walk that keeps KGENOME_DIAG_WALK_T_CODEMAP). */
+void kgenome_codemap_walk_numbers(struct kgenome_diag_walk *wk, const struct kgenome_obj *obj);
 void *kgenome_diag_wrapper_walk_resize(void *user, void *p, size_t old, size_t n);
 /* The `starts` bitmap's pages and directory given back (diag_wrapper_walk.c). */
 void kgenome_diag_walk_starts_free(struct kgenome_diag_walk *wk);
@@ -371,16 +530,29 @@ static inline uint8_t kgenome_diag_walk_starts_byte(const struct kgenome_diag_wa
 	return g ? g[b % KGENOME_DIAG_STARTS_PAGE] : 0u;
 }
 
+/* A reached instruction starts at `off` (`starts`, whether or not the descent read all it reaches). */
+static inline int kgenome_diag_walk_is_start(const struct kgenome_diag_walk *wk, uint64_t off)
+{
+	if (!wk->starts_ok || off < wk->starts_lo || (off - wk->starts_lo) >> 3 >= wk->starts_n)
+		return 0;
+	off -= wk->starts_lo;
+	return (kgenome_diag_walk_starts_byte(wk, off >> 3) & (1u << (off & 7u))) != 0;
+}
+
 /* The tier-1 walk knows `off` is no instruction: no path reached it (reach; owner decision D3). */
 static inline int kgenome_diag_walk_not_code(const struct kgenome_diag_walk *wk, uint64_t off)
 {
 	if (!wk->reach || !wk->starts_ok || off >= wk->size)
 		return 0;
-	if (off < wk->starts_lo || (off - wk->starts_lo) >> 3 >= wk->starts_n)
-		return 1;
-	off -= wk->starts_lo;
-	return !(kgenome_diag_walk_starts_byte(wk, off >> 3) & (1u << (off & 7u)));
+	return !kgenome_diag_walk_is_start(wk, off);
 }
+
+struct kgenome_diag_wrapper_ctx;
+struct kgenome_diag_wrapper_reader {
+	const uint8_t *p;
+	uint64_t at, delta;
+};
+
 
 struct kgenome_diag_wrapper_ctx {
 	struct kgenome_diag_scan *s;
@@ -391,11 +563,13 @@ struct kgenome_diag_wrapper_ctx {
 	int wide;                       /* x86-64 */
 	int w;                          /* the machine word, 4 or 8 */
 	struct kgenome_diag_walk *wk;       /* the object's walk, see above */
+	/* the block of the instruction being placed, for what each block writes (kgenome_diag_walk_bw_insn): on 2 wanted and not begun, 1 made */
+	struct { uint32_t next, blk; uint64_t bend; uint8_t on; } cw;
 	uint64_t tr_need;               /* the bytes the trace will hold, when the caller knows them before the first record (the tier-1 walk stores
 					 * every record at once): its first growth, 0 for 64 KiB. A fixed 64 KiB took the whole of a 64 KiB scan
 					 * allowance for a 12-instruction object (diag_graph_bin t_small_allowance, 2026-11-30) */
 	uint32_t *fret;                 /* per call target: the node + 1 its AX holds at ret */
-	uint8_t  *fmiss;                /* per call target: a call asked before it was set */
+	uint32_t *fmiss;                /* per call target: a call asked before it was set, by the group (its number + 1, ugrp) */
 	uint64_t *open;                 /* sites whose NUMBER the sweep could not read */
 	uint32_t n_open, cap_open;
 	/* The wrappers. `ws` is a pool in the order they were made, never moved;
@@ -416,6 +590,15 @@ struct kgenome_diag_wrapper_ctx {
 	struct kgenome_diag_wrapper_glob *glob;
 	uint32_t n_glob, cap_glob;
 	/*
+	 * THE GLOBALS ARE PASS B's, AND ORDER-FREE ACROSS FUNCTIONS (E24; the groups run callee first, not in address order): `gwho` is the unit of the piece
+	 * in hand + 1 (0 outside pass B: a summary neither reads nor writes the table - it describes a function, not a moment of the walk); a store of a value
+	 * that is not a node by one function does not unsay the node another function stored (MAY: no order between them is known); a load before any store
+	 * is a placeholder (V_GLOB) and a call node that takes it waits in `gpend` for the node stored there later. Dropped with the analysis.
+	 */
+	uint32_t gwho;
+	struct kgenome_diag_wrapper_gpend *gpend;
+	uint32_t n_gpend, cap_gpend;
+	/*
 	 * WHETHER A SECOND WALK CAN SEE ANYTHING THE FIRST DID NOT - see the note
 	 * at the two rounds in kgenome_diag_run_wrappers. A global read before the
 	 * walk had put anything there sets its bit in `gmiss` (hashed, so a
@@ -425,6 +608,22 @@ struct kgenome_diag_wrapper_ctx {
 	 */
 	uint64_t gmiss[KGENOME_DIAG_WRAPPER_GMISS_WORDS];
 	int      need_round2;
+	/*
+	 * WHAT EACH PIECE OF THE FIRST ROUND READ FROM, AND WROTE TO, WHAT PIECES SHARE (E3, 2026-12-07; owner: "kể cả wrapper cũng đọc 1 lần là
+	 * biết"). A piece of pass B (one function of the table, or code between bodies: piece_of) starts with its registers and slots reset, so what
+	 * it does is a function of its instructions, the wrapper table and the two things pieces share: the globals (`glob`) and what a helper hands
+	 * back (`fret`). The first round keeps, per piece, the values it took from those (the first read of each key it had not written itself) and
+	 * every write it made to them, in order (`pb`, `pbio`). The second round asks each piece: did any of those values change (a node is the
+	 * same node when it has the same site and capability: the fold makes it one)? No - the piece would do exactly what it did, so its writes are
+	 * put back and its instructions are not read again; yes - it is read again (kgenome_diag_wrapper_pass_b_again). `pb_lost`: the record could
+	 * not grow (the allowance, memory), and the second round reads every piece, the old rule.
+	 */
+	struct kgenome_diag_wrapper_pbrec *pb;
+	uint32_t n_pb, cap_pb;
+	struct kgenome_diag_wrapper_pbio *pbio;
+	uint32_t n_pbio, cap_pbio;
+	uint8_t  pb_on;                 /* the first round: record */
+	uint8_t  pb_lost;
 	/* The wrapper walk's whole-object step total, against kgenome_budget.max_steps. */
 	uint64_t steps;
 	int      over_steps;
@@ -440,7 +639,25 @@ struct kgenome_diag_wrapper_ctx {
 	uint32_t cap_pend;              /* ...and how many it holds room for */
 	struct kgenome_diag_wrapper_summary  *var;              /* the summaries of one call: KGENOME_DIAG_WRAPPER_VARIANTS_CEIL, once */
 	struct kgenome_diag_wrapper_tseen *tseen;            /* per call target - see struct kgenome_diag_wrapper_tseen */
-	uint8_t  *quiet;                /* per function of the table: what the ONE JOB check answered (diag_wrapper_summary.c; 0 not asked), made on the first question */
+	/* what ONE JOB answered per entry block (quiet, made on the first question; the blocks a function owns are the walk's: kgenome_diag_walk_fn_blocks) */
+	uint8_t  *quiet;
+	/* THE GROUP IN HAND (diag_wrapper_unit.c): walk block b is in hand when ub0[b] != UINT32_MAX (the trace holds it whole), the blocks it holds
+	 * (`ublk`); their instructions are read from the walk's trace where a path reaches them (E28: no copy), through ONE reader kept on the record after
+	 * the last read (`ur`, of block ur_blk, its next instruction ur_i; ur_blk UINT32_MAX: none). The room is kept from group to group (the memory is
+	 * the largest group's), charged to `charged`. unit_cut: groups the ledger could not hold (not analysed, said TRUNCATED); unit_miss: paths that
+	 * reached a block not in hand (said TRUNCATED once: unit_said); unit_reads: records unpacked; ugrp: the group in hand, its number + 1 (0 none) */
+	uint32_t *ub0;
+	struct kgenome_diag_wrapper_reader ur;
+	uint32_t ur_blk, ur_i;
+	uint32_t *ublk;
+	uint32_t n_ublk, cap_ublk;
+	uint32_t unit_cut, unit_miss, ugrp;
+	uint64_t unit_reads;
+	uint8_t  unit_said;
+	/* PASS B's SECOND ROUND IS THE GROUP's (S3): gmiss_old holds the misses of the groups before this one, whose instructions are gone; a global they read
+	 * before it was written, written now, is a second round that cannot be made: counted (round2_lost) and said TRUNCATED */
+	uint64_t gmiss_old[KGENOME_DIAG_WRAPPER_GMISS_WORDS];
+	uint32_t round2_lost;
 };
 
 static inline void kgenome_diag_wrapper_winsn_of(struct kgenome_diag_wrapper_insn *w, const struct kgenome_cell_insn *in)
@@ -486,18 +703,6 @@ static inline int kgenome_diag_wrapper_entry_test(const struct kgenome_diag_wrap
 	return kgenome_diag_kernel_entry(c->obj, op, vec80, c->base + at);
 }
 
-/* An instruction decoded and put in the form the readers use. The walk does not come through here:
- * it packs the cell instruction itself (kgenome_diag_wrapper_trace_pack). */
-static inline int kgenome_diag_wrapper_decode(const struct kgenome_diag_wrapper_ctx *c, struct kgenome_cell_cur *k, struct kgenome_diag_wrapper_insn *w)
-{
-	struct kgenome_cell_insn ci;
-
-	if (!kgenome_cell_step(k, &c->sp, &ci))
-		return 0;
-	kgenome_diag_wrapper_winsn_of(w, &ci);
-	return 1;
-}
-
 /*
  * ---- the record --------------------------------------------------------------
  *
@@ -529,37 +734,6 @@ static inline int kgenome_diag_wrapper_decode(const struct kgenome_diag_wrapper_
 
 /* A record read back. `at` and `delta` are the reader's, because a record that
  * does not carry them takes them from the one before. */
-struct kgenome_diag_wrapper_reader {
-	const uint8_t *p;
-	uint64_t at, delta;
-};
-
-/*
- * ---- ONE STREAM OF INSTRUCTIONS, WHEREVER IT COMES FROM ------------------------
- *
- * Two ways to read, and the caller cannot tell where an instruction came from:
- *
- *   SCAN, for a linear sweep of a range (kgenome_diag_wrapper_pass_b, an extent of the object): reads the
- *     trace from its first record in the range, every trace segment the range meets in address order, and
- *     decodes the rest if a segment's trace is a prefix. Bytes that do not decode are stepped over - in the
- *     trace they are the gap before the next record, which is the walk pass_a made.
- *   WALK, for following a function body (kgenome_diag_wrapper_summarise): starts at any offset and
- *     goes on from there; an instruction that does not decode ends the walk.
- *     Seeking to an offset the trace holds replays from it; to one it does not,
- *     decodes. The walk leaves the trace when the next record is not the
- *     instruction at its offset and decodes from there.
- */
-struct kgenome_diag_wrapper_isrc {
-	struct kgenome_diag_wrapper_ctx *c;
-	uint64_t at;                    /* where the next instruction is read */
-	uint64_t end;                   /* a scan stops at or after this */
-	struct kgenome_diag_wrapper_reader rd;
-	const uint8_t *rend;            /* the trace being replayed, or NULL */
-	int scan;
-	int whole;                      /* the trace holds the whole of the range */
-	struct kgenome_cell_cur k;
-	int kat;                        /* `k` is positioned at `at` */
-};
 
 /* Parameter numbers from here up are registers, not stack slots. */
 #define KGENOME_DIAG_WRAPPER_REG_PARAM 16u
@@ -570,6 +744,9 @@ struct kgenome_diag_wrapper_isrc {
 /* ---- what one part offers another ---- */
 
 int kgenome_diag_wrapper_charge(struct kgenome_diag_wrapper_ctx *c, uint64_t n);
+/* THE ONE CHARGED GROWTH of a table of the wrapper analysis (diag_wrapper_unit.c): `*v` grown to hold `need` entries of `each` bytes, the growth charged first;
+ * 0 when the charge (said OVER_BUDGET) or the allocation (said NOMEM, the charge given back) is refused, the table unchanged. */
+int kgenome_diag_wrapper_grow(struct kgenome_diag_wrapper_ctx *c, void **v, uint32_t *cap, uint64_t need, size_t each);
 void kgenome_diag_wrapper_frame_init(struct kgenome_diag_wrapper_frame *f);
 void kgenome_diag_wrapper_frame_free(struct kgenome_diag_wrapper_frame *f);
 void kgenome_diag_wrapper_frame_reset(struct kgenome_diag_wrapper_frame *f);
@@ -579,8 +756,6 @@ void kgenome_diag_wrapper_slot_put(struct kgenome_diag_wrapper_ctx *c,
 		struct kgenome_diag_wrapper_frame *f, int32_t off, struct kgenome_diag_wrapper_val v);
 struct kgenome_diag_wrapper_val kgenome_diag_wrapper_slot_get(struct kgenome_diag_wrapper_frame *f,
 		int32_t off);
-void kgenome_diag_wrapper_frame_step(struct kgenome_diag_wrapper_ctx *c,
-		struct kgenome_diag_wrapper_frame *f, const struct kgenome_diag_wrapper_insn *in);
 void kgenome_diag_wrapper_frame_call_unknown(struct kgenome_diag_wrapper_ctx *c,
 		struct kgenome_diag_wrapper_frame *f);
 int kgenome_diag_wrapper_push_u64(uint64_t **v, uint32_t *n, uint32_t *cap, uint64_t x);
@@ -589,16 +764,57 @@ int kgenome_diag_wrapper_is_kernel_entry(const struct kgenome_diag_wrapper_ctx *
 void kgenome_diag_wrapper_trace_get(struct kgenome_diag_wrapper_reader *r,
 		struct kgenome_diag_wrapper_insn *w);
 void kgenome_diag_wrapper_trace_get_cell(struct kgenome_diag_wrapper_reader *r, struct kgenome_cell_insn *ci);
+/* One instruction the walk places, in address order: what its block writes (diag_origin.c). */
+void kgenome_diag_walk_bw_insn(struct kgenome_diag_wrapper_ctx *c, const uint8_t *rec, uint64_t at, uint64_t delta);
 int kgenome_diag_wrapper_trace_lower(const struct kgenome_diag_walk *wk,
 		const struct kgenome_diag_wrapper_seg *g, uint64_t off, struct kgenome_diag_wrapper_reader *r);
-void kgenome_diag_wrapper_isrc_scan(struct kgenome_diag_wrapper_isrc *it,
-		struct kgenome_diag_wrapper_ctx *c, uint64_t off, uint64_t n);
-void kgenome_diag_wrapper_isrc_seek(struct kgenome_diag_wrapper_isrc *it, uint64_t off);
-void kgenome_diag_wrapper_isrc_walk(struct kgenome_diag_wrapper_isrc *it,
-		struct kgenome_diag_wrapper_ctx *c, uint64_t off);
-int kgenome_diag_wrapper_isrc_next(struct kgenome_diag_wrapper_isrc *it,
-		struct kgenome_diag_wrapper_insn *w);
 int kgenome_diag_wrapper_site_open(const struct kgenome_diag_wrapper_ctx *c, uint64_t at);
+/* The walk block that starts at `off` (KGENOME_CFG_NONE: none), and the blocks entry block `fn` owns (diag_wrapper_walk.c: the walk's index, made once). */
+uint32_t kgenome_diag_wrapper_blk_start(const struct kgenome_diag_wrapper_ctx *c, uint64_t off);
+const uint32_t *kgenome_diag_walk_fn_blocks(struct kgenome_diag_walk *wk, uint32_t fn, uint32_t *n);
+void kgenome_diag_walk_bw_free(struct kgenome_diag_walk *wk);   /* (what each called function writes, and the blocks' builders: given back with the walk, diag_origin.c) */
+/* The routes' product (diag_scan.c): made at the end of kgenome_diag_walk_ensure when routes were registered; given back with the walk. */
+void kgenome_diag_walk_prod_make(struct kgenome_diag_walk *wk, const struct kgenome_obj *obj, const uint8_t *base, uint64_t size);
+void kgenome_diag_walk_prod_free(struct kgenome_diag_walk *wk);
+/* (kgenome_diag_walk_fn_of: public since E26, diag_walk_sig.h) */
+/* THE BLOCKS OF THE FUNCTION AT ENTRY BLOCK `e` (the one rule, diag_walk_sig.c): every block `e` owns at or above it, in address order; NULL (*n 0) when none or refused. */
+const uint32_t *kgenome_diag_walk_fn_graph(struct kgenome_diag_walk *wk, uint32_t e, uint32_t *n);
+/*
+ * THE FACTS OF ONE FUNCTION'S BLOCKS as the lineage reads them (the frame's `bits`, E17; E22: made from the function's instructions IN HAND, nothing kept on
+ * the walk): for each of fb[0, n) (kgenome_diag_walk_fn_graph's list, entry first, address order), KGENOME_DIAG_BF_MEMCELL / MEMSTORE / PUSH / CALL / JMP into
+ * out[k], the frame pointer applied (`[rbp+x]` is a slot of the frame only when the function's first four instructions, in address order over its blocks, hold
+ * `push rbp` then `mov rbp, rsp` and no instruction after that mov writes rbp: the frame's rule). `in` the function's instructions, sorted by offset. 0 refused.
+ */
+struct kgenome_diag_fn_bits_req {
+	const struct kgenome_cfg_obj *g;
+	const uint32_t *fb;
+	uint32_t n;
+	const struct kgenome_cell_insn *in;
+	uint32_t n_in;
+};
+int kgenome_diag_fn_bits(const struct kgenome_diag_fn_bits_req *rq, uint16_t *out);
+/*
+ * DOES THE FUNCTION OF BLOCKS fb[0, n) (entry first, address order) COME BACK (the rule the frame had, E17): 1 when a block its entry reaches through its own blocks ends in a
+ * `ret`, a jump or conditional jump out of its blocks or through a register or memory, or runs on with no branch into code that is not its own and its last
+ * instruction is not a call or a system call; 0 when none does; -1 when the walk cannot say (not x86, no starts) or the list was refused. From the walk's blocks,
+ * call list, kernel entries and starts: no instruction read, no fact kept (E22).
+ */
+int kgenome_diag_walk_fn_returns(const struct kgenome_diag_walk *wk, const uint32_t *fb, uint32_t n);
+/* One instruction that is not a call, applied to the symbolic state (diag_wrapper_state.c): THE one rule of what an instruction does to it. */
+void kgenome_diag_wrapper_frame_step(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag_wrapper_frame *f,
+		const struct kgenome_diag_wrapper_insn *in);
+/* What an instruction is to a path: KGENOME_DIAG_WRAPPER_EV_* (diag_wrapper_unit.c). */
+unsigned kgenome_diag_wrapper_ev_of(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_diag_wrapper_insn *in);
+/* The groups (diag_wrapper_unit.c): made once per analysis, callee first; a group's instructions put in hand and dropped. */
+int kgenome_diag_wrapper_units_make(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag_wrapper_units *u);
+void kgenome_diag_wrapper_units_free(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag_wrapper_units *u);
+int kgenome_diag_wrapper_unit_load(struct kgenome_diag_wrapper_ctx *c, const uint32_t *keys, uint32_t n);
+void kgenome_diag_wrapper_unit_drop(struct kgenome_diag_wrapper_ctx *c);
+void kgenome_diag_wrapper_unit_free(struct kgenome_diag_wrapper_ctx *c);
+/* Instruction i of walk block `blk` of the group in hand, read into `buf` (returned); NULL past its last, or when the block is not in hand (then
+ * counted: unit_miss). */
+const struct kgenome_diag_wrapper_insn *kgenome_diag_wrapper_unit_at(struct kgenome_diag_wrapper_ctx *c, uint32_t blk, uint32_t i,
+		struct kgenome_diag_wrapper_insn *buf);
 int kgenome_diag_wrapper_site_wrapped(const struct kgenome_diag_scan *s, uint64_t at);
 int kgenome_diag_wrapper_tseen_retry(const struct kgenome_diag_wrapper_ctx *c,
 		const struct kgenome_diag_wrapper_tseen *t);
@@ -621,7 +837,23 @@ void kgenome_diag_wrapper_eval_call(const struct kgenome_diag_wrapper_ctx *c,
 void kgenome_diag_wrapper_supersede(struct kgenome_diag_wrapper_ctx *c);
 int kgenome_diag_wrapper_site_made(struct kgenome_diag_wrapper_ctx *c, uint64_t site);
 int kgenome_diag_wrapper_tgt_index(const struct kgenome_diag_wrapper_ctx *c, uint64_t at);
-void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, uint64_t off, uint64_t n);
+/* Pass B over the units keys[0, n) of the group in hand, in address order. */
+void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, const uint32_t *keys, uint32_t n);
+/* The second round of pass B, from the first round's record: a piece whose shared inputs are unchanged has its writes put back, the others are
+ * read again (diag_wrapper_calls.c). */
+void kgenome_diag_wrapper_pass_b_again(struct kgenome_diag_wrapper_ctx *c);
+/* The record of the first round (diag_wrapper_calls.c): a value a piece took from a global, a global it wrote, freed with the context. */
+void kgenome_diag_wrapper_pb_note(struct kgenome_diag_wrapper_ctx *c, unsigned kind, uint64_t key, struct kgenome_diag_wrapper_val v);
+void kgenome_diag_wrapper_pb_free(struct kgenome_diag_wrapper_ctx *c);
+/* A value of the first round was read by a group whose instructions are gone, before this group made it: the second round that would see it cannot be
+ * made (S3): counted (round2_lost), said TRUNCATED (diag_wrapper_calls.c). */
+void kgenome_diag_wrapper_round2_lost(struct kgenome_diag_wrapper_ctx *c);
+/* A call node `hit` took global `addr`'s placeholder as role `role` (diag_wrapper_state.c, E24). */
+void kgenome_diag_wrapper_gpend_add(struct kgenome_diag_wrapper_ctx *c, uint32_t hit, uint8_t role, uint64_t addr);
+/* A global written, as the state's store makes it (diag_wrapper_state.c): the second round puts a piece's writes back through it. */
+void kgenome_diag_wrapper_glob_put(struct kgenome_diag_wrapper_ctx *c, uint64_t addr, struct kgenome_diag_wrapper_val v);
+struct kgenome_diag_wrapper_val kgenome_diag_wrapper_glob_get(struct kgenome_diag_wrapper_ctx *c, uint64_t addr);
+struct kgenome_diag_wrapper_val kgenome_diag_wrapper_glob_load(struct kgenome_diag_wrapper_ctx *c, uint64_t addr);
 /* The trace's packer (diag_wrapper_walk.c): one record standalone or after another, and one record put into a segment in address order. */
 unsigned kgenome_diag_wrapper_trace_pack(uint8_t *rec, const struct kgenome_cell_insn *w, int first, uint64_t pk_end, uint64_t pk_delta);
 void kgenome_diag_wrapper_trace_store(struct kgenome_diag_wrapper_ctx *c, unsigned seg, const uint8_t *rec, uint64_t at, unsigned len, uint64_t delta);

@@ -6,13 +6,13 @@
  * caller that asks again for the same function pays again, and a caller that wants it kept keeps `struct kof_cfgview`.
  *
  * ONE DECODE, THE ENGINE'S: the instructions are read by kgenome_diag_code_run (the reader every walk of the code shares), once, with the
- * object's own byte order, and handed to kgenome_cfg_build / kgenome_cfg_sign / kgenome_cfg_anchor / kgenome_cfg_view_make /
+ * object's own byte order, and handed with the object walk's blocks (kgenome_cfg_of_obj) to kgenome_cfg_sign / kgenome_cfg_anchor / kgenome_cfg_view_make /
  * kgenome_cfg_gv_make. This unit decides nothing about a graph; it asks the lib and names what the lib found with what the engine
  * knows (the function table, the symbol block, the call-name table).
  *
- * THE EXTENT IS THE CALLER'S: `func_off`/`func_len` are one entry of the object's function table (the row's FIRST function: a unit that
- * groups several small functions is drawn by the one the signature would be about). An extent that is not an entry of `funcs`, or that
- * leaves the object, is BAD_INPUT: this unit does not look for boundaries.
+ * THE FUNCTION IS THE WALK'S (E26): `func_off` must be an entry block of the object's walk (the function is that block and the blocks it owns);
+ * `func_len` is the extent the viewer shows past the last block. An offset that is no entry of the walk, or an extent that leaves the object, is
+ * BAD_INPUT: this unit does not look for boundaries, and the function table is read for names only.
  *
  * NAMES ARE NOT EVIDENCE. A callee's name here is what the object's own tables say (a symbol, `rand@plt`, `block_<offset>` for a function
  * nothing names, kof_func_name); a stripped or re-linked build changes every one of them, which is why the structural signature reads none. The text says so.
@@ -44,7 +44,7 @@ struct kof_cfgview_req {
 	const struct kof_obj_ctx *ctx;          /* the object: format, architecture, parsed header (byte order, address map) */
 	kof_buf data;                           /* the object's bytes */
 	uint64_t func_off, func_len;            /* the function: a file offset and its size */
-	const struct kgenome_func_set *funcs;   /* the object's functions: the extent must be one of them; NULL = not checked */
+	const struct kgenome_func_set *funcs;   /* names only (kof_entry_name): which offset is a function is the walk's answer (E26); NULL = no names but block_<offset> */
 	const uint8_t *sym;                     /* the symbol block, for names (may be NULL) */
 	uint32_t sym_n;
 	const struct kgenome_callnames *names;  /* optional: the import table, for `rand@plt` */

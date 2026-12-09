@@ -31,6 +31,8 @@
 #include <range.h>   /* struct kof_range - core */
 #include <kofcore.h>
 
+struct kgenome_elf_tables;   /* the object's symbol records, genotype/image/elf_image.h */
+
 struct kgenome_elf_info;
 
 /*
@@ -68,6 +70,13 @@ struct kgenome_true_all {
 	 * answer. Appended: no field above moved.
 	 */
 	uint8_t  sorted;
+	/*
+	 * 1 WHEN THE SPANS ARE NOT THE WHOLE CUT (PIPE-37/38, 2026-12-06): a list filled (the marker tier's
+	 * KGENOME_TRUE_MAX_SPANS, the symbol tier's KGENOME_TRUE_MAX_SPANS_ALL) or the author extents that guard the
+	 * gaps were not whole, so no gap was closed. Library bytes are then left in, never author bytes cut; the
+	 * engine reports it as a limit (scan_routine_elf: oc_scan_limit). Appended: it sits in the padding after `sorted`.
+	 */
+	uint8_t  truncated;
 };
 
 /*
@@ -103,7 +112,7 @@ void kgenome_true_find(kof_buf file, const struct kgenome_elf_info *e,
  * own content and nobody else's. Moving the other two across is a
  * re-measurement, not an edit.
  */
-void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e,
+void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 		      struct kgenome_true_all *out);
 
 /*
@@ -122,7 +131,7 @@ void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e,
  * here; the two entry points above remain for a caller that has already decided,
  * which is what the reference generator and the tests are.
  */
-void kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e,
+void kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 			 struct kgenome_true_all *out);
 
 /*

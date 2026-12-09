@@ -4,8 +4,9 @@
  * The lib defines what it reads; the engine's HEAD functions (the ones that
  * take the engine's `struct kof_obj_ctx`) fill this and call the lib. Nothing
  * in libgenome includes the engine's object: every function that used to take
- * a context takes a `const struct kgenome_obj *`, and the one place that knows
- * both is the engine's adapter (kof_genome_obj, libkofeng/analyzers/genome_obj.h).
+ * a context takes a `const struct kgenome_obj *`. The engine's context HOLDS this
+ * struct as its head (kofmod/kofctx.h) and hands `&ctx->obj` (one carrier, fix_pipe
+ * SUBTYPE 2026-12-06; the copy kof_genome_obj made is gone).
  *
  * It is plain data: no callback into the engine, no pointer to engine state.
  * It sits in genotype/image because it names the structure of an executable
@@ -29,6 +30,8 @@
 #include <genotype/image/elf_types.h>
 #include <genotype/image/pe_types.h>
 
+struct kgenome_elf_tables;
+
 /*
  * The formats kgenome analyses. The values are the engine's `enum kof_format`
  * values for the same formats (kofsig.h asserts it), so a descriptor field and
@@ -45,10 +48,14 @@ struct kgenome_obj {
 	uint8_t  format;        /* enum kgenome_fmt */
 	uint8_t  arch;          /* enum kgenome_arch */
 	uint8_t  subtype;       /* ELF: e_type verbatim; PE: KGENOME_PE_DLL/SYS/... */
-	uint8_t  reserved;
+	uint8_t  reserved;      /* the engine's (kof_obj_ctx.subfamily: this struct is the head of the engine's context): the lib never writes it */
 	uint64_t obj_size;
 	uint64_t entry_off;     /* KGENOME_NA if not applicable, KGENOME_BROKEN if unresolved */
 	const void *file_header; /* the parsed view, see above; NULL if none */
+	/* THE OBJECT'S TABLES, read from its contents once after the header (fix_pipe package 8, PIPE-5): an ELF's symbol records
+	 * (kgenome_elf_tables_make, elf_image.h). Made and owned by the caller (the engine: oc_tables), borrowed by every reader in the lib;
+	 * NULL until made, and a reader handed none answers nothing for the table and says so. Not written by a parse. */
+	const struct kgenome_elf_tables *tables;
 };
 
 static inline const struct kgenome_elf_info *
@@ -72,6 +79,22 @@ static inline int kgenome_obj_big_endian(const struct kgenome_obj *obj)
 {
 	return obj && obj->format == KGENOME_FMT_ELF && obj->file_header &&
 	       kgenome_obj_elf(obj)->elf_data == KGENOME_ELFDATA_BE;
+}
+
+/*
+ * HOW WIDE A POINTER OF THE OBJECT IS, from its own class: an ELF's e_ident[EI_CLASS], a PE's optional-header magic (PE32+ or PE32). 0 for an
+ * object with no parsed header. The ONE place that asks (fix_pipe P5, PTRW-ARCH-1A..1D: the width was decided from the architecture's name in two
+ * places and from the class in a third; the string observer, celllysis/strings.h, reads this one).
+ */
+static inline unsigned kgenome_obj_ptr_size(const struct kgenome_obj *obj)
+{
+	if (!obj || !obj->file_header)
+		return 0;
+	if (obj->format == KGENOME_FMT_ELF)
+		return kgenome_obj_elf(obj)->elf_class == KGENOME_ELFCLASS_64 ? 8u : 4u;
+	if (obj->format == KGENOME_FMT_PE)
+		return kgenome_obj_pe(obj)->pe32_plus ? 8u : 4u;
+	return 0;
 }
 
 /*

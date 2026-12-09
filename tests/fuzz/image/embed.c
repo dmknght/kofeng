@@ -46,6 +46,7 @@ struct st {
 	struct kgenome_elf_info elf;
 	struct kgenome_pe_info  pe;
 	struct kgenome_obj      obj;
+	struct kgenome_elf_tables tabs;   /* the object's symbol records, made once per input (the engine's oc_tables) */
 };
 
 static struct st state;
@@ -55,12 +56,17 @@ static void *parse(struct fz_ctx *c, const uint8_t *in, size_t n)
 	kof_buf f = kof_buf_make(in, n);
 	int ok;
 
+	kgenome_elf_tables_free(&state.tabs, NULL);
 	memset(&state, 0, sizeof state);
 	ok = kgenome_elf_sniff(f) ? kgenome_elf_image_parse(f, itab_elf_fz(&state.elf), &state.obj)
 			       : kgenome_pe_image_parse(f, itab_pe_fz(&state.pe), &state.obj);
 	if (!ok) {
 		fz_digest(c, 0xdead);
 		return NULL;
+	}
+	if (state.obj.format == KGENOME_FMT_ELF) {
+		(void)kgenome_elf_tables_make(&(const struct kgenome_elf_tables_req){ .file = f, .elf = &state.elf }, &state.tabs);
+		state.obj.tables = &state.tabs;
 	}
 	return &state;
 }

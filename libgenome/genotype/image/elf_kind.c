@@ -30,7 +30,7 @@
  *   -------------------------------------  ---------------------------------------------------------------
  *   EXEC, EXEC_DYN, PIE, PIE_STATIC        ENTRY (e_entry != 0), PREINIT array, DT_INIT, INIT array
  *   SHARED                                 DT_INIT, INIT array, ENTRY (e_entry != 0)
- *   LKM                                    MODINIT (the symbol init_module, in an executable section)
+ *   LKM                                    MODINIT, MODEXIT (struct module's init and exit: the relocations of .gnu.linkonce.this_module)
  *   REL, NONE                              (none: nothing a loader starts)
  *
  * The arrays are read through the ONE reader of the loader's tables (kgenome_elf_loader_arrays, fntab_elf_initarr.c) in the
@@ -41,8 +41,8 @@
  * run's question (KGENOME_EMU_UNP_REFUSED_PAST_BYTES) and the anomaly bits already say where it points.
  *
  * LIMITS, named: the arrays' slots that a relative relocation fills at load time (AArch64 by default) read as zero and are
- * counted in n_bad (see fntab_elf_initarr.c); an LKM's init_module is found by its symbol name, so a module whose symbol
- * table is stripped has no start (NEXT: the .gnu.linkonce.this_module record's init pointer, through its relocation).
+ * counted in n_bad (see fntab_elf_initarr.c); an LKM's init and exit are read from the relocations of its struct module (modinit
+ * below: RELA only).
  */
 #include <string.h>
 
@@ -91,6 +91,7 @@ const char *kgenome_start_src_name(unsigned src)
 	case KGENOME_START_INITARR: return "init-array";
 	case KGENOME_START_MODINIT: return "init_module";
 	case KGENOME_START_TLS:     return "tls-callback";
+	case KGENOME_START_MODEXIT: return "cleanup_module";
 	default:                    return "-";
 	}
 }
@@ -169,39 +170,51 @@ static void entry(struct kgenome_elf_info *e)
 	(void)kgenome_starts_add(&e->starts, va, KGENOME_START_ENTRY, thumb);
 }
 
-/* A kernel module's init_module: a defined symbol of that name in an executable section the file holds. `at` is the file
- * offset (a relocatable object has no addresses). */
+/* A KERNEL MODULE'S START AND END (E18, owner: ".ko thì phải đi từ cái init module", "file ko mà strip thì sao? file .o cũng thế"): struct module, the record
+ * .gnu.linkonce.this_module holds, names its init and exit through RELOCATIONS (the bytes are zero in the file): each relocation of that section whose symbol
+ * is defined in an executable section the file holds is a start, at the symbol's file offset plus the addend (R_X86_64_64 and the other absolute words:
+ * S + A). In the order of the fields: init comes before exit in struct module, so the first is MODINIT and any after it MODEXIT. Read from the section's
+ * relocations alone (kgenome_elf_reloc_table_of), never by a symbol's NAME: `strip` removes the names but keeps every symbol a relocation needs, so a
+ * stripped module starts where its twin does. It was the symbol `init_module` by name (no start for a stripped module).
+ * LIMITS: RELA only (an i386 or 32-bit ARM module's REL relocations are not read: no start, n_bad not counted); a module whose struct module has no init
+ * but an exit lists its exit first (the fields' order is all that tells them apart). */
+/* TODO(owner) (fix_pipe 8, C3; 8b): the header parse (step 1: kgenome_elf_image_parse -> kgenome_elf_kind_decide) reads the .symtab, a table of
+ * step 2, for a kernel module only (now through its struct module's relocations), so the records of an LKM are parsed here and again by the tables
+ * walker (kgenome_elf_tables_make). Default kept (owner: do not decide in 8b): the module's start is found at the header. Alternative: the start is added
+ * at step 2 from the tables. */
 static void modinit(kof_buf file, struct kgenome_elf_info *e)
 {
-	static const char want[] = "init_module";
-	struct kgenome_elf_symtab t;
-	uint64_t si;
+	struct kgenome_elf_relocs t;
+	uint32_t i, sec = 0, k;
 
-	if (!kgenome_elf_symtab_of(file, e, KGENOME_ELF_SYMTAB_FULL, &t) || !t.strn)
-		return;
-	for (si = 1; si < t.n; si++) {
-		struct kgenome_elf_symbol sy;
-		const struct kgenome_elf_sec *sec;
-		uint64_t name;
-
-		if (!kgenome_elf_symbol_at(file, &t, si, &sy))
+	for (i = 1; i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++)
+		if (!strcmp(e->sec[i].name, ".gnu.linkonce.this_module")) {
+			sec = i;
 			break;
-		if (sy.nameoff >= t.strn || t.strn - sy.nameoff < sizeof want)
+		}
+	if (!sec || !kgenome_elf_reloc_table_of(file, e, sec, &t, NULL))
+		return;
+	for (k = 0; k < t.n; k++) {
+		const struct kgenome_elf_reloc *r = &t.v[k];
+		const uint64_t at = r->sym + (uint64_t)r->addend;
+		uint32_t j;
+		int code = 0;
+
+		if (!r->defined)
 			continue;
-		name = t.str + sy.nameoff;
-		if (!kof_in_range(file, name, sizeof want) || memcmp(file.p + name, want, sizeof want) != 0)
-			continue;
-		if (!sy.shndx || sy.shndx >= e->sec_count || sy.shndx >= KGENOME_ELF_MAX_SECTIONS)
-			continue;
-		sec = &e->sec[sy.shndx];
-		if (!(sec->flags & KGENOME_ELF_SHF_EXEC) || sy.value >= sec->file_size ||
-		    !kof_in_range(file, sec->file_off + sy.value, 1)) {
+		for (j = 1; j < e->sec_count && j < KGENOME_ELF_MAX_SECTIONS && !code; j++)
+			code = kgenome_elf_sec_is_code(&e->sec[j]) && at >= e->sec[j].file_off && at - e->sec[j].file_off < e->sec[j].file_size;
+		if (!code || !kof_in_range(file, at, 1)) {
 			e->starts.n_bad++;
 			continue;
 		}
-		(void)kgenome_starts_add(&e->starts, sec->file_off + sy.value, KGENOME_START_MODINIT, 0);
-		return;
+		/* KNOWN DEFECT REV-MODINIT-ORDER (2026-12-08, R) [sev M]: init and exit are told apart by the ORDER of the relocation records (first kept = MODINIT),
+		 * not by r_offset inside struct module. Trigger: a .rela.gnu.linkonce.this_module not sorted by r_offset, or a first record skipped (not code, n_bad).
+		 * Effect: the exit function is labelled MODINIT (and init MODEXIT). Reproducer: kind_starts.c t_lkm with the two RELA records swapped.
+		 * Fix: label by r_offset - the lower of the two code relocations is init (struct module's field order), independent of record order. */
+		(void)kgenome_starts_add(&e->starts, at, e->starts.n ? KGENOME_START_MODEXIT : KGENOME_START_MODINIT, 0);
 	}
+	kgenome_elf_reloc_table_free(&t);
 }
 
 void kgenome_elf_kind_decide(kof_buf file, struct kgenome_elf_info *e)

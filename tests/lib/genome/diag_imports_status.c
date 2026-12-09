@@ -51,7 +51,8 @@ int main(int argc, char **argv)
 	CK(status_with(KGENOME_OK, 1) == KGENOME_OK);                 /* the control */
 	CK(status_with(KGENOME_TRUNCATED, 1) == KGENOME_TRUNCATED);   /* a table the scanner handed over */
 	CK(status_with(KGENOME_NOMEM, 1) == KGENOME_NOMEM);
-	CK(status_with(KGENOME_OK, 0) == KGENOME_OK);                 /* one it built itself */
+	/* none handed over: the scan builds no table of its own (PIPE-2, 2026-12-06; it did, and answered OK) and says the input is missing */
+	CK(status_with(KGENOME_OK, 0) == KGENOME_BAD_INPUT);
 	printf("diag_imports_status: %d failure(s)\n", hk_fails);
 	return hk_fails != 0;
 }

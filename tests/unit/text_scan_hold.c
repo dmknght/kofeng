@@ -91,7 +91,7 @@ int main(int argc, char **argv)
 		sc->obj.text.deep = 1;
 
 		/* NAMES */
-		n_own = kof_script_syms(buf, &info, own, sizeof own);
+		n_own = kof_script_syms(buf, ctx.subtype, own, sizeof own);
 		n_blk = oc_syms_build(sc, &ctx, NULL, &passes);
 		blk = sc->syms.buf;
 		CK(n_blk == n_own && blk && memcmp(blk, own, n_own) == 0, "%s: the block from the shared scan is the block from a scan of its own (%u / %u bytes)", T[i].name, n_blk, n_own);
@@ -191,7 +191,7 @@ int main(int argc, char **argv)
 			CK(kof_script_sniff_keep(pb, &keep) != 0 && kof_script_parse_keep(pb, &info, &ctx, &keep) != 0, "G16: round %d: a script", round);
 			kof_mod_attach(&ctx, sc);
 			kof_match_begin(&sc->match.m, pb);
-			n_own = kof_script_syms(pb, &info, own, sizeof own);
+			n_own = kof_script_syms(pb, ctx.subtype, own, sizeof own);
 			n_blk = oc_syms_build(sc, &ctx, NULL, &passes);
 			CK(n_own > 0u && n_blk == n_own && memcmp(sc->syms.buf, own, n_own) == 0, "G16: round %d: the block is the one of this text (%u / %u bytes)", round, n_blk, n_own);
 			CK(sc->obj.text.made == 1u, "G16: round %d: the scan was made for this object (%u scans)", round, sc->obj.text.made);
@@ -237,7 +237,7 @@ int main(int argc, char **argv)
 		kof_mod_attach(&ctx, sc);
 		kof_match_begin(&sc->match.m, ab);
 		CK(kof_script_textual_lang(ctx.subtype) == 0u, "of no language the route reads");
-		n_own = kof_script_syms(ab, &info, own, sizeof own);
+		n_own = kof_script_syms(ab, ctx.subtype, own, sizeof own);
 		n_blk = oc_syms_build(sc, &ctx, NULL, &passes);
 		CK(n_own > 0u && n_blk == n_own && memcmp(sc->syms.buf, own, n_own) == 0 && sc->obj.text.s == NULL, "its block is the one builder's, and no scan is held");
 		kof_scan_free(sc);

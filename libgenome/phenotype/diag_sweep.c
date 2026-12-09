@@ -1,972 +1,857 @@
 /*
- * diag_sweep.c - the sweep: windows around each candidate, a region, the ELF segments, and the syscall routine.
+ * diag_sweep.c - the sweep: the walk's functions that hold a kernel entry, block by block, and the syscall routine.
  * Part of the diagnose scan; see diag_scan.c for what it is for and diag_scan_private.h for what the
  * files share.
  */
 #include "diag_scan_private.h"
 #include "diag_wrapper_private.h"
-#include "fntab_build_private.h"
-#include <genotype/image/elf_image.h>
 
 /*
- * HOW MUCH CODE AROUND A CANDIDATE IS DECODED.
+ * ---- THE SWEEP IS THE WALK'S FUNCTIONS (E14, owner: "function chính là object block rồi ... block chỉ cắt 1 lần qua walk") ----------------
  *
- * LEAD is the run before it, and it exists to read the arguments: a syscall's
- * number and its six registers are set by the instructions immediately in
- * front of it. 256 bytes covers every stager measured here with room over -
- * msfvenom's longest argument set-up, in the i386 reverse shell, is 41 bytes.
+ * WHERE: every function of the walk (kgenome_cfg_obj_block.fn) that owns a kernel entry the walk met (kgenome_diag_walk.site, every architecture and
+ * format), in the order of its first entry. Every node is born at a kernel entry: the indirect branch through a register makes one only when that register
+ * already carries one, so a function with no entry makes none. A site in a block no entry owns is swept with the run of such blocks around it.
  *
- * There is no fixed number for the run AFTER it, because what matters there
- * is not a distance but whether anything the syscall produced is still being
- * carried: the `jmp` into an mmap'd region may be two instructions later or
- * fifty. The walk continues while any register or stack slot holds an origin
- * and stops IDLE instructions after the last one is gone - which is a
- * property of the program and not a constant somebody picked.
+ * HOW: the function's blocks in address order, each block's state where it begins made from its predecessors' states where they end (succ[] and the
+ * switch targets: a call is not an edge, and an edge into another function is not this one's). The first is the fall-through predecessor's when there is
+ * one, else the first in address order; the others are merged into it (kgenome_diag_org_merge: two producers are both kept, one only a path holds is MAY).
+ * A block no edge of the function reaches begins with nothing. The CONSTANT MAP (what a kernel entry reads its number and arguments from) is a statement of
+ * ONE path, not of all: a block with a fall-through predecessor takes that path's constants (`mov eax,0x13` skipped by a `je` to the `syscall` is readv on
+ * the path that runs it, and a node says what the program can do), any other block the meet of its forward predecessors. Back edges are left out of it: a
+ * value a loop body rewrites is still the one the first pass through it reads, where meeting the back edge would lose every number set before a loop
+ * around a syscall. LIMIT: the other paths' values are not tried (next algorithm: a set of constants per register, a node per value).
  *
- * AND THIS IS WHERE THE WALK STOPS BEING A WHOLE-SEGMENT SWEEP, so the loss
- * has to be stated: a node established here and used a long way further on,
- * with nothing carrying it in between, is not seen. Nothing in the samples
- * measured does that - a pointer that is live is live in a register - but it
- * is a real difference from decoding the segment end to end, not a free one.
+ * BACK EDGES are what the old sweep read a window twice for: the state a back edge carries is known only after the body. After a round, every block a back
+ * edge reaches is asked again; a state that differs from the one the round used starts the next round at the first such block, with the nodes made from
+ * there dropped (the nodes before it, and their numbers, are the same). Rounds stop at a fixpoint; past SWEEP_ROUNDS the last round leaves the back edges
+ * out and says KGENOME_TRUNCATED (a merge that does not settle), so no state names a node the round did not make.
+ *
+ * WHAT WENT (rule 10): the byte scan for candidates, the 256-byte lead and its 4096-byte retry (DIAG_LEAD, DIAG_LEAD_WIDE), the idle window and its
+ * suspend/resume (struct sweep_win), the pending-join and loop-head tables and the second pass, the tail-jump guess, the linear read over padding, and the
+ * linear decode of a payload with no walk (a payload has one now: diag_wrapper_reach.c).
  */
-#define DIAG_LEAD  256u
-#define DIAG_IDLE   64u
-/*
- * THE WIDER LEAD, and when it is used. A candidate whose syscall NUMBER, or an
- * argument that decides what the node IS (mmap's prot, a socket's type), was not
- * read in the 256-byte window AND WAS NOT WRITTEN IN IT is walked again from up
- * to 4096 bytes back, 16 times the lead, and the nodes of the first attempt are
- * dropped. Only such a candidate pays: one whose arguments resolved is walked
- * once, exactly as before, and a wider window can only turn "unread" into
- * "read", never move a value that was already read.
- *
- * "NOT WRITTEN IN IT" IS WHAT KEEPS THIS CHEAP. A static libc's wrapper loads
- * the number from its caller's register (`mov eax, edi`): eax was written, to
- * something that is not a constant, and no earlier constant can survive that. A
- * wider window there finds only an unrelated constant from the function before,
- * or nothing - and the wrapper analysis (diag_wrapper.c) is what resolves those
- * sites. MEASURED: retrying every unread site cost a static x86-64 bot 40% of its
- * scan (109.6M Ir to 152.5M, callgrind: 30 retries of 4 KB in 75 windows) for no
- * node it did not already have; retrying only the ones nothing wrote costs
- * nothing measurable. x86 only: the ARM ports' argument registers are not the
- * ones the mask is kept in. What it cannot do is reach past 4096: a
- * candidate still unread with the window clipped at that distance sets
- * KGENOME_TRUNCATED, because the argument may be set further back than anyone
- * looked. (The fixed 256 was KNOWN-MISS "PROT_EXEC set 300 bytes before the
- * syscall"; tests/unit/caps_sweep.c holds the boundary.)
- */
-#define DIAG_LEAD_WIDE 4096u
+#define SWEEP_ROUNDS 8u
 
-/*
- * ONE WINDOW: the code from `at` through candidate `c` and on while anything it
- * produced is still carried - and what is left of it when it stops.
- *
- * `struct sweep_win` IS A WINDOW THAT CAN BE PUT DOWN AND PICKED UP: the cursor,
- * the value maps and the one instruction that was decoded and not yet acted on.
- *
- * THE SEAM, and why this is the fix and not "start the next window one
- * instruction earlier". A window ends when 65 instructions past its candidate
- * carried nothing. The old code threw its state away there and the next window
- * started at max(candidate - LEAD, where the last one stopped) with a fresh map:
- * the instruction it stopped on was in nobody's window, and - the half that a
- * one-instruction shift does not fix - neither were the VALUES the last window
- * had read in the instructions just before it. MEASURED (tests/unit/caps_sweep.c,
- * idle_seam; 11-byte filler per syscall): 7 of 120 placements lost the stager,
- * first at k=16, period 17, because the stager's `mov eax,9` was that
- * instruction. Moving the start only moved the loss to the filler before it
- * (its `xor eax,eax` was consumed and its number came out unread).
- *
- * So the window is SUSPENDED where it stops, with `in` held back, and the next
- * candidate whose lead reaches that point RESUMES it: the same linear read, as if
- * it had never broken - no instruction skipped, none read twice, every value
- * still known. A candidate whose lead does not reach it starts fresh at its own
- * lead, as before; the instructions in between were idle, which is what the
- * window ended for.
- */
-struct sweep_win {
-	struct kgenome_cell_cur k;
+/* What a block's first or last instruction knows: the origins of the registers and the stack, and the constants. */
+struct sweep_st {
 	struct kgenome_diag_orgs w;
-	struct kgenome_cell_insn in;    /* decoded, not yet acted on (when `live`) */
-	int live;                       /* suspended: `in` is the next instruction */
-	uint16_t wrote;                 /* the registers written since the window began */
-	uint8_t dead;                   /* the line ended just before: 1 a ret, 2 a jmp (see sweep_control_in) */
+	struct kgenome_cell_state cs;
+	uint8_t fwd;                    /* the constants are a forward path's (see sweep_entry) */
 };
 
-/* THE REGION A SWEEP WALKS, the same for every window of it: the scan, the
- * object, the bytes, the decoder's view of them, and the part of them to sweep
- * (`n` bytes from `off`). */
-struct sweep_rgn {
+/* What the scan had made when a block began: a round that starts again there gives the rest back. */
+struct sweep_mark {
+	uint32_t n_hit, n_unread, refused;
+};
+
+/* ONE FUNCTION's sweep: its blocks (global indices, address order) and, per block, its predecessors (local indices, address order), the state it ended
+ * with (`out`, made: `made`), the state a back edge's head began with (`ein`, heads only: `head` its slot or UINT32_MAX) and the scan's marks. */
+struct sweep_fn {
 	struct kgenome_diag_scan *s;
 	const struct kgenome_obj *obj;
 	const uint8_t *base;
 	const struct kgenome_cell_space *sp;
-	uint64_t off, n;
-	struct sweep_joins *jn;         /* the pending joins, the region's */
-	struct kgenome_diag_callees *ce; /* what the callees write: diag_origin.c reads them, the answers are remembered here */
-	int has_syms;                   /* an ELF with a symbol table: its function starts are named, not guessed (tail_jmp) */
+	struct kgenome_diag_callees *ce;
+	const struct kgenome_cfg_obj *g;
+	const uint32_t *fb;
+	uint32_t nb;
+	uint32_t *p0, *pv;              /* predecessors: pv[p0[j], p0[j + 1]) */
+	uint8_t *made;
+	struct sweep_st *out, *ein;     /* `out` one slot per block whose end state another block than its one-predecessor next reads (`outix`) */
+	uint32_t *outix;
+	struct sweep_st cur;            /* the last block's end state (block `cur_j`): what its next block reads when it is that block's one predecessor */
+	uint32_t cur_j;
+	int unkept;                     /* no slot could be held: the line is read with `cur` alone (sweep_fn_make) */
+	uint32_t *head;
+	struct sweep_mark *mk;
+	uint64_t bytes;
+	const uint32_t (*xe)[2];        /* the unit's getpc calls as edges: [0] the calling block, [1] the callee's first block (global indices) */
+	uint32_t n_xe;
+	/* THE LOOP'S INSTRUCTIONS IN HAND (E25; owner: "chỉ đi 1 lần, decode 1 lần và phân tích 1 lần"): a round after the first sweeps again from a loop head, so
+	 * every block at or after the first head is kept as it was fetched the first time (`ins`, block j's at hin0[j], hin_n[j] of them; UINT32_MAX: not
+	 * kept) and a later round steps the kept ones (kgenome_cell_next_fetched): the trace is read once per instruction. Dropped with the function. A room the
+	 * ledger refuses sets `cut_rounds` (E26, REV-SWEEP-REREAD fixed): no later round runs for the function (it would read the trace again), and a round that
+	 * was still needed is said TRUNCATED. */
+	uint32_t first_head;
+	int cut_rounds;
+	struct kgenome_cell_insn *ins;
+	uint32_t n_ins, cap_ins;
+	uint32_t *hin0, *hin_n;
 };
 
-/*
- * ---- THE WALK IS A STRAIGHT LINE; THE PROGRAM IS NOT ----------------------------------------------
- *
- * The sweep reads code in address order and takes no branch, so the origin map it carries is right
- * inside one straight line and nowhere else. Four things end a line, and each of them used to be
- * ignored - the register that held a socket in one function was still "the socket" in the next one,
- * after a call that wrote it, and on the other arm of an `if`. MEASURED on hand-made programs
- * (tests/lib/genome/diag_graph_bin.c), every one of them a link reported PROVEN that the program
- * does not make. What each does now:
- *
- *   RET        the function is over. The code after it is reached by a jump from earlier in the same
- *              function (a JOIN, below) or it is another function: with no join the origins are
- *              forgotten, and the stack ring with them.
- *   JMP        likewise for the line, but the code after a jump can also be reached by a call or a
- *              backward branch later in the file (the jmp/call/pop idiom, a rotated loop), so with no
- *              join the origins are kept and become MAY: reached, not shown. A TAIL JUMP - to a function
- *              the symbol table names, from another one - is a ret for the line: what follows is that
- *              next function (tail_jmp). A file with no symbol table has no function starts to tell the
- *              two by, and keeps the rule above: a start found from the calls the code makes (a
- *              `call back` after the jmp is exactly the idiom) is a guess, and is not used.
- *   CALL       what the callee does to the registers (kgenome_diag_org_call, diag_origin.c, shared with
- *              the symbol route): a direct callee that is straight line to its `ret` is READ - a register
- *              it writes loses its origin, one it does not write keeps it - and any other callee, an
- *              indirect call, makes the registers the ABI lets a callee overwrite MAY. `call next` and a
- *              callee that begins by popping the return address are not calls: they fetch the program
- *              counter, and push the stack slot that pop takes back.
- *   JOIN       a forward branch (a `jcc`, or a `jmp`) is where a second path will arrive. The origin
- *              map as it was when the walk left is remembered at the target, and the walk that reaches
- *              the target merges it: two different producers are both kept (the second is a MAY link),
- *              and a producer only one path holds is MAY, because the other path has no such value.
- *
- *   BACK EDGE  a backward branch to a head inside the window is where a second path arrives at a point the
- *              walk has already passed: a value the body writes is what the head holds on the next pass,
- *              and every read in the body made from the first producer is a claim about the first pass
- *              only. The walk cannot merge into code it has read, so a window that meets such a branch
- *              (see back_edge: only one with a link in its body that comes from outside it, so that a
- *              loop that carries nothing costs nothing) is run a SECOND TIME with the origin map at the
- *              branch joined in at the head, and the first run's nodes are dropped. Two passes at most per
- *              window - the work is counted - so the state at the branch is the first pass's: a loop whose
- *              body only becomes different under the merge (an origin that appears on the second pass)
- *              is approximated, which is the limit. At most DIAG_BACK_MAX heads a window; one past it, a
- *              head the second pass found, a window with no table to remember them in, and a head before
- *              the window's start (an earlier window made those reads) demote the body's links from
- *              outside it to MAY and say so.
- *
- * A cap that fires reports: the table of pending joins holds DIAG_JOIN_MAX, and a
- * branch that cannot be remembered makes what is carried MAY and says KGENOME_TRUNCATED. A table the ledger
- * or the allocator refused is the same loss said by that refusal (over-budget, nomem): the walk is then the
- * straight line it was before, with its calls and returns handled.
- *
- * Why MAY and not nothing, where the walk does not know: a link is kept when the program can produce
- * it (the matcher does not read how sure a link is - see linked() in kofdiag.c), and the report says
- * how sure it is.
- */
-#define DIAG_JOIN_MAX    256u
-/* the loop heads one window remembers for its second pass; the work is bounded by the two passes, not by this */
-#define DIAG_BACK_MAX     32u
-/* what the tables of a region cost, charged once: the pending joins, the copy a resumed window is run again from, the loop heads */
-#define JOIN_BYTES (2u * DIAG_JOIN_MAX * sizeof(struct sweep_join) + DIAG_BACK_MAX * sizeof(struct sweep_back))
-/* A pending join farther ahead than this does not keep a window open: the walk would read a function to
- * reach it, and the window ends where the origins end (DIAG_IDLE) as it always did. */
-#define DIAG_JOIN_REACH  4096u
-/* a pending forward transfer: where it arrives and what the walk held when it left */
-struct sweep_join {
-	uint64_t at;
-	uint8_t  empty;         /* the walk held no origin: nothing to copy */
-	uint8_t  live;          /* counted in sweep_joins.live */
-	struct kgenome_diag_orgs w;
-};
-
-/*
- * A LOOP HEAD AND THE ORIGIN MAP AT THE BACK EDGE THAT REACHES IT: what the second pass over a window merges in at
- * the head (see the note on back edges above sweep_window).
- */
-struct sweep_back {
-	uint64_t at;
-	struct kgenome_diag_orgs w;
-};
-
-/* THE REGION'S, shared by its windows (a window that resumes another continues the same table; one that
- * starts fresh empties it). */
-struct sweep_joins {
-	struct sweep_join *e;   /* NULL: no memory (said by the ledger or the allocator): no joins are remembered */
-	uint32_t n, live;
-	uint64_t min_at;
-	/* the table as a RESUMED window found it, so that the window can be run a second time (a fresh one just empties it) */
-	struct sweep_join *e0;
-	uint32_t n0, live0;
-	uint64_t min_at0;
-	int saved;
-	/* the back edges the window's first pass found, for its second */
-	struct sweep_back *bk;
-	uint32_t nbk;
-};
-
-/* Is anything from an earlier node still being carried - or waiting at a join that is near enough to arrive? */
-static int origins_live(const struct sweep_rgn *rg, const struct kgenome_diag_orgs *w)
+/* Another path arrives with `b`: `a` keeps the constants both hold alike, and the modelled stack when both hold it alike (what a block's first instruction
+ * knows where forward paths meet). call_keeps and call_plain are the cursor's, set before each call, not a fact of the path. */
+static void cs_meet(struct kgenome_cell_state *a, const struct kgenome_cell_state *b)
 {
-	(void)rg;
-	return w->carry_armed || w->carry_live || kgenome_diag_org_any(w);
-}
+	unsigned i;
 
-static void joins_reset(struct sweep_joins *jn)
-{
-	if (!jn)
-		return;
-	jn->n = 0;
-	jn->live = 0;
-	jn->min_at = UINT64_MAX;
-}
-
-/* A forward branch: remember the walk's origin map at its target. */
-static void join_add(const struct sweep_rgn *rg, struct kgenome_diag_orgs *w, const struct kgenome_cell_insn *in)
-{
-	struct sweep_joins *jn = rg->jn;
-	struct sweep_join *e;
-	const int any = kgenome_diag_org_any(w);
-
-	if (!jn || !jn->e)
-		return;         /* no table: the walk is the straight line it was, and the refusal is already said (over-budget, nomem) */
-	if (jn->n >= DIAG_JOIN_MAX) {
-		/* the DoS bound, and the loss is said: the merge at this target will not be made */
-		kgenome_diag_note(rg->s, KGENOME_TRUNCATED);
-		kgenome_diag_org_demote(w, 0xffffu);
+	for (i = 0; i < 16u; i++)
+		if ((a->known & (1u << i)) && (!(b->known & (1u << i)) || a->reg[i] != b->reg[i]))
+			a->known = (uint16_t)(a->known & ~(1u << i));
+	if (a->stk_n != b->stk_n) {
+		a->stk_n = 0;
+		a->stk_known = 0;
 		return;
 	}
-	e = &jn->e[jn->n++];
-	e->at = in->target;
-	e->empty = !any;
-	e->live = 0;
-	if (any) {
-		e->w = *w;
-		if (e->at - in->at <= DIAG_JOIN_REACH) {
-			e->live = 1;
-			jn->live++;
-		}
-	}
-	if (e->at < jn->min_at)
-		jn->min_at = e->at;
+	for (i = 0; i < KGENOME_CELL_STACK; i++)
+		if ((a->stk_known & (1u << i)) && (!(b->stk_known & (1u << i)) || a->stk[i] != b->stk[i]))
+			a->stk_known = (uint16_t)(a->stk_known & ~(1u << i));
 }
 
-/*
- * A DIRECT JMP FROM ONE NAMED FUNCTION TO ANOTHER is a tail call: the line ends as it does at a ret, and the code
- * after the jmp is the next function, which nothing here reaches. Only a function the symbol table names counts
- * (`shndx`): the functions of a stripped file are the entries the code is seen to call, and the jmp/call/pop idiom
- * calls the code it jumped over, which would make every such idiom look like a tail call and take its origins
- * away. The table is read when the first direct jmp asks and is the scan's one set (kgenome_diag_funcs).
- */
-static int tail_jmp(const struct sweep_rgn *rg, const struct kgenome_cell_insn *in)
+/* The two hold the same constants and the same modelled stack. */
+static int cs_same(const struct kgenome_cell_state *a, const struct kgenome_cell_state *b)
 {
-	const struct kgenome_func_set *fg;
+	unsigned i;
 
-	if (!rg->has_syms || (in->flags & KGENOME_CELL_F_INDIRECT) || in->target == KGENOME_BROKEN)
+	if (a->known != b->known || a->stk_n != b->stk_n || a->stk_known != b->stk_known)
 		return 0;
-	fg = kgenome_diag_funcs(rg->s, rg->obj);
-	if (!fg || !fg->n)
+	for (i = 0; i < 16u; i++)
+		if ((a->known & (1u << i)) && a->reg[i] != b->reg[i])
+			return 0;
+	for (i = 0; i < KGENOME_CELL_STACK; i++)
+		if ((a->stk_known & (1u << i)) && a->stk[i] != b->stk[i])
+			return 0;
+	return 1;
+}
+
+/* Block `p`'s end state: its kept slot, or the last block's when `p` is it (its one-predecessor next reads it). Asked only of a block `made`. */
+static inline const struct sweep_st *OUT(const struct sweep_fn *f, uint32_t p)
+{
+	return f->outix[p] != UINT32_MAX ? &f->out[f->outix[p]] : &f->cur;
+}
+
+/* The local index of global block `b` in the function, or UINT32_MAX. */
+static uint32_t sweep_local(const struct sweep_fn *f, uint32_t b)
+{
+	uint32_t lo = 0, hi = f->nb;
+
+	while (lo < hi) {
+		const uint32_t mid = lo + (hi - lo) / 2u;
+
+		if (f->fb[mid] < b)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
+	return lo < f->nb && f->fb[lo] == b ? lo : UINT32_MAX;
+}
+
+/* Calls `edge(f, from, to, user)` for every edge of the function (local indices). */
+static void sweep_edges(struct sweep_fn *f, void (*edge)(struct sweep_fn *, uint32_t, uint32_t, void *), void *user)
+{
+	uint32_t j, k;
+
+	for (j = 0; j < f->nb; j++) {
+		const struct kgenome_cfg_obj_block *b = &f->g->b[f->fb[j]];
+		uint32_t t;
+
+		for (k = 0; k < 2u; k++)
+			if (b->succ[k] != KGENOME_CFG_NONE && (k == 0 || b->succ[1] != b->succ[0]) && (t = sweep_local(f, b->succ[k])) != UINT32_MAX)
+				edge(f, j, t, user);
+		for (k = 0; k < b->n_sw && b->sw_first + k < f->g->n_sw; k++)
+			if ((t = sweep_local(f, f->g->sw[b->sw_first + k])) != UINT32_MAX)
+				edge(f, j, t, user);
+	}
+	for (k = 0; k < f->n_xe; k++) {
+		const uint32_t a = sweep_local(f, f->xe[k][0]), t = sweep_local(f, f->xe[k][1]);
+
+		if (a != UINT32_MAX && t != UINT32_MAX)
+			edge(f, a, t, user);
+	}
+}
+
+static void edge_count(struct sweep_fn *f, uint32_t from, uint32_t to, void *user)
+{
+	(void)from;
+	(void)user;
+	f->p0[to + 1u]++;
+}
+
+static void edge_put(struct sweep_fn *f, uint32_t from, uint32_t to, void *user)
+{
+	uint32_t *fill = user;
+
+	f->pv[f->p0[to] + fill[to]++] = from;
+}
+
+/* The function's tables, charged to the scan's ledger (given back by sweep_fn_free). 0: refused, said. */
+static int sweep_fn_make(struct sweep_fn *f)
+{
+	uint32_t j, n_e, n_head = 0, *fill;
+
+	if (!kgenome_ledger_charge(&f->s->led, ((uint64_t)f->nb + 1u) * sizeof *f->p0))
 		return 0;
+	f->bytes = ((uint64_t)f->nb + 1u) * sizeof *f->p0;
+	if (!(f->p0 = calloc((size_t)f->nb + 1u, sizeof *f->p0)))
+		return 0;
+	sweep_edges(f, edge_count, NULL);
+	for (j = 0; j < f->nb; j++)
+		f->p0[j + 1u] += f->p0[j];
+	n_e = f->p0[f->nb];
 	{
-		const uint32_t a = kgenome_funcs_at(fg, in->at), b = kgenome_funcs_at(fg, in->target);
+		const uint64_t more = (uint64_t)n_e * sizeof *f->pv + (uint64_t)f->nb * (sizeof *f->made + sizeof *f->outix + sizeof *f->head + sizeof *f->mk +
+											    sizeof *fill);
 
-		return a != KGENOME_FUNCS_NONE && b != KGENOME_FUNCS_NONE && a != b && fg->v[a].shndx && fg->v[b].shndx;
+		if (!kgenome_ledger_charge(&f->s->led, more))
+			return 0;
+		f->bytes += more;
 	}
-}
-
-/* ---- BACK EDGES: the second pass ----------------------------------------------------------------------- */
-
-/* Put the pending joins as a RESUMED window found them (the table is the region's and the first pass changed it). */
-static void jn_save(struct sweep_joins *jn)
-{
-	jn->saved = 0;
-	if (!jn->e || !jn->e0)
-		return;
-	memcpy(jn->e0, jn->e, (size_t)jn->n * sizeof *jn->e);
-	jn->n0 = jn->n;
-	jn->live0 = jn->live;
-	jn->min_at0 = jn->min_at;
-	jn->saved = 1;
-}
-
-static void jn_restore(struct sweep_joins *jn)
-{
-	memcpy(jn->e, jn->e0, (size_t)jn->n0 * sizeof *jn->e);
-	jn->n = jn->n0;
-	jn->live = jn->live0;
-	jn->min_at = jn->min_at0;
-}
-
-/* A loop head, with the map the back edge reached it with, becomes a join that arrives when the walk is at the head.
- * The second pass makes the same nodes in the same order as the first (the constant map decides which, the origin
- * map only what they link), so the node numbers in the map it merges are the numbers it will give - a link to a node
- * the pass did not make would be a link out of the node array, which tests/lib/genome/diag_graph_bin.c checks for
- * every scan it makes. */
-static void back_register(const struct sweep_rgn *rg, const struct sweep_back *b)
-{
-	struct sweep_joins *jn = rg->jn;
-	struct sweep_join *e;
-
-	if (jn->n >= DIAG_JOIN_MAX) {
-		kgenome_diag_note(rg->s, KGENOME_TRUNCATED);    /* the head will not be merged: said, as a forward join's is */
-		return;
-	}
-	e = &jn->e[jn->n++];
-	e->at = b->at;
-	e->empty = !kgenome_diag_org_any(&b->w);
-	e->live = 0;
-	if (!e->empty)
-		e->w = b->w;
-	if (e->at < jn->min_at)
-		jn->min_at = e->at;
-}
-
-/* The links of the hits from `first` on that come from a node before `first` (a producer outside the loop body) and
- * are PROVEN: the claims a second pass can take back. `demote` makes them MAY; the return is how many there are. */
-static unsigned body_links(struct kgenome_diag_scan *s, uint32_t first, int demote)
-{
-	uint32_t j, n = s->n_hit;
-	unsigned k, found = 0;
-
-	for (j = first; j < n; j++) {
-		struct kgenome_diag_hit *h = &s->hit[j];
-
-		for (k = 0; k < h->n_in; k++)
-			if (h->in[k].from < first && h->in[k].how != KGENOME_DIAG_LINK_MAY) {
-				found++;
-				if (demote)
-					h->in[k].how = KGENOME_DIAG_LINK_MAY;
-			}
-	}
-	return found;
-}
-
-/* A head the first pass of this window already remembered. */
-static int back_known(const struct sweep_joins *jn, uint64_t head)
-{
-	uint32_t i;
-
-	for (i = 0; i < jn->nbk; i++)
-		if (jn->bk[i].at == head)
-			return 1;
-	return 0;
-}
-
-/*
- * A BACKWARD BRANCH to a head the window has read since it began. When some read in the loop body took its value from
- * a producer outside the body and the claim is PROVEN, that claim holds for the first pass only: the map at this
- * branch is remembered for a second pass (`*again`), or - the second pass is not possible - the claims become MAY.
- */
-static void back_edge(const struct sweep_rgn *rg, const struct kgenome_diag_orgs *w, const struct kgenome_cell_insn *in,
-		      uint64_t lo, uint32_t h0, int pass, int resumed)
-{
-	struct sweep_joins *jn = rg->jn;
-	struct kgenome_diag_scan *s = rg->s;
-	uint32_t first = h0, hi = s->n_hit;
-
-	if ((in->op != KGENOME_CELL_JCC && in->op != KGENOME_CELL_JMP) || (in->flags & KGENOME_CELL_F_INDIRECT) ||
-	    in->target == KGENOME_BROKEN || in->target >= in->at)
-		return;
-	if (in->target >= lo) {
-		/* the first hit at or past the head: the walk's hits are in address order */
-		while (first < hi) {
-			const uint32_t mid = first + (hi - first) / 2u;
-
-			if (s->hit[mid].at < in->target)
-				first = mid + 1u;
-			else
-				hi = mid;
-		}
-		if (jn && pass && back_known(jn, in->target))
-			return;                         /* the second pass met the head it was run for */
-		if (!body_links(s, first, 0))
-			return;                         /* nothing in the body takes its value from outside it */
-		if (!pass && jn && jn->bk && jn->nbk < DIAG_BACK_MAX && (!resumed || jn->saved)) {
-			jn->bk[jn->nbk].at = in->target;
-			jn->bk[jn->nbk].w = *w;
-			jn->nbk++;
-			return;
-		}
-		/* not remembered, and said: the cap, a head the second pass found, no table to keep it in */
-		if (jn && jn->bk)
-			kgenome_diag_note(s, KGENOME_TRUNCATED);
-	} else {
-		/* the head is before this window began: the reads in that stretch were made by another window, and
-		 * the hits from the head on are looked for in all of them */
-		first = 0;
-		hi = s->n_hit;
-		while (first < hi) {
-			const uint32_t mid = first + (hi - first) / 2u;
-
-			if (s->hit[mid].at < in->target)
-				first = mid + 1u;
-			else
-				hi = mid;
-		}
-		if (!body_links(s, first, 0))
-			return;
-		kgenome_diag_note(s, KGENOME_TRUNCATED);
-	}
-	(void)body_links(s, first, 1);
-}
-
-/*
- * Take the registers and the stack slots of `snap` (the carry and the stack-pointer choice are the walk's own).
- *
- * THE WALK KEEPS ITS OWN DEPTH. The ring follows the stack pointer where the walk can compute it (push, pop,
- * add/sub of an immediate, leave, the frame pointer: see ring_follow in diag_origin.c), and where it cannot - a
- * move by a register, `alloca` - the depth is whatever the walk's own pushes and pops made it. Restoring the depth
- * the branch had would give the walk a depth it does not have there, so the slots below the walk's own depth are
- * the snapshot's - they are the same pushes - and the ones above it are not brought back: what a pop there would
- * have returned is lost. (Before the ring followed `add esp,N` the depth drifted by a slot for every cdecl call and
- * restoring it carried the drift to a hundred slots: 4 of 300 corpus files turned from whole to cut.)
- */
-static void orgs_adopt(struct kgenome_diag_orgs *w, const struct kgenome_diag_orgs *snap)
-{
-	uint32_t i;
-
-	memcpy(w->reg, snap->reg, sizeof w->reg);
-	for (i = w->n_lost; i < w->n_stk; i++) {
-		const unsigned k = i % KGENOME_DIAG_ORG_STK;
-
-		if (i >= snap->n_lost && i < snap->n_stk) {
-			w->stk[k] = snap->stk[k];
-			memcpy(w->stk_alt_p1[k], snap->stk_alt_p1[k], sizeof w->stk_alt_p1[k]);
-			w->stk_may[k] = snap->stk_may[k];
-		} else {
-			w->stk[k] = KGENOME_DIAG_ORG_NONE;
-			memset(w->stk_alt_p1[k], 0, sizeof w->stk_alt_p1[k]);
-			w->stk_may[k] = 0;
-		}
-	}
-}
-
-/* THE INSTRUCTION AT `in->at` IS WHERE SOME BRANCHES ARRIVE. `dead` is set when the walk's own line ended
- * just before (a ret or a jmp): then the target is reached by the branches alone. Returns 1 when one arrived. */
-static int join_arrive(const struct sweep_rgn *rg, struct kgenome_diag_orgs *w,
-		       const struct kgenome_cell_insn *in, uint8_t *dead)
-{
-	struct sweep_joins *jn = rg->jn;
-	uint32_t i, k = 0;
-	int arrived = 0;
-	uint64_t min = UINT64_MAX;
-
-	if (!jn || !jn->n || in->at < jn->min_at)
+	f->pv = malloc((size_t)(n_e ? n_e : 1u) * sizeof *f->pv);
+	f->made = calloc(f->nb, sizeof *f->made);
+	f->outix = malloc((size_t)f->nb * sizeof *f->outix);
+	f->head = malloc((size_t)f->nb * sizeof *f->head);
+	f->mk = malloc((size_t)f->nb * sizeof *f->mk);
+	fill = calloc(f->nb, sizeof *fill);
+	if (!f->pv || !f->made || !f->outix || !f->head || !f->mk || !fill) {
+		free(fill);
 		return 0;
-	for (i = 0; i < jn->n; i++) {
-		struct sweep_join *e = &jn->e[i];
+	}
+	sweep_edges(f, edge_put, fill);
+	free(fill);
+	f->bytes -= (uint64_t)f->nb * sizeof *fill;
+	kgenome_ledger_release(&f->s->led, (uint64_t)f->nb * sizeof *fill);
+	/* the blocks whose end state is kept: every predecessor but the one-predecessor next block's (that one reads `cur`): MEASURED E14, a function of 301
+	 * blocks in a line kept 301 states (~280 KB) for nobody */
+	{
+		uint32_t n_out = 0;
 
-		if (e->at == in->at) {
-			if (*dead && !arrived) {
-				/* nothing flows in from the line before: the first path IS the state */
-				if (e->empty) {
-					kgenome_diag_org_kill(w, 0xffffu);
-					(void)kgenome_diag_org_kill_stack(w);
-				} else {
-					orgs_adopt(w, &e->w);
-				}
-			} else if (kgenome_diag_org_merge(w, e->empty ? NULL : &e->w)) {
-				kgenome_diag_note(rg->s, KGENOME_TRUNCATED);    /* a third producer was dropped */
+		for (j = 0; j < f->nb; j++)
+			f->outix[j] = UINT32_MAX;
+		for (j = 0; j < f->nb; j++) {
+			uint32_t k;
+
+			for (k = f->p0[j]; k < f->p0[j + 1u]; k++) {
+				const uint32_t p = f->pv[k];
+
+				if ((p + 1u != j || f->p0[j + 1u] - f->p0[j] != 1u) && f->outix[p] == UINT32_MAX)
+					f->outix[p] = n_out++;
 			}
-			arrived = 1;
 		}
-		if (e->at <= in->at) {
-			if (e->live)
-				jn->live--;
-			continue;                       /* arrived, or passed: it will not arrive */
+		/* REFUSED (the ledger said it, or the allocator: said here), the function is still read, in address order with one state carried from a block
+		 * to the next one it falls into and nothing kept: no merge at a join (what a join would bring is lost, and what is carried there MAY), no
+		 * second round (`kept` 0, sweep_entry). The nodes are made; the links a merge would have drawn are not. */
+		if (n_out && kgenome_ledger_try(&f->s->led, (uint64_t)n_out * sizeof *f->out) &&
+		    (f->out = malloc((size_t)n_out * sizeof *f->out)) != NULL) {
+			f->bytes += (uint64_t)n_out * sizeof *f->out;
+		} else if (n_out) {
+			for (j = 0; j < f->nb; j++)
+				f->outix[j] = UINT32_MAX;
+			f->unkept = 1;
+			kgenome_diag_note(f->s, KGENOME_TRUNCATED);
 		}
-		if (e->at < min)
-			min = e->at;
-		if (k != i)
-			jn->e[k] = *e;
-		k++;
 	}
-	jn->n = k;
-	jn->min_at = min;
-	if (arrived)
-		*dead = 0;
-	return arrived;
+	/* the heads: a block with a predecessor at or after it (a back edge) */
+	for (j = 0; j < f->nb; j++) {
+		uint32_t k;
+
+		f->head[j] = UINT32_MAX;
+		for (k = f->p0[j]; k < f->p0[j + 1u]; k++)
+			if (f->pv[k] >= j) {
+				f->head[j] = n_head++;
+				break;
+			}
+	}
+	f->first_head = UINT32_MAX;
+	for (j = 0; j < f->nb && f->first_head == UINT32_MAX; j++)
+		if (f->head[j] != UINT32_MAX)
+			f->first_head = j;
+	if (n_head) {
+		if (!kgenome_ledger_charge(&f->s->led, (uint64_t)n_head * sizeof *f->ein))
+			return 0;
+		f->bytes += (uint64_t)n_head * sizeof *f->ein;
+		if (!(f->ein = malloc((size_t)n_head * sizeof *f->ein)))
+			return 0;
+		/* the blocks a later round may sweep again: from the first head on (a round restarts at a head) */
+		if (!f->unkept && kgenome_ledger_try(&f->s->led, 2u * (uint64_t)f->nb * sizeof *f->hin0) &&
+		    (f->hin0 = malloc((size_t)f->nb * sizeof *f->hin0)) != NULL && (f->hin_n = calloc(f->nb, sizeof *f->hin_n)) != NULL) {
+			f->bytes += 2u * (uint64_t)f->nb * sizeof *f->hin0;
+			memset(f->hin0, 0xff, (size_t)f->nb * sizeof *f->hin0);
+		} else if (!f->unkept) {
+			if (!f->hin0 || !f->hin_n)
+				kgenome_ledger_release(&f->s->led, 2u * (uint64_t)f->nb * sizeof *f->hin0);
+			free(f->hin0);
+			f->hin0 = NULL;
+			f->cut_rounds = 1;      /* (nothing can be kept: the first round only, sweep_fn) */
+		}
+	}
+	return 1;
 }
 
-/* BEFORE the instruction runs: where a line that ended is resolved. */
-static void sweep_control_in(const struct sweep_rgn *rg, struct kgenome_diag_orgs *w,
-			     const struct kgenome_cell_insn *in, uint8_t *dead)
+static void sweep_fn_free(struct sweep_fn *f)
 {
-	const uint8_t how = *dead;
+	free(f->p0);
+	free(f->pv);
+	free(f->made);
+	free(f->out);
+	free(f->outix);
+	free(f->head);
+	free(f->mk);
+	free(f->ein);
+	free(f->ins);
+	free(f->hin0);
+	free(f->hin_n);
+	kgenome_ledger_release(&f->s->led, f->bytes);
+}
 
-	if (join_arrive(rg, w, in, dead) || !how)
+/* Room for `more` kept instructions (charged; 0: refused, the block is read from the trace each round). */
+static int sweep_keep_room(struct sweep_fn *f, uint32_t more)
+{
+	uint64_t nc = f->cap_ins ? f->cap_ins : 64u;
+	struct kgenome_cell_insn *nv;
+
+	if ((uint64_t)f->n_ins + more <= f->cap_ins)
+		return 1;
+	while (nc < (uint64_t)f->n_ins + more)
+		nc *= 2u;
+	if (nc > UINT32_MAX || !kgenome_ledger_try(&f->s->led, (nc - f->cap_ins) * sizeof *f->ins))
+		return 0;
+	if (!(nv = realloc(f->ins, (size_t)nc * sizeof *nv))) {
+		kgenome_ledger_release(&f->s->led, (nc - f->cap_ins) * sizeof *f->ins);
+		return 0;
+	}
+	f->bytes += (nc - f->cap_ins) * sizeof *f->ins;
+	f->ins = nv;
+	f->cap_ins = (uint32_t)nc;
+	return 1;
+}
+
+/* A block's state where it begins, the origins and the constants each by its own rule (see the note above). Origins: the fall-through predecessor's
+ * (else the first in address order), the others merged in; `back` 0 leaves the back edges out; the function's entry, or a block nothing made reaches,
+ * begins with nothing (and the entry's predecessors are merged into nothing). Constants: the fall-through predecessor's when a forward path reached it
+ * (`fwd`), else the meet of the forward predecessors a forward path reached, else (a block only a back edge reaches: a loop's rotated body) the meet of
+ * what the back edges carried. */
+static void sweep_entry(struct sweep_fn *f, uint32_t j, int back, struct sweep_st *e)
+{
+	/* a function's first block, unless code of the unit falls into it (then it is that code's next block: see the note on units); a WAY IN when something
+	 * outside enters it - a seed, a call, a code pointer - whose path holds nothing the sweep knows (a first block only the walk's tail-jump promotion made
+	 * one is an ordinary block of the unit) */
+	const struct kgenome_cfg_obj_block *bb = &f->g->b[f->fb[j]];
+	const int entry = f->fb[j] == bb->fn && !(j && f->fb[j - 1u] + 1u == f->fb[j] && f->g->b[f->fb[j - 1u]].succ[1] == f->fb[j]);
+	const int way_in = entry && (bb->flags & (KGENOME_CFG_OBJ_B_SEED | KGENOME_CFG_OBJ_B_CALLED | KGENOME_CFG_OBJ_B_POINTED));
+	uint32_t k, first = UINT32_MAX, cf = UINT32_MAX;
+	int have_cs = 0, any_fwd = 0;
+
+	if (f->unkept) {
+		/* the line, with nothing kept (sweep_fn_make): the block it runs on from, else nothing; any other way in makes what is carried MAY */
+		const int on = j && f->cur_j == j - 1u && f->made[j - 1u] && f->g->b[f->fb[j - 1u]].succ[1] == f->fb[j];
+		uint32_t r;
+
+		memset(e, 0, sizeof *e);
+		if (on) {
+			*e = f->cur;
+		} else {
+			for (r = 0; r < 16u; r++)
+				e->w.reg[r].node = KGENOME_DIAG_ORG_NONE;
+			e->w.sp = f->obj->arch == KGENOME_ARCH_ARM ? 13u : f->obj->arch == KGENOME_ARCH_ARM64 ? 31u : 0u;
+			kgenome_cell_state_reset(&e->cs);
+			e->fwd = 1;
+		}
+		if (f->p0[j + 1u] - f->p0[j] > (uint32_t)on)
+			(void)kgenome_diag_org_merge(&e->w, NULL);
 		return;
-	if (in->op == KGENOME_CELL_NOP)
-		return;                                 /* padding between a ret and the next label is not code */
-	if (how == 1u) {
-		/* after a ret, and nothing branches here: another function */
-		kgenome_diag_org_kill(w, 0xffffu);
-		(void)kgenome_diag_org_kill_stack(w);
+	}
+
+	/* the fall-through predecessor: the block just before that falls into this one */
+	if (j && f->made[j - 1u] && f->g->b[f->fb[j - 1u]].succ[1] == f->fb[j])
+		first = cf = j - 1u;
+	for (k = f->p0[j]; first == UINT32_MAX && k < f->p0[j + 1u]; k++)
+		if (f->made[f->pv[k]] && (back || f->pv[k] < j))
+			first = f->pv[k];
+	memset(e, 0, sizeof *e);
+	if (first == UINT32_MAX || (entry && first >= j)) {
+		uint32_t r;
+
+		for (r = 0; r < 16u; r++)
+			e->w.reg[r].node = KGENOME_DIAG_ORG_NONE;
+		/* the stack pointer: r13 on ARM, x31 on AArch64 (not one of the sixteen tracked registers, so none is it); x86's is the default, 0 */
+		e->w.sp = f->obj->arch == KGENOME_ARCH_ARM ? 13u : f->obj->arch == KGENOME_ARCH_ARM64 ? 31u : 0u;
+		first = UINT32_MAX;
 	} else {
-		/* after a jmp, and nothing branches here: reached by a call or a backward branch, not shown */
-		kgenome_diag_org_demote(w, 0xffffu);
+		e->w = OUT(f, first)->w;
 	}
-	*dead = 0;
-}
+	for (k = f->p0[j]; k < f->p0[j + 1u]; k++) {
+		const uint32_t p = f->pv[k];
 
-/* AFTER the instruction's own effect on the origin map. */
-static void sweep_control_out(const struct sweep_rgn *rg, struct kgenome_diag_orgs *w,
-			      const struct kgenome_cell_insn *in, uint8_t *dead)
-{
-	switch (in->op) {
-	case KGENOME_CELL_JCC:
-		if (in->target != KGENOME_BROKEN && in->target > in->at)
-			join_add(rg, w, in);
-		break;
-	case KGENOME_CELL_JMP:
-		if (!(in->flags & KGENOME_CELL_F_INDIRECT) && in->target != KGENOME_BROKEN && in->target > in->at)
-			join_add(rg, w, in);
-		*dead = tail_jmp(rg, in) ? 1u : 2u;     /* a tail call ends the line like a ret: see tail_jmp */
-		break;
-	case KGENOME_CELL_RET:
-		*dead = 1u;
-		break;
-	case KGENOME_CELL_CALL:
-		kgenome_diag_org_call(w, rg->ce, in, 0);
-		break;
-	default:
-		break;
+		if (p == first || !f->made[p] || (!back && p >= j))
+			continue;
+		if ((first != UINT32_MAX || entry) && kgenome_diag_org_merge(&e->w, &OUT(f, p)->w))
+			kgenome_diag_note(f->s, KGENOME_TRUNCATED);     /* a fifth producer was dropped */
 	}
+	/* THE CARRY ARRIVES ALONG THE EDGE IT WAS ARMED FOR: a predecessor armed for this block (its branch to here), or one that holds it live, makes
+	 * it live here whichever predecessor came first (lineage_sites variant 3: the fall-through path into the read had none, the `jns` that armed
+	 * it is the other predecessor) */
+	for (k = f->p0[j]; k < f->p0[j + 1u]; k++) {
+		const uint32_t p = f->pv[k];
+
+		if (!f->made[p] || (!back && p >= j))
+			continue;
+		if (OUT(f, p)->w.carry_live || (OUT(f, p)->w.carry_armed && OUT(f, p)->w.carry_to == f->g->b[f->fb[j]].off)) {
+			e->w.carry_live = 1;
+			e->w.carry_armed = 0;
+		}
+	}
+	/* a way in reached also by a jump of the unit: the outside path holds nothing, so what the jumps carry is MAY (the linear sweep's "after a jmp") */
+	if (way_in && first != UINT32_MAX && kgenome_diag_org_merge(&e->w, NULL))
+		kgenome_diag_note(f->s, KGENOME_TRUNCATED);
+	/* the constants */
+	kgenome_cell_state_reset(&e->cs);
+	for (k = f->p0[j]; k < f->p0[j + 1u]; k++)
+		if (f->pv[k] < j && f->made[f->pv[k]] && OUT(f, f->pv[k])->fwd)
+			any_fwd = 1;
+	if (way_in || f->p0[j] == f->p0[j + 1u]) {
+		e->fwd = 1;                     /* a start: nothing else is known, and that is a forward statement */
+		return;
+	}
+	if (cf != UINT32_MAX && OUT(f, cf)->fwd) {
+		e->cs = OUT(f, cf)->cs;
+		e->fwd = 1;
+		return;
+	}
+	for (k = f->p0[j]; k < f->p0[j + 1u]; k++) {
+		const uint32_t p = f->pv[k];
+
+		if (!f->made[p] || (any_fwd ? !(p < j && OUT(f, p)->fwd) : (!back && p >= j)))
+			continue;
+		if (have_cs)
+			cs_meet(&e->cs, &OUT(f, p)->cs);
+		else
+			e->cs = OUT(f, p)->cs;
+		have_cs = 1;
+	}
+	e->fwd = (uint8_t)any_fwd;
 }
 
-/* The first offset in [at, end) where the walk holds an instruction (D3: what no path reached is not code), `end` when none: what a window steps over
- * where a linear decode read padding or code no path reaches (kgenome_diag_code_run does the same). */
-static uint64_t sweep_next_code(const struct kgenome_diag_walk *wk, uint64_t at, uint64_t end)
+/* One block, from state `e`: what the old window did for each of its instructions. */
+static void sweep_block(struct sweep_fn *f, uint32_t j, const struct sweep_st *e)
 {
-	while (at < end && kgenome_diag_walk_not_code(wk, at))
-		at++;
-	return at;
-}
-
-static int sweep_window(const struct sweep_rgn *rg, uint64_t c, uint64_t at,
-			const struct sweep_win *from, struct sweep_win *out,
-			uint64_t *end, int *unread)
-{
-	struct kgenome_diag_scan *s = rg->s;
-	const struct kgenome_obj *obj = rg->obj;
-	const uint8_t *base = rg->base;
-	const struct kgenome_cell_space *sp = rg->sp;
-	const uint64_t off = rg->off, n = rg->n;
-	struct sweep_joins *jn = rg->jn;
-	const uint64_t lo = off + at;                   /* where this window begins reading */
-	const uint32_t h0 = s->n_hit, u0 = s->n_unread; /* what the scan held when it began */
-	const uint32_t r0 = s->drops.refused;           /* and what it had refused: a read again refuses its sites again (counted once, 2026-11-30) */
-	const int resumed = from && from->live;
+	struct kgenome_diag_scan *s = f->s;
+	const struct kgenome_obj *obj = f->obj;
+	const struct kgenome_cfg_obj_block *b = &f->g->b[f->fb[j]];
+	const uint64_t end = b->off + b->len;
 	struct kgenome_cell_cur k;
 	struct kgenome_cell_insn in;
-	struct kgenome_diag_orgs w;
-	uint32_t idle, r;
-	uint16_t wrote;
-	uint8_t dead;
-	int pending, pass = 0;
+	struct kgenome_diag_orgs w = e->w;
 
-	if (jn) {
-		jn->nbk = 0;
-		jn->saved = 0;
-		if (resumed)
-			jn_save(jn);                    /* so that the window can be read again: see back_edge */
-	}
-again:
-	idle = 0;
-	wrote = 0;
-	dead = 0;
-	pending = 0;
-	*unread = 0;
-	out->live = 0;
-	if (resumed) {
-		k = from->k;
-		w = from->w;
-		in = from->in;
-		wrote = from->wrote;
-		dead = from->dead;
-		pending = 1;
-		if (pass && jn && jn->saved)
-			jn_restore(jn);
-	} else {
-		joins_reset(rg->jn);
-		memset(&k, 0, sizeof k);
-		memset(&w, 0, sizeof w);
-		for (r = 0; r < 16u; r++)
-			w.reg[r].node = KGENOME_DIAG_ORG_NONE;
-		/* the stack pointer: r13 on ARM, x31 on AArch64 (not one of the sixteen tracked registers, so none is it);
-		 * x86's is the default, 0 */
-		w.sp = obj->arch == KGENOME_ARCH_ARM ? 13u : obj->arch == KGENOME_ARCH_ARM64 ? 31u : 0u;
-		if (!kgenome_cell_seek(&k, off + at, 0))
-			return 0;
-	}
-	/* the second pass: the loop heads the first one found are where another path arrives */
-	if (pass && jn && jn->e)
-		for (r = 0; r < jn->nbk; r++)
-			back_register(rg, &jn->bk[r]);
-	*end = at;
+	const int kept = f->hin0 && f->hin0[j] != UINT32_MAX;
+	int keep = f->hin0 && !kept && j >= f->first_head;
+	uint32_t ki = 0;
+
+	memset(&k, 0, sizeof k);
+	k.st = e->cs;
+	if (!kgenome_cell_seek(&k, b->off, 1))
+		return;
+	if (keep)
+		f->hin0[j] = f->n_ins;
 	for (;;) {
-		if (pending) {
-			pending = 0;
-		} else {
-			/* a gap no path reached (padding behind a ret, a function nothing calls) is stepped over to the next reached instruction, the
-			 * register map kept as a linear decode of the padding kept it; the cursor would answer nothing there and end the window (D3,
-			 * 2026-11-30: "padding between a ret and its join" lost its link) */
-			if (sp->held_priv == (void *)s->walk && s->walk && k.at < off + n && kgenome_diag_walk_not_code(s->walk, k.at))
-				(void)kgenome_cell_seek(&k, sweep_next_code(s->walk, k.at, off + n), 1);
-			if (!(k.at < off + n && kgenome_cell_next(&k, sp, &in)))
+		if (kept) {
+			/* a later round: the instruction as the first fetched it, stepped again (nothing is read) */
+			if (ki == f->hin_n[j])
 				break;
-		}
-		/*
-		 * PAST THE CANDIDATE, THE WALK RUNS ON WHAT IT IS
-		 * STILL CARRYING - see the note on DIAG_IDLE.
-		 */
-		if (in.at >= off + c) {
-			if (origins_live(rg, &w))
-				idle = 0;
-			else if (++idle > DIAG_IDLE) {
-				/* The seam: this instruction is NOT taken. The window is
-				 * put down with it held back - see struct sweep_win. */
-				out->k = k;
-				out->w = w;
-				out->in = in;
-				out->wrote = wrote;
-				out->dead = dead;
-				out->live = 1;
-				*end = in.at - off;
-				goto leave;
+			in = f->ins[f->hin0[j] + ki++];
+		} else {
+			if (k.at >= end || !kgenome_cell_fetch(&k, f->sp, &in))
+				break;
+			if (keep && sweep_keep_room(f, 1u)) {
+				f->ins[f->n_ins++] = in;
+				f->hin_n[j]++;
+			} else if (keep) {
+				keep = 0;
+				f->n_ins = f->hin0[j];
+				f->hin0[j] = UINT32_MAX;        /* refused: no later round runs (cut_rounds), so nothing reads this block again */
+				f->hin_n[j] = 0;
+				f->cut_rounds = 1;
 			}
 		}
-		sweep_control_in(rg, &w, &in, &dead);
+		kgenome_cell_next_fetched(&k, f->sp, &in);
 		/*
 		 * ARRIVING AT THE ARMED TARGET IS WHAT MAKES THE CARRY LIVE.
 		 *
-		 * The branch names where the success arm continues; the
-		 * `syscall` that uses the left-behind zero is further on than
-		 * that, with a pop or two in between. Comparing the armed
-		 * address against the syscall's own address finds nothing -
-		 * which it did, until this was split in two.
+		 * The branch names where the success arm continues; the `syscall` that uses the left-behind zero is further on than that, with a pop
+		 * or two in between. Comparing the armed address against the syscall's own address finds nothing - which it did, until this was split
+		 * in two.
 		 */
 		if (w.carry_armed && in.at == w.carry_to) {
 			w.carry_live = 1;
 			w.carry_armed = 0;
 		}
 		/*
-		 * `int 0x80` IS A SYSCALL AND THE DECODER DOES NOT SAY SO.
-		 *
-		 * KGENOME_CELL_SYSCALL is the `syscall` and `sysenter` instructions;
-		 * i386 reaches the kernel through a software interrupt, which
-		 * is KGENOME_CELL_INT and could be any vector. Reading only
-		 * KGENOME_CELL_SYSCALL found ZERO nodes in every 32-bit payload here -
-		 * msfvenom's i386 stagers are entirely `int 0x80`.
+		 * `int 0x80` IS A SYSCALL AND THE DECODER DOES NOT SAY SO: KGENOME_CELL_SYSCALL is `syscall` and `sysenter`; i386 reaches the kernel
+		 * through a software interrupt, KGENOME_CELL_INT, which could be any vector. Reading only KGENOME_CELL_SYSCALL found ZERO nodes in every
+		 * 32-bit payload here - msfvenom's i386 stagers are entirely `int 0x80`.
 		 */
-		if (kgenome_diag_kernel_entry(obj, in.op,
-					  in.n_op && in.o[0].kind == KGENOME_CELL_O_IMM &&
-					  in.o[0].imm == 0x80u,
-					  base + in.at)) {
-			const uint32_t n0 = s->n_hit;
-
+		if (kgenome_diag_kernel_entry(obj, in.op, in.n_op && in.o[0].kind == KGENOME_CELL_O_IMM && in.o[0].imm == 0x80u, f->base + in.at)) {
 			kgenome_diag_at_syscall(s, &k, &w, obj, &in);
 			w.ax_stale = 1;
-			/* THE CANDIDATE'S OWN site, and what it could not read is a
-			 * value a wider window might find - see DIAG_LEAD_WIDE. */
-			if (in.at == off + c && s->n_hit > n0 && !kgenome_diag_fixed_arch(obj)) {
-				const struct kgenome_diag_hit *h = &s->hit[n0];
-				const uint8_t *ar;
-				int n_ar = kgenome_diag_arg_regs(obj, &ar), q;
-
-				if (h->cap == KGENOME_NUCLEO_NONE &&
-				    (h->bits & KGENOME_DIAG_H_OPAQUE)) {
-					/* the NUMBER: only if nothing in the window wrote eax */
-					if (!(wrote & (1u << KGENOME_CELL_REG_AX)))
-						*unread = 1;
-				} else if (h->bits & KGENOME_DIAG_H_ARG_UNKNOWN) {
-					/* an argument that decides what the node IS - mmap's
-					 * prot, a socket's type: only one nothing wrote */
-					for (q = 0; q < 3 && q < n_ar; q++)
-						if (!(wrote & (1u << ar[q])))
-							*unread = 1;
-				}
-			}
 		} else if (in.op == KGENOME_CELL_JCC) {
-			/*
-			 * ARM THE CARRY AT THE FIRST BRANCH AFTER A
-			 * ZERO-ON-SUCCESS CALL, and do not let a later one
-			 * take it - see the note on walk.carry_to for the
-			 * three shapes measured.
-			 */
-			if (!w.carry_armed && s->n_hit &&
-			    (s->hit[s->n_hit - 1u].bits & KGENOME_DIAG_H_ZERO_OK) &&
+			/* ARM THE CARRY AT THE FIRST BRANCH AFTER A ZERO-ON-SUCCESS CALL, and do not let a later one take it - see the note on
+			 * walk.carry_to for the three shapes measured. The call is this function's: a node another function made is no zero this
+			 * code can see (the linear sweep carried it over a `ret`: libc.so.6 0x96cbc read as `read`, E14 M). */
+			if (!w.carry_armed && s->n_hit > f->mk[0].n_hit && (s->hit[s->n_hit - 1u].bits & KGENOME_DIAG_H_ZERO_OK) &&
 			    in.target != KGENOME_BROKEN && in.target > in.at) {
 				w.carry_to = in.target;
 				w.carry_armed = 1;
 			}
-		} else if ((in.op == KGENOME_CELL_JMP || in.op == KGENOME_CELL_CALL) &&
-			   in.n_op && in.o[0].kind == KGENOME_CELL_O_REG) {
+		} else if ((in.op == KGENOME_CELL_JMP || in.op == KGENOME_CELL_CALL) && in.n_op && in.o[0].kind == KGENOME_CELL_O_REG) {
 			/*
-			 * AN INDIRECT BRANCH IS ONLY INTERESTING WHEN IT GOES
-			 * SOMEWHERE THIS WALK WATCHED BEING MADE.
-			 *
-			 * Every vtable, every callback and every PLT-less
-			 * call is `call reg`; MEASURED, 447 of them in one
-			 * 1.1 MB sample and at least one in 834 of 846 clean
-			 * binaries. Emitting a node for all of them would put
-			 * this capability in nearly every file on a machine.
-			 * A branch into a region an earlier node established
-			 * is a different statement entirely.
+			 * AN INDIRECT BRANCH IS ONLY INTERESTING WHEN IT GOES SOMEWHERE THIS WALK WATCHED BEING MADE. Every vtable, every callback and
+			 * every PLT-less call is `call reg`; MEASURED, 447 of them in one 1.1 MB sample and at least one in 834 of 846 clean binaries.
+			 * A branch into a region an earlier node established is a different statement entirely.
 			 */
-			uint16_t t = kgenome_diag_org_of(&w, in.o[0].reg);
+			const uint16_t t = kgenome_diag_org_of(&w, in.o[0].reg);
 
 			if (t != KGENOME_DIAG_ORG_NONE) {
-				struct kgenome_diag_hit *h =
-					kgenome_diag_hit_add(s, in.at, KGENOME_NUCLEO_EXEC_REG, 0);
+				struct kgenome_diag_hit *h = kgenome_diag_hit_add(s, in.at, KGENOME_NUCLEO_EXEC_REG, 0);
 
 				kgenome_diag_hit_insn(h, &in);
-
-				kgenome_diag_org_link(s, h, &w, in.o[0].reg, KGENOME_DIAG_ROLE_TARGET,
-				 KGENOME_DIAG_KIND_PRODUCED);
+				kgenome_diag_org_link(s, h, &w, in.o[0].reg, KGENOME_DIAG_ROLE_TARGET, KGENOME_DIAG_KIND_PRODUCED);
 			}
 		}
 		if (in.wmask & (1ull << KGENOME_CELL_REG_AX))
 			w.ax_stale = 0; /* something wrote it since */
-		wrote |= (uint16_t)in.wmask;
 		kgenome_diag_org_step(&w, &in);
-		sweep_control_out(rg, &w, &in, &dead);
-		back_edge(rg, &w, &in, lo, h0, pass, resumed);
+		if (in.op == KGENOME_CELL_CALL)
+			kgenome_diag_org_call(&w, f->ce, &in, 0);
 		if (w.stk_cut) {
 			w.stk_cut = 0;
 			kgenome_diag_note(s, KGENOME_TRUNCATED);        /* an origin fell off the end of the stack ring */
 		}
 		if (s->halt)
+			return;
+	}
+	f->cur.w = w;
+	f->cur.cs = k.st;
+	f->cur.fwd = e->fwd;
+	f->cur_j = j;
+	if (f->outix[j] != UINT32_MAX)
+		f->out[f->outix[j]] = f->cur;
+	f->made[j] = 1;
+}
+
+/* One function: rounds over its blocks until the states the back edges carry settle (see the note above). */
+static void sweep_fn(struct sweep_fn *f)
+{
+	struct kgenome_diag_scan *s = f->s;
+	uint32_t first = 0, round, j;
+	int back = !f->unkept;
+
+	for (round = 0;; round++) {
+		uint32_t next = UINT32_MAX;
+
+		for (j = first; j < f->nb; j++) {
+			struct sweep_st e;
+
+			f->mk[j].n_hit = s->n_hit;
+			f->mk[j].n_unread = s->n_unread;
+			f->mk[j].refused = s->drops.refused;
+			sweep_entry(f, j, back, &e);
+			if (f->head[j] != UINT32_MAX)
+				f->ein[f->head[j]] = e;
+			sweep_block(f, j, &e);
+			if (s->halt)
+				return;
+		}
+		if (!back)
+			return;
+		/* the heads again, with what the back edges carried this round */
+		for (j = 0; j < f->nb && next == UINT32_MAX; j++) {
+			struct sweep_st e;
+
+			if (f->head[j] == UINT32_MAX)
+				continue;
+			sweep_entry(f, j, 1, &e);
+			/* the registers' origins and, where only back edges reach it, the constants: the ring's depth is not compared (a loop that pushes
+			 * more than it pops - as the ring models it - moves it every round, libc.so.6 0x1207d8 never settled: E14 M) */
+			if (memcmp(e.w.reg, f->ein[f->head[j]].w.reg, sizeof e.w.reg) ||
+			    (!e.fwd && !cs_same(&e.cs, &f->ein[f->head[j]].cs)))
+				next = j;
+		}
+		if (next == UINT32_MAX)
+			return;                         /* settled */
+		if (f->cut_rounds) {
+			/* the room to keep the loop's instructions was refused: a next round would read them again from the trace (REV-SWEEP-REREAD, E26). The
+			 * first round's nodes stand (its back edges carried nothing yet); what a next round would have changed is not known: said, and the links
+			 * of the nodes a next round would have made again (from the first head that moved: the ones the round below drops) are no longer proven -
+			 * a back edge may carry another producer (E28: diag_graph_bin X3 "a loop that kills rdi" kept PROVEN at an allowance whose keep was
+			 * refused, once the routes' product shared the scan's one ledger) */
+			uint32_t h, k;
+
+			for (h = f->mk[next].n_hit; h < s->n_hit; h++)
+				for (k = 0; k < kgenome_diag_in_count(s, h); k++)
+					(void)kgenome_diag_in_may(s, h, k);
+			kgenome_diag_note(s, KGENOME_TRUNCATED);
+			return;
+		}
+		if (round + 1u >= SWEEP_ROUNDS) {
+			back = 0;                       /* the last round leaves the back edges out, and says so */
+			kgenome_diag_note(s, KGENOME_TRUNCATED);
+		}
+		first = next;
+		s->n_hit = f->mk[first].n_hit;
+		s->n_unread = f->mk[first].n_unread;
+		s->drops.refused = f->mk[first].refused;
+		/* (the blocks' states of this round stay: they are what the back edges carry into the next) */
+	}
+}
+
+/* The key a block's function is marked by: its entry block, or for a block no entry owns the first of the run of such blocks it is in. */
+static uint32_t sweep_key(const struct kgenome_cfg_obj *g, uint32_t b)
+{
+	if (g->b[b].fn < g->n_b)
+		return g->b[b].fn;
+	while (b && g->b[b - 1u].fn >= g->n_b)
+		b--;
+	return b;
+}
+
+/* The blocks of the function keyed `key` (sweep_key), appended to the unit: the walk's index for an owned one, the run for an unowned one. */
+static int unit_add(struct kgenome_diag_walk *wk, uint32_t key, uint32_t **v, uint32_t *n, uint32_t *cap, uint64_t *bytes, struct kgenome_ledger *led)
+{
+	const struct kgenome_cfg_obj *g = wk->g;
+	const uint32_t *fb = NULL;
+	uint32_t m = 0, i, hi = key;
+
+	if (g->b[key].fn == key) {
+		if (!(fb = kgenome_diag_walk_fn_blocks(wk, key, &m)))
 			return 0;
+	} else {
+		while (hi + 1u < g->n_b && g->b[hi + 1u].fn >= g->n_b)
+			hi++;
+		m = hi - key + 1u;
 	}
-	*end = k.at > off ? k.at - off : 0;
-leave:
-	/* A BACK EDGE with a claim to take back: the same window again, from the same start, with the loop heads merged
-	 * in - and what the first pass made dropped, as the wider-lead retry drops its first attempt's nodes. */
-	if (!pass && jn && jn->nbk && !s->halt) {
-		pass = 1;
-		s->n_hit = h0;
-		s->n_unread = u0;
-		s->drops.refused = r0;
-		goto again;
+	if (*n + m > *cap) {
+		const uint32_t nc = (*n + m) * 2u;
+		uint32_t *nv;
+
+		if (!kgenome_ledger_charge(led, (uint64_t)(nc - *cap) * sizeof **v))
+			return 0;
+		*bytes += (uint64_t)(nc - *cap) * sizeof **v;
+		if (!(nv = realloc(*v, (size_t)nc * sizeof *nv)))
+			return 0;
+		*v = nv;
+		*cap = nc;
 	}
+	for (i = 0; i < m; i++)
+		(*v)[(*n)++] = fb ? fb[i] : key + i;
 	return 1;
 }
 
-static void sweep_region(struct kgenome_diag_scan *s, const struct kgenome_obj *obj,
-			 const uint8_t *base, uint64_t size, uint64_t off,
-			 uint64_t n)
+static int u32_cmp(const void *a, const void *b)
 {
-	struct kgenome_cell_space sp;
-	struct sweep_win susp, nxt;
-	struct sweep_rgn rg;
-	struct kgenome_diag_callees ce;
-	struct sweep_joins *jn;
-	uint64_t c, done = 0;
+	const uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
 
-	if (!n || off >= size)
-		return;
-	if (off + n > size)
-		n = size - off;
-	kgenome_cell_space_init(&sp, obj, base, size);
-	/* The walk decodes this code once and keeps it: read it from there. The walk is made here when no reader made it before (TIER-1 DESIGN, owner
-	 * 2026-11-30: the walk is the one decode and always runs). The sweep held `s->walk` as it found it, and a scan whose walk was not built yet decoded
-	 * every offset the walk knows is not code (decode_held t_scan: 1046 nodes against 6, 2026-11-30 fourth agent). */
-	{
-		struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
-
-		if (!wk) {
-			kgenome_diag_note(s, KGENOME_NOMEM);
-		} else {
-			const uint32_t runs = kgenome_diag_walk_runs(wk);
-
-			/* 0 with no run made: no walk of this object (no format, a PE that is not x86): the sweep decodes. 0 after a run: the walk was refused
-			 * memory, and what the sweep decodes instead is not what the walk would have answered - said (diag_bin_oom G9) */
-			if (!kgenome_diag_walk_ensure(wk, obj, base, size, 1) && kgenome_diag_walk_runs(wk) != runs)
-				kgenome_diag_note(s, KGENOME_NOMEM);
-		}
-		kgenome_diag_walk_hold(&sp, wk);
-	}
-	rg.s = s; rg.obj = obj; rg.base = base; rg.sp = &sp; rg.off = off; rg.n = n;
-	kgenome_diag_callees_init(&ce, &sp, obj->arch, off, n);
-	rg.ce = &ce;
-	{
-		const struct kgenome_elf_info *ei = obj->format == KGENOME_FMT_ELF ? kgenome_obj_elf(obj) : NULL;
-		struct kgenome_elf_symtab st;
-
-		rg.has_syms = ei && ei->valid && kgenome_elf_symtab_of(kof_buf_make(base, size), ei, KGENOME_ELF_SYMTAB_FULL, &st);
-	}
-	/*
-	 * THE PENDING JOINS and what callees were read: charged to the scan's ledger and given back when the
-	 * region is done. Without the table (a refusal the ledger or the allocator already reported) every
-	 * forward branch makes what is carried MAY, which keeps the link and drops the claim.
-	 */
-	jn = calloc(1, sizeof *jn);
-	if (!jn) {
-		kgenome_diag_note(s, KGENOME_NOMEM);
-	} else {
-		if (kgenome_ledger_charge(&s->led, JOIN_BYTES)) {
-			jn->e = malloc(DIAG_JOIN_MAX * sizeof *jn->e);
-			jn->e0 = malloc(DIAG_JOIN_MAX * sizeof *jn->e0);
-			jn->bk = malloc(DIAG_BACK_MAX * sizeof *jn->bk);
-			if (!jn->e || !jn->e0 || !jn->bk) {
-				free(jn->e); free(jn->e0); free(jn->bk);
-				jn->e = NULL; jn->e0 = NULL; jn->bk = NULL;
-				kgenome_ledger_release(&s->led, JOIN_BYTES);
-				kgenome_diag_note(s, KGENOME_NOMEM);
-			}
-		}
-		joins_reset(jn);
-	}
-	rg.jn = jn;
-	memset(&susp, 0, sizeof susp);
-	memset(&nxt, 0, sizeof nxt);
-
-	/*
-	 * ONE WINDOW PER CANDIDATE, AND THE NEXT ONE STARTS WHERE THIS ONE
-	 * STOPPED. A candidate the previous window already walked over is
-	 * not walked again - two syscalls a few instructions apart are one
-	 * window, which is also the only way the second one sees what the
-	 * first produced.
-	 */
-#define CAND(from) (kgenome_diag_fixed_arch(obj) ? kgenome_diag_cand_fixed(obj, base + off, off, (from), n) \
-				    : kgenome_diag_cand_at(base + off, (from), n))
-	for (c = CAND(0); c < n; c = CAND(c + 1u)) {
-		uint64_t lead = DIAG_LEAD, at, end = done;
-		const uint32_t hits0 = s->n_hit, unread0 = s->n_unread, refused0 = s->drops.refused;
-		int unread = 0, stop = 0;
-
-		if (c < done)
-			continue;       /* already walked, see above */
-		for (;;) {
-			const struct sweep_win *from = NULL;
-
-			/* KNOWN DEFECT X10 (2026-10-24, M) [sev M]: the fresh window starts at c - lead, a byte and not an instruction boundary, so a
-			 * decode from mid-instruction can swallow the candidate's own `0f 05`. Trigger: a syscall site not reached by an
-			 * earlier window (a ret now ends it). Effect: the `execve` stub at 0x19ba12 of one libc is gone (4 files: cells 162,
-			 * corp300 069/092/116); aligning finds 44 more nodes. Reproducer: /mnt/games/normtest/fix_gbin/repro. Fix: start at
-			 * the first of the 15 bytes that lands ON the candidate (adds nodes: owner decision on identity). */
-			at = c > lead ? c - lead : 0;
-			/* The walk knows where its instructions start (D3: an offset no path reached is not code, and the cursor answers nothing there): a
-			 * fresh window begins at the first reached instruction at or after its lead, not on a byte the cursor will not read (2026-11-30, fourth
-			 * agent: a lead that fell in a function's int3 padding ended the window before the candidate - diag_graph_bin C1, no node at any depth).
-			 * With no walk held the lead is a byte, as before (defect X10 above). */
-			if (sp.held_priv == (void *)s->walk && s->walk)
-				at = sweep_next_code(s->walk, off + at, off + c) - off;
-			/* A lead that reaches the point a window was put down at
-			 * picks it up (struct sweep_win); one that does not starts
-			 * fresh at its own lead. */
-			if (susp.live && at <= done) {
-				from = &susp;
-				at = done;
-			} else if (at < done) {
-				at = done;
-			}
-			if (!sweep_window(&rg, c, at, from, &nxt, &end, &unread)) {
-				stop = 1;       /* the node store is full, or no seek */
-				break;
-			}
-			/* Read, or no wider window exists (it already starts at the
-			 * end of the last one) - the answer stands. */
-			if (!unread || lead >= DIAG_LEAD_WIDE || at <= done)
-				break;
-			/* Unread and clipped by the lead: again from further back, and
-			 * the first attempt's nodes are dropped. */
-			s->n_hit = hits0;
-			s->n_unread = unread0;
-			s->drops.refused = refused0;    /* (the retry refuses the same sites again: budget_status counted the last one twice) */
-			lead = DIAG_LEAD_WIDE;
-		}
-		if (stop)
-			break;
-		susp = nxt;             /* the window this candidate left, if any */
-		/* STILL UNREAD AT THE WIDEST LEAD, with the window clipped by it:
-		 * the argument may be set further back than anyone looked. */
-		if (unread && lead >= DIAG_LEAD_WIDE && c > lead && at > done)
-			kgenome_diag_note(s, KGENOME_TRUNCATED);
-		done = end;
-	}
-#undef CAND
-	if (jn) {
-		if (jn->e) {
-			free(jn->e);
-			free(jn->e0);
-			free(jn->bk);
-			kgenome_ledger_release(&s->led, JOIN_BYTES);
-		}
-		free(jn);
-	}
+	return x < y ? -1 : x > y;
 }
 
-static void sweep_elf(struct kgenome_diag_scan *s, const struct kgenome_obj *obj,
-		      const uint8_t *base, uint64_t size)
+/*
+ * ONE SWEEP UNIT: the function of block `b` and every function chained to it by FALLING THROUGH into an entry - the block just below an entry, owned by
+ * another function, whose fall-through is that entry (`call next` makes the instruction after it an entry the code before it runs into; a64_le_967e76
+ * 0x6000: the number is set in the block above an entry another caller also calls) - or by a JUMP of the unit into another function's first block (the
+ * walk makes a jump target a function: the jmp/call/pop idiom, a rotated loop), unless both functions are named - or by a CALL that is the callee's path:
+ * a callee that pops its return address (getpc), or one that lies inside the unit's span (jumped over, then called: it reads what the caller holds; the
+ * call is then an edge, the callee's first block a way in). The code that falls, jumps or calls in is the entry's path in the program, so they are read
+ * as one. Bounded by SWEEP_UNIT_FNS functions (a DoS bound; past it the chain is cut and said TRUNCATED).
+ * Every function of the unit is marked in `seen`. `*ub` the unit's blocks in address order.
+ */
+#define SWEEP_UNIT_FNS 64u
+struct sweep_unit_out {
+	uint32_t *ub, n_ub, cap;        /* the blocks */
+	uint32_t (*xe)[2], n_xe, cap_xe;        /* the getpc calls as edges */
+	uint64_t bytes;                 /* charged to the scan's ledger */
+};
+
+
+static int sweep_unit(struct kgenome_diag_scan *s, struct kgenome_diag_walk *wk, uint32_t b, uint8_t *seen,
+		      struct sweep_unit_out *u)
 {
-	const struct kgenome_elf_info *e = kgenome_obj_elf(obj);
-	uint32_t i;
+	const struct kgenome_cfg_obj *g = wk->g;
+	uint32_t keys[SWEEP_UNIT_FNS], n_k = 0, q, lo = UINT32_MAX, hi = 0;
+	uint32_t **ub = &u->ub, *n_ub = &u->n_ub;
 
-	if (!e || !e->valid)
-		return;
-	/* With the tier-1 walk the sweep reads the object's declared code (the walk's own extents, kgenome_fntab_code_extents) and steps over what no path
-	 * reached: kgenome_diag_extent starts an ELF's extent at its first executable section or its ENTRY, which is where a LINEAR decode must start (the
-	 * desync before it), and a sectionless object whose code sits before its entry lost it (diag_wrapper_caller rows 4, 7, 8: the helper before the
-	 * caller, 2026-11-30 fourth agent: base loses them too when the entry is the caller). With no walk the linear rule stands. */
-	{
-		struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
-		const uint32_t runs = wk ? kgenome_diag_walk_runs(wk) : 0u;
+	keys[n_k++] = sweep_key(g, b);
+	seen[keys[0] / 8u] = (uint8_t)(seen[keys[0] / 8u] | (1u << (keys[0] % 8u)));
+	for (q = 0; q < n_k; q++) {
+		const uint32_t from = *n_ub;
+		uint32_t i;
 
-		if (wk && !kgenome_diag_walk_ensure(wk, obj, base, size, 1) && kgenome_diag_walk_runs(wk) != runs)
-			kgenome_diag_note(s, KGENOME_NOMEM);        /* refused memory: the sweep decodes, and says so (diag_bin_oom G9) */
-		if (wk && wk->built && wk->reach) {
-			struct kgenome_fntab_extent ext[KGENOME_FNTAB_EXT_MAX];
-			uint32_t n_ext = kgenome_fntab_code_extents(obj, size, ext, KGENOME_FNTAB_EXT_MAX), m = 0, j;
+		if (!unit_add(wk, keys[q], ub, n_ub, &u->cap, &u->bytes, &s->led))
+			return 0;
+		for (i = from; i < *n_ub; i++) {        /* the unit's span so far */
+			lo = (*ub)[i] < lo ? (*ub)[i] : lo;
+			hi = (*ub)[i] > hi ? (*ub)[i] : hi;
+		}
+		/* its neighbours by fall-through: a block of it falls into another function's entry, or the block below its entry falls into it */
+		for (i = from; i <= *n_ub; i++) {
+			uint32_t x, k;
 
-			/* the extents in file order, the ones that touch or overlap made one (the table's list may name a byte twice: a section and its segment's
-			 * rest; read twice, a full node table refused the same site twice - budget_status 39 slots) */
-			for (i = 1; i < n_ext; i++)
-				for (j = i; j && ext[j - 1u].at > ext[j].at; j--) {
-					const struct kgenome_fntab_extent t = ext[j];
+			if (i < *n_ub) {
+				const struct kgenome_cfg_obj_block *ublk = &g->b[(*ub)[i]];
+				uint32_t m;
 
-					ext[j] = ext[j - 1u];
-					ext[j - 1u] = t;
+				for (m = 0; m < ublk->n_call && ublk->call_first + m < g->n_call; m++) {
+					const struct kgenome_cfg_obj_call *c = &g->call[ublk->call_first + m];
+
+					/* a getpc call, or a call into a function that lies INSIDE this one's span (jumped over: the jmp/call idiom, whose
+					 * callee reads what the caller holds); `call next` falls through (below) */
+					if (c->flags & KGENOME_CFG_OBJ_C_INDIRECT || c->tgt_blk == KGENOME_CFG_NONE || c->tgt_blk == (*ub)[i] + 1u ||
+					    g->b[c->tgt_blk].fn != c->tgt_blk ||
+					    !((c->tgt_blk > lo && c->tgt_blk < hi) || kgenome_diag_walk_getpc(wk, c->tgt_blk)))
+						continue;
+					if (u->n_xe == u->cap_xe) {
+						const uint32_t nc = u->cap_xe ? 2u * u->cap_xe : 8u;
+						uint32_t (*nx)[2];
+
+						if (!kgenome_ledger_charge(&s->led, (uint64_t)(nc - u->cap_xe) * sizeof *u->xe))
+							return 0;
+						u->bytes += (uint64_t)(nc - u->cap_xe) * sizeof *u->xe;
+						if (!(nx = realloc(u->xe, (size_t)nc * sizeof *nx)))
+							return 0;
+						u->xe = nx;
+						u->cap_xe = nc;
+					}
+					u->xe[u->n_xe][0] = (*ub)[i];
+					u->xe[u->n_xe++][1] = c->tgt_blk;
+					k = sweep_key(g, c->tgt_blk);
+					if (!(seen[k / 8u] & (1u << (k % 8u)))) {
+						if (n_k == SWEEP_UNIT_FNS) {
+							kgenome_diag_note(s, KGENOME_TRUNCATED);
+						} else {
+							seen[k / 8u] = (uint8_t)(seen[k / 8u] | (1u << (k % 8u)));
+							keys[n_k++] = k;
+						}
+					}
 				}
-			for (i = 0; i < n_ext; i++) {
-				if (m && ext[i].at <= ext[m - 1u].at + ext[m - 1u].len) {
-					if (ext[i].at + ext[i].len > ext[m - 1u].at + ext[m - 1u].len)
-						ext[m - 1u].len = ext[i].at + ext[i].len - ext[m - 1u].at;
+			}
+			if (i < *n_ub) {
+				const struct kgenome_cfg_obj_block *bk = &g->b[(*ub)[i]];
+				const uint32_t t = bk->succ[1], j = bk->succ[0];
+
+				if (j != KGENOME_CFG_NONE && g->b[j].fn == j && j != bk->fn && !(seen[sweep_key(g, j) / 8u] & (1u << (sweep_key(g, j) % 8u))) &&
+				    !((g->b[j].flags & KGENOME_CFG_OBJ_B_SEED) && bk->fn < g->n_b && (g->b[bk->fn].flags & KGENOME_CFG_OBJ_B_SEED))) {
+					/* a jump into another function's first block: the same unit, unless both are named (a seed each: a tail call
+					 * between two functions the tables name ends the caller's line, as a ret does) */
+					if (n_k == SWEEP_UNIT_FNS) {
+						kgenome_diag_note(s, KGENOME_TRUNCATED);
+					} else {
+						seen[j / 8u] = (uint8_t)(seen[j / 8u] | (1u << (j % 8u)));
+						keys[n_k++] = j;
+					}
+				}
+				if (t == KGENOME_CFG_NONE || t != (*ub)[i] + 1u || g->b[t].fn != t)
 					continue;
-				}
-				ext[m++] = ext[i];
+				x = t;
+			} else {
+				const uint32_t e = keys[q];
+
+				if (!e || g->b[e].fn != e || g->b[e - 1u].succ[1] != e)
+					continue;
+				x = e - 1u;
 			}
-			n_ext = m;
-			for (i = 0; i < n_ext; i++) {
-				sweep_region(s, obj, base, size, ext[i].at, ext[i].len);
-				if (s->halt)
-					return;
+			k = sweep_key(g, x);
+			if (seen[k / 8u] & (1u << (k % 8u)))
+				continue;
+			if (n_k == SWEEP_UNIT_FNS) {
+				kgenome_diag_note(s, KGENOME_TRUNCATED);
+				continue;
 			}
-			return;
+			seen[k / 8u] = (uint8_t)(seen[k / 8u] | (1u << (k % 8u)));
+			keys[n_k++] = k;
 		}
 	}
-	for (i = 0; i < kgenome_diag_extent_count(obj); i++) {
-		uint64_t at, have = kgenome_diag_extent(obj, i, size, &at);
-
-		if (!have)
-			continue;
-		sweep_region(s, obj, base, size, at, have);
-		if (s->halt)
-			return;
-	}
+	if (n_k > 1u)
+		qsort(*ub, *n_ub, sizeof **ub, u32_cmp);
+	return 1;
 }
 
+/* KNOWN DEFECT E25-SWEEP-GROUPS (2026-12-08, R) [sev L]: the sweep's units (sweep_unit: a site's function and what falls, jumps or getpc-calls into it,
+ * in site order) are a second answer to "which code is in hand together" beside the wrapper analysis' groups (diag_wrapper_unit.c: SCCs, callee first).
+ * Trigger: every object with a kernel entry. Effect: two unit rules for one job (rule 10); each instruction is still read once (sweep_read_once.c).
+ * Reproducer: none (read). Fix: one unit rule - the groups made once for the walk, the sweep run group by group callee first in the same pass as the
+ * summaries and pass B (6-set check: a function two sweep units share is claimed in another order). */
 void kgenome_diag_run_syscall(struct kgenome_diag_scan *s,
 			  const struct kgenome_obj *obj,
 			  const uint8_t *base, uint64_t size)
 {
-	/*
-	 * THE EXECUTABLE SEGMENTS WHEN THERE ARE ANY, the whole object when
-	 * there are not. A payload lifted out of a variable has no program
-	 * header and is still code.
-	 */
-	if (obj->format == KGENOME_FMT_ELF) {
-		sweep_elf(s, obj, base, size);
-		/* The wrapper resolution reads x86 call sites and pushes. */
-		if (!kgenome_diag_fixed_arch(obj) && (s->n_wrap || s->n_unread))
-			kgenome_diag_run_wrappers(s, obj, base, size);
-	} else
-		sweep_region(s, obj, base, size, 0, size);
+	struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
+	const struct kgenome_cfg_obj *g;
+	struct kgenome_cell_space sp;
+	struct kgenome_diag_callees ce;
+	uint8_t *seen = NULL;
+	uint32_t i;
+
+	if (!wk) {
+		kgenome_diag_note(s, KGENOME_NOMEM);
+		return;
+	}
+	{
+		const uint32_t runs = kgenome_diag_walk_runs(wk);
+
+		/* no walk, no sweep (the walk is the one decode): said - refused (the ledger's word when it refused, else NOMEM: diag_bin_oom G9), or an
+		 * object no walk reads (UNSUPPORTED: celllysis has no control-flow rules for it, a PE that is not x86) */
+		if (!kgenome_diag_walk_ensure(wk, obj, base, size, 1)) {
+			if (kgenome_diag_walk_runs(wk) != runs || kgenome_diag_walkable(obj))
+				kgenome_diag_note(s, s->led.status != KGENOME_OK ? s->led.status : KGENOME_NOMEM);
+			else
+				kgenome_diag_note(s, KGENOME_UNSUPPORTED);
+			return;
+		}
+	}
+	g = kgenome_diag_walk_blocks(wk);
+	/* a walk cut before this scan held it (made by an earlier reader under its ledger: diag_ledger_e2e at 1 KiB) is what the sweep reads: partial,
+	 * and said (E15; the linear sweep read its own extents and had its own refusal to say) */
+	if (g && g->status != KGENOME_OK)
+		kgenome_diag_note(s, g->status);
+	if (g && g->fn_made && g->fn_status != KGENOME_OK)
+		kgenome_diag_note(s, g->fn_status);
+	if (!g || !g->n_b || !wk->n_site)
+		goto wrappers;
+	kgenome_cell_space_init(&sp, obj, base, size);
+	kgenome_diag_walk_hold(&sp, wk);
+	kgenome_diag_callees_init(&ce, wk, obj->arch);
+	/* which functions were swept: a bit per block (an entry block names its function) */
+	if (!kgenome_ledger_charge(&s->led, ((uint64_t)g->n_b + 7u) / 8u))
+		goto wrappers;          /* (the ledger said it) */
+	if (!(seen = calloc(((size_t)g->n_b + 7u) / 8u, 1))) {
+		kgenome_ledger_release(&s->led, ((uint64_t)g->n_b + 7u) / 8u);
+		kgenome_diag_note(s, KGENOME_NOMEM);
+		goto wrappers;
+	}
+	for (i = 0; i < wk->n_site && !s->halt; i++) {
+		const uint32_t b = kgenome_cfg_obj_block_at(g, wk->site[i]);
+		struct sweep_fn f;
+		struct sweep_unit_out u;
+
+		if (b == KGENOME_CFG_NONE || (seen[sweep_key(g, b) / 8u] & (1u << (sweep_key(g, b) % 8u))))
+			continue;
+		memset(&f, 0, sizeof f);
+		memset(&u, 0, sizeof u);
+		f.s = s;
+		f.obj = obj;
+		f.base = base;
+		f.sp = &sp;
+		f.ce = &ce;
+		f.g = g;
+		if (sweep_unit(s, wk, b, seen, &u) && u.n_ub) {
+			f.fb = u.ub;
+			f.nb = u.n_ub;
+			f.xe = (const uint32_t (*)[2])u.xe;
+			f.n_xe = u.n_xe;
+			if (sweep_fn_make(&f))
+				sweep_fn(&f);
+			else            /* refused: by the ledger (which said so: OVER_BUDGET) or by the allocator */
+				kgenome_diag_note(s, s->led.status != KGENOME_OK ? s->led.status : KGENOME_NOMEM);
+			sweep_fn_free(&f);
+		} else {
+			kgenome_diag_note(s, s->led.status != KGENOME_OK ? s->led.status : KGENOME_NOMEM);
+		}
+		free(u.ub);
+		free(u.xe);
+		kgenome_ledger_release(&s->led, u.bytes);
+	}
+	free(seen);
+	kgenome_ledger_release(&s->led, ((uint64_t)g->n_b + 7u) / 8u);
+wrappers:
+	/* The wrapper resolution reads x86 ELF call sites and pushes. */
+	if (obj->format == KGENOME_FMT_ELF && !kgenome_diag_fixed_arch(obj) && (s->n_wrap || s->n_unread))
+		kgenome_diag_run_wrappers(s, obj, base, size);
 }

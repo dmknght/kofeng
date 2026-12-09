@@ -1261,7 +1261,7 @@ void dash_value_text(char *out, size_t cap, kof_buf f, uint64_t off, uint64_t si
 static void genome_of(const struct object *ob, struct kgenome_obj *g)
 {
 	if (is_elf(ob) || is_pe(ob)) {
-		kof_genome_obj(&ob->ctx, g);
+		*g = ob->ctx.obj;      /* a local descriptor the tool edits (file_header below): a copy on purpose */
 		g->file_header = ob->info;
 	} else {
 		memset(g, 0, sizeof *g);

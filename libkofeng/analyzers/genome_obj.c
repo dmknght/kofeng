@@ -1,7 +1,8 @@
 /*
- * genome_obj.c - fill kgenome's object descriptor from the engine's context.
+ * genome_obj.c - the descriptor kgenome reads is the head of the engine's context: the layout both sides rely on, asserted.
  * See genome_obj.h.
  */
+#include <stddef.h>
 #include <kofmod/kofsig.h>
 #include "genome_obj.h"
 
@@ -10,23 +11,15 @@ _Static_assert((int)KGENOME_FMT_ELF == (int)KOF_FMT_ELF, "format values differ")
 _Static_assert((int)KGENOME_FMT_PE == (int)KOF_FMT_PE, "format values differ");
 _Static_assert((int)KGENOME_FMT_SCRIPT == (int)KOF_FMT_SCRIPT, "format values differ");
 
-void kof_genome_obj(const struct kof_obj_ctx *ctx, struct kgenome_obj *out)
-{
-	out->format = ctx->format;
-	out->arch = ctx->arch;
-	out->subtype = ctx->subtype;
-	out->reserved = 0;
-	out->obj_size = ctx->obj_size;
-	out->entry_off = ctx->entry_off;
-	out->file_header = ctx->file_header;
-}
-
-void kof_genome_obj_store(struct kof_obj_ctx *ctx, const struct kgenome_obj *obj)
-{
-	ctx->format = obj->format;
-	ctx->arch = obj->arch;
-	ctx->subtype = obj->subtype;
-	ctx->obj_size = obj->obj_size;
-	ctx->entry_off = obj->entry_off;
-	ctx->file_header = obj->file_header;
-}
+/* The named members of kof_obj_ctx are the descriptor's, byte for byte (kofctx.h: one union). */
+#define KOF_CTX_SAME(m, d) \
+	_Static_assert(offsetof(struct kof_obj_ctx, m) == offsetof(struct kof_obj_ctx, obj) + offsetof(struct kgenome_obj, d) && \
+		       sizeof(((struct kof_obj_ctx *)0)->m) == sizeof(((struct kgenome_obj *)0)->d), "kof_obj_ctx." #m " is not kgenome_obj." #d)
+KOF_CTX_SAME(format, format);
+KOF_CTX_SAME(arch, arch);
+KOF_CTX_SAME(subtype, subtype);
+KOF_CTX_SAME(subfamily, reserved);
+KOF_CTX_SAME(obj_size, obj_size);
+KOF_CTX_SAME(entry_off, entry_off);
+KOF_CTX_SAME(file_header, file_header);
+KOF_CTX_SAME(tables, tables);

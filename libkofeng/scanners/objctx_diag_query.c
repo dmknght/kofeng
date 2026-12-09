@@ -214,17 +214,6 @@ void oc_cfg_release(void *user, void *p, size_t n)
 	free(p);
 }
 
-/* THE OBJECT'S FRAMES: one cache per object, made on the first ask. The table it is made for is the object's (oc_funcs), the decode the object's walk. */
-struct kgenome_frame_cache *oc_frames(const struct kof_obj_ctx *ctx)
-{
-	struct kof_scanner *sc = kof_scan_of(ctx);
-
-	if (!sc->obj.diag.frames)
-		sc->obj.diag.frames = kgenome_frame_cache_new(&(const struct kgenome_cfg_mem){ oc_cfg_alloc, oc_cfg_release, sc, NULL },
-								      oc_scan_room(sc) / 4u);       /* what it keeps: a quarter of the object's room (frame.h) */
-	return sc->obj.diag.frames;
-}
-
 /*
  * THE CAPABILITIES THE LOADED DIAGNOSES NAME: every node's capability (a group, matched with its members by the lib) and the two calls of a
  * sequence. The node table's keep rule keeps a node of one of them even when nothing links it (a one-node diagnose). Allocated per scan from

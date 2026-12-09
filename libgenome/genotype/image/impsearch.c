@@ -67,6 +67,7 @@ struct build {
 	uint64_t *v;
 	uint32_t n, cap;
 	int cut, nomem;
+	int capped;             /* a walk stopped at its cap (the .dynsym cap): the set is PARTIAL and the answer is KGENOME_TRUNCATED */
 };
 
 static void add(struct build *b, const char *name, uint32_t len)
@@ -116,32 +117,38 @@ static void from_pe(const struct kgenome_impsearch_req *rq, struct build *b, enu
 static void from_elf(const struct kgenome_impsearch_req *rq, struct build *b, enum kgenome_impsearch_state *st)
 {
 	const struct kgenome_elf_info *e = rq->elf;
-	struct kgenome_elf_symtab t;
+	const struct kgenome_elf_symrecs *rs;
 	char nm[KGENOME_IMPSEARCH_NAME_MAX], raw[KGENOME_IMPSEARCH_NAME_MAX];
-	uint64_t i;
+	uint64_t i, nw;
 
 	if (e->kind != KGENOME_ELF_K_EXEC_DYN && e->kind != KGENOME_ELF_K_PIE && e->kind != KGENOME_ELF_K_SHARED) {
 		*st = KGENOME_IMPSEARCH_NONE;   /* static, static-pie, an object file, a module: nothing is imported through the loader, unknown */
 		return;
 	}
-	if (!kgenome_elf_symtab_of(rq->file, e, KGENOME_ELF_SYMTAB_DYN, &t)) {
+	/* the object's .dynsym records, parsed once (rq->tables, PIPE-5): read here, not parsed again */
+	if (!(rs = kgenome_elf_tables_of(rq->tables, KGENOME_ELF_SYMTAB_DYN))) {
 		*st = KGENOME_IMPSEARCH_PARTIAL;        /* dynamic, but no .dynsym section to read (a stripped section table): the set is not known whole */
 		return;
 	}
-	for (i = 1; i < t.n_decl; i++) {
-		struct kgenome_elf_symbol s;
+	nw = kgenome_elf_symrecs_decl(rs);
+	if (rs->capped) {
+		b->capped = 1;          /* the .dynsym cap (elf_image.h, applied by the walker): the records after it are not read, PARTIAL and said (kgenome_impsearch_make answers TRUNCATED) */
+		*st = KGENOME_IMPSEARCH_PARTIAL;
+	}
+	for (i = 1; i < nw; i++) {
+		const struct kgenome_elf_symbol s = i < rs->nv ? rs->v[i] : (struct kgenome_elf_symbol){ 0 };
 		uint64_t at, k;
 
-		if (!kgenome_elf_symbol_at(rq->file, &t, i, &s)) {
-			*st = KGENOME_IMPSEARCH_PARTIAL;
+		if (i >= rs->nv) {
+			*st = KGENOME_IMPSEARCH_PARTIAL;        /* the file holds fewer than it declares, or the records were refused */
 			break;
 		}
 		if (s.shndx != 0u || ((s.info & 0xfu) != 2u && (s.info & 0xfu) != 0u) || !s.nameoff)
 			continue;       /* defined here, or not a function (or untyped) symbol */
 		if ((s.info >> 4) != 1u && (s.info >> 4) != 2u)
 			continue;       /* not GLOBAL or WEAK */
-		at = t.str + s.nameoff;
-		for (k = 0; k + 1u < sizeof raw && at + k < rq->file.n && at + k < t.str + t.strn && rq->file.p[at + k]; k++)
+		at = rs->loc.str + s.nameoff;
+		for (k = 0; k + 1u < sizeof raw && at + k < rq->file.n && at + k < rs->loc.str + rs->loc.strn && rq->file.p[at + k]; k++)
 			raw[k] = (char)rq->file.p[at + k];
 		raw[k] = '\0';
 		if (k + 1u >= sizeof raw)
@@ -170,6 +177,8 @@ enum kgenome_status kgenome_impsearch_make(const struct kgenome_impsearch_req *r
 	} else if (rq->elf) {
 		if (!rq->elf->valid || !rq->file.p)
 			return KGENOME_OK;      /* no header to read: NONE */
+		if (!rq->tables)
+			return KGENOME_BAD_INPUT;       /* no product handed: NONE, said (the records are parsed once by their owner, never here) */
 		from_elf(rq, &b, &st);
 	} else {
 		/* a rule's set: the names given (none is the empty set, complete) */
@@ -208,7 +217,7 @@ enum kgenome_status kgenome_impsearch_make(const struct kgenome_impsearch_req *r
 			out->mask[bit >> 6] |= 1ull << (bit & 63u);
 		}
 	}
-	return KGENOME_OK;
+	return b.capped ? KGENOME_TRUNCATED : KGENOME_OK;
 }
 
 void kgenome_impsearch_free(struct kgenome_impsearch *s, struct kgenome_ledger *lg)

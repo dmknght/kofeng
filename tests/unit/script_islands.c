@@ -638,7 +638,7 @@ int main(void)
 				     "start at the tag that opened it");
 			/* And it is classic ASP, said by a second marker
 			 * rather than by a directive there is none of. */
-			if (info.kind != KOF_SCRIPT_ASP)
+			if (ctx.subtype != KOF_SCRIPT_ASP)
 				fail("bare <%", "a page with no directive came "
 				     "back with no kind");
 		}
@@ -716,7 +716,7 @@ int main(void)
 		} else if (!kof_script_parse(f, &info, &ctx)) {
 			fail("short tag", "sniffed and then would not parse");
 		} else {
-			if (info.kind != KOF_SCRIPT_PHP)
+			if (ctx.subtype != KOF_SCRIPT_PHP)
 				fail("short tag", "a short tag file is not php");
 			if (info.tag_off != 0u || info.tag_len != 2u)
 				fail("short tag", "the tag is not the two bytes "
@@ -796,7 +796,7 @@ int main(void)
 		if (!kof_script_sniff(f) || !kof_script_parse(f, &info, &ctx)) {
 			fail("coldfusion", "not taken as a script");
 		} else {
-			if (info.kind != KOF_SCRIPT_CFM)
+			if (ctx.subtype != KOF_SCRIPT_CFM)
 				fail("coldfusion", "not recognised as CFML");
 			if (info.head_len)
 				fail("coldfusion", "a <cf> tag is a statement, "
@@ -914,7 +914,7 @@ int main(void)
 			f.n = strlen(row[i].src);
 			if (!kof_script_parse(f, &info, &ctx))
 				fail(row[i].what, "would not parse");
-			else if (info.kind != row[i].kind)
+			else if (ctx.subtype != row[i].kind)
 				fail(row[i].what, "the wrong language claimed "
 				     "the file");
 		}

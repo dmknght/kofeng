@@ -3,9 +3,10 @@
  *
  * Three statuses were computed and dropped on the way to the engine:
  *
- *   - the PE export directory's (pe_sym.c passed NULL for it): past 4096 names the walk is
- *     cut and says KGENOME_TRUNCATED, and the symbol block, which holds the first 4096,
- *     said nothing;
+ *   - the PE export directory's (pe_sym.c passed NULL for it): past its bound (now the
+ *     temporary KGENOME_PE_IMPEXP_CAP, 2048, owner 2026-12-06; it was 4096) the walk is cut
+ *     and says KGENOME_TRUNCATED, and the symbol block, which holds the first ones, said
+ *     nothing;
  *   - the PE import table's (objctx_diag.c built it and never read `status`): a thunk
  *     budget that ran out left the block and the diagnose graph short with no flag;
  *   - the function set's (kgenome_func_set.status, written and read nowhere).
@@ -84,8 +85,9 @@ static void exports(unsigned names)
 	}
 }
 
-/* `desc` descriptors over one table of 4096 thunks: the total thunk budget is the file's
- * own size over the pointer width, so enough descriptors outrun it. */
+/* `desc` descriptors over one table of KGENOME_PE_IMPEXP_CAP thunks (it was 4096; the control, one descriptor, must stay inside the
+ * temporary cap): the total thunk budget is the file's own size over the pointer width, so enough descriptors outrun it - and the
+ * cap, which a second descriptor already passes, says the same KGENOME_TRUNCATED first. */
 static void imports(unsigned desc)
 {
 	unsigned i;
@@ -100,8 +102,54 @@ static void imports(unsigned desc)
 	}
 	memcpy(pe_a + RAW(0x2800), "k.dll", 6);
 	memcpy(pe_a + RAW(0xc000) + 2, "fn", 3);
-	for (i = 0; i < 4096u; i++)
+	for (i = 0; i < KGENOME_PE_IMPEXP_CAP; i++)
 		put64(pe_a, RAW(0x3000) + 8u * i, 0xc000);
+}
+
+static void count_imp(void *user, uint64_t slot, const char *dll, const char *name, uint32_t ordinal, uint64_t nameoff)
+{
+	(void)user; (void)slot; (void)dll; (void)name; (void)ordinal; (void)nameoff;
+}
+
+/*
+ * THE THUNK BUDGET ALONE, below the cap (fix_pipe P5, coordinator 2026-12-06: the row above reaches TRUNCATED through the cap, so the
+ * budget needs a row of its own). One descriptor with ONE real import, then `desc` descriptors over one table of 2000 thunks whose
+ * values name an RVA in no section: each is read (the budget pays for it) and none is reported, so the walk reports 1 import and runs
+ * out of its budget (file bytes / 8 = 12416 thunks) at desc = 7 (14000 reads), far below KGENOME_PE_IMPEXP_CAP.
+ */
+static void imports_junk(unsigned desc)
+{
+	unsigned i;
+
+	pe_base();
+	put32(pe_a, 0x98 + 120, 0x1000);
+	put32(pe_a, 0x98 + 124, (desc + 1u) * 20u);
+	put32(pe_a, RAW(0x1000) + 0, 0x2a00);           /* the real one: a table of one thunk */
+	put32(pe_a, RAW(0x1000) + 12, 0x2800);
+	put32(pe_a, RAW(0x1000) + 16, 0x2a00);
+	put64(pe_a, RAW(0x2a00), 0xc000);
+	for (i = 1; i <= desc; i++) {
+		put32(pe_a, RAW(0x1000) + 20u * i + 0, 0x3000);
+		put32(pe_a, RAW(0x1000) + 20u * i + 12, 0x2800);
+		put32(pe_a, RAW(0x1000) + 20u * i + 16, 0x3000);
+	}
+	memcpy(pe_a + RAW(0x2800), "k.dll", 6);
+	memcpy(pe_a + RAW(0xc000) + 2, "fn", 3);
+	for (i = 0; i < 2000u; i++)
+		put64(pe_a, RAW(0x3000) + 8u * i, 0x7fff0000u);        /* an RVA in no section */
+}
+
+/* The walk itself on pe_a: how many imports it reported and its status. */
+static unsigned walk_count(enum kgenome_status *st)
+{
+	struct kgenome_pe_info info;
+	struct kgenome_obj obj;
+
+	itab_pe(&info);
+	*st = KGENOME_OK;
+	if (!kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), itab_pe(&info), &obj))
+		return 0xffffffffu;
+	return kgenome_pe_imports(kof_buf_make(pe_a, sizeof pe_a), &info, count_imp, NULL, st);
 }
 
 static unsigned limit_objects(void)
@@ -127,7 +175,7 @@ static unsigned header_byte(unsigned *count)
 	uint32_t n, passes = 0;
 
 	CK(kgenome_pe_image_parse(kof_buf_make(pe_a, sizeof pe_a), itab_pe(&info), &obj));
-	n = kof_syms_build_grow(KOF_FMT_PE, pe_a, sizeof pe_a, &info, NULL, &buf, &cap, &passes);
+	n = kof_syms_build_grow(&(const struct kof_syms_req){ .format = KOF_FMT_PE, .data = pe_a, .data_n = sizeof pe_a, .info = &info }, &buf, &cap, &passes);
 	*count = kof_sym_count(buf, n);
 	if (n <= KOF_SYM_H_TRUNC)
 		return 0xffu;
@@ -138,10 +186,10 @@ static void block_bits(void)
 {
 	unsigned count, hb;
 
-	/* inside the export bound: whole, one build */
-	exports(4096);
+	/* inside the export bound (KGENOME_PE_IMPEXP_CAP): whole, one build */
+	exports(KGENOME_PE_IMPEXP_CAP);
 	hb = header_byte(&count);
-	CK((hb & 0xffu) == 0u && count == 4096u && (hb >> 8) == 1u);
+	CK((hb & 0xffu) == 0u && count == KGENOME_PE_IMPEXP_CAP && (hb >> 8) == 1u);
 	/* past it: the walk was cut. The bit is the SOURCE's, so the buffer is not grown for
 	 * it: ONE build, and the block is not marked as short of room. */
 	exports(5000);
@@ -149,7 +197,7 @@ static void block_bits(void)
 	CK((hb & KOF_SYM_TRUNC_SOURCE) != 0u);
 	CK((hb & KOF_SYM_TRUNC_ROOM) == 0u);
 	CK((hb >> 8) <= 2u);                     /* sized from the table: at most one more pass */
-	CK(count == 4096u);
+	CK(count == KGENOME_PE_IMPEXP_CAP);
 	CK(kof_sym_truncated(NULL, 0) == 0);
 }
 
@@ -160,16 +208,28 @@ static void engine_routes(void)
 		return;
 	}
 	/* the controls, just inside each limit: not cut */
-	exports(4096);
+	exports(KGENOME_PE_IMPEXP_CAP);
 	CK(limit_objects() == 0u);
 	imports(1);
 	CK(limit_objects() == 0u);
 	/* the export directory past its bound: the object says it was cut */
 	exports(5000);
 	CK(limit_objects() >= 1u);
-	/* an import table that ran out of thunk budget: the same */
+	/* an import table past the cap (and its thunk budget): the same */
 	imports(256);
 	CK(limit_objects() >= 1u);
+	/* the thunk budget alone, below the cap: 1 import reported, the walk out of budget, the object Limit; one fewer descriptor is
+	 * inside the budget and whole (the control) */
+	{
+		enum kgenome_status st;
+
+		imports_junk(5);
+		CK(walk_count(&st) == 1u && st == KGENOME_OK);
+		CK(limit_objects() == 0u);
+		imports_junk(7);
+		CK(walk_count(&st) == 1u && st == KGENOME_TRUNCATED);
+		CK(limit_objects() >= 1u);
+	}
 }
 
 int main(int argc, char **argv)

@@ -88,7 +88,7 @@ def part(p):
 
 # genome/uncoat -> abi: NONE. The lib defines the object it analyses (struct
 # kgenome_obj, libgenome/genotype/image/obj.h) and the engine's head functions
-# fill it through kof_genome_obj (libkofeng/analyzers/genome_obj.h); every type
+# hand it as &ctx->obj (the engine context holds it as its head: kofmod/kofctx.h, fix_pipe SUBTYPE); every type
 # the ABI re-exports from a lib is defined in the lib. Any <kofmod/...> include
 # from a lib fails the check.
 ALLOW = {

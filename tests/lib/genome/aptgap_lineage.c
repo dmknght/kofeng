@@ -28,6 +28,7 @@
 
 #include "aptgap_pe.h"
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -52,6 +53,7 @@ static int scan_pe(struct scan *r, struct ap_pe *p)
 	r->obj.file_header = &r->pi;
 	r->obj.obj_size = p->n;
 	memset(&in, 0, sizeof in);              /* the plan's stages: what a scan of a PE runs */
+	in.imports = imptab_hold(&r->obj, p->b, p->n);   /* the PE's one import table, as the engine hands it (PIPE-2) */
 	r->s = kgenome_diag_scan_with_inputs(&r->obj, p->b, p->n, KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE, &in);
 	return r->s != NULL;
 }

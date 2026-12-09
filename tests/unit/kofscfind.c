@@ -42,7 +42,7 @@ static int run_with(uint64_t len, uint32_t xref, struct kofscfind *out)
 	uint32_t np, i;
 	kof_buf buf = kof_buf_make(img, len);
 	struct kofscfind_in in;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	static uint8_t view[1u << 16];
 	int ok = 0;
 
@@ -53,9 +53,9 @@ static int run_with(uint64_t len, uint32_t xref, struct kofscfind *out)
 		ok = pl[i].sniff && pl[i].sniff(buf) && pl[i].parse &&
 		     pl[i].parse(buf, view, &ctx);
 	CK(ok);
-	kof_genome_obj(&ctx, &gobj);
+	gobj = &(&ctx)->obj;
 	memset(&in, 0, sizeof in);
-	in.obj = &gobj;
+	in.obj = gobj;
 	in.data = img;
 	in.n = len;
 	in.xref = sweep;
@@ -143,7 +143,7 @@ static int find_run(uint64_t len, struct kofscfind *out)
 	const struct kof_parser *pl;
 	uint32_t np, i;
 	kof_buf buf = kof_buf_make(img, len);
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	static uint8_t view[1u << 16];
 	int ok = 0;
 
@@ -154,9 +154,9 @@ static int find_run(uint64_t len, struct kofscfind *out)
 		ok = pl[i].sniff && pl[i].sniff(buf) && pl[i].parse &&
 		     pl[i].parse(buf, view, &ctx);
 	CK(ok);
-	kof_genome_obj(&ctx, &gobj);
+	gobj = &(&ctx)->obj;
 	{
-		int r_ = kofscfind_find(&gobj, img, len, out) == KGENOME_OK;
+		int r_ = kofscfind_find(gobj, img, len, out) == KGENOME_OK;
 
 		view_rel(&ctx, view);
 		return r_;
@@ -219,7 +219,7 @@ static const struct kgenome_elf_info *parse_img(const uint8_t *b, uint64_t n,
 	if (!ok)
 		return NULL;
 	view_held_set(&held, &ctx);
-	kof_genome_obj(&ctx, gobj);
+	*gobj = ctx.obj;    /* the caller keeps its own descriptor */
 	return kgenome_obj_elf(gobj);
 }
 
@@ -296,7 +296,7 @@ static int try_find(const uint8_t *b, uint64_t len, struct kofscfind *out)
 	static uint8_t view[1u << 16];
 	const struct kof_parser *pl;
 	kof_buf buf = kof_buf_make(b, len);
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	uint32_t np, i;
 	int ok = 0;
 
@@ -308,10 +308,10 @@ static int try_find(const uint8_t *b, uint64_t len, struct kofscfind *out)
 		     pl[i].parse(buf, view, &ctx);
 	if (!ok)
 		return -1;
-	kof_genome_obj(&ctx, &gobj);
+	gobj = &(&ctx)->obj;
 	memset(out, 0xa5, sizeof *out);
 	{
-		int r_ = kofscfind_find(&gobj, b, len, out) == KGENOME_OK;
+		int r_ = kofscfind_find(gobj, b, len, out) == KGENOME_OK;
 
 		view_rel(&ctx, view);
 		return r_;

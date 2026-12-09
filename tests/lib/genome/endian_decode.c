@@ -22,6 +22,7 @@
 
 #include "endian_kit.h"
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static int same_insn(const struct kgenome_cell_insn *a, const struct kgenome_cell_insn *b)
 {
@@ -214,8 +215,8 @@ static void parse_equal(void)
 		/* the function extents */
 		memset(&fb, 0, sizeof fb);
 		memset(&fl, 0, sizeof fl);
-		kgenome_funcs_build(KGENOME_FMT_ELF, be.b, be.n, &pb.info, &fb);
-		kgenome_funcs_build(KGENOME_FMT_ELF, le.b, le.n, &pl.info, &fl);
+		kgenome_funcs_build(KGENOME_FMT_ELF, be.b, be.n, &pb.info, tabs_hold(&pb.info, be.b, be.n), &fb);
+		kgenome_funcs_build(KGENOME_FMT_ELF, le.b, le.n, &pl.info, tabs_hold(&pl.info, le.b, le.n), &fl);
 		CK(fb.n == fl.n);
 		for (s = 0; s < fb.n && s < fl.n; s++)
 			CK(fb.v[s].off == fl.v[s].off && fb.v[s].len == fl.v[s].len);

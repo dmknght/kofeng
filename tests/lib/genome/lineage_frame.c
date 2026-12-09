@@ -1,17 +1,16 @@
 /*
  * lineage_frame - THE LINEAGE READS THE FRAME (phenotype/frame.h) THE SIGNING MADE, and the table of functions the engine holds.
  *
- * The lineage built its own graph of every function it solved (`.be = 0`, a block rule of its own) and found its own functions. It now reads the function's frame from the
- * object's cache and the engine's function table. What is pinned, over the generator's programs on four targets (ELF x86-64 and i386, PE x64 and x86), with symbols and stripped:
- *   SAME_LINKS   the links the lineage finds are the same whether the scan makes its own frames, is handed a cache that already holds the frame of every function of the table (as the signing
- *                leaves it), or is handed an empty one: one product, three ways to reach it
- *   BUILT_ONCE   a scan that is handed the full cache builds no frame of a table function (it only reads them); one handed an empty cache builds each function at most once, however many
- *                times the lineage solves it (a function is solved again when its obligations ask for another stage), and the cache holds what it says
+ * The lineage built its own graph of every function it solved (`.be = 0`, a block rule of its own) and found its own functions. It now reads the function's frame (the
+ * object walk's blocks of the function: the one cut, BLOCK step 2) and the engine's function table. What is pinned, over the generator's programs on four targets (ELF
+ * x86-64 and i386, PE x64 and x86), with symbols and stripped:
+ *   SAME_LINKS   the links the lineage finds are the same whether the scan finds its own table or is handed the engine's: one product, two ways to reach it
+ *   (BUILT_ONCE and the cache rows went with the cache, BLOCK step 2 2026-12-07: a frame is a layout of the walk's blocks made for one solve, nothing keeps one)
  *   TABLE        the scan reads the table it is handed (`kgenome_diag_inputs.funcs`) and nothing else: entries the stage cannot read (no length, past the object) are skipped and change no
  *                link; the PE reads its table like the ELF (the completion of the lineage's own is gone)
  *   HOSTILE      a byte of every 61st poisoned in the image, and a memory allowance from 1 byte up in steps: no crash, a status said, the links the allowance leaves are a subset of the full ones
- * RED: the base has no `kgenome_diag_inputs.frames` and builds a graph per solve; this file does not compile there. The rows that stay red on a partial change are SAME_LINKS (a frame
- * built with another byte order or block rule than the one the solve reads would change a link) and BUILT_ONCE (a cache that is not asked, or asked twice).
+ * RED (when written): the base had no cache of frames and built a graph per solve. The row that stays red on a partial change is SAME_LINKS (a frame built with another
+ * byte order or block rule than the one the solve reads would change a link).
  * Why the old tests missed it: (a) the lineage's graph was a private of the solve, so nothing could hand it another; (b) the lineage tests compare links to an oracle, never two
  * routes to the same product; (c) no test counted builds.
  */
@@ -54,19 +53,18 @@ void *__wrap_malloc(size_t n) { return refuse() ? NULL : __real_malloc(n); }
 void *__wrap_calloc(size_t a, size_t b) { return refuse() ? NULL : __real_calloc(a, b); }
 void *__wrap_realloc(void *p, size_t n) { return refuse() ? NULL : __real_realloc(p, n); }
 
-#include <phenotype/frame.h>
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
 
 struct run_out {
 	struct lg_links links;
-	uint32_t built, hits, n_table;
+	uint32_t n_table;
 	unsigned dec_max;                                       /* the most times one offset was decoded (how 0) */
 	enum kgenome_status status;
 };
 
-/* One scan of `g` with the symbol route and the lineage, `how`: 0 the scan's own frames, 1 a cache already holding every function's frame, 2 an empty cache, 3 a table with entries the stage
- * cannot read added (a length of 0, an offset past the object, a start inside the headers), 4 a memory allowance of `budget` bytes, 5 and 6 the scan with the k-th allocation refused (5 with
- * the table and an empty cache, 6 with neither: the frames are the lineage's own, through its allocator, 8 with a cache that already holds every frame: the facts memo is made in the scan). */
+/* One scan of `g` with the symbol route and the lineage, `how`: 0 the scan's own table, 1 the engine's table handed, 3 a table with entries the stage cannot read added (a length of 0,
+ * an offset past the object, a start inside the headers), 4 a memory allowance of `budget` bytes, 5 and 6 the scan with the k-th allocation refused (5 with the table handed, 6 without). */
 static int scan_one(const struct lg_img *g, int target, unsigned stages, int how, uint64_t budget, struct run_out *out)
 {
 	struct kgenome_elf_info ei;
@@ -77,12 +75,9 @@ static int scan_one(const struct lg_img *g, int target, unsigned stages, int how
 	struct kgenome_diag_inputs in;
 	struct kgenome_diag_scan *s;
 	struct kgenome_func_set fs;
-	struct kgenome_frame_cache *cache = NULL;
-	struct kgenome_frame_src src;
 	struct kgenome_budget kb;
 	const int pe = target == LG_T_PE64 || target == LG_T_PE32;
 	struct lg_scan sc;
-	uint32_t i, built0 = 0;
 
 	memset(out, 0, sizeof *out);
 	memset(&fs, 0, sizeof fs);
@@ -121,31 +116,11 @@ static int scan_one(const struct lg_img *g, int target, unsigned stages, int how
 			fs.v = nv;
 			fs.n += 3u;
 		}
-		cache = kgenome_frame_cache_new(NULL, 0);
-		memset(&src, 0, sizeof src);
-		src.obj = &obj; src.base = g->b; src.size = g->n; src.fs = &fs;
-		if (how == 1 || how == 8)                           /* (8: the same cache, with an allocation refused in the scan: the facts memo of a frame the signing made is allocated there) */
-			for (i = 0; i < fs.n; i++)
-				(void)kgenome_frame_get(cache, &src, i);
-		if (how == 7)                                       /* every frame of the cache made from a decode one instruction short of the function's: not this function's frame */
-			for (i = 0; i < fs.n; i++) {
-				struct kgenome_frame whole;
-
-				if (kgenome_frame_make(&src, fs.v[i].off, fs.v[i].len, KGENOME_FRAME_KEEP_INSN, &whole) == KGENOME_FRAME_OK && whole.n_insn > 1u) {
-					struct kgenome_frame_insns pre = { .v = whole.in, .n = whole.n_insn - 1u, .skipped = 0, .off = fs.v[i].off, .len = fs.v[i].len };
-					struct kgenome_frame_src sp = src;
-
-					sp.pre = &pre;
-					(void)kgenome_frame_get(cache, &sp, i);
-				}
-				kgenome_frame_release(&whole, NULL);
-			}
-		built0 = kgenome_frame_cache_built(cache);
 		in.funcs = &fs;
-		in.frames = cache;
 	}
+	in.imports = imptab_hold(&obj, g->b, g->n);     /* the PE's one import table, as the engine hands it (PIPE-2), made before the count is armed */
 	alloc_seen = 0;
-	armed = how == 5 || how == 6 || how == 8;
+	armed = how == 5 || how == 6;
 	if (how == 0) {
 		dec_base = g->b;
 		dec_n = g->n;
@@ -163,7 +138,6 @@ static int scan_one(const struct lg_img *g, int target, unsigned stages, int how
 		dec_at = NULL;
 	}
 	if (!s) {
-		kgenome_frame_cache_free(cache);
 		kgenome_funcs_free(&fs);
 		return 0;
 	}
@@ -172,12 +146,7 @@ static int scan_one(const struct lg_img *g, int target, unsigned stages, int how
 	out->status = kgenome_diag_scan_status(s);
 	out->dec_max = dec_max;
 	out->n_table = fs.n;
-	if (cache) {
-		out->built = kgenome_frame_cache_built(cache) - built0;
-		out->hits = kgenome_frame_cache_hits(cache);
-	}
 	kgenome_diag_scan_free(s);
-	kgenome_frame_cache_free(cache);
 	kgenome_funcs_free(&fs);
 	return 1;
 }
@@ -197,17 +166,17 @@ static int same_links(const struct lg_links *a, const struct lg_links *b)
 	return 1;
 }
 
-static long n_scans, n_links, n_hits, n_built_empty, n_bogus, n_budget, n_poison, n_oom, n_oom_null, n_badframe;
+static long n_scans, n_links, n_bogus, n_budget, n_poison, n_oom, n_oom_null;
 static int swept[8];
 static unsigned worst_dec[8];
 
 static int one(void *user, const struct lg_prog *p, const struct lg_cg *c, const struct lg_img *g, const struct lg_oracle *o, int target, int strip, uint64_t seed)
 {
-	static struct run_out a, b, e;
+	static struct run_out a, b;
 	const unsigned stages = *(const unsigned *)user;
 
 	(void)p; (void)c; (void)o;
-	if (!scan_one(g, target, stages, 0, 0, &a) || !scan_one(g, target, stages, 1, 0, &b) || !scan_one(g, target, stages, 2, 0, &e))
+	if (!scan_one(g, target, stages, 0, 0, &a) || !scan_one(g, target, stages, 1, 0, &b))
 		return 0;
 	n_scans++;
 	n_links += a.links.n;
@@ -216,15 +185,11 @@ static int one(void *user, const struct lg_prog *p, const struct lg_cg *c, const
 	/* THE CODE IS DECODED ONCE: the stub of a PE x86 was read by decoding the head of every function again (thunk_slot), the PE route read every section again, a frame the lineage asked for was
 	 * decoded from the bytes: one scan decodes an offset at most once (the walk), and every later reader reads its trace. RED on the base: 2 on the PE targets. */
 	CK(a.dec_max <= 1u);
-	if (!same_links(&a.links, &b.links) || !same_links(&a.links, &e.links)) {
-		printf("  seed %llu %s%s: the links differ with the frames the scan made (%d), a full cache (%d), an empty one (%d)\n", (unsigned long long)seed,
-		       lg_target_name(target), strip ? " stripped" : "", a.links.n, b.links.n, e.links.n);
+	if (!same_links(&a.links, &b.links)) {
+		printf("  seed %llu %s%s: the links differ with the scan's own table (%d) and the engine's (%d)\n", (unsigned long long)seed,
+		       lg_target_name(target), strip ? " stripped" : "", a.links.n, b.links.n);
 		return 1;
 	}
-	CK(b.built == 0u);                                      /* a cache that already holds every table function builds none: the lineage only reads them */
-	n_hits += b.hits;
-	CK(e.built <= e.n_table);                               /* each function is made at most once, however often it is solved */
-	n_built_empty += e.built;
 	/* TABLE: entries the stage cannot read are skipped and change nothing */
 	{
 		static struct run_out t;
@@ -267,17 +232,6 @@ static int one(void *user, const struct lg_prog *p, const struct lg_cg *c, const
 			}
 		}
 	}
-	/* HOSTILE: a cache whose frames are not the functions' (made from a decode one instruction short): the solve says so (BAD_INPUT) and solves nothing from them, it never lays one decode's facts
-	 * over another's blocks. RED on a solve that trusted the cache: no status. */
-	if (!strip && a.links.n > 0) {
-		static struct run_out m;
-
-		if (scan_one(g, target, stages, 7, 0, &m)) {
-			CK(m.status != KGENOME_OK);
-			CK(m.links.n <= a.links.n);
-			n_badframe++;
-		}
-	}
 	/* HOSTILE: the k-th allocation of the scan refused, for EVERY k (the frames, the table of functions, the codemap, the stub and pop tables, the cache): the links that come back are a
 	 * subset of the full answer, and fewer of them are said (a status), never silent; a scan that cannot even start answers NULL */
 	if (!strip && swept[target & 7]++ < 6) {
@@ -286,9 +240,7 @@ static int one(void *user, const struct lg_prog *p, const struct lg_cg *c, const
 		int way;
 
 
-		for (way = 5; way <= 8; way++) {
-			if (way == 7)
-				continue;
+		for (way = 5; way <= 6; way++) {
 			fail_k = 0;
 			if (!scan_one(g, target, stages, way, 0, &m))
 				return 0;
@@ -372,9 +324,7 @@ static void t_wide_hostile(void)
 	if (!scan_one(&g, LG_T_ELF64, KGENOME_LINEAGE_S_ALL, 0, 0, &a))
 		return;
 	CK(a.status == KGENOME_OK && a.links.n >= 8);
-	for (way = 5; way <= 8; way++) {
-		if (way == 7)
-			continue;
+	for (way = 5; way <= 6; way++) {
 		fail_k = 0;
 		if (!scan_one(&g, LG_T_ELF64, KGENOME_LINEAGE_S_ALL, way, 0, &m))
 			continue;
@@ -387,6 +337,7 @@ static void t_wide_hostile(void)
 			}
 			n_oom++;
 			CK(m.links.n <= a.links.n);
+			if (!(m.links.n == a.links.n || m.status != KGENOME_OK))
 			CK(m.links.n == a.links.n || m.status != KGENOME_OK);
 		}
 		fail_k = 0;
@@ -476,10 +427,10 @@ int main(int argc, char **argv)
 	CK(lg_each(feat, (int)(40 * hk_scale()), 321, NULL, &programs, one, &stages) == 0);
 	t_wide_hostile();
 	t_stager_hostile();
-	CK(n_oom > 2000 && n_oom_null > 0 && n_badframe > 20);
+	CK(n_oom > 2000 && n_oom_null > 0);
 	{ int t; for (t = 0; t < 8; t++) if (worst_dec[t]) printf("  target %d: an offset decoded at most %u times in one scan\n", t, worst_dec[t]); }
-	CK(n_scans > 100 && n_links > 0 && n_hits > 0 && n_built_empty > 0 && n_bogus > 100 && n_budget > 300 && n_poison > 100);
-	printf("lineage_frame: %ld programs, %ld scans x3 ways, %ld links, %ld frames read from a full cache, %ld built into an empty one; %ld tables with unreadable entries, %ld allowances, %ld poisoned images, %ld scans with one allocation refused (%ld of them answered NULL), %d failure(s)\n",
-	       programs, n_scans, n_links, n_hits, n_built_empty, n_bogus, n_budget, n_poison, n_oom, n_oom_null, hk_fails);
+	CK(n_scans > 100 && n_links > 0 && n_bogus > 100 && n_budget > 300 && n_poison > 100);
+	printf("lineage_frame: %ld programs, %ld scans x2 ways, %ld links; %ld tables with unreadable entries, %ld allowances, %ld poisoned images, %ld scans with one allocation refused (%ld of them answered NULL), %d failure(s)\n",
+	       programs, n_scans, n_links, n_bogus, n_budget, n_poison, n_oom, n_oom_null, hk_fails);
 	return hk_fails != 0;
 }

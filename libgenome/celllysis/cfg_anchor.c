@@ -13,10 +13,9 @@
  * is the owner's condition. Recorded limit: straight call chains of 1-2 reachable blocks with 6 or more calls pass (11,376 functions, worst
  * shape in 25.1% of the files); next, measured and not adopted: also require 3 reachable blocks (TODO(owner) at KGENOME_CFG_ANCHOR_MIN).
  *
- * THE EARLY DECISION asks kgenome_cfg_anchor_counts BEFORE the frame is made (kof_cfgsign_function, with kgenome_frame_count: the tier-1
- * walk's blocks inside the function's ranges and their calls, which no graph is needed for). Those counts are at least the graph's on the
- * corpus that chose them (0 of 1,183,188 functions refused early that the full build admitted; 699,457 refused early, 25.4% of the frame and
- * signing time), so the rule is written once, here, and both ask it.
+ * THE DECISION ON COUNTS asks kgenome_cfg_anchor_counts with the counts the walk's stored record of the function keeps (kof_cfgsign_function,
+ * kgenome_diag_walk_fnsig: E16 made the record, E17 deleted the frame's early count, which had measured at least the graph's
+ * counts on 1,183,188 functions), so the rule is written once, here, and both ask it.
  *
  * The optional extensions (a syscall, a diagnose site, a list of callee identities the function must all call: the caller's own, 0 never
  * matches) are other facts a caller may OR in; the first two measured the same as the block count and all are off by default. They need the

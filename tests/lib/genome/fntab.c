@@ -22,6 +22,7 @@
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>        /* kgenome_diag_extent: the one code extent */
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -317,7 +318,7 @@ static void t_symtab_kinds(void)
 	in.sections = 1; in.sym = s; in.nsym = 5;
 	n = elf_build(&in, B);
 	CK(parse(B, n, &ei, &o));
-	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, &fs);
+	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, tabs_hold(&ei, B, n), &fs);
 	CK(fs.status == KGENOME_OK && fs.n == 4);
 	CK(fn_at(&fs, TEXT_OFF) && fn_at(&fs, TEXT_OFF)->len == 11);
 	CK(fn_at(&fs, TEXT_OFF + 0x10) && fn_at(&fs, TEXT_OFF + 0x10)->len == 6);          /* the IFUNC resolver */
@@ -341,7 +342,7 @@ static void t_symtab_kinds(void)
 	s[0].size = 0;                                  /* _start itself has no size: it runs to the next symbol, "mid" */
 	n = elf_build(&in, B);
 	CK(parse(B, n, &ei, &o));
-	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, &fs);
+	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, tabs_hold(&ei, B, n), &fs);
 	CK(fn_at(&fs, TEXT_OFF) && fn_at(&fs, TEXT_OFF)->len == 8);
 	kgenome_funcs_free(&fs);
 }
@@ -364,7 +365,7 @@ static void t_symtab_thumb(void)
 	in.em = 40; in.base = 0x10000u; in.text = t; in.text_n = 0x20; in.sections = 1; in.sym = s; in.nsym = 2;
 	n = elf_build(&in, B);
 	CK(parse(B, n, &ei, &o));
-	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, &fs);
+	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, tabs_hold(&ei, B, n), &fs);
 	CK(fs.n == 2);
 	CK(fn_at(&fs, TEXT_OFF + 8u) != NULL && fn_at(&fs, TEXT_OFF + 9u) == NULL);
 	CK(fn_at(&fs, TEXT_OFF + 8u) && fn_at(&fs, TEXT_OFF + 8u)->len == 8);
@@ -1355,7 +1356,7 @@ static void t_walk_mips_symtab_gp_disp_ignored(void)
 	in.sym = s; in.nsym = 2;
 	n = elf_build(&in, B);
 	CK(parse(B, n, &ei, &o));
-	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, &fs);
+	kgenome_funcs_build(KGENOME_FMT_ELF, B, n, &ei, tabs_hold(&ei, B, n), &fs);
 	CK(fs.status == KGENOME_OK);
 	CK(fs.n == 1);                                  /* _start only: _gp_disp (shndx 0) made no entry */
 	CK(fn_at(&fs, TEXT_OFF) != NULL);

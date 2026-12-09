@@ -25,10 +25,11 @@
  */
 #include "cfg_kit.h"
 
-/* measured, then pinned: see exhaustive() */
+/* measured, then pinned: see exhaustive(). (E19) Re-pinned 2792 / 8015 -> 2763 / 7952: the exact classes are of the reference AS THE WALK CUTS IT
+ * (gspec_ref_cut: a block only an unreachable block names is merged into the one that falls into it), the cut the signed graph has had since E16 */
 #define EXPECT_GRAPHS 128387u
-#define EXPECT_WL1_COLLISIONS 2792u
-#define EXPECT_WL1_ISO 8015u
+#define EXPECT_WL1_COLLISIONS 2763u
+#define EXPECT_WL1_ISO 7952u
 /* measured 0.53 and 12.44 points over 1529 pairs of the block-only shape (the survey's bk32 mean was 1.1); with the calls as nodes (2026-11-30) the same
  * random functions hold more elements than the 32 a sketch keeps more often, and the bottom-32 estimate is a sample of more: measured 1.25 and 13.78 over 1716
  * pairs. The bounds are twice and 1.45x the measurement with calls */
@@ -315,7 +316,7 @@ static void exhaustive(void)
 					cs = realloc(cs, capcs * sizeof *cs);
 				}
 				if (!gspec_sign(&ISAS[0], &g, 0x1000, 0, &s, NULL)) { fails++; return; }
-				gspec_ref(&g, &r);
+				gspec_ref_cut(&g, &r);
 				cs[ncs].canon = s.canon;
 				cs[ncs].n_key = s.n_key;
 				memcpy(cs[ncs].key, s.key, sizeof s.key);
@@ -630,17 +631,17 @@ static void properties(void)
 			CK(blob_make(&ISAS[0], &p, 0x1000, &x));
 			CK(blob_cfg(&ISAS[0], &p, &x, &in, &cg) == KGENOME_OK);
 			n = x.n_insn;
+			/* (E19) every call target rewritten IN THE BYTES (the walk reads them; the old row edited the decoded array): still outside the function */
 			for (i = 0; i < n; i++)
-				if (in[i].op == KGENOME_CELL_CALL)
-					in[i].target_va = crng_next(&rg);
-			kgenome_cfg_free(&cg, NULL);
-			{
-				struct kgenome_cfg_req rq;
+				if (in[i].op == KGENOME_CELL_CALL) {
+					const uint32_t rel = 0x10000000u | (uint32_t)(crng_next(&rg) & 0x0fffffffu);
 
-				memset(&rq, 0, sizeof rq);
-				rq.in = in; rq.n_in = n; rq.arch = ISAS[0].arch; rq.va_lo = x.va0; rq.va_hi = x.va0 + x.len;
-				CK(kgenome_cfg_build(&rq, &cg) == KGENOME_OK);   /* every call target rewritten: they do not enter the graph at all */
-			}
+					memcpy(x.b + in[i].at + 1u, &rel, 4);
+				}
+			kgenome_cfg_free(&cg, NULL);
+			free(in);
+			in = NULL;
+			CK(blob_cfg(&ISAS[0], &p, &x, &in, &cg) == KGENOME_OK);   /* every call target rewritten: they do not enter the graph at all */
 			CK(sign_of(&cg, 0, &s1) == KGENOME_OK && sign_eq(&s0, &s1));
 			for (b = 0; b < cg.n_all; b++)
 				if (cg.b[b].term == KGENOME_CFG_T_COND) {
@@ -715,7 +716,7 @@ static void differential(void)
 		uint32_t nb = 1u + crng_below(&rg, 60);
 
 		gspec_random(&rg, nb, &g);
-		gspec_ref(&g, &r);
+		gspec_ref_cut(&g, &r);
 		for (rounds = 0; rounds <= 3; rounds++) {
 			if (!gspec_sign(&ISAS[crng_below(&rg, N_ISAS)], &g, 0x1000, rounds, &s, NULL))
 				continue;
@@ -739,7 +740,7 @@ static void differential(void)
 			struct refg r;
 
 			gspec_random(&rg, 3u + crng_below(&rg, 4), &gs[i]);        /* small, so that equal multisets actually occur */
-			gspec_ref(&gs[i], &r);
+			gspec_ref_cut(&gs[i], &r);
 			ref_sign(&r, 1, &rs[i]);
 			refg_free(&r);
 			CK(gspec_sign(&ISAS[0], &gs[i], 0x1000, 0, &ss[i], NULL));
@@ -833,7 +834,7 @@ static void pct(void)
 		struct refg rr;
 
 		gspec_random(&rg, 30u + crng_below(&rg, 30), &g);
-		gspec_ref(&g, &r0);
+		gspec_ref_cut(&g, &r0);
 		if (r0.n_blk < 14) { refg_free(&r0); continue; }
 		CK(gspec_sign(&ISAS[0], &g, 0x1000, 0, &s0, NULL));
 		ref_sign(&r0, 1, &f0);
@@ -859,7 +860,7 @@ static void pct(void)
 			mono[k] += kgenome_cfg_pct(&s0, &s1);
 			if (k == 10)
 				mono_n++;
-			gspec_ref(&v, &r1);
+			gspec_ref_cut(&v, &r1);
 			ref_sign(&r1, 1, &f1);
 			{
 				const double ex = ref_jaccard(&f0, &f1), d = (double)kgenome_cfg_pct(&s0, &s1) - ex;
@@ -902,7 +903,7 @@ static void anchor(void)
 
 	/*
 	 * ANCHOR-CALLMEAN-1 (owner, 2026-11-30): the default floor is (reachable blocks + calls) / 2 >= 4, so blocks + calls >= 8. Every pair of 1..20 blocks
-	 * (a chain of jumps, then five unreachable blocks with calls that must not count) and 0..9 calls on the entry block: the boundary rows are the sums
+	 * (a chain of jumps, then five unreachable blocks with calls that must not count: the walk does not decode them) and 0..9 calls on the entry block: the boundary rows are the sums
 	 * 7 (refused) and 8 (admitted), a 1-block function with 7 calls (admitted: the straight call chain the owner's mean lets in, the recorded limit) and
 	 * with 6 (refused); a system call on the entry block is never counted.
 	 */
@@ -921,7 +922,8 @@ static void anchor(void)
 			for (b = nb; b < nb + 5u; b++) { g.kind[b] = G_EXIT; g.calls[b] = 3; }
 			g.calls[0] = (uint8_t)nc;
 			CK(gspec_sign(&ISAS[0], &g, 0x1000, 0, &s, &c));
-			CKM(c.n_blk == nb && c.n_all == nb + 5u, "chain %u: n_blk %u n_all %u", nb, c.n_blk, c.n_all);
+			/* FLIPPED (E19): the five unreachable blocks are not decoded (owner D3): n_all nb, was nb + 5 */
+			CKM(c.n_blk == nb && c.n_all == nb, "chain %u: n_blk %u n_all %u", nb, c.n_blk, c.n_all);
 			CKM(kgenome_cfg_anchor(&c, &r) == want, "%u reachable blocks, %u calls: anchor %d (the default floor is a mean of %u, anchor-callmean-1, measured)",
 			    nb, nc, kgenome_cfg_anchor(&c, &r), KGENOME_CFG_ANCHOR_MIN);
 			CKM(kgenome_cfg_anchor(&c, NULL) == want, "NULL request is the default");
@@ -998,32 +1000,22 @@ static void anchor(void)
 	}
 	CK(!kgenome_cfg_anchor(NULL, NULL));
 	{
-		/* syscall and site flags: a 3-block function with a syscall and a marked instruction */
+		/* the syscall flag: a function with a syscall. (E19) The `site` rows (an instruction marked by the caller, KGENOME_CFG_ANCHOR_SITE) went with
+		 * kgenome_cfg_build, the one request that took `site`: nothing marks a site on the walk's graph (open: n_site and ANCHOR_SITE have no source) */
 		struct prog p = { 0 };
 		struct blob x;
 		struct kgenome_cell_insn *in = NULL;
 		struct kgenome_cfg g;
-		struct kgenome_cfg_req rq;
-		uint8_t site[16] = { 0 };
 		struct kgenome_cfg_anchor_req r = { .min_blk = 12 };    /* the or-flags are tested against a floor the function does not reach */
-		uint32_t n;
 
 		prog_add(&p, O_NOP, 0); prog_add(&p, O_SYS, 0); prog_add(&p, O_RET, 0);
 		CK(blob_make(&ISAS[0], &p, 0x1000, &x));
-		n = blob_decode(&ISAS[0], &x, &in);
-		memset(&rq, 0, sizeof rq);
-		rq.in = in; rq.n_in = n; rq.arch = ISAS[0].arch; rq.va_lo = 0x1000; rq.va_hi = 0x1000 + x.len;
-		CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_sys == 1 && g.n_site == 0);
+		CK(blob_cfg(&ISAS[0], &p, &x, &in, &g) == KGENOME_OK && g.n_sys == 1 && g.n_site == 0);
 		CK(!kgenome_cfg_anchor(&g, &r));
 		r.or_flags = KGENOME_CFG_ANCHOR_SYS;
 		CK(kgenome_cfg_anchor(&g, &r));
 		r.or_flags = KGENOME_CFG_ANCHOR_SITE;
 		CK(!kgenome_cfg_anchor(&g, &r));
-		kgenome_cfg_free(&g, NULL);
-		site[1] = 1;
-		rq.site = site;
-		CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_site == 1);
-		CK(kgenome_cfg_anchor(&g, &r));
 		kgenome_cfg_free(&g, NULL);
 		free(in); blob_free(&x); prog_free(&p);
 	}
@@ -1051,22 +1043,23 @@ static void view(void)
 	gspec_prog(&g, &p, NULL);
 	CK(blob_make(&ISAS[0], &p, 0x1000, &x));
 	CK(blob_cfg(&ISAS[0], &p, &x, &in, &c) == KGENOME_OK);
-	CKM(c.n_all == 5 && c.n_blk == 4, "n_all %u n_blk %u", c.n_all, c.n_blk);
+	/* FLIPPED (E19): block 2 is not decoded (owner D3): 4 blocks, was 5 with an unreachable one (its label 0) */
+	CKM(c.n_all == 4 && c.n_blk == 4, "n_all %u n_blk %u", c.n_all, c.n_blk);
 	memset(&sq, 0, sizeof sq);
 	sq.g = &c; sq.label = label;
 	CK(kgenome_cfg_sign(&sq, &s) == KGENOME_OK);
-	CK(label[2] == 0 && label[0] != 0 && label[1] != 0 && label[3] != 0 && label[4] != 0);
+	CK(label[0] != 0 && label[1] != 0 && label[2] != 0 && label[3] != 0);
 	memset(&vq, 0, sizeof vq);
 	vq.g = &c; vq.sign = &s; vq.label = label; vq.in = in;
 	CK(kgenome_cfg_view_make(&vq, &v) == KGENOME_OK);
 	CK(v.n_blk == 4 && v.blk && v.canon == s.canon && v.n_key == s.n_key && !memcmp(v.key, s.key, sizeof s.key));
-	/* reachable blocks in layout order: 0, 1, 3, 4 -> view 0..3; block 3's successor (old 4) is view 3, old 0's target 3 is view 2 */
+	/* the spec's reachable blocks 0, 1, 3, 4 are the graph's 0..3 and the view's 0..3 */
 	CK(v.blk[0].term == KGENOME_CFG_T_COND && v.blk[0].succ[0] == 2 && v.blk[0].succ[1] == 1);
 	CK(v.blk[1].term == KGENOME_CFG_T_JUMP && v.blk[1].succ[0] == 3 && v.blk[1].succ[1] == KGENOME_CFG_NONE);
 	CK(v.blk[2].term == KGENOME_CFG_T_FALL && v.blk[2].succ[0] == 3);
 	CK(v.blk[3].term == KGENOME_CFG_T_EXIT && v.blk[3].succ[0] == KGENOME_CFG_NONE);
 	for (i = 0; i < 4; i++) {
-		static const uint32_t old[4] = { 0, 1, 3, 4 };
+		static const uint32_t old[4] = { 0, 1, 2, 3 };
 
 		CK(v.blk[i].label == (uint32_t)label[old[i]]);
 		CK(v.blk[i].off == in[c.b[old[i]].first].at && v.blk[i].n_insn == c.b[old[i]].n_insn);
@@ -1075,20 +1068,22 @@ static void view(void)
 	kgenome_cfg_view_free(&v, NULL);
 	CK(v.blk == NULL && v.n_blk == 0);
 	kgenome_cfg_view_free(&v, NULL);
-	/* the status travels: a cut graph gives a view that says so */
+	/* the status travels: a cut graph gives a view that says so (the layout's `cut`: the caller's read stopped short) */
 	kgenome_cfg_free(&c, NULL);
 	{
-		struct kgenome_cfg_req rq;
+		struct ck_walk w;
 
-		memset(&rq, 0, sizeof rq);
-		rq.in = in; rq.n_in = x.n_insn; rq.arch = ISAS[0].arch; rq.va_lo = 0x1000; rq.va_hi = 0x1000 + x.len; rq.cut = 1;
-		CK(kgenome_cfg_build(&rq, &c) == KGENOME_TRUNCATED);
+		CK(ck_walk_cfg(ISAS[0].arch, 0, x.b, x.len, x.va0, 0, &w, &c) == KGENOME_OK);
+		kgenome_cfg_free(&c, NULL);
+		CK(kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = &w.g, .blk = w.fb, .n_blk = w.n_fb, .in = in, .n_in = x.n_insn,
+									      .arch = ISAS[0].arch, .va_lo = x.va0, .cut = 1 }, &c) == KGENOME_TRUNCATED);
 		sq.g = &c;
 		CK(kgenome_cfg_sign(&sq, &s) == KGENOME_TRUNCATED);
 		vq.g = &c;
 		CK(kgenome_cfg_view_make(&vq, &v) == KGENOME_TRUNCATED && v.status == KGENOME_TRUNCATED && v.n_blk == 4);
 		kgenome_cfg_view_free(&v, NULL);
 		kgenome_cfg_free(&c, NULL);
+		ck_walk_free(&w);
 	}
 	/* missing arguments */
 	CK(kgenome_cfg_view_make(NULL, &v) == KGENOME_BAD_INPUT);

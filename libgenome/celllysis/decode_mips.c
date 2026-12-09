@@ -68,13 +68,25 @@
  */
 struct mrow {
 	uint8_t cls;            /* enum kgenome_cell_op_class */
-	uint8_t form;           /* 0 none, 1 I-type, 2 J-type, 3 branch */
+	uint8_t form;           /* MF_* */
+	uint8_t size;           /* a load's or a store's width in bytes */
 };
 
 #define MF_NONE 0u
 #define MF_I    1u
 #define MF_J    2u
 #define MF_B    3u
+/*
+ * A LOAD AND A STORE ARE A MEMORY OPERAND (FIXP1 F2, 2026-12-07; it was MIPS-LS-OPERANDS): a load is (rt WRITE, [rs + offset] READ of its
+ * width) and a store ([rs + offset] WRITE of its width, rt READ) - the shape the PowerPC, A32 and AArch64 rows already had, so a reader asks one
+ * question of every architecture (tests/lib/genome/decode_ops.c). Before this a load was rt, rs, offset - the shape of `lui` and `addiu`, so
+ * `lw a0, 4($zero)` read as the constant 4 - and a store had no operand. The partial forms (lwl/lwr/ldl/ldr, swl/swr/sdl/sdr) merge bytes
+ * into a register or write part of a word: their class is OTHER, so no reader takes them for a whole value, and a partial load reads rt too.
+ */
+#define MF_L    4u              /* load: rt <- [rs + simm16] */
+#define MF_LP   5u              /* partial load: rt <- merge(rt, [rs + simm16]) */
+#define MF_S    6u              /* store: [rs + simm16] <- rt */
+#define MF_SC   7u              /* store conditional: as a store, and rt <- success */
 
 /*
  * CL-3 (fixed, 2026-11-05): g_prim now has rows for the branch-likely opcodes 0x14-0x17 (beql, bnel, blezl,
@@ -97,22 +109,41 @@ static const struct mrow g_prim[64] = {
 	[0x15]         = { KGENOME_CELL_JCC,   MF_B    },   /* bnel  (CL-3) */
 	[0x16]         = { KGENOME_CELL_JCC,   MF_B    },   /* blezl (CL-3) */
 	[0x17]         = { KGENOME_CELL_JCC,   MF_B    },   /* bgtzl (CL-3) */
-	[MIPS_ADDI]    = { KGENOME_CELL_ADD,   MF_I    },
-	[MIPS_ADDIU]   = { KGENOME_CELL_ADD,   MF_I    },
-	[0x0a]         = { KGENOME_CELL_CMP,   MF_I    },   /* slti  */
-	[0x0b]         = { KGENOME_CELL_CMP,   MF_I    },   /* sltiu */
-	[0x0c]         = { KGENOME_CELL_AND,   MF_I    },
-	[MIPS_ORI]     = { KGENOME_CELL_OR,    MF_I    },
-	[0x0e]         = { KGENOME_CELL_XOR,   MF_I    },
-	[MIPS_LUI]     = { KGENOME_CELL_MOV,   MF_I    },
-	[0x20]         = { KGENOME_CELL_MOV,   MF_I    },   /* lb  */
-	[0x21]         = { KGENOME_CELL_MOV,   MF_I    },   /* lh  */
-	[0x23]         = { KGENOME_CELL_MOV,   MF_I    },   /* lw  */
-	[0x24]         = { KGENOME_CELL_MOVZX, MF_I    },   /* lbu */
-	[0x25]         = { KGENOME_CELL_MOVZX, MF_I    },   /* lhu */
-	[0x28]         = { KGENOME_CELL_MOV,   MF_NONE },   /* sb - writes memory */
-	[0x29]         = { KGENOME_CELL_MOV,   MF_NONE },   /* sh */
-	[0x2b]         = { KGENOME_CELL_MOV,   MF_NONE },   /* sw */
+	[MIPS_ADDI]    = { KGENOME_CELL_ADD,   MF_I, 0 },
+	[MIPS_ADDIU]   = { KGENOME_CELL_ADD,   MF_I, 0 },
+	[0x0a]         = { KGENOME_CELL_CMP,   MF_I, 0 },   /* slti  */
+	[0x0b]         = { KGENOME_CELL_CMP,   MF_I, 0 },   /* sltiu */
+	[0x0c]         = { KGENOME_CELL_AND,   MF_I, 0 },
+	[MIPS_ORI]     = { KGENOME_CELL_OR,    MF_I, 0 },
+	[0x0e]         = { KGENOME_CELL_XOR,   MF_I, 0 },
+	[MIPS_LUI]     = { KGENOME_CELL_MOV,   MF_I, 0 },
+	[0x18]         = { KGENOME_CELL_ADD,   MF_I, 0 },   /* daddi  (MIPS64; how n64 code completes an address) */
+	[0x19]         = { KGENOME_CELL_ADD,   MF_I, 0 },   /* daddiu */
+	[0x1a]         = { KGENOME_CELL_OTHER, MF_LP, 8 },  /* ldl */
+	[0x1b]         = { KGENOME_CELL_OTHER, MF_LP, 8 },  /* ldr */
+	/* lb/lh/lw keep MOV, the class they had (a sign-extending load is MOVSX on x86; a reader of MOV here is unchanged) */
+	[0x20]         = { KGENOME_CELL_MOV,   MF_L, 1 },   /* lb  */
+	[0x21]         = { KGENOME_CELL_MOV,   MF_L, 2 },   /* lh  */
+	[0x22]         = { KGENOME_CELL_OTHER, MF_LP, 4 },  /* lwl */
+	[0x23]         = { KGENOME_CELL_MOV,   MF_L, 4 },   /* lw  */
+	[0x24]         = { KGENOME_CELL_MOVZX, MF_L, 1 },   /* lbu */
+	[0x25]         = { KGENOME_CELL_MOVZX, MF_L, 2 },   /* lhu */
+	[0x26]         = { KGENOME_CELL_OTHER, MF_LP, 4 },  /* lwr */
+	[0x27]         = { KGENOME_CELL_MOVZX, MF_L, 4 },   /* lwu (MIPS64) */
+	[0x28]         = { KGENOME_CELL_MOV,   MF_S, 1 },   /* sb */
+	[0x29]         = { KGENOME_CELL_MOV,   MF_S, 2 },   /* sh */
+	[0x2a]         = { KGENOME_CELL_OTHER, MF_S, 4 },   /* swl */
+	[0x2b]         = { KGENOME_CELL_MOV,   MF_S, 4 },   /* sw */
+	[0x2c]         = { KGENOME_CELL_OTHER, MF_S, 8 },   /* sdl */
+	[0x2d]         = { KGENOME_CELL_OTHER, MF_S, 8 },   /* sdr */
+	[0x2e]         = { KGENOME_CELL_OTHER, MF_S, 4 },   /* swr */
+	[0x30]         = { KGENOME_CELL_MOV,   MF_L, 4 },   /* ll  */
+	[0x34]         = { KGENOME_CELL_MOV,   MF_L, 8 },   /* lld */
+	[0x37]         = { KGENOME_CELL_MOV,   MF_L, 8 },   /* ld  */
+	[0x38]         = { KGENOME_CELL_MOV,   MF_SC, 4 },  /* sc  */
+	[0x3c]         = { KGENOME_CELL_MOV,   MF_SC, 8 },  /* scd */
+	[0x3f]         = { KGENOME_CELL_MOV,   MF_S, 8 },   /* sd  */
+	/* not modelled: the coprocessor loads and stores (lwc1/ldc1/swc1/sdc1 ...) move a floating-point register, which no reader of this form tracks */
 };
 
 /* SPECIAL, on the six-bit function field. */
@@ -127,7 +158,18 @@ static const uint8_t g_special[64] = {
 	[0x26] = KGENOME_CELL_XOR, [0x27] = KGENOME_CELL_NOT,
 	[0x00] = KGENOME_CELL_SHL, [0x02] = KGENOME_CELL_SHR, [0x03] = KGENOME_CELL_SAR,
 	[0x2a] = KGENOME_CELL_CMP, [0x2b] = KGENOME_CELL_CMP,
+	/* MIPS64 (FIXP1 F2): the doubleword sums and the doubleword shifts, which build a 64-bit address (lui; daddiu; dsll; daddiu) */
+	[0x2c] = KGENOME_CELL_ADD, [0x2d] = KGENOME_CELL_ADD,   /* dadd daddu */
+	[0x2e] = KGENOME_CELL_SUB, [0x2f] = KGENOME_CELL_SUB,   /* dsub dsubu */
+	[0x38] = KGENOME_CELL_SHL, [0x3a] = KGENOME_CELL_SHR, [0x3b] = KGENOME_CELL_SAR,         /* dsll dsrl dsra */
+	[0x3c] = KGENOME_CELL_SHL, [0x3e] = KGENOME_CELL_SHR, [0x3f] = KGENOME_CELL_SAR,         /* dsll32 dsrl32 dsra32: sa + 32 */
 };
+
+/* A shift by an immediate (sll srl sra, dsll dsrl dsra and the -32 forms): rd <- rt shifted by `sa`; its rs field is zero and not an operand. */
+static int mips_shift_imm(uint32_t fn)
+{
+	return fn == 0x00u || fn == 0x02u || fn == 0x03u || fn == 0x38u || fn == 0x3au || fn == 0x3bu || fn == 0x3cu || fn == 0x3eu || fn == 0x3fu;
+}
 
 uint32_t kgenome_cell_decode_mips(const uint8_t *p, uint32_t n, uint64_t va,
 			 int be, struct kgenome_cell_insn *out)
@@ -178,6 +220,18 @@ uint32_t kgenome_cell_decode_mips(const uint8_t *p, uint32_t n, uint64_t va,
 			out->o[0].flags = KGENOME_CELL_OF_READ;
 			if (out->op == KGENOME_CELL_CALL)
 				out->wmask |= 1ull << 31;   /* ra */
+		} else if (mips_shift_imm(fn)) {
+			out->n_op = 3u;
+			out->o[0].kind = KGENOME_CELL_O_REG;
+			out->o[0].reg = (uint8_t)rd;
+			out->o[0].flags = KGENOME_CELL_OF_WRITE;
+			out->o[1].kind = KGENOME_CELL_O_REG;
+			out->o[1].reg = (uint8_t)rt;
+			out->o[1].flags = KGENOME_CELL_OF_READ;
+			out->o[2].kind = KGENOME_CELL_O_IMM;
+			out->o[2].imm = ((x >> 6) & 31u) + (fn >= 0x3cu ? 32u : 0u);
+			if (rd)
+				out->wmask |= 1ull << rd;
 		} else if (out->op != KGENOME_CELL_SYSCALL && out->op != KGENOME_CELL_INT) {
 			out->n_op = 3u;
 			out->o[0].kind = KGENOME_CELL_O_REG;
@@ -302,6 +356,34 @@ uint32_t kgenome_cell_decode_mips(const uint8_t *p, uint32_t n, uint64_t va,
 				  ? (x & 0xffffu)
 				  : (uint64_t)(int64_t)(int16_t)(x & 0xffffu);
 		if (rt)
+			out->wmask |= 1ull << rt;
+		break;
+	case MF_L:
+	case MF_LP:
+		out->n_op = 2u;
+		out->o[0].kind = KGENOME_CELL_O_REG;
+		out->o[0].reg = (uint8_t)rt;
+		out->o[0].flags = m->form == MF_LP ? KGENOME_CELL_OF_WRITE | KGENOME_CELL_OF_READ : KGENOME_CELL_OF_WRITE;
+		out->o[1].kind = KGENOME_CELL_O_MEM;
+		out->o[1].reg = (uint8_t)rs;
+		out->o[1].disp = (int64_t)(int16_t)(x & 0xffffu);
+		out->o[1].size = m->size;
+		out->o[1].flags = KGENOME_CELL_OF_READ;
+		if (rt)
+			out->wmask |= 1ull << rt;
+		break;
+	case MF_S:
+	case MF_SC:
+		out->n_op = 2u;
+		out->o[0].kind = KGENOME_CELL_O_MEM;
+		out->o[0].reg = (uint8_t)rs;
+		out->o[0].disp = (int64_t)(int16_t)(x & 0xffffu);
+		out->o[0].size = m->size;
+		out->o[0].flags = KGENOME_CELL_OF_WRITE;
+		out->o[1].kind = KGENOME_CELL_O_REG;
+		out->o[1].reg = (uint8_t)rt;
+		out->o[1].flags = KGENOME_CELL_OF_READ;
+		if (m->form == MF_SC && rt)
 			out->wmask |= 1ull << rt;
 		break;
 	default:

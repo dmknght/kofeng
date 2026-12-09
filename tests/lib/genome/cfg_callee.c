@@ -1,6 +1,6 @@
 /*
  * genome / cfg_callee - the facts a graph carries about its calls, and the SECOND signature over the callees' identities
- * (celllysis/cfg.h: kgenome_cfg_callee_src, kgenome_cfg_call, KGENOME_CFG_P_*, kgenome_cfg_pct_callee, KGENOME_CFG_ANCHOR_CALLEES).
+ * (celllysis/cfg.h: kgenome_cfg_call, KGENOME_CFG_P_*, kgenome_cfg_pct_callee, KGENOME_CFG_ANCHOR_CALLEES).
  *
  * The identities here are SYNTHETIC numbers the test's callback makes up: the lib stores them, never computes or interprets one.
  *   FACTS       one record per call or syscall instruction of a reachable block, in instruction order, with the kind the lib reads
@@ -19,43 +19,40 @@
 struct ids {
 	uint64_t id[256];
 	uint8_t  kind[256];
-	uint32_t n, seen;
-	uint32_t insn_seen[256];
+	uint32_t n;
 };
 
-static uint64_t id_of(void *user, uint32_t insn, const struct kgenome_cell_insn *in, uint8_t *kind)
+/* (E19) The caller's identities, written on the graph's call records in instruction order (the lib stores them, never computes one). The callback that asked
+ * the caller per call (kgenome_cfg_callee_src) went with kgenome_cfg_build, its one request; the graph is the walk's and its records are plain data. A kind
+ * of 0 leaves the lib's reading. */
+static void ids_apply(const struct ids *ids, struct kgenome_cfg *cg)
 {
-	struct ids *c = user;
-	const uint32_t k = c->seen++;
+	uint32_t k, b;
 
-	(void)in;
-	if (k < 256)
-		c->insn_seen[k] = insn;
-	if (k >= c->n)
-		return 0;
-	*kind = c->kind[k];
-	return c->id[k];
+	for (k = 0; k < cg->n_call && k < ids->n; k++) {
+		cg->call[k].id = ids->id[k];
+		if (ids->kind[k])
+			cg->call[k].kind = ids->kind[k];
+	}
+	for (b = 0; b < cg->n_all; b++) {
+		cg->b[b].call_kinds = 0;
+		for (k = cg->b[b].call_first; k < cg->b[b].call_first + cg->b[b].n_call; k++)
+			cg->b[b].call_kinds |= (uint8_t)(1u << (cg->call[k].kind & 7u));
+	}
 }
 
-/* Build `g` (x86-64) with the callee callback; returns the decoded array (free it). */
+/* Build `g` (x86-64) as the walk cuts it, with the caller's identities; returns the decoded array (free it). */
 static struct kgenome_cell_insn *build_with(const struct gspec *g, struct ids *ids, struct kgenome_cfg *cg)
 {
 	struct prog p;
 	struct blob x;
 	struct kgenome_cell_insn *in = NULL;
-	struct kgenome_cfg_req rq;
-	uint32_t n;
 
 	gspec_prog(g, &p, NULL);
 	CK(blob_make(&ISAS[0], &p, 0x1000, &x));
-	n = blob_decode(&ISAS[0], &x, &in);
-	memset(&rq, 0, sizeof rq);
-	rq.in = in; rq.n_in = n; rq.arch = ISAS[0].arch; rq.va_lo = x.va0; rq.va_hi = x.va0 + x.len;
-	rq.callee.id_of = ids ? id_of : NULL;
-	rq.callee.user = ids;
+	CK(blob_cfg(&ISAS[0], &p, &x, &in, cg) == KGENOME_OK);
 	if (ids)
-		ids->seen = 0;
-	CK(kgenome_cfg_build(&rq, cg) == KGENOME_OK);
+		ids_apply(ids, cg);
 	blob_free(&x);
 	prog_free(&p);
 	return in;
@@ -92,47 +89,32 @@ static void shaped(struct gspec *g, uint32_t seed, uint32_t calls)
 
 static void facts(void)
 {
-	/* nop; call rel; call *rax; syscall; nop; ret ; plus an unreachable block with a call */
-	static const uint8_t code[] = { 0x90, 0xe8, 0, 0, 0, 0, 0xff, 0xd0, 0x0f, 0x05, 0x90, 0xc3, /* unreachable: */ 0xe8, 0, 0, 0, 0, 0xc3 };
-	struct kgenome_cell_insn in[16];
-	struct kgenome_cfg_req rq;
+	/* nop; call far; call *rax; syscall; nop; ret ; plus an unreachable block with a call */
+	static const uint8_t code[] = { 0x90, 0xe8, 0, 0x10, 0, 0, 0xff, 0xd0, 0x0f, 0x05, 0x90, 0xc3, /* unreachable: */ 0xe8, 0, 0x10, 0, 0, 0xc3 };
 	struct kgenome_cfg g;
+	struct ck_walk w;
 	struct ids ids;
-	uint32_t pos = 0, n = 0;
 
-	while (pos < sizeof code) {
-		const uint32_t l = kgenome_cell_decode(KGENOME_ARCH_X86_64, 0, code + pos, (uint32_t)sizeof code - pos, 0x1000 + pos, &in[n]);
-
-		CK(l != 0);
-		in[n].at = pos;
-		n++;
-		pos += l;
-	}
-	memset(&rq, 0, sizeof rq);
-	rq.in = in; rq.n_in = n; rq.arch = KGENOME_ARCH_X86_64; rq.va_lo = 0x1000; rq.va_hi = 0x1000 + sizeof code;
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-	CK(g.n_all == 2 && g.n_blk == 1);
-	CK(g.n_call == 3 && g.b[0].n_call == 3 && g.b[0].call_first == 0 && g.b[1].n_call == 0 && g.b[1].call_kinds == 0);
-	CK(g.call[0].insn == 1 && g.call[1].insn == 2 && g.call[2].insn == 3);
-	CK(g.call[0].kind == KGENOME_CFG_CK_DIRECT && g.call[1].kind == KGENOME_CFG_CK_INDIRECT && g.call[2].kind == KGENOME_CFG_CK_SYSCALL);
-	CK(g.call[0].id == 0 && g.call[1].id == 0 && g.call[2].id == 0);
-	kgenome_cfg_free(&g, NULL);
-	CK(g.call == NULL && g.n_call == 0);
-	/* the caller's identities and kinds: asked once per call of a REACHABLE block, in order; kind 0 leaves the lib's reading */
+	CK(ck_walk_cfg(KGENOME_ARCH_X86_64, 0, code, sizeof code, 0x1000, 0, &w, &g) == KGENOME_OK);
+	/* FLIPPED (E19): the unreachable block is not decoded (owner D3): one block, was two (the second with no call record) */
+	CK(g.n_all == 1 && g.n_blk == 1);
+	CK(g.n_call == 3 && g.b[0].n_call == 3 && g.b[0].call_first == 0);
+	CK(g.n_call == 3 && g.call[0].insn == 1 && g.call[1].insn == 2 && g.call[2].insn == 3);
+	CK(g.n_call == 3 && g.call[0].kind == KGENOME_CFG_CK_DIRECT && g.call[1].kind == KGENOME_CFG_CK_INDIRECT && g.call[2].kind == KGENOME_CFG_CK_SYSCALL);
+	CK(g.n_call == 3 && g.call[0].id == 0 && g.call[1].id == 0 && g.call[2].id == 0);
+	/* the caller's identities and kinds, in instruction order; kind 0 leaves the lib's reading. (E19) The rows "asked once per call of a REACHABLE block,
+	 * in order" were of the per-call callback, gone with kgenome_cfg_build */
 	memset(&ids, 0, sizeof ids);
 	ids.n = 3; ids.id[0] = 0xaaaa; ids.kind[0] = KGENOME_CFG_CK_IMPORT; ids.id[1] = 0xbbbb; ids.kind[1] = 0; ids.id[2] = 59; ids.kind[2] = 0;
-	rq.callee.id_of = id_of; rq.callee.user = &ids;
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK);
-	CK(ids.seen == 3 && ids.insn_seen[0] == 1 && ids.insn_seen[1] == 2 && ids.insn_seen[2] == 3);
-	CK(g.call[0].id == 0xaaaa && g.call[0].kind == KGENOME_CFG_CK_IMPORT);
-	CK(g.call[1].id == 0xbbbb && g.call[1].kind == KGENOME_CFG_CK_INDIRECT && g.call[2].id == 59 && g.call[2].kind == KGENOME_CFG_CK_SYSCALL);
-	CK(g.b[0].call_kinds == ((1u << KGENOME_CFG_CK_IMPORT) | (1u << KGENOME_CFG_CK_INDIRECT) | (1u << KGENOME_CFG_CK_SYSCALL)));
+	if (g.n_call == 3) {
+		ids_apply(&ids, &g);
+		CK(g.call[0].id == 0xaaaa && g.call[0].kind == KGENOME_CFG_CK_IMPORT);
+		CK(g.call[1].id == 0xbbbb && g.call[1].kind == KGENOME_CFG_CK_INDIRECT && g.call[2].id == 59 && g.call[2].kind == KGENOME_CFG_CK_SYSCALL);
+		CK(g.b[0].call_kinds == ((1u << KGENOME_CFG_CK_IMPORT) | (1u << KGENOME_CFG_CK_INDIRECT) | (1u << KGENOME_CFG_CK_SYSCALL)));
+	}
 	kgenome_cfg_free(&g, NULL);
-	/* a kind the enum does not have is stored and cannot index outside the byte */
-	ids.kind[0] = 255;
-	ids.seen = 0;
-	CK(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.call[0].kind == 255);
-	kgenome_cfg_free(&g, NULL);
+	CK(g.call == NULL && g.n_call == 0);
+	ck_walk_free(&w);
 }
 
 static void default_is_struct_only(void)
@@ -306,14 +288,14 @@ static void reachable_only(void)
 	}
 	in = build_with(&g, &ids, &cg);
 	CK(sign_pol(&cg, KGENOME_CFG_P_CALLEES, &a) == KGENOME_OK && a.n_cid == 6);
-	CK(ids.seen == 6);
+	CK(cg.n_call == 6);
 	kgenome_cfg_free(&cg, NULL); free(in);
-	/* an unreachable block with calls at the end: neither asked for nor scored */
+	/* an unreachable block with calls at the end: not scored. FLIPPED (E19): not decoded either (owner D3): n_all 14, was 15 */
 	h = g;
 	h.kind[13] = G_EXIT;
 	h.nb = 15; h.kind[14] = G_EXIT; h.calls[14] = 5; h.pad[14] = 0;
 	in = build_with(&h, &ids, &cg);
-	CK(cg.n_all == 15 && cg.n_blk == 14 && ids.seen == 6 && cg.n_call == 6);
+	CK(cg.n_all == 14 && cg.n_blk == 14 && cg.n_call == 6);
 	CK(sign_pol(&cg, KGENOME_CFG_P_CALLEES, &b) == KGENOME_OK && b.ccanon == a.ccanon && kgenome_cfg_pct_callee(&a, &b) == 100u);
 	kgenome_cfg_free(&cg, NULL); free(in);
 }
@@ -410,32 +392,36 @@ static void resources(void)
 		CKM(N == 1 ? st == KGENOME_NOMEM && s.n_key == 0 : st == KGENOME_OK, "N=%u: status %d", N, (int)st);
 		CK(c.live == 0);
 	}
-	/* the graph's own allocations: the calls table is the third, and refusing it frees the first two */
+	/* the graph's own allocations (the layout, kgenome_cfg_of_obj): the calls table is the third, and refusing it frees the first two */
 	{
 		struct prog p;
 		struct blob x;
 		struct kgenome_cell_insn *in2 = NULL;
+		struct kgenome_cfg g0;
+		struct ck_walk w;
 		uint32_t n;
 
 		gspec_prog(&g, &p, NULL);
 		CK(blob_make(&ISAS[0], &p, 0x1000, &x));
 		n = blob_decode(&ISAS[0], &x, &in2);
+		CK(ck_walk_cfg(ISAS[0].arch, 0, x.b, x.len, x.va0, 0, &w, &g0) == KGENOME_OK);
+		kgenome_cfg_free(&g0, NULL);
 		for (N = 1; N <= 4; N++) {
-			struct kgenome_cfg_req rq;
 			struct kgenome_cfg g2;
 			struct counting c = { 0 };
+			const struct kgenome_cfg_mem mem = COUNTING_MEM(&c);
 
 			c.fail_at = N;
-			memset(&rq, 0, sizeof rq);
-			rq.in = in2; rq.n_in = n; rq.arch = ISAS[0].arch; rq.va_lo = x.va0; rq.va_hi = x.va0 + x.len; rq.mem = (struct kgenome_cfg_mem)COUNTING_MEM(&c);
 			{
-				const enum kgenome_status st = kgenome_cfg_build(&rq, &g2);
+				const enum kgenome_status st = kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = &w.g, .blk = w.fb, .n_blk = w.n_fb, .in = in2,
+															    .n_in = n, .arch = ISAS[0].arch, .va_lo = x.va0, .mem = mem }, &g2);
 
 				CKM(N <= 3 ? st == KGENOME_NOMEM && g2.b == NULL && g2.call == NULL : st == KGENOME_OK, "build N=%u: status %d", N, (int)st);
-				kgenome_cfg_free(&g2, &rq.mem);
+				kgenome_cfg_free(&g2, &mem);
 				CKM(c.live == 0, "build N=%u: %lld bytes live", N, (long long)c.live);
 			}
 		}
+		ck_walk_free(&w);
 		free(in2); blob_free(&x); prog_free(&p);
 	}
 	kgenome_cfg_free(&cg, NULL);

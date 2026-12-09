@@ -519,26 +519,22 @@ static void run_resolver_in(struct kgenome_diag_apihash_set *a, const struct kge
 }
 
 /*
- * The import table is the caller's when it is of this buffer, and built here for this run when it is not;
- * a table that was cut (thunk budget, memory) is a run that found fewer calls, and says so in the product.
+ * The import table is the object's ONE table, made by its owner from these bytes and handed over; this run never
+ * builds one (PIPE-2, 2026-12-06: it built its own whenever the caller's was missing or of other bytes). Without
+ * it the resolver is not run and the product says why (BAD_INPUT): a missing input, not "nothing resolved". A
+ * table that was cut (thunk budget, memory) is a run that found fewer calls, and says so in the product.
  */
 static void run_resolver(struct kgenome_diag_apihash_set *a, const struct kgenome_obj *obj,
 			 const uint8_t *base, uint64_t size,
 			 const struct kgenome_pe_imptab *imports,
 			 const struct kgenome_budget *bud, struct kgenome_emu_unp_kept *keep)
 {
-	struct kgenome_pe_imptab own;
-	enum kgenome_status own_st = KGENOME_OK;
-
-	memset(&own, 0, sizeof own);
 	if (!kgenome_pe_imptab_is_of(imports, kof_buf_make(base, size))) {
-		kgenome_pe_imptab_build(kof_buf_make(base, size), kgenome_obj_pe(obj), &own);
-		own_st = own.status;
-		imports = &own;
+		a->status = kgenome_status_merge(a->status, KGENOME_BAD_INPUT);
+		return;
 	}
 	run_resolver_in(a, obj, base, size, imports, bud, keep);
-	a->status = kgenome_status_merge(a->status, own_st);
-	kgenome_pe_imptab_free(&own);
+	a->status = kgenome_status_merge(a->status, imports->status);
 }
 
 struct kgenome_diag_apihash_set *kgenome_diag_apihash_run(const struct kgenome_obj *obj,

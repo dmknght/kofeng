@@ -45,6 +45,21 @@
 #include "../../libkofeng/analyzers/lineageview.h"
 #include "view_rel.h"
 
+/*
+ * ONE WALK FOR THE CFG DIALOG (E28; owner: "chỉ đi 1 lần, decode 1 lần"): kof_cfgview_build on an object the walk reads makes the object's walk ONCE - the
+ * signing reads its blocks and trace, and the syscall names read the code map made in the same making. E26 made a second walk for the code map
+ * (calls_make handed kgenome_codemap_build no walk, so the map made its own): RED on the E26/E27 tree (2 walks for cv_small, which holds a syscall). Old
+ * tests missed it: (c) the rows checked the names, never how many walks made them. Counted by wrapping kgenome_diag_walk_new (UNIT_LIBS_cfg_view_scene).
+ */
+static unsigned n_walk_new;
+struct kgenome_diag_walk *__real_kgenome_diag_walk_new(void);
+struct kgenome_diag_walk *__wrap_kgenome_diag_walk_new(void);
+struct kgenome_diag_walk *__wrap_kgenome_diag_walk_new(void)
+{
+	n_walk_new++;
+	return __real_kgenome_diag_walk_new();
+}
+
 /* A row as text: the Overview rows carry the colours of kv_cfgbody_text_attr as the Graph rows carry theirs; the pins below read the words. */
 static void plain(char *row)
 {
@@ -384,7 +399,7 @@ static int obj_open(struct obj *o, uint8_t *bytes, uint64_t n)
 	const struct kof_parser *pl;
 	uint32_t np, i;
 	kof_buf buf = kof_buf_make(bytes, n);
-	struct kgenome_obj g;
+	const struct kgenome_obj *g;
 
 	memset(o, 0, sizeof *o);
 	o->bytes = bytes;
@@ -402,10 +417,10 @@ static int obj_open(struct obj *o, uint8_t *bytes, uint64_t n)
 	}
 	if (!o->view)
 		return 0;
-	kof_genome_obj(&o->ctx, &g);
-	kgenome_diag_funcs_of(&g, bytes, n, &o->fs);
+	g = &(&o->ctx)->obj;
+	kgenome_diag_funcs_of(g, bytes, n, &o->fs);
 	o->sym = malloc(KOF_SYM_MAX_BYTES);
-	o->sym_n = o->sym ? kof_syms_build(o->ctx.format, bytes, n, o->view, o->sym, KOF_SYM_MAX_BYTES) : 0;
+	o->sym_n = o->sym ? kof_syms_build(&(const struct kof_syms_req){ .format = o->ctx.format, .subtype = o->ctx.subtype, .data = bytes, .data_n = n, .info = o->view }, o->sym, KOF_SYM_MAX_BYTES) : 0;
 	return 1;
 }
 
@@ -792,7 +807,9 @@ static void multi_range(void)
 	request(&rq, &o, f1->off, f1->len);
 	rq.funcs = &fs2;
 	CK(kof_cfgview_build(&rq, &v) == 1);
-	CKM(n1 && n3 && v.n_insn == n1 + n3, "CFGX-D1: a function of two ranges reads %u instructions, its ranges %u + %u", v.n_insn, n1, n3);
+	/* FLIP E16 (2026-12-08; owner: "function chính là object block"): a function is the walk's entry and the blocks it owns; a further range the TABLE gives it
+	 * (a hand-made one here, onto another function of the walk) is not its, so the dialog reads the first range's function alone */
+	CKM(n1 && n3 && v.n_insn == n1, "CFGX-D1: a function the table gives a second range reads %u instructions, its own %u (+ %u not its)", v.n_insn, n1, n3);
 	kof_cfgview_free(&v);
 out:
 	obj_close(&o);
@@ -876,7 +893,12 @@ static void self_test(void)
 	 * the 4 blocks and the 2 calls that are no system call (owner, 2026-11-30: a call is part of the shape), so 6 keys. */
 	request(&rq, &o, f[0]->off, f[0]->len);
 	rq.anchor_min = 1;
-	CK(kof_cfgview_build(&rq, &v) == 1);
+	{
+		const unsigned w0 = n_walk_new;
+
+		CK(kof_cfgview_build(&rq, &v) == 1);
+		CKM(n_walk_new - w0 == 1u, "cv_small: %u walks made for one view", n_walk_new - w0);
+	}
 	CKM(v.view.n_blk == 4 && v.anchor_pass && v.view.n_key == 6 && strstr(v.text, "anchor") == NULL && strstr(v.text, "canon") == NULL && strstr(v.text, "status=") == NULL, "cv_small: %u blocks", v.view.n_blk);
 	CKM(v.n_call == 3, "cv_small: %u calls", v.n_call);
 	if (v.n_call == 3) {

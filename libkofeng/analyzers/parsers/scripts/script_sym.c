@@ -55,9 +55,9 @@ uint32_t kof_script_syms_with(kof_script_names_fn feed, void *feed_user, uint8_t
 	return kof_symw_end(&w);
 }
 
-uint32_t kof_script_syms(kof_buf b, const struct kof_script_info *info, uint8_t *out, uint32_t cap)
+uint32_t kof_script_syms(kof_buf b, uint8_t lang, uint8_t *out, uint32_t cap)
 {
-	struct scan_feed f = { b, info ? kof_script_textual_lang(info->kind) : 0u };
+	struct scan_feed f = { b, kof_script_textual_lang(lang) };
 
 	return kof_script_syms_with(b.p && b.n && f.lang ? feed_scan : NULL, &f, out, cap);
 }

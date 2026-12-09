@@ -82,6 +82,11 @@
  * Printable only, for the reason elf_sym.c gives: the field is compared
  * against text in a rule, and a control byte from a hostile name table would
  * end a pattern early or, worse, match one. Returns the length written.
+ *
+ * TODO(owner): the spelling of a byte outside 0x20..0x7e. Default implemented (unchanged): '?'. Open: a hex escape `\xNN` in its
+ * place (owner, 2026-12-06: "tôi nghĩ để hex escape cũng được nhưng phải xác nhận"). Decided, no anomaly for an unusual name
+ * (control bytes, UTF-8, empty; owner: "không tính anomalies cho tên symbol lạ (có utf8)"). Bytes >= 0x80 are legal UTF-8 in
+ * names (GCC >= 10, Clang, Rust, Go, Swift) and are not control bytes; today they are spelled '?' too, so a UTF-8 name loses them.
  */
 static uint32_t name_at(kof_buf f, uint64_t off, char *out, uint32_t cap)
 {
@@ -459,6 +464,9 @@ uint32_t kof_pe_syms_add_imports(uint8_t *blk, uint32_t n_bytes, uint32_t cap,
 		blk[KOF_SYM_H_TRUNC] |= KOF_SYM_TRUNC_ROOM;
 		return n_bytes;
 	}
+	/* TODO(fix_pipe P8, 2026-12-06, P4-SYMBOL C5): a copy of the whole block per call, and sym_declared calls once per import reported after
+	 * the build (O(n^2)). The layout makes the input go somewhere else (imports are inserted before the exports, the pool in record order),
+	 * so the most it can become is a second kept buffer, swapped. 0 calls on the 5 fix_pipe corpora (M: no module in bases/ reports one). */
 	old = malloc(n_bytes);
 	if (!old) {
 		blk[KOF_SYM_H_TRUNC] |= KOF_SYM_TRUNC_ROOM;

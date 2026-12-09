@@ -134,10 +134,10 @@ int bar_shown(struct view *v, int i)
 		if (!ob->fmt)
 			return 1;
 		{
-			struct kgenome_obj g;
+			const struct kgenome_obj *g;
 
-			kof_genome_obj(&ob->ctx, &g);
-			return kgenome_disasm_level_obj(&g) != KGENOME_DISASM_NONE;
+			g = &(&ob->ctx)->obj;
+			return kgenome_disasm_level_obj(g) != KGENOME_DISASM_NONE;
 		}
 	}
 case BI_UNPACKER: {

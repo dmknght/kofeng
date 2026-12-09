@@ -63,19 +63,144 @@ static void collect(void *user, const struct kgenome_cell_insn *in)
 	}
 }
 
+/*
+ * THE RANGES OF A FUNCTION OF THE TABLE, from its entry on (moved here from the frame, deleted E17, unchanged): `rq` names the entry's range [off, off + n) at `va`;
+ * when the table holds a function that starts there with that length and has further ranges, each range at or above the entry is handed to `visit` too, in address
+ * order, at va + (its offset - off). LIMIT (the frame's): a range below the entry is not read.
+ */
+typedef void (*lin_range_visit)(void *user, const struct kgenome_diag_code_req *q);
+
+static void lin_ranges(const struct kgenome_diag_code_req *rq, const struct kgenome_func_set *fs, lin_range_visit visit, void *user)
+{
+	const uint32_t fi = fs ? kgenome_funcs_start(fs, rq->off) : KGENOME_FUNCS_NONE;
+	const uint32_t nr = fi != KGENOME_FUNCS_NONE && fs->v[fi].len == rq->n ? kgenome_funcs_n_ranges(fs, fi) : 1u;
+	uint64_t end = rq->off + rq->n;
+	uint32_t k;
+
+	visit(user, rq);
+	for (k = 1; k < nr; k++) {
+		const struct kgenome_func_range r = kgenome_funcs_range(fs, fi, k);
+		struct kgenome_diag_code_req q = *rq;
+
+		if (r.fn != fi || r.off < end || !r.len || r.off >= rq->size || r.len > rq->size - r.off)
+			continue;               /* below the entry or overlapping what was read, or not in the object */
+		q.off = r.off;
+		q.n = r.len;
+		q.va = rq->va + (r.off - rq->off);
+		visit(user, &q);
+		end = r.off + r.len;
+	}
+}
+
+static void lin_run(void *user, const struct kgenome_diag_code_req *q)
+{
+	(void)user;
+	kgenome_diag_code_run(q);
+}
+
 int kgenome_lineage_decode(struct kgenome_lineage *L, const struct kgenome_lineage_fn *f)
 {
 	L->n_in = 0;
 	L->n_skip = 0;
-	/* every range of the function from its entry on, as the frame reads it (the two arrays are compared: kgenome_frame_code_run is the one reader of both) */
-	/* KNOWN DEFECT CS-2 (2026-10-30, M) [sev M]: kgenome_lineage_decode decodes the whole extent linearly, so literal pools, padding and jump-table data become instructions and leaders() makes blocks of them.
-	 * Trigger: a function with an inline pool or trailing data (ARM, x86-64, MIPS). Effect: blocks with no incoming edge: 13% of ARM, 10.9% of x86-64, 2.3% of MIPS; 2088 UD on ARM; every signature built on them is polluted.
-	 * Reproducer: /mnt/games/normtest/briefs/cfg_decision.md (section EVIDENCE) and /mnt/games/normtest/fix_cfg_survey/h/cfgsv.c.
-	 * Fix: build blocks from the entry only (reachable blocks): the cfg builder lifted from this unit; this comment goes with the swap (CS-3). */
-	(void)kgenome_frame_code_run(&(const struct kgenome_diag_code_req){
+	/* every range of the function from its entry on */
+	/* (CS-2, fixed 2026-12-07 by BLOCK step 2: bytes a linear read takes for instructions - a literal pool, padding - are no block of the graph, which is the walk's
+	 * blocks of the function; an instruction no block holds is read and never stepped) */
+	/* KNOWN DEFECT E17-LIN-DECODE (2026-12-08, R) [sev M]: the lineage reads its function's instructions itself (function TABLE extent and ranges) through
+	 * kgenome_diag_code_run; since E29 the walk keeps no trace after the making, so every offset it reads is decoded again (it kept 19.1 MB alive on 019), and
+	 * bytes no block of the function holds are read and never stepped. Trigger: any lineage solve. Effect: a second decode (corp300 sigs, e16/e29 hist);
+	 * said by L->dec and the [lineage] DEBUG line (kgenome_diag_run_lineage). Reproducer: e16/cnt.sh hist. Fix: the solve runs on each group's
+	 * instructions in hand when the in-walk groups exist (E29-HELD-OBJECT); out of scope now, owner 2026-12-08 "đoạn lineage chưa đụng vào". */
+	lin_ranges(&(const struct kgenome_diag_code_req){
 		.obj = L->obj, .base = L->base, .size = L->size, .off = f->off, .n = f->len, .va = f->va,
-		.fn = collect, .user = L, .wk = L->wk }, L->fs, NULL);
+		.fn = collect, .user = L, .wk = L->wk, .st = &L->dec }, L->fs, lin_run, NULL);
 	return !L->halt;
+}
+
+/* ---- the function's walk blocks (the frame's rule, E17) ---- */
+
+struct lin_own {
+	struct kgenome_lineage *L;
+	const struct kgenome_cfg_obj *g;
+	uint32_t owner;
+	uint32_t *v, n, cap;
+	int refused;
+};
+
+/* The walk's blocks that start inside one range, owned by the function's owner and whole inside the range, in address order. */
+static void own_range(void *user, const struct kgenome_diag_code_req *q)
+{
+	struct lin_own *o = user;
+	const struct kgenome_cfg_obj *g = o->g;
+	uint32_t lo = 0, hi = g->n_b;
+
+	while (lo < hi) {
+		const uint32_t mid = lo + (hi - lo) / 2u;
+
+		if (g->b[mid].off < q->off)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
+	for (; lo < g->n_b && g->b[lo].off - q->off < q->n && !o->refused; lo++) {
+		if (g->b[lo].fn != o->owner || g->b[lo].len > q->n - (g->b[lo].off - q->off))
+			continue;
+		if (o->n == o->cap) {
+			const uint32_t nc = o->cap ? o->cap * 2u : 64u;
+			uint32_t *nv;
+
+			if (!kgenome_lineage_charge(o->L, (uint64_t)(nc - o->cap) * sizeof *nv)) {
+				o->refused = 1;
+				return;
+			}
+			if (!(nv = realloc(o->v, (size_t)nc * sizeof *nv))) {
+				kgenome_lineage_uncharge(o->L, (uint64_t)(nc - o->cap) * sizeof *nv);
+				kgenome_diag_note(o->L->s, KGENOME_NOMEM);
+				o->refused = 1;
+				return;
+			}
+			o->v = nv;
+			o->cap = nc;
+		}
+		o->v[o->n++] = lo;
+	}
+}
+
+uint32_t *kgenome_lineage_blocks(struct kgenome_lineage *L, const struct kgenome_lineage_fn *f, uint32_t *n)
+{
+	const struct kgenome_cfg_obj *g = kgenome_diag_walk_is_of(L->wk, L->base, L->size) ? kgenome_diag_walk_blocks(L->wk) : NULL;
+	struct lin_own o;
+	uint32_t e = KGENOME_CFG_NONE;
+
+	*n = 0;
+	if (g && g->fn_made && g->fn_status != KGENOME_OK) {
+		kgenome_diag_note(L->s, g->fn_status);  /* the owners could not be made (their working arrays were refused): no block names its function, said */
+		return NULL;
+	}
+	if (g && g->fn_made)
+		e = kgenome_cfg_obj_block_at(g, f->off);
+	if (e == KGENOME_CFG_NONE || g->b[e].off != f->off || g->b[e].fn == KGENOME_CFG_NONE)
+		return NULL;            /* no block of the walk here (not code the walk read, or no walk): no graph */
+	memset(&o, 0, sizeof o);
+	o.L = L;
+	o.g = g;
+	o.owner = g->b[e].fn;
+	lin_ranges(&(const struct kgenome_diag_code_req){ .obj = L->obj, .base = L->base, .size = L->size, .off = f->off, .n = f->len, .va = f->va }, L->fs, own_range, &o);
+	if (o.refused || !o.n) {
+		kgenome_lineage_blocks_free(L, o.v, o.cap);
+		return NULL;
+	}
+	if (o.cap > o.n)
+		kgenome_lineage_uncharge(L, (uint64_t)(o.cap - o.n) * sizeof *o.v);     /* (the slack's charge: the caller gives back `*n` entries) */
+	*n = o.n;
+	return o.v;
+}
+
+void kgenome_lineage_blocks_free(struct kgenome_lineage *L, uint32_t *fb, uint32_t n)
+{
+	if (!fb)
+		return;
+	free(fb);
+	kgenome_lineage_uncharge(L, (uint64_t)n * sizeof *fb);
 }
 
 /* ---- the sites and what reaches them ---- */
@@ -397,39 +522,8 @@ static void out_ret(struct kgenome_lineage *L, const struct kgenome_lineage_val 
 }
 
 /* ---- the blocks ----
- * The blocks and their successors are the function's FRAME's (phenotype/frame.h: celllysis/cfg.h's graph, built once for the lineage and the signature alike, with the real
- * byte order); what is here is what the fixpoint does over them. The frame is read only. A function that is not an entry of the engine's table has its frame made for this solve
- * and given back at its end, through the lineage's ledger. */
-
-static void *fr_alloc(void *user, size_t n)
-{
-	struct kgenome_lineage *L = user;
-	void *p;
-
-	if (!kgenome_lineage_charge(L, n))
-		return NULL;
-	p = malloc(n);
-	if (!p) {
-		kgenome_lineage_uncharge(L, n);
-		kgenome_diag_note(L->s, KGENOME_NOMEM);
-		L->halt = 1;
-	}
-	return p;
-}
-
-static void fr_release(void *user, void *p, size_t n)
-{
-	if (!p)
-		return;
-	free(p);
-	kgenome_lineage_uncharge(user, n);
-}
-
-void kgenome_lineage_frame_src(struct kgenome_lineage *L, const struct kgenome_func_set *table)
-{
-	L->fsrc = (struct kgenome_frame_src){ .obj = L->obj, .base = L->base, .size = L->size, .fs = table, .wk = L->wk,
-					      .mem = { fr_alloc, fr_release, L }, .facts = 1 };
-}
+ * The blocks and their successors are the walk's blocks of the function laid out over the instructions the solve read (kgenome_lineage_blocks, kgenome_cfg_of_obj: what the
+ * frame was, E17 deleted it); what is here is what the fixpoint does over them. */
 
 /* The block `succ` has a new way in: join the state, and look at it again when it changed. A walk from a
  * seeded entry never joins into a block the function's own entry reached: what it knows is the less
@@ -948,8 +1042,7 @@ void kgenome_lineage_solve(struct kgenome_lineage *L, uint32_t fi, struct kgenom
 	struct kgenome_lineage_cfg g;
 	struct kgenome_lineage_fn fn;
 	const struct kgenome_lineage_fn *f = &fn;
-	struct kgenome_frame own_fr;
-	const struct kgenome_frame *fr;
+	uint32_t *fb = NULL, n_fb = 0;
 	uint32_t b, nb;
 	unsigned nruns = 1, seeded = 0;
 	int ok;
@@ -960,45 +1053,59 @@ void kgenome_lineage_solve(struct kgenome_lineage *L, uint32_t fi, struct kgenom
 	L->nvx = 0;                     /* the token chains of the last solve's values: its summary is published, nothing names them now */
 	if (!kgenome_lineage_fn_get(L, fi, &fn) || !kgenome_lineage_decode(L, &fn) || !L->n_in)
 		return;
-	memset(&own_fr, 0, sizeof own_fr);
 	memset(&g, 0, sizeof g);
-	/* the function's instructions are read: a frame not yet made is made from them and decodes nothing */
-	L->fsrc.pre = &(const struct kgenome_frame_insns){ .v = L->in, .n = L->n_in, .skipped = L->n_skip, .off = f->off, .len = f->len };
-	fr = kgenome_frame_of_extent(L->frames, &L->fsrc, f->off, f->len, &own_fr);
-	L->fsrc.pre = NULL;
-	if (!fr) {
-		L->out = NULL;      /* a refused charge was noted by the ledger, a failed allocation by fr_alloc */
-		return;
-	}
-	if (fr->state != KGENOME_FRAME_OK || fr->n_insn != L->n_in) {
-		/* No graph (undecodable at the entry, no rules, over the allowance): nothing to solve here. A count that differs from the decode just read is a frame
-		 * that is not this function's: said, and not solved. */
-		if (fr->state == KGENOME_FRAME_OK)
-			kgenome_diag_note(L->s, KGENOME_BAD_INPUT);
-		/* (a frame is UNSUPPORTED only for an architecture with no control-flow rules, and the lineage runs on x86 alone: kgenome_diag_run_lineage returns for any other, so no frame state
-		 * of the other kinds - undecodable, over the allowance, no memory - needs a word of its own here: the frame carries its status and the scan's ledger the refusal) */
-		kgenome_frame_release(&own_fr, &L->fsrc.mem);
+	/* THE GRAPH, as the frame made it (E17: the frame deleted): the walk's blocks of the function inside the ranges read, laid out over the instructions just read
+	 * (nothing decoded); no block (undecodable at the entry, no walk) is no graph, as it was */
+	fb = kgenome_lineage_blocks(L, f, &n_fb);
+	if (!fb) {
 		L->out = NULL;
 		return;
 	}
-	/* (a graph made from a decode that stopped short is TRUNCATED, and a function whose bytes only decode in part is the ordinary case and not a limit: nothing to say. The one other way a graph
-	 * is TRUNCATED is an architecture's delay slot or degraded class, which x86 has none of: with `cut` that is every case this stage meets, so there is no word of its own here.) */
-	/* the facts of the blocks: found once for the function, from the instructions just read (a memo of the frame, which the signing never asks for) */
-	if (!kgenome_frame_facts(fr, L->in)) {
-		kgenome_diag_note(L->s, KGENOME_NOMEM);
-		L->halt = 1;
-		kgenome_frame_release(&own_fr, &L->fsrc.mem);
+	{
+		struct kgenome_budget bud;
+		enum kgenome_status st;
+
+		memset(&bud, 0, sizeof bud);
+		bud.max_bytes = 64ull << 20;    /* (one function's graph: the frame's allowance) */
+		st = kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = kgenome_diag_walk_blocks(L->wk), .blk = fb, .n_blk = n_fb, .in = L->in, .n_in = L->n_in,
+										  .arch = L->obj->arch, .va_lo = f->va, .cut = L->n_skip != 0, .budget = &bud }, &g.cfg);
+		if (st != KGENOME_OK && st != KGENOME_TRUNCATED) {
+			/* (as the frame: a refusal said; BAD_INPUT - the instructions read are not the blocks' - and no rules are no graph) */
+			if (st == KGENOME_NOMEM || st == KGENOME_OVER_BUDGET)
+				kgenome_diag_note(L->s, st);
+			kgenome_cfg_free(&g.cfg, NULL);
+			kgenome_lineage_blocks_free(L, fb, n_fb);
+			L->out = NULL;
+			return;
+		}
+	}
+	/* the facts of the blocks, made from the function's instructions in hand (E22: the walk keeps none) */
+	if (!kgenome_lineage_charge(L, (uint64_t)n_fb * sizeof *g.bits)) {
+		kgenome_cfg_free(&g.cfg, NULL);
+		kgenome_lineage_blocks_free(L, fb, n_fb);
 		L->out = NULL;
 		return;
 	}
-	g.fr = fr;
-	g.cfg = fr->cfg;
+	if (!(g.bits = malloc((size_t)n_fb * sizeof *g.bits + 1u)) || !kgenome_diag_fn_bits(&(const struct kgenome_diag_fn_bits_req){ .g = kgenome_diag_walk_blocks(L->wk), .fb = fb, .n = n_fb, .in = L->in, .n_in = L->n_in }, g.bits)) {
+		kgenome_diag_note(L->s, g.bits ? KGENOME_TRUNCATED : KGENOME_NOMEM);
+		if (!g.bits)
+			L->halt = 1;
+		free(g.bits);
+		kgenome_lineage_uncharge(L, (uint64_t)n_fb * sizeof *g.bits);
+		kgenome_cfg_free(&g.cfg, NULL);
+		kgenome_lineage_blocks_free(L, fb, n_fb);
+		L->out = NULL;
+		return;
+	}
+	kgenome_lineage_blocks_free(L, fb, n_fb);
 	nb = g.cfg.n_all;
 	{
 		const uint64_t gc = (uint64_t)nb * (sizeof *g.bs + sizeof *g.wl + 1u + sizeof *g.bpred + sizeof *g.bact);
 
 		if (!kgenome_lineage_charge(L, gc)) {
-			kgenome_frame_release(&own_fr, &L->fsrc.mem);
+			free(g.bits);
+			kgenome_lineage_uncharge(L, (uint64_t)nb * sizeof *g.bits);
+			kgenome_cfg_free(&g.cfg, NULL);
 			L->out = NULL;
 			return;
 		}
@@ -1055,6 +1162,8 @@ void kgenome_lineage_solve(struct kgenome_lineage *L, uint32_t fi, struct kgenom
 		free(g.bact);
 		kgenome_lineage_uncharge(L, gc);
 	}
-	kgenome_frame_release(&own_fr, &L->fsrc.mem);       /* a no-op when the frame is the cache's */
+	free(g.bits);
+	kgenome_lineage_uncharge(L, (uint64_t)nb * sizeof *g.bits);
+	kgenome_cfg_free(&g.cfg, NULL);
 	L->out = NULL;
 }

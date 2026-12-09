@@ -21,6 +21,8 @@
 #include "../../libkofeng/kofcore/kofmod/pe.h"
 #include "../../libkofeng/kofcore/kofmod/script.h"
 #include <celllysis/script_funcs.h>
+#include <phenotype/diag_scan.h>
+#include <phenotype/diag_walk_sig.h>
 #include <textual/textual.h>
 #include "../info_itab.h"
 
@@ -1033,6 +1035,67 @@ static void eval_island_functions(void)
  * 1124 after). Missed because the tests had (a) no line executed: the naming lived in the two tools and no unit test reached
  * it. kof_unit_name is the one decision now; this pins each of its cases on a constructed table.
  */
+/*
+ * THE HOLDER OF A PIECE IS THE WALK'S FUNCTION (E29, E26-UNITNAME-TABLE fixed; design: function = the walk's object block, the table only maps NAMES on the
+ * viewer). A payload of two functions - f0 at 0 (`call f1; ret`, then int3 padding the descent never reads) and f1 at 0x10 - and a TABLE that says one
+ * function covers [0, 0x20) (a symbol whose size runs over its neighbour). A piece at 0x14 is held by f1 in the walk and by f0 in the table. RED on the E28
+ * code (e29/w/red_unitname.log: the row named fcn of 0, the table's holder). Missed because (c): the rows checked a name against a constructed TABLE, never
+ * against the walk the design says decides; no row had a table that disagreed with the walk.
+ */
+static void unit_name_walk(void)
+{
+	static const uint8_t code[0x20] = {
+		0xe8, 0x0b, 0, 0, 0,                    /* 0x00 call 0x10 */
+		0xc3,                                   /* 0x05 ret */
+		0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,     /* 0x06 padding, never reached */
+		0x48, 0x31, 0xc0,                       /* 0x10 xor rax, rax */
+		0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,       /* 0x13 nops */
+		0xc3                                    /* 0x1f ret */
+	};
+	struct kgenome_obj obj;
+	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+	struct kgenome_func v[1];
+	struct kgenome_func_set fs;
+	struct kof_unit_name_req rq;
+	char nm[64], want[64];
+
+	memset(&obj, 0, sizeof obj);
+	obj.format = KGENOME_FMT_NONE;
+	obj.arch = KGENOME_ARCH_X86_64;
+	obj.obj_size = sizeof code;
+	check(wk && kgenome_diag_walk_ensure(wk, &obj, code, sizeof code, 0) == 1, "the payload is walked");
+	memset(v, 0, sizeof v);
+	memset(&fs, 0, sizeof fs);
+	v[0].off = 0;
+	v[0].len = 0x20;
+	fs.v = v;
+	fs.n = 1;
+	memset(&rq, 0, sizeof rq);
+	rq.fs = &fs;
+	rq.format = KOF_FMT_ELF;
+	rq.data = code;
+	rq.data_n = sizeof code;
+#ifndef E29_OLD_API /* (the red run on the E28 code built this row without the member: e29/w/red_unitname.log) */
+	rq.wk = wk;
+#endif
+	rq.len = 4;
+	rq.off = 0x14;
+	kof_fcn_name(0x10, want, sizeof want);
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece is named by the WALK's function that holds it, not the table's (E26-UNITNAME-TABLE)");
+	rq.off = 0x10;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece at the walk function's first byte");
+	rq.off = 0x1f;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece at the walk function's last byte");
+	rq.off = 0x02;
+	kof_fcn_name(0, want, sizeof want);
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece of f0: the table's entry at 0 gives its name");
+	rq.off = 0x08;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "padding no path reached: no walk block holds it, no name (the table's extent covers it)");
+	rq.off = 0x20;
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "one past the code: no name");
+	kgenome_diag_walk_free(wk);
+}
+
 static void unit_names(void)
 {
 	static const uint8_t php[] = "<?php\n$a = 1;\n$b = 2;\n";
@@ -1052,24 +1115,13 @@ static void unit_names(void)
 	memset(&rq, 0, sizeof rq);
 	rq.fs = &fs;
 	rq.format = KOF_FMT_ELF;
-	/* a piece inside the second function, cut by its bytes: the function's name (RED before: empty) */
+	/* (E29, E26-UNITNAME-TABLE fixed) the TABLE no longer says which function holds a piece: with no walk of the bytes there is no holder, so no name
+	 * (these rows named the table's holder before: FLIPPED; the holder rows are unit_name_walk's) */
 	rq.off = 0x240;
 	rq.len = 0x20;
-	kof_fcn_name(0x200, want, sizeof want);
-	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a hashed piece is named by the function that holds it");
-	/* its first byte decides: a piece at the function's start, and one at its last byte */
-	rq.off = 0x200;
-	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece at the function's first byte");
-	rq.off = 0x2ff;
-	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !strcmp(nm, want), "a piece at the function's last byte");
-	/* between the functions and past the last one: no function holds it, no name */
-	rq.off = 0x180;
-	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "a piece no function holds has no name");
-	rq.off = 0x300;
-	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "a piece one past the last function has no name");
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "a piece with no walk has no holder: the table names, it does not hold");
 	rq.fs = NULL;
-	rq.off = 0x240;
-	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "no table, no name");
+	check(kof_unit_name(&rq, nm, sizeof nm) == 0 && !nm[0], "no table, no walk, no name");
 	/* a function's own unit: its own name, whatever the table says */
 	rq.fs = &fs;
 	rq.first = &v[0];
@@ -1098,6 +1150,7 @@ int main(void)
 	script_block_naming();
 	eval_island_functions();
 	unit_names();
+	unit_name_walk();
 	if (failures) {
 		printf("mutation units: %d failure(s)\n", failures);
 		return 1;

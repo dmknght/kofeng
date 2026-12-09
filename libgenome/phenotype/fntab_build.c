@@ -245,6 +245,15 @@ uint32_t kgenome_fntab_code_extents(const struct kgenome_obj *obj, uint64_t size
 {
 	uint32_t i, n = 0;
 
+	/* a payload with no format (lifted out of a variable, a carved stager) is code from its first byte to its last: one extent (E14: it had no walk, and
+	 * the sweep decoded it end to end beside the walk's readers) */
+	if (obj->format == KGENOME_FMT_NONE) {
+		if (!size || !cap)
+			return 0;
+		ext[0].at = 0;
+		ext[0].len = size;
+		return 1;
+	}
 	if (obj->format == KGENOME_FMT_PE) {
 		for (i = 0; i < kgenome_diag_extent_count(obj) && n < cap; i++) {
 			uint64_t at, have = kgenome_diag_extent(obj, i, size, &at);

@@ -1,8 +1,7 @@
 /*
  * diag_scan.c - the diagnose scan: the nodes an object holds, and what links them.
  * The scan object lives here; its parts are diag_origin.c, diag_hit.c, diag_site.c,
- * diag_sweep_cand.c, diag_sweep.c, diag_code.c and diag_str.c, and diag_scan_private.h is
- * what they share.
+ * diag_sweep_cand.c, diag_sweep.c, diag_code.c and diag_str.c, and diag_scan_private.h is what they share.
  *
  * WHAT THIS IS NOT. It is not a decompiler and it does not try to be. It
  * answers two questions about a piece of code and refuses the rest:
@@ -24,7 +23,7 @@
  */
 
 #include "diag_scan_private.h"
-#include "frame.h"
+#include "diag_wrapper_private.h"
 #include "../celllysis/gview.h"
 #include "diag_lineage.h"
 
@@ -565,21 +564,17 @@ static int use_ent_cmp(const void *a, const void *b)
 	return x->k < y->k ? -1 : x->k > y->k;
 }
 
-/* The dominators of the frames asked so far (one function's per entry, a handful per object: the chain is between consumers of one value). */
+/* The dominators of the functions asked so far (one function's per entry, a handful per object: the chain is between consumers of one value). A function is the
+ * walk's (E17: an entry block and the blocks it owns at or above it, kgenome_diag_walk_fn_graph); its graph is those blocks laid out (kgenome_cfg_of_obj, no
+ * instruction read: the frame is gone). */
 struct use_dom {
-	uint32_t fi;
-	int owned;                      /* the frame is `own` (the cache was at its bound: made for this use, kgenome_frame_of_extent), else `fr` is the cache's */
-	const struct kgenome_frame *fr;
-	struct kgenome_frame own;
+	uint32_t e;                     /* the entry block */
+	const uint32_t *fb;             /* its blocks (the walk's index), n of them */
+	uint32_t n;
+	struct kgenome_cfg cfg;
 	struct kgenome_dom d;
 	enum kgenome_status st;
 };
-
-/* The frame of entry u: `own` is read through here, never through a pointer kept across a realloc of the array. */
-static const struct kgenome_frame *use_frame(const struct use_dom *u)
-{
-	return u->owned ? &u->own : u->fr;
-}
 
 /* A resource refusal in the use chain changes which links are drawn: the scan says so (rule 4), "not established" for a scope limit (a switch, no graph) does not. */
 static void use_said(struct kgenome_diag_scan *s, enum kgenome_status st)
@@ -590,21 +585,22 @@ static void use_said(struct kgenome_diag_scan *s, enum kgenome_status st)
 
 struct use_ctx {
 	struct kgenome_diag_scan *s;
-	const struct kgenome_func_set *fs;
-	struct kgenome_frame_src src;
+	struct kgenome_diag_walk *wk;   /* the object's walk, made on the first ask (NULL: none, nothing is established) */
+	int wk_asked;
+	const struct kgenome_obj *obj;
 	struct use_dom *dom;
 	uint32_t n_dom, cap_dom;
 };
 
 /*
- * Does block b hold a call or system call that never returns (exit, abort: the scan's list, kgenome_diag_site_noreturn - the one the lineage solve ends a
- * path at)? Its successors are then no path: the frame's graph lets an exit block fall into the next one (msfvenom's stagers put the exit just above the
+ * Does walk block b hold a call or system call that never returns (exit, abort: the scan's list, kgenome_diag_site_noreturn - the one the lineage solve ends a
+ * path at)? Its successors are then no path: the graph lets an exit block fall into the next one (msfvenom's stagers put the exit just above the
  * code after the loop), which would make every consumer after it reachable around the loop. LIMIT: the list is the routes' (the sweep reads a number in
  * address order); the lineage solve also asks its own state that the number is a constant, which is not kept after the solve.
  */
-static int use_block_exits(const struct kgenome_diag_scan *s, const struct kgenome_frame *fr, uint32_t b)
+static int use_block_exits(const struct kgenome_diag_scan *s, const struct kgenome_cfg_obj_block *b)
 {
-	const uint64_t lo = fr->off + fr->cfg.b[b].at, hi = b + 1u < fr->cfg.n_all ? fr->off + fr->cfg.b[b + 1u].at : fr->off + fr->len;
+	const uint64_t lo = b->off, hi = b->off + b->len;
 	uint32_t l = 0, h = s->n_noret;
 
 	while (l < h) {
@@ -618,15 +614,16 @@ static int use_block_exits(const struct kgenome_diag_scan *s, const struct kgeno
 	return l < s->n_noret && s->noret_at[l] < hi;
 }
 
-static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t fi)
+static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t e)
 {
-	const struct kgenome_frame *fr;
+	const struct kgenome_cfg_obj *g = c->wk->g;
 	struct kgenome_dom_edge *ed;
 	struct use_dom *u;
 	uint32_t i, b, m = 0;
+	enum kgenome_status st;
 
 	for (i = 0; i < c->n_dom; i++)
-		if (c->dom[i].fi == fi)
+		if (c->dom[i].e == e)
 			return &c->dom[i];
 	if (c->n_dom == c->cap_dom) {
 		const uint32_t nc = c->cap_dom ? 2u * c->cap_dom : 8u;
@@ -641,24 +638,19 @@ static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t fi)
 	}
 	u = &c->dom[c->n_dom++];
 	memset(u, 0, sizeof *u);
-	u->fi = fi;
+	u->e = e;
 	u->st = KGENOME_BAD_INPUT;
-	/* PHP-D3 (2026-11-17): the cache's frame, or, at the cache's bound, one made for this use as the lineage solve does (kgenome_frame_of_extent);
-	 * NULL only when nothing could be allocated, which the scan says. */
-	fr = kgenome_frame_of_extent(kgenome_diag_frames(c->s), &c->src, c->fs->v[fi].off, c->fs->v[fi].len, &u->own);
-	u->owned = fr == &u->own;
-	if (!fr) {
-		use_said(c->s, KGENOME_NOMEM);
+	u->fb = kgenome_diag_walk_fn_graph(c->wk, e, &u->n);
+	if (!u->fb)
 		return u;
-	}
-	if (fr->state == KGENOME_FRAME_NOMEM || fr->state == KGENOME_FRAME_OVER_BUDGET)
-		use_said(c->s, fr->state == KGENOME_FRAME_NOMEM ? KGENOME_NOMEM : KGENOME_OVER_BUDGET);
-	if (fr->state != KGENOME_FRAME_OK || !fr->cfg.n_all)
+	st = kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = g, .blk = u->fb, .n_blk = u->n, .arch = c->obj->arch }, &u->cfg);
+	use_said(c->s, st);
+	if ((st != KGENOME_OK && st != KGENOME_TRUNCATED) || !u->cfg.n_all)
 		return u;
-	for (b = 0; b < fr->cfg.n_all; b++) {
-		if (fr->cfg.b[b].term == KGENOME_CFG_T_SWITCH)
+	for (b = 0; b < u->cfg.n_all; b++) {
+		if (u->cfg.b[b].term == KGENOME_CFG_T_SWITCH)
 			return u;       /* its edges are not in succ[]: a dominator read without them could claim a path that is not the only one */
-		m += fr->cfg.b[b].out_deg;
+		m += u->cfg.b[b].out_deg;
 	}
 	ed = malloc(((size_t)m + 1u) * sizeof *ed);
 	if (!ed) {
@@ -667,57 +659,65 @@ static const struct use_dom *use_dom_of(struct use_ctx *c, uint32_t fi)
 	}
 	m = 0;
 	kgenome_diag_noret_settle(c->s);
-	for (b = 0; b < fr->cfg.n_all; b++)
-		for (i = 0; i < 2u && !use_block_exits(c->s, fr, b); i++)
-			if (fr->cfg.b[b].succ[i] != KGENOME_CFG_NONE && fr->cfg.b[b].succ[i] < fr->cfg.n_all) {
+	for (b = 0; b < u->cfg.n_all; b++)
+		for (i = 0; i < 2u && !use_block_exits(c->s, &g->b[u->fb[b]]); i++)
+			if (u->cfg.b[b].succ[i] != KGENOME_CFG_NONE && u->cfg.b[b].succ[i] < u->cfg.n_all) {
 				ed[m].from = b;
-				ed[m++].to = fr->cfg.b[b].succ[i];
+				ed[m++].to = u->cfg.b[b].succ[i];
 			}
-	u->st = kgenome_dom_make(&(const struct kgenome_dom_req){ .n = fr->cfg.n_all, .entry = 0, .m = m, .edge = ed, .stride = sizeof *ed }, &u->d);
+	u->st = kgenome_dom_make(&(const struct kgenome_dom_req){ .n = u->cfg.n_all, .entry = 0, .m = m, .edge = ed, .stride = sizeof *ed }, &u->d);
 	use_said(c->s, u->st);
-	if (!u->owned)
-		u->fr = fr;
 	free(ed);
 	return u;
 }
 
-/* The block of the frame that holds file offset `at`, or KGENOME_CFG_NONE. */
-static uint32_t use_block(const struct kgenome_frame *fr, uint64_t at)
+/* The function of the site at `at`: the entry block of the walk block that holds it (KGENOME_CFG_NONE: none, or no walk). */
+static uint32_t use_fn(struct use_ctx *c, uint64_t at)
 {
-	uint32_t lo = 0, hi = fr->cfg.n_all;
-	uint64_t rel;
+	if (!c->wk_asked) {
+		/* the functions are the walk's (E17): the scan's walk, made if no route made it (an object the walk does not read has no function: nothing is established) */
+		c->wk_asked = 1;
+		c->wk = kgenome_diag_scan_walk(c->s);
+		if (c->wk && (!kgenome_diag_walk_ensure(c->wk, c->obj, c->s->base, c->s->size, 0) || !c->wk->g))
+			c->wk = NULL;
+	}
+	return c->wk ? kgenome_diag_walk_fn_of(c->wk, at) : KGENOME_CFG_NONE;
+}
 
-	if (at < fr->off || at - fr->off >= fr->len)
-		return KGENOME_CFG_NONE;
-	rel = at - fr->off;
-	while (lo < hi) {               /* the last block whose start is at or before `rel` */
+/* The block of the function that holds file offset `at` (its place among u->fb), or KGENOME_CFG_NONE. */
+static uint32_t use_block(const struct use_ctx *c, const struct use_dom *u, uint64_t at)
+{
+	const uint32_t j = kgenome_cfg_obj_block_at(c->wk->g, at);
+	uint32_t lo = 0, hi = u->n;
+
+	while (lo < hi) {
 		const uint32_t mid = lo + (hi - lo) / 2u;
 
-		if (fr->cfg.b[mid].at <= rel)
+		if (u->fb[mid] < j)
 			lo = mid + 1u;
 		else
 			hi = mid;
 	}
-	return lo ? lo - 1u : KGENOME_CFG_NONE;
+	return j != KGENOME_CFG_NONE && lo < u->n && u->fb[lo] == j ? lo : KGENOME_CFG_NONE;
 }
 
 /* 1: the site of node a runs before the site of node b on every path into b (same function; a's block dominates b's, or one block and a first). 0: not
- * established (another function, no frame, a switch, a block the entry does not reach, the dominators not computed). */
+ * established (another function, no graph, a switch, a block the entry does not reach, the dominators not computed). */
 static int use_dominates(struct use_ctx *c, uint32_t a, uint32_t b)
 {
 	const uint64_t xa = c->s->hit[a].at, xb = c->s->hit[b].at;
-	const uint32_t fa = kgenome_funcs_at(c->fs, xa), fb = kgenome_funcs_at(c->fs, xb);
+	const uint32_t fa = use_fn(c, xa), fb = use_fn(c, xb);
 	const struct use_dom *u;
 	uint32_t ba, bb;
 
-	if (fa == KGENOME_FUNCS_NONE || fa != fb || xa >= xb)
+	if (fa == KGENOME_CFG_NONE || fa != fb || xa >= xb)
 		return 0;
 	u = use_dom_of(c, fa);
-	if (!u || !use_frame(u) || u->st != KGENOME_OK)
+	if (!u || u->st != KGENOME_OK)
 		return 0;
-	ba = use_block(use_frame(u), xa);
-	bb = use_block(use_frame(u), xb);
-	if (ba == KGENOME_CFG_NONE || bb == KGENOME_CFG_NONE || !use_frame(u)->cfg.b[ba].reach || !use_frame(u)->cfg.b[bb].reach)
+	ba = use_block(c, u, xa);
+	bb = use_block(c, u, xb);
+	if (ba == KGENOME_CFG_NONE || bb == KGENOME_CFG_NONE || !u->cfg.b[ba].reach || !u->cfg.b[bb].reach)
 		return 0;
 	return ba == bb || kgenome_dom_dominates(&u->d, ba, bb);
 }
@@ -727,18 +727,18 @@ static int use_dominates(struct use_ctx *c, uint32_t a, uint32_t b)
 static int use_runs_before(struct use_ctx *c, uint32_t a, uint32_t b)
 {
 	const uint64_t xa = c->s->hit[a].at, xb = c->s->hit[b].at;
-	const uint32_t fa = kgenome_funcs_at(c->fs, xa), fb = kgenome_funcs_at(c->fs, xb);
+	const uint32_t fa = use_fn(c, xa), fb = use_fn(c, xb);
 	const struct use_dom *u;
 	uint32_t ba, bb;
 
-	if (fa == KGENOME_FUNCS_NONE || fa != fb || xa == xb)
+	if (fa == KGENOME_CFG_NONE || fa != fb || xa == xb)
 		return 0;
 	u = use_dom_of(c, fa);
-	if (!u || !use_frame(u) || u->st != KGENOME_OK)
+	if (!u || u->st != KGENOME_OK)
 		return 0;
-	ba = use_block(use_frame(u), xa);
-	bb = use_block(use_frame(u), xb);
-	if (ba == KGENOME_CFG_NONE || bb == KGENOME_CFG_NONE || !use_frame(u)->cfg.b[ba].reach || !use_frame(u)->cfg.b[bb].reach)
+	ba = use_block(c, u, xa);
+	bb = use_block(c, u, xb);
+	if (ba == KGENOME_CFG_NONE || bb == KGENOME_CFG_NONE || !u->cfg.b[ba].reach || !u->cfg.b[bb].reach)
 		return 0;
 	return ba == bb ? xa < xb : kgenome_dom_dominates(&u->d, ba, bb);
 }
@@ -819,12 +819,12 @@ static void use_chain_settle(struct kgenome_diag_scan *s, struct use_ctx *cp)
 		const struct use_ent *p = &v[j - 1u];
 		struct use_ent *e = &v[j];
 
-		if (p->prod != e->prod || p->cls != e->cls || p->node == e->node || !c.fs)
+		if (p->prod != e->prod || p->cls != e->cls || p->node == e->node)
 			continue;
 		/* ONE SITE IS ONE VALUE ONLY INSIDE ONE CALL OF ITS FUNCTION (LGC-2a, lgfix1): a producer of another function reaches these consumers
 		 * through a summary, and two calls of that function make two values from the one site - the ground truth's C4 (c4_mk called twice:
 		 * two sockets) was drawn connect -> write "the same descriptor". Not chained; next: the value identity of D1 (the call it came through). */
-		if (kgenome_funcs_at(c.fs, s->hit[e->prod].at) != kgenome_funcs_at(c.fs, s->hit[e->node].at))
+		if (use_fn(&c, s->hit[e->prod].at) != use_fn(&c, s->hit[e->node].at))
 			continue;
 		if (use_dominates(&c, p->node, e->node)) {
 			(void)kgenome_diag_in_flag(s, e->node, e->k, KGENOME_DIAG_IN_UNDRAWN);
@@ -858,8 +858,6 @@ static void retreat_settle(struct kgenome_diag_scan *s, struct use_ctx *c)
 {
 	uint32_t i, q;
 
-	if (!c->fs)
-		return;
 	for (i = 0; i < s->n_hit; i++)
 		for (q = 0; q < kgenome_diag_in_count(s, i); q++) {
 			const struct kgenome_diag_in *x = kgenome_diag_in_at(s, i, q);
@@ -879,14 +877,12 @@ static void order_settle(struct kgenome_diag_scan *s, const struct kgenome_obj *
 		return;
 	memset(&c, 0, sizeof c);
 	c.s = s;
-	c.fs = kgenome_diag_funcs(s, obj);
-	c.src = (struct kgenome_frame_src){ .obj = obj, .base = s->base, .size = s->size, .fs = c.fs, .wk = s->walk };
+	c.obj = obj;
 	use_chain_settle(s, &c);
 	retreat_settle(s, &c);
 	for (i = 0; i < c.n_dom; i++) {
 		kgenome_dom_free(&c.dom[i].d, NULL);
-		if (c.dom[i].owned)
-			kgenome_frame_release(&c.dom[i].own, &c.src.mem);
+		kgenome_cfg_free(&c.dom[i].cfg, NULL);
 	}
 	free(c.dom);
 }
@@ -896,7 +892,7 @@ static void order_settle(struct kgenome_diag_scan *s, const struct kgenome_obj *
  * filled by the default for THIS object, and the one number only the caller knows (the memory allowance) as given.
  * `code_bytes` is what the object's code is, 0 for one that has none (a script: its size is its text).
  */
-static struct kgenome_diag_scan *scan_new(const uint8_t *base, uint64_t size, uint64_t code_bytes,
+struct kgenome_diag_scan *kgenome_diag_scan_new(const uint8_t *base, uint64_t size, uint64_t code_bytes,
 					  const struct kgenome_budget *b, enum kgenome_status *refused)
 {
 	struct kgenome_diag_scan *s = calloc(1, sizeof *s);
@@ -908,32 +904,7 @@ static struct kgenome_diag_scan *scan_new(const uint8_t *base, uint64_t size, ui
 		return NULL;
 	}
 	{
-		struct kgenome_budget dflt;
-
-		kgenome_budget_default(&dflt, b && b->obj_size ? b->obj_size : size,
-				       b && b->code_bytes ? b->code_bytes : code_bytes);
-		s->bud = dflt;
-		if (b) {
-			if (b->max_bytes)
-				s->bud.max_bytes = b->max_bytes;
-			if (b->max_insn)
-				s->bud.max_insn = b->max_insn;
-			if (b->max_insn_resolve)
-				s->bud.max_insn_resolve = b->max_insn_resolve;
-			s->bud.insn_spent = b->insn_spent;
-			if (b->max_steps)
-				s->bud.max_steps = b->max_steps;
-			if (b->max_nodes)
-				s->bud.max_nodes = b->max_nodes;
-			if (b->max_names)
-				s->bud.max_names = b->max_names;
-			s->bud.deadline_ms = b->deadline_ms;
-		}
-		/* The indexes are 16 bits: a width, not a choice (KGENOME_MAX_INDEX). */
-		if (s->bud.max_nodes > KGENOME_MAX_INDEX)
-			s->bud.max_nodes = KGENOME_MAX_INDEX;
-		if (s->bud.max_names > KGENOME_MAX_INDEX)
-			s->bud.max_names = KGENOME_MAX_INDEX;
+		kgenome_diag_budget_of(b, size, code_bytes, &s->bud);
 		kgenome_ledger_init(&s->led, s->bud.max_bytes);
 		if (b) {
 			s->led.account = b->led_account;
@@ -945,13 +916,60 @@ static struct kgenome_diag_scan *scan_new(const uint8_t *base, uint64_t size, ui
 	return s;
 }
 
+void kgenome_diag_budget_of(const struct kgenome_budget *b, uint64_t size, uint64_t code_bytes, struct kgenome_budget *out)
+{
+	kgenome_budget_default(out, b && b->obj_size ? b->obj_size : size, b && b->code_bytes ? b->code_bytes : code_bytes);
+	if (b) {
+		if (b->max_bytes)
+			out->max_bytes = b->max_bytes;
+		if (b->max_insn)
+			out->max_insn = b->max_insn;
+		if (b->max_insn_resolve)
+			out->max_insn_resolve = b->max_insn_resolve;
+		out->insn_spent = b->insn_spent;
+		if (b->max_steps)
+			out->max_steps = b->max_steps;
+		if (b->max_nodes)
+			out->max_nodes = b->max_nodes;
+		if (b->max_names)
+			out->max_names = b->max_names;
+		out->deadline_ms = b->deadline_ms;
+	}
+	/* The indexes are 16 bits: a width, not a choice (KGENOME_MAX_INDEX). */
+	if (out->max_nodes > KGENOME_MAX_INDEX)
+		out->max_nodes = KGENOME_MAX_INDEX;
+	if (out->max_names > KGENOME_MAX_INDEX)
+		out->max_names = KGENOME_MAX_INDEX;
+}
+
+/* The routes of `mask` the scenarios table holds for pass 0, run on `s` (each said in the timing report; a halt stops them). */
+void kgenome_diag_scan_run_routes(struct kgenome_diag_scan *s, const struct kgenome_obj *obj, const uint8_t *base, uint64_t size, unsigned mask, unsigned pass)
+{
+	unsigned i;
+
+	for (i = 0; i < sizeof diag_scenarios / sizeof diag_scenarios[0]; i++) {
+		const struct diag_scenario *d = &diag_scenarios[i];
+
+		if (!(mask & d->bit) || (s->ran & d->bit) || !d->fn || d->after_merge != (int)pass)
+			continue;
+		KOF_TIME_BEGIN(d->slot);
+		s->route_now = d->bit;          /* (the nodes it makes carry it) */
+		d->fn(s, obj, base, size);
+		s->route_now = 0;
+		KOF_TIME_END(d->slot);
+		s->ran |= d->bit;
+		if (s->halt)
+			break;
+	}
+}
+
 struct kgenome_diag_scan *kgenome_diag_scan_with_inputs(const struct kgenome_obj *obj,
 						const uint8_t *base,
 						uint64_t size, unsigned run,
 						const struct kgenome_diag_inputs *in)
 {
 	struct kgenome_diag_scan *s;
-	unsigned i, pass;
+	unsigned pass, walk_routes;
 
 	if (!obj || !base || !size)
 		return NULL;
@@ -964,14 +982,73 @@ struct kgenome_diag_scan *kgenome_diag_scan_with_inputs(const struct kgenome_obj
 			return NULL;
 		run &= KGENOME_DIAG_RUN_SYSCALL;
 	}
-	s = scan_new(base, size, kgenome_diag_code_bytes(obj, size), in ? in->budget : NULL,
+	/*
+	 * THE ROUTES THE WALK RUNS (S4): the static syscall and symbol routes are run by the walk while it is made, and this scan adopts what they made. A walk
+	 * not made yet is told which (the routes of this scan, its inputs and budget) and made here; one made already carries the product its registration
+	 * asked for, made ONCE for every route a scan of the object could run (the engine: oc_walk -> oc_walk_routes, the run bound), and this scan takes ITS
+	 * routes' part of it (kgenome_diag_nodes_of_routes). NO SCAN RUNS THOSE ROUTES AFTER THE WALK, AND NOTHING MAKES A WALK AGAIN (E24, REV-WALK-REMAKE
+	 * fixed: a walk whose product did not fit was unmade and decoded a second time): a made walk with no product for this scan's routes (made by a caller
+	 * that registered none, or a product already taken by another scan) is a route this scan could not run - TRUNCATED, said (tests/lib/genome/
+	 * decode_held.c, diag_properties.c register the routes before they make the walk).
+	 */
+	s = kgenome_diag_scan_new(base, size, kgenome_diag_code_bytes(obj, size), in ? in->budget : NULL,
 		     in ? in->refused : NULL);
 	if (!s)
 		return NULL;
+	s->run = run;
+	s->walk = in ? in->walk : NULL;
+	walk_routes = 0;
+	{
+		const unsigned mask = kgenome_diag_walk_route_mask(obj, run);
+
+		if (mask && (s->walk || kgenome_diag_walkable(obj))) {
+			struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);     /* (one of its own, bound to this scan's ledger, when none was handed) */
+
+			walk_routes = mask;
+			if (!wk) {
+				kgenome_diag_note(s, KGENOME_NOMEM);   /* no walk could be had: the routes are not run, said (E25: it was dereferenced) */
+			} else if (!wk->built) {
+				struct kgenome_diag_walk_routes r;
+
+				memset(&r, 0, sizeof r);
+				r.run = mask;
+				r.relocs = in ? in->relocs : NULL;
+				r.imports = in ? in->imports : NULL;
+				r.keep_caps = in ? in->keep_caps : NULL;
+				r.n_keep_caps = in ? in->n_keep_caps : 0u;
+				if (in && in->budget)
+					r.budget = *in->budget;
+				(void)kgenome_diag_walk_want(wk, kgenome_diag_walk_tables_for(run));
+				if (kgenome_diag_walk_routes(wk, &r))
+					wk->prod_into = s;      /* the routes' product is made in this scan */
+			}
+			if (wk) {
+				(void)kgenome_diag_walk_ensure(wk, obj, base, size, 0);      /* (no instruction is kept after the making: E29) */
+				wk->prod_into = NULL;
+				if (wk->prod == s) {
+					wk->prod = NULL, s->run = run;  /* made in place: adopted (the making ran it on the routes' mask) */
+				} else if (wk->prod && wk->prod->base == base && wk->prod->size == size && !(mask & ~wk->prod->ran)) {
+					struct kgenome_diag_scan *p = kgenome_diag_walk_prod_take(wk, base, size, run, in ? in->budget : NULL);
+
+					p->own_walk = s->own_walk;
+					s->own_walk = NULL;
+					/* (s->walk stays: the free lets go of the ledger the walk is bound to, s's own - E25, it was cleared first and the walk kept
+					 * a ledger inside the freed scan, read by the bind below: ASAN heap-use-after-free, hostile_lifetime --threads-only, e25/hl) */
+					kgenome_diag_scan_free(s);
+					s = p;
+					s->run = run;
+					if (s->ran & ~mask) {           /* made for more routes than this scan runs: its own routes' nodes, the rest given back */
+						kgenome_diag_nodes_of_routes(s, mask);
+						s->ran &= mask;
+					}
+				}
+			}
+			if (mask & ~s->ran)
+				kgenome_diag_note(s, KGENOME_TRUNCATED);        /* the walk could not run them (refused, not walkable, made before with no product for them): said; never run here */
+		}
+	}
 	s->relocs = in ? in->relocs : NULL;
 	s->funcs = in ? in->funcs : NULL;
-	s->walk = in ? in->walk : NULL;
-	s->frames = in ? in->frames : NULL;
 	s->funcs_fn = in ? in->funcs_fn : NULL;
 	s->funcs_user = in ? in->funcs_user : NULL;
 	kgenome_diag_walk_bind(s->walk, &s->led);
@@ -982,19 +1059,9 @@ struct kgenome_diag_scan *kgenome_diag_scan_with_inputs(const struct kgenome_obj
 	s->lineage_stages = in ? in->lineage_stages : 0;
 	s->keep_caps = in ? in->keep_caps : NULL;
 	s->n_keep_caps = in ? in->n_keep_caps : 0;
+	s->run = run;
 	for (pass = 0; pass < 2u; pass++) {
-		for (i = 0; i < sizeof diag_scenarios / sizeof diag_scenarios[0]; i++) {
-			const struct diag_scenario *d = &diag_scenarios[i];
-
-			if (!(run & d->bit) || !d->fn || d->after_merge != (int)pass)
-				continue;
-			KOF_TIME_BEGIN(d->slot);
-			d->fn(s, obj, base, size);
-			KOF_TIME_END(d->slot);
-			s->ran |= d->bit;
-			if (s->halt)
-				break;
-		}
+		kgenome_diag_scan_run_routes(s, obj, base, size, run & ~walk_routes, pass);     /* (the walk's routes are its product's, above) */
 		if (!pass) {
 			merge_sites(s);
 			kgenome_diag_wrapper_param_settle(s);
@@ -1017,7 +1084,7 @@ struct kgenome_diag_scan *kgenome_diag_scan_with_inputs(const struct kgenome_obj
 
 struct kgenome_diag_scan *kgenome_diag_scan_empty(const uint8_t *base, uint64_t size, const struct kgenome_budget *b, enum kgenome_status *refused)
 {
-	return scan_new(base, size, 0, b, refused);
+	return kgenome_diag_scan_new(base, size, 0, b, refused);
 }
 
 struct kgenome_diag_scan *kgenome_diag_scan_text(const struct kgenome_diag_text_req *rq)
@@ -1026,7 +1093,7 @@ struct kgenome_diag_scan *kgenome_diag_scan_text(const struct kgenome_diag_text_
 
 	if (!rq || !rq->base || !rq->size)
 		return NULL;
-	s = scan_new(rq->base, rq->size, 0, rq->budget, rq->refused);
+	s = kgenome_diag_scan_new(rq->base, rq->size, 0, rq->budget, rq->refused);
 	if (!s)
 		return NULL;
 	KOF_TIME_BEGIN(KOF_T_DIAG_TEXT);
@@ -1125,70 +1192,41 @@ const struct kgenome_func_set *kgenome_diag_funcs(struct kgenome_diag_scan *s,
 	return s->funcs;
 }
 
-/* The allocator of the frames a scan makes for itself: every byte is charged to the scan's ledger, refused (NULL) when it does not fit - the function then has no frame, said. */
-static void *frame_alloc(void *user, size_t n)
-{
-	struct kgenome_diag_scan *s = user;
-	void *p;
-
-	if (!kgenome_ledger_charge(&s->led, n))
-		return NULL;
-	p = malloc(n);
-	if (!p)
-		kgenome_ledger_release(&s->led, n);
-	return p;
-}
-
-static void frame_release(void *user, void *p, size_t n)
-{
-	struct kgenome_diag_scan *s = user;
-
-	if (p) {
-		kgenome_ledger_release(&s->led, n);
-		free(p);
-	}
-}
-
-struct kgenome_frame_cache *kgenome_diag_frames(struct kgenome_diag_scan *s)
-{
-	if (!s->frames) {
-		if (!s->own_frames)
-			s->own_frames = kgenome_frame_cache_new(&(const struct kgenome_cfg_mem){ frame_alloc, frame_release, s, NULL },
-								kgenome_ledger_room(&s->led) / 4u);
-		s->frames = s->own_frames;
-	}
-	return s->frames;
-}
-
+/*
+ * THE RELOCATION TABLE THIS SCAN READS, of one kind.
+ * CODE: the object's ONE table, made by its owner (the engine's sc_relocs, or a caller that holds the object) and handed over in
+ * kgenome_diag_inputs. The scan never builds one of its own (PIPE-6, 2026-12-06: it built a second table of the same bytes whenever the
+ * caller handed none). A table that stopped short is a partial list whoever asks, so its status is the scan's. A valid ELF handed none
+ * has no table here, and the scan says so (BAD_INPUT): a missing input, not "relocates nothing"; the answer is then an empty table,
+ * never NULL. Not an ELF: an empty table, nothing said.
+ * DATA: another table, not a copy of the first - the pointers the data holds, which the emulate route's image builder relocates and
+ * nothing else reads - so it is built here, once, charged to the scan, and kept.
+ */
 const struct kgenome_elf_relocs *kgenome_diag_relocs(struct kgenome_diag_scan *s,
 					     const struct kgenome_obj *obj,
 					     unsigned kind)
 {
+	static const struct kgenome_elf_relocs none;
 	const struct kgenome_elf_info *ei = obj && obj->format == KGENOME_FMT_ELF
 					? kgenome_obj_elf(obj) : NULL;
-	kof_buf f;
+	const int elf = ei && ei->valid;
 
-	f.p = s->base;
-	f.n = s->size;
 	if (kind == KGENOME_ELF_RELOC_DATA) {
-		if (!s->data_ready) {
-			if (ei && ei->valid) {
-				(void)kgenome_elf_reloc_table_led(f, ei, KGENOME_ELF_RELOC_DATA, &s->data_relocs, &s->led);    /* charged to the scan (RP-L1) */
-				kgenome_diag_note(s, s->data_relocs.status);
-			}
-			s->data_ready = 1;
+		if (!s->data_ready && elf) {
+			(void)kgenome_elf_reloc_table_led(kof_buf_make(s->base, s->size), ei, KGENOME_ELF_RELOC_DATA, &s->data_relocs,
+							  &s->led);    /* charged to the scan (RP-L1) */
+			kgenome_diag_note(s, s->data_relocs.status);
 		}
+		s->data_ready = 1;
 		return &s->data_relocs;
 	}
-	if (!s->relocs) {
-		if (ei && ei->valid) {
-			(void)kgenome_elf_reloc_table_led(f, ei, KGENOME_ELF_RELOC_CODE, &s->own_relocs, &s->led);    /* charged to the scan (RP-L1) */
-			kgenome_diag_note(s, s->own_relocs.status);
-		}
-		/* an empty table is still the answer, and is not asked for again */
-		s->relocs = &s->own_relocs;
+	if (s->relocs) {
+		kgenome_diag_note(s, s->relocs->status);
+		return s->relocs;
 	}
-	return s->relocs;
+	if (elf)
+		kgenome_diag_note(s, KGENOME_BAD_INPUT);
+	return &none;
 }
 
 struct rcall_gather {
@@ -1237,32 +1275,52 @@ static void rcall_put(void *user, uint64_t at, uint64_t target, const char *name
 /*
  * THE BRANCH INSTRUCTION A CALL RELOCATION SITS IN: its first byte is the site (kgenome_diag_hit.at, one convention for every route).
  * The relocation names the hole, and kgenome_elf_reloc_call_at says where the decoder reads the unlinked branch as going: the end of a
- * call on x86 (the hole is the last four bytes), the instruction plus eight on ARM. On x86 the instruction is DECODED: the shortest
- * branch (call, jmp, jcc) that starts at most 11 bytes before `end` and ends exactly there - `e8 rel32` (5), `0f 8x rel32` and
- * `ff 15 / ff 25 [rip]` (6), with a prefix or REX more. On ARM the `bl` is the four bytes eight before `end`. Anything else keeps
- * `at` = `end` with `op` 0: a site no branch was found for is said, not placed.
+ * call on x86 (the hole is the last four bytes), the instruction plus eight on ARM. On x86 the instruction is the WALK'S (E20, item 5:
+ * "chỉ đi 1 lần, decode 1 lần"): an instruction the walk placed (`starts`) that begins 5..11 bytes before `end` and ends exactly there (the next
+ * start of its block, or the block's end) and is a branch the walk recorded - a call of the block (kgenome_cfg_obj.call), or the jump or
+ * conditional branch that ends it. Nothing is decoded here: this was a second decode of every relocation site (kgenome_cell_step 5..11
+ * bytes back), deleted. LIMIT: a site in code no path of the walk reached (owner D3: not code) keeps `at` = `end` with `op` 0 - said,
+ * not placed, as before for a site no branch was found for; next algorithm: a walk seed for it (the relocation targets of a REL already are).
+ * On ARM the `bl` is the four bytes eight before `end`.
  */
-static void rcall_insn(struct kgenome_diag_scan *s, const struct kgenome_obj *obj, struct kgenome_diag_rcall *r)
+/* KNOWN DEFECT E24-RCALL-MIDINSN (2026-12-08, M) [sev L]: a call relocation whose branch starts INSIDE an instruction the walk placed (overlapping code: the
+ * branch's bytes are a movabs immediate on the walk's path) gets no first-byte site: no walk instruction ends at the relocation, so the node stays at `end`,
+ * op 0. Trigger: tests/lib/genome/lineage_use_chain.c hidden (pinned there). Effect: the node is not at its instruction's first byte (base placed it by a
+ * second decode). Fix: place it by the relocation type's fixed shape (x86 PLT32/PC32 with e8/e9 at end-5) without decoding, or owner names another rule. */
+static void rcall_insn(const struct kgenome_diag_walk *wk, const struct kgenome_obj *obj, struct kgenome_diag_rcall *r)
 {
 	if (obj->arch == KGENOME_ARCH_X86_64 || obj->arch == KGENOME_ARCH_X86) {
-		struct kgenome_cell_space sp;
+		const struct kgenome_cfg_obj *g = kgenome_diag_walk_blocks(wk);
 		unsigned back;
 
-		kgenome_cell_space_init(&sp, obj, s->base, s->size);
-		for (back = 5u; back <= 11u && back <= r->end; back++) {
-			struct kgenome_cell_cur k;
-			struct kgenome_cell_insn in;
+		for (back = 5u; g && back <= 11u && back <= r->end; back++) {
+			const uint64_t a = r->end - back;
+			const struct kgenome_cfg_obj_block *b;
+			uint64_t e, bend;
+			uint32_t bi, c;
+			uint8_t op = 0;
 
-			memset(&k, 0, sizeof k);
-			if (!kgenome_cell_seek(&k, r->end - back, 0) || !kgenome_cell_step(&k, &sp, &in))
+			if (!kgenome_diag_walk_is_start(wk, a) || (bi = kgenome_cfg_obj_block_at(g, a)) == KGENOME_CFG_NONE)
 				continue;
-			if (in.at == r->end - back && in.at + in.len == r->end &&
-			    (in.op == KGENOME_CELL_CALL || in.op == KGENOME_CELL_JMP || in.op == KGENOME_CELL_JCC)) {
-				r->at = in.at;
-				r->len = in.len;
-				r->op = (uint8_t)in.op;
-				return;
-			}
+			b = &g->b[bi];
+			bend = b->off + b->len;
+			for (e = a + 1u; e < bend && !kgenome_diag_walk_is_start(wk, e); e++)
+				;
+			if (e != r->end)
+				continue;
+			for (c = b->call_first; c < b->call_first + b->n_call; c++)
+				if (g->call[c].at == a)
+					op = KGENOME_CELL_CALL;
+			if (!op && e == bend && (b->term == KGENOME_CFG_OBJ_T_JUMP || b->term == KGENOME_CFG_OBJ_T_INDIRECT))
+				op = KGENOME_CELL_JMP;
+			if (!op && e == bend && b->term == KGENOME_CFG_OBJ_T_COND)
+				op = KGENOME_CELL_JCC;
+			if (!op)
+				continue;
+			r->at = a;
+			r->len = (uint8_t)back;
+			r->op = op;
+			return;
 		}
 	} else if (obj->arch == KGENOME_ARCH_ARM && r->end >= 8u) {
 		r->at = r->end - 8u;
@@ -1300,8 +1358,14 @@ const struct kgenome_diag_rcall *kgenome_diag_relcalls(struct kgenome_diag_scan 
 		{
 			uint32_t i;
 
+			/* the branches are the walk's (rcall_insn): no walk, and every site is said unplaced (op 0) */
+			struct kgenome_diag_walk *wk = g.n && (obj->arch == KGENOME_ARCH_X86_64 || obj->arch == KGENOME_ARCH_X86) ? kgenome_diag_scan_walk(s) : NULL;
+			const int have = wk && kgenome_diag_walk_ensure(wk, obj, s->base, s->size, 1);
+
+			if (wk && !have)
+				kgenome_diag_note(s, s->led.status != KGENOME_OK ? s->led.status : KGENOME_NOMEM);
 			for (i = 0; i < g.n; i++)
-				rcall_insn(s, obj, &g.v[i]);
+				rcall_insn(have ? wk : NULL, obj, &g.v[i]);
 		}
 		s->rcall = g.v;
 		s->n_rcall = g.n;
@@ -1326,16 +1390,10 @@ unsigned kgenome_diag_scan_own(const struct kgenome_diag_scan *s)
 		return 0;
 	if (s->own_apihash)
 		own |= KGENOME_DIAG_OWN_APIHASH;
-	if (!s->imports && s->own_imports.from.p)
-		own |= KGENOME_DIAG_OWN_IMPORTS;
-	if (s->relocs == &s->own_relocs)
-		own |= KGENOME_DIAG_OWN_RELOCS;
 	if (s->funcs == &s->own_funcs)
 		own |= KGENOME_DIAG_OWN_FUNCS;
 	if (s->own_walk)
 		own |= KGENOME_DIAG_OWN_WALK;
-	if (s->own_frames)
-		own |= KGENOME_DIAG_OWN_FRAMES;
 	return own;
 }
 
@@ -1425,11 +1483,8 @@ void kgenome_diag_scan_free(struct kgenome_diag_scan *s)
 	 * it was charging before the ledger is gone. */
 	kgenome_diag_walk_bind(s->walk, NULL);
 	kgenome_diag_apihash_free(s->own_apihash);
-	kgenome_pe_imptab_free(&s->own_imports);
-	kgenome_elf_reloc_table_free(&s->own_relocs);
 	kgenome_funcs_free(&s->own_funcs);
 	kgenome_diag_walk_free(s->own_walk);
-	kgenome_frame_cache_free(s->own_frames);
 	kgenome_elf_reloc_table_free(&s->data_relocs);
 	free(s->rcall);
 	free(s->oblig);

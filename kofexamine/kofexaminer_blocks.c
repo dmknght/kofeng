@@ -55,6 +55,7 @@ struct blk_ctx {
 	uint32_t syms_n;
 	uint32_t units;
 	const struct kgenome_func_set *fs;      /* the table the units were cut from: a function unit's further ranges are read from it */
+	const struct kgenome_diag_walk *wk;     /* the walk the table was made with: the holder of a piece (kof_unit_name) */
 };
 
 /*
@@ -108,7 +109,7 @@ static int blk_unit(void *user, uint32_t region, uint64_t off, uint64_t len,
 	 * or the function that holds a piece of code - the hashed piece, which had none (MTN-NAME-1). It does not make the row a
 	 * function row: `first` is passed on as it came. */
 	{
-		const struct kof_unit_name_req nq = { c->fs, first, off, len, c->ctx->format, c->syms, c->syms_n, c->buf.p, c->buf.n };
+		const struct kof_unit_name_req nq = { c->fs, first, off, len, c->ctx->format, c->syms, c->syms_n, c->buf.p, c->buf.n, c->wk };
 
 		(void)kof_unit_name(&nq, sym, sizeof sym);
 	}
@@ -195,6 +196,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 	struct kgenome_func_set fs, parent;
 	struct kgenome_true_all lib;
 	struct blk_ctx c;
+	struct kgenome_diag_walk *wk = NULL;
 	int have_lib = 0;
 
 	memset(&fs, 0, sizeof fs);
@@ -253,26 +255,27 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 				rf = kof_inspect_identify(kof_buf_make(rb, (uint64_t)n),
 							  &rctx, &rview);
 				if (rf && rctx.file_header) {
-					struct kgenome_obj robj;
+					const struct kgenome_obj *robj;
 
-					kof_genome_obj(&rctx, &robj);
-					kgenome_diag_funcs_of_view(&robj,
+					robj = &(&rctx)->obj;
+					kgenome_diag_funcs_of_view(robj,
 							       kof_buf_make(rb, (uint64_t)n),
 							       NULL, buf, &fs);
 				}
 			}
-			kof_inspect_free(rf, rview);
+			kof_inspect_free(rf, rview, &rctx);
 			free(rb);
 			fclose(f);
 		}
 	} else if (ctx->file_header) {
-		struct kgenome_obj gobj;
+		const struct kgenome_obj *gobj;
 
-		kof_genome_obj(ctx, &gobj);
-		kgenome_diag_funcs_of(&gobj, buf.p, buf.n, &fs);
+		gobj = &(ctx)->obj;
+		wk = kgenome_diag_walk_new();   /* kept to the end: the holder of a piece is the walk's function (kof_unit_name, E29) */
+		kgenome_diag_funcs_with_walk(gobj, buf.p, buf.n, wk, &fs);
 	}
 	if (kex_g_decl_level != KOF_LEVEL_NORMALIZE && ctx->format == KOF_FMT_ELF && ctx->file_header) {
-		kgenome_true_find_object(buf, ctx->file_header, &lib);
+		kgenome_true_find_object(buf, ctx->file_header, ctx->obj.tables, &lib);
 		have_lib = 1;
 	}
 	/* The names are the symbol table's, or what the engine said they are. */
@@ -280,7 +283,8 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 		c.syms = kex_g_decl_syms;
 		c.syms_n = kex_g_decl_syms_n;
 	} else {
-		c.syms_n = kof_syms_build(ctx->format, buf.p, buf.n, ctx->file_header,
+		c.syms_n = kof_syms_build(&(const struct kof_syms_req){ .format = ctx->format, .subtype = ctx->subtype, .data = buf.p,
+							      .data_n = buf.n, .info = ctx->file_header, .elf_tables = ctx->obj.tables },
 					  blk, sizeof blk);
 		c.syms = c.syms_n ? blk : NULL;
 	}
@@ -297,6 +301,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 						    .fixed = kex_g_decl_fixed, .n_fixed = kex_g_decl_fixed_n };
 
 		c.fs = &fs;
+		c.wk = wk;
 		kof_scan_mutation_units(ctx, buf, ~0u, &basis, &eb, blk_unit, &c);
 	}
 	/*
@@ -310,6 +315,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 	printf("  units     %u\n", c.units);
 	kgenome_funcs_free(&fs);
 	kgenome_funcs_free(&parent);
+	kgenome_diag_walk_free(wk);
 }
 
 /*
@@ -320,15 +326,15 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 void kex_print_scfind(kof_buf buf, const struct kof_obj_ctx *ctx)
 {
 	static struct kofscfind f;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	enum kgenome_status st;
 
 	if (ctx->format != KOF_FMT_ELF || !ctx->file_header) {
 		printf("  scfind    %snot an ELF object%s\n", kex_C_NOTE, kex_C_OFF);
 		return;
 	}
-	kof_genome_obj(ctx, &gobj);
-	st = kofscfind_find(&gobj, buf.p, buf.n, &f);
+	gobj = &(ctx)->obj;
+	st = kofscfind_find(gobj, buf.p, buf.n, &f);
 	if (st != KGENOME_OK || !f.found) {
 		printf("  scfind    %snone%s\n", kex_C_NOTE, kex_C_OFF);
 		return;

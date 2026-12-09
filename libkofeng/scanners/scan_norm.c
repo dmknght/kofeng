@@ -67,7 +67,7 @@ struct norm_work {
 	/* A table of the boundary work could not be allocated: the view's places are not all
 	 * carried through the collapse, and norm_declare says so on the object. */
 	int cut;
-	/* The parent's description carried through the collapse and PACKED (sx_norm_img): handed to the child, which takes it; `img` is NULL for a
+	/* The parent's description carried through the collapse and PACKED (the routine's norm_img): handed to the child, which takes it; `img` is NULL for a
 	 * parent with none, and after the child has it. */
 	uint8_t *img;
 	uint32_t img_len;
@@ -159,8 +159,7 @@ static int norm_wanted(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * where the script's own pass ends - see kof_exe_decode's call in
 	 * c_script_unpack - so the single view now carries both halves.
 	 */
-	if (!ctx || (ctx->format != KOF_FMT_ELF &&
-		     ctx->format != KOF_FMT_PE))
+	if (!ctx || !sx_routine_of(ctx->format))
 		return 0;
 	if (buf.n < NORM_MIN_OBJ)
 		return 0;
@@ -367,12 +366,11 @@ static void norm_free_all(struct norm_work *w)
  * call in norm_decode. */
 static int norm_patch_unwide(const struct kof_scanner *sc, uint8_t *tmp, uint64_t n)
 {
-	const struct kof_scan_obj_npatch *t = &sc->obj.npatch;
-	uint32_t i;
+	uint32_t i, nr = oc_store_n(sc, KOF_STORE_PATCH);
 	int changed = 0;
 
-	for (i = 0; i < t->n; i++) {
-		const struct kof_norm_patch *r = &t->p[i];
+	for (i = 0; i < nr; i++) {
+		const struct kof_store_row *r = oc_store_row(sc, KOF_STORE_PATCH, i);
 
 		if (r->off >= n)
 			break;
@@ -387,14 +385,12 @@ static void norm_keep_build(struct norm_work *w, struct kof_obj_ctx *ctx,
 {
 	if (w->nr) {
 		sx_norm_keep_bits(w->keep, buf.n, w->rgn, w->nr, NORM_KEEP_MASK);
-		/* And CODE narrowed to the instructions in it - see
-		 * sx_norm_keep_exec. */
-		if (ctx->format == KOF_FMT_ELF && ctx->file_header)
-			sx_norm_keep_exec(w->keep, buf.n, kof_elf(ctx), w->rgn, w->nr);
-		/* And the PE question, which is about the write bit - see
-		 * sx_norm_keep_exec_pe. */
-		if (ctx->format == KOF_FMT_PE && ctx->file_header)
-			sx_norm_keep_exec_pe(w->keep, buf.n, kof_pe(ctx), w->rgn, w->nr);
+		/* And CODE narrowed by the format: an ELF's to the instructions in it (sx_norm_keep_exec), a PE's by the write bit
+		 * (sx_norm_keep_exec_pe). */
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
+
+		if (r && r->keep_exec && ctx->file_header)
+			r->keep_exec(w->keep, buf.n, ctx, w->rgn, w->nr);
 	}
 }
 
@@ -446,8 +442,8 @@ static int norm_view_possible(const struct norm_work *w, kof_buf buf)
 	}
 	/* A module declared what ranges hold once decrypted: the view is where they are written (the DECRYPT step,
 	 * norm_decode), so there is a view to make whatever the probes below would say of the file's own bytes. */
-	if (w->sc->obj.npatch.n) {
-		KOF_TRACE("[norm] possible: yes, %u decrypted range(s) declared\n", (unsigned)w->sc->obj.npatch.n);
+	if (oc_store_n(w->sc, KOF_STORE_PATCH)) {
+		KOF_TRACE("[norm] possible: yes, %u decrypted range(s) declared\n", (unsigned)oc_store_n(w->sc, KOF_STORE_PATCH));
 		return 1;
 	}
 	for (a = 0; a < w->lib->n; a++)
@@ -523,7 +519,7 @@ static void norm_decode(struct kof_scanner *sc, struct norm_work *w, kof_buf buf
 	 */
 	w->changed = kof_exe_strtab(w->tmp, buf.n, w->nr ? w->keep : NULL, NULL);
 	w->changed |= kof_exe_decode_ex(w->tmp, buf.n, &dres);
-	w->changed |= sc->obj.npatch.n != 0;
+	w->changed |= oc_store_n(sc, KOF_STORE_PATCH) != 0;
 	/* A bound of the decode fired: layers under what it left were not read, and
 	 * the parent says so rather than reading as fully decoded. */
 	if (dres.limit)
@@ -746,13 +742,10 @@ static void norm_marks_build(struct norm_work *w, struct kof_obj_ctx *ctx,
 			mark_add(w, pf->rng[a].len > buf.n - (pf->rng[a].off < buf.n ? pf->rng[a].off : buf.n) ? buf.n : pf->rng[a].off + pf->rng[a].len, buf.n);
 		}
 	}
-	if (ctx->file_header && (ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE)) {
+	if (ctx->file_header && sx_routine_of(ctx->format)) {
 		/* Every offset of the parent's description is a place the collapse is asked about. mark_visit writes nothing, so the parent's own view
 		 * is walked and not a copy of it (the walk takes a mutable view because the remap uses the same one). */
-		if (ctx->format == KOF_FMT_PE)
-			kgenome_pe_info_offsets((struct kgenome_pe_info *)(void *)(uintptr_t)ctx->file_header, mark_visit, &ask);
-		else
-			kgenome_elf_info_offsets((struct kgenome_elf_info *)(void *)(uintptr_t)ctx->file_header, mark_visit, &ask);
+		sx_routine_of(ctx->format)->offsets(ctx, mark_visit, &ask);
 	}
 	/* w->mk is NULL when no mark was made, and qsort's first argument is declared nonnull even for 0 elements (UBSAN, FM-A3) */
 	if (w->n_mark > 1u)
@@ -927,8 +920,8 @@ static void norm_view_describe(struct norm_work *w, struct kof_obj_ctx *ctx)
 	}
 	if (w->entry_off != KGENOME_NA && w->entry_off != KGENOME_BROKEN)
 		w->entry_off = kgenome_offmap_at(&m, w->entry_off);
-	if (ctx->file_header && (ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE)) {
-		w->img = sx_norm_img(ctx, &w->en, &m, &w->img_len);
+	if (ctx->file_header && sx_routine_of(ctx->format)) {
+		w->img = sx_routine_of(ctx->format)->norm_img(ctx, &w->en, &m, &w->img_len);
 		if (!w->img)
 			w->cut = 1;     /* the view is declared without its image description */
 	}
@@ -1072,6 +1065,9 @@ static int norm_fits(struct kof_scanner *sc, struct norm_work *w)
 /*
  * Everything the child will be declared with, before its first byte goes out.
  */
+/* KNOWN DEFECT PIPE-18 (2026-12-06, R) [sev L]: norm_declare copies the view's tables into sc->pend (fixed, rgn); the regions are also held twice (rgn0, norm_gather_regions),
+ * the marks twice (mk_to, norm_collapse) and the symbol block once more in pend.syms (sx_norm_syms, see SYMS-COPIES). Trigger: every normalised view.
+ * Effect: per-object table copies. Reproducer: none (read). Fix: the view's tables are handed over (taken), not copied. */
 static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 			 struct norm_work *w)
 {
@@ -1177,26 +1173,29 @@ static void norm_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * spends them. See sx_norm_syms.
 	 */
 	/*
-	 * Room for the parent's block WHOLE: it is no longer at most
-	 * KOF_SYM_MAX_BYTES (see sym_build), and a PE view is a copy of it that
-	 * is refused when it does not fit - a block past the old size would
-	 * have given the view no symbols at all.
+	 * ROOM FOR THE PARENT'S BLOCK, EXACTLY, AND NONE WHEN IT HAS NO RECORDS (fix_pipe P4-SYMBOL S2, 2026-12-06). The view's block is
+	 * the parent's whole (PE) or the parent's less the library's records (ELF), so it is never larger than the parent's: a buffer of
+	 * that size is enough, and a parent with no records gives the view none. It was max(KOF_SYM_MAX_BYTES, parent) for every view,
+	 * allocated again for each (the child takes it): measured on the pe corpus, 209 MB allocated to hold 11.5 MB, and a parent with
+	 * no records left a 327,696-byte buffer on the scanner (tests/unit/syms_in_place.c).
 	 */
 	{
-		uint32_t pn = 0, need = KOF_SYM_MAX_BYTES;
+		uint32_t pn = 0;
 
-		if (ctx->content && ctx->content->syms) {
+		if (ctx->content && ctx->content->syms)
 			(void)ctx->content->syms(ctx, &pn);
-			if (pn > need)
-				need = pn;
+		if (!pn) {
+			KOF_TRACE("[norm] syms: the parent has no symbol records, no view block\n");
+			sc->pend.n_syms = 0;
+			return;
 		}
-		if (sc->pend.syms_cap < need) {
-			uint8_t *g = realloc(sc->pend.syms, need);
+		if (sc->pend.syms_cap < pn) {
+			uint8_t *g = realloc(sc->pend.syms, pn);
 
 			if (g) {
-				oc_kept_grew(sc, sc->pend.syms_cap, need);
+				oc_kept_grew(sc, sc->pend.syms_cap, pn);
 				sc->pend.syms = g;
-				sc->pend.syms_cap = need;
+				sc->pend.syms_cap = pn;
 			} else {
 				OC_LIMIT(sc, "view symbol block not allocated");
 			}
@@ -1419,6 +1418,9 @@ static void norm_emit_work(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	}
 	norm_keep_build(w, ctx, buf);
 	norm_drop_build(w, buf);
+	/* KNOWN DEFECT PIPE-15C (2026-12-06, R) [sev L]: the comment above says unwide (pass 1) runs before unb64 (pass 2); here the layered decode (norm_decode) runs before
+	 * norm_collapse narrows LE wide text. Trigger: a base64 payload stored as UTF-16LE. Effect: it is not decoded in the view. Reproducer: none (read).
+	 * Fix: make the comment say what the code does (owner 2026-12-06: logic unchanged), or ask the owner to reorder. */
 	norm_decode(sc, w, buf);
 	norm_walk(w, ctx, buf);
 	norm_marks_build(w, ctx, buf);
@@ -1478,7 +1480,7 @@ void sx_norm_emit(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	KOF_TRACE("[norm] emit done: %s\n", sc->child.n_lvl[KOF_LEVEL_NORMALIZE] > views0 ? "a view was produced" : "no view was produced");
 	/* The decrypted ranges went into this view (norm_decode); one not made reports them at the object's end. */
 	if (sc->child.n_lvl[KOF_LEVEL_NORMALIZE] > views0)
-		sc->obj.npatch.carried = 1;
+		sc->store.patch_carried = 1;
 	sx_endian_finish(sc, ctx, buf, &w.en, sc->child.n_lvl[KOF_LEVEL_NORMALIZE] > views0);
 	kgenome_endian_plan_free(&w.en.plan);
 	/* The boundary table and the description's copy outlive every early

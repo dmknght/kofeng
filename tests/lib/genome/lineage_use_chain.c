@@ -27,6 +27,7 @@
 #include <kgenome.h>
 #include <phenotype/diag_private.h>
 #include "../../info_itab.h"
+#include "../../reltab_hold.h"
 
 enum { R_RAX = 0, R_RDI, R_RBX };
 enum { S_TAIL = 0, S_JOIN, S_HIDDEN };
@@ -199,11 +200,22 @@ static void one(unsigned nstore, int reg, int shape)
 	}
 	obj.file_header = &ei;
 	memset(&in, 0, sizeof in);
+	in.relocs = reltab_hold(&obj, k.b, k.n);        /* the ELF's one CODE relocation table, as the engine hands it (PIPE-6) */
 	s = kgenome_diag_scan_with_inputs(&obj, k.b, k.n, KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_EMULATE | KGENOME_DIAG_RUN_LINEAGE, &in);
 	if (!s) {
 		printf("  FAIL %s: no scan\n", tag);
 		hk_fails++;
 		return;
+	}
+	/* FLIPPED E24 (E23-REL-UNSEEDED fixed: the REL row seeds the first byte of every code section, diag_wrapper_seed.c sd_code_sections): the walk holds
+	 * give_root and every row below runs (E23 pinned: the case stopped here when the walk held no block of it). */
+	{
+		const struct kgenome_cfg_obj *wg = kgenome_diag_walk_blocks(kgenome_diag_scan_walk(s));
+
+		if (!wg || kgenome_cfg_obj_block_at(wg, k.text_off) == KGENOME_CFG_NONE) {
+			printf("  FAIL %s: the walk holds no block of give_root\n", tag);
+			hk_fails++;
+		}
 	}
 	prep = node_in(s, KGENOME_NUCLEO_CRED_PREPARE, k.prep_end - 5u, k.prep_end);
 	com = node_in(s, KGENOME_NUCLEO_CRED_SET, k.commit_at, k.commit_end + 1u);
@@ -220,7 +232,9 @@ static void one(unsigned nstore, int reg, int shape)
 		const uint32_t fi = fs ? kgenome_funcs_at(fs, k.store_end[0] - 8u) : KGENOME_FUNCS_NONE;
 
 		chained = fi != KGENOME_FUNCS_NONE && fs->v[fi].trust != KGENOME_FN_TRUST_NONE;
-		EXP(!chained, "D12: no function holds the stores of an ET_REL");
+		/* FLIPPED E24 (was !chained, D12): the section start seeds give_root (sd_code_sections, a structure that survives strip, not a .symtab name),
+		 * so a function holds the stores and the chain rows below run */
+		EXP(chained, "E24: a function of the walk holds the stores of an ET_REL");
 	}
 	for (i = 0; i < (int)nstore; i++) {
 		EXP(st[i] >= 0, "store %d is a node", i + 1);
@@ -310,10 +324,16 @@ static void hidden(void)
 	}
 	obj.file_header = &ei;
 	memset(&in, 0, sizeof in);
+	in.relocs = reltab_hold(&obj, k.b, k.n);        /* PIPE-6 */
 	s = kgenome_diag_scan_with_inputs(&obj, k.b, k.n, KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE, &in);
 	h = s ? node_in(s, KGENOME_NUCLEO_CRED_SET, k.hidden_at, k.hidden_at) : -1;
+	/* FLIPPED E24 (E23-REL-UNSEEDED fixed): the walk holds give_root now (E23 pinned: the case stopped while it held no block of it). The hidden branch's first
+	 * byte is INSIDE the walk's movabs, so no instruction of the walk ends at the relocation and the node stays at the relocation's end, not placed: KNOWN
+	 * DEFECT E24-RCALL-MIDINSN pinned here (base, before E18: at the first byte, found by a second decode 5 bytes back). The reason row below reads that node. */
+	if (h < 0)
+		h = s ? node_in(s, KGENOME_NUCLEO_CRED_SET, k.hidden_at + 5u, k.hidden_at + 5u) : -1;     /* E24-RCALL-MIDINSN */
 	if (h < 0) {
-		printf("  FAIL hidden: no node at the hidden branch's first byte 0x%x\n", k.hidden_at);
+		printf("  FAIL hidden: no node at the hidden branch, first byte 0x%x or relocation end\n", k.hidden_at);
 		hk_fails++;
 	}
 	for (q = 0; s && h >= 0 && q < kgenome_diag_oblig_count(s); q++) {

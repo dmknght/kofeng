@@ -1011,6 +1011,24 @@ static void t_anchor(void)
 	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
 	CK(o.g.status == KGENOME_OK && o.g.anchor == KGENOME_BROKEN && o.g.anchor_invalid == 1u && o.g.n_beyond == 0u);
 	kgenome_cfg_obj_free(&o.g, NULL);
+	/* E25-CALL-MIDBLOCK (E26, RED before the fix in push): a call from main to 0x45, the second instruction of the library block 0x40 the anchor search read.
+	 * 0x45 is beyond the valid anchor, so it is not entered; it is still a direct call's target, so it is a leader: the block 0x40 is cut there ONCE, at cut
+	 * time, and 0x45 starts a block that says it is called. Before: 0x45 lay inside [0x40, 0x4b) and no block started there (the walk's reader then read the
+	 * callee again at every call: corp300 095 malloc_printerr, 98 reads). Old tests missed it: (b) no call target lay at an instruction start inside a block
+	 * the walk read by another path and beyond the anchor. */
+	memcpy(b + 0x15, "\xe8\x2b\x00\x00\x00", 5);                       /* 0x15: call 0x45 */
+	memset(&o, 0, sizeof o);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s2, 0, 0);
+	o.rq.n_seed = 2;
+	o.seed[0].off = 0;
+	o.seed[1].off = 0x10;
+	o.rq.anchor.root = 0x40;
+	o.rq.anchor.floor = 0;
+	o.rq.anchor.main = 0x10;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(o.g.status == KGENOME_OK && o.g.anchor == 0x40 && !o.g.anchor_invalid && o.g.n_beyond >= 1u);
+	CK(blk(&o.g, 0x45) && (blk(&o.g, 0x45)->flags & KGENOME_CFG_OBJ_B_CALLED) && blk(&o.g, 0x40) && blk(&o.g, 0x40)->len == 5u);   /* E25-CALL-MIDBLOCK */
+	kgenome_cfg_obj_free(&o.g, NULL);
 }
 
 /* T1-D7 (2026-11-30, M; red before the fix in call_to): the anchor search reads the start routine's closure depth by depth, and a call read there did not

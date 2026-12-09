@@ -640,8 +640,22 @@ static inline uint32_t kof_sym_extents(const uint8_t *b, uint32_t n,
  *
  * Returns the bytes written, or 0 when the format has no symbols to give.
  */
-uint32_t kof_syms_build(uint32_t format, const uint8_t *data, uint64_t data_n,
-			const void *info, uint8_t *out, uint32_t cap);
+/*
+ * WHAT A BLOCK IS BUILT FROM, as one request (kofeng/CLAUDE.md "one request, one result"; fix_pipe SUBTYPE 2026-12-06: a script's
+ * language travels as the object's subtype, since the parse view keeps no copy of it - PIPE-36b). Read once at the top of the builder.
+ */
+struct kgenome_pe_imptab;
+struct kgenome_elf_tables;
+struct kof_syms_req {
+	uint32_t format;                        /* the object's format (ctx->format) */
+	uint8_t  subtype;                       /* its kind (ctx->subtype): a script's language */
+	const uint8_t *data;                    /* the object's bytes */
+	uint64_t data_n;
+	const void *info;                       /* the parsed view (ctx->file_header) */
+	const struct kgenome_pe_imptab *imports; /* a PE's import table the caller already holds, or NULL */
+	const struct kgenome_elf_tables *elf_tables; /* an ELF's symbol records, parsed once (kgenome_elf_tables_make); NULL: an empty block that says SOURCE */
+};
+uint32_t kof_syms_build(const struct kof_syms_req *rq, uint8_t *out, uint32_t cap);
 
 /* Which table it came from, or 0 when there is none. */
 static inline uint8_t kof_sym_origin(const uint8_t *b, uint32_t n)

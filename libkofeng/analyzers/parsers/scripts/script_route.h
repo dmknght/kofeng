@@ -69,7 +69,7 @@ void kof_script_mark_code(struct kof_obj_ctx *ctx);
  * THE FUNCTIONS AND THE ISLANDS OF A SCRIPT OBJECT, from one lex - the engine-side adapter for kgenome_script_parts
  * (libgenome/celllysis/script_islands.h), which takes the lib's own language id and cannot translate KOF_SCRIPT_* itself (a lib never
  * includes kofmod/script.h). The one call every place that needs a script's function table or islands makes (objctx_diag.c's funcs_of,
- * the similarity cut of a context with no live scan, kofexamine), exactly as kof_genome_obj is for ELF/PE. The language is ctx->subtype,
+ * the similarity cut of a context with no live scan, kofexamine), exactly as &ctx->obj is for ELF/PE. The language is ctx->subtype,
  * code-from-the-first-byte is kof_script_from_code(ctx); `p`/`n` the object's bytes; `want` KGENOME_SCRIPT_PART_*.
  */
 struct kgenome_script_parts;

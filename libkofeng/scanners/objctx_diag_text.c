@@ -45,7 +45,13 @@ uint16_t oc_name_cap(const struct kof_obj_ctx *ctx, const char *name)
 {
 	if (ctx->format == KOF_FMT_SCRIPT)
 		return kgenome_diag_text_cap_of_name(kof_script_textual_lang(ctx->subtype), name);
-	return kgenome_nucleo_cap_of_name(ctx->format == KOF_FMT_PE ? KGENOME_NUCLEO_T_PE : KGENOME_NUCLEO_T_ELF, name);
+	{
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
+
+		/* Any other format was read by the ELF table before the routine existed, and still is (no caller reaches here with one:
+		 * the names come from oc_syms, which builds a block for a PE, an ELF or a served script only). */
+		return kgenome_nucleo_cap_of_name(r ? r->nucleo_table : KGENOME_NUCLEO_T_ELF, name);
+	}
 }
 
 struct kgenome_diag_scan *oc_diag_scan_text(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_buf b,

@@ -27,6 +27,7 @@
 #include <phenotype/diag_private.h>
 #include "../../libkofeng/analyzers/genome_obj.h"
 #include "view_rel.h"
+#include "../imptab_hold.h"
 
 static int fails;
 
@@ -179,10 +180,14 @@ static struct kgenome_diag_scan *scan(const uint8_t *b, uint64_t n,
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) &&
 		    pl[i].parse && pl[i].parse(buf, view, ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 
-			kof_genome_obj(ctx, &gobj);
-			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with(&gobj, b, n, KGENOME_DIAG_RUN_SYMBOL);
+			struct kgenome_diag_inputs in;
+
+			gobj = &(ctx)->obj;
+			memset(&in, 0, sizeof in);
+			in.imports = imptab_hold(gobj, b, n);  /* the PE's one import table, as the engine hands it (PIPE-2) */
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(gobj, b, n, KGENOME_DIAG_RUN_SYMBOL, &in);
 			view_rel(ctx, view);
 			return r_;
 		}
@@ -360,13 +365,14 @@ int main(void)
 				pl = kof_parser_list(&np);
 				for (pi = 0; pi < np; pi++)
 					if (pl[pi].sniff && pl[pi].sniff(buf) && pl[pi].parse && pl[pi].parse(buf, view, &ctx)) {
-						struct kgenome_obj gobj;
+						const struct kgenome_obj *gobj;
 
-						kof_genome_obj(&ctx, &gobj);
+						gobj = &(&ctx)->obj;
 						memset(&in, 0, sizeof in);
 						in.walk = wk;
-						CK(kgenome_diag_walk_ensure(wk, &gobj, b, n, 1));
-						s = kgenome_diag_scan_with_inputs(&gobj, b, n, KGENOME_DIAG_RUN_SYMBOL, &in);
+						in.imports = imptab_hold(gobj, b, n);   /* the PE's one import table (PIPE-2) */
+						CK(kgenome_diag_walk_ensure(wk, gobj, b, n, 1));
+						s = kgenome_diag_scan_with_inputs(gobj, b, n, KGENOME_DIAG_RUN_SYMBOL, &in);
 						view_rel(&ctx, view);
 						break;
 					}

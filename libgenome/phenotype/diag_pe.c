@@ -183,64 +183,51 @@ static int grow(struct kgenome_diag_scan *s, void **v, uint32_t *cap, uint32_t n
 	return 1;
 }
 
-/* One instruction of the object's one decode (kgenome_diag_code_run: the walk's trace, the decoder where the trace is not held). A call through an import slot is a node; a direct
- * call is kept until the stubs are known, because a call to a stub is a call to the import. A byte the decoder cannot read arrives as NULL and is stepped over by the reader: a
- * switch table of 32-bit offsets inside the code is not the end of the section (measured on a 180 KB MSVC .text: a loop that stopped there saw the first fifth of the file). */
-struct pe_obs {
-	struct kgenome_diag_scan *s;
-	struct pe_walk *w;
-	int wide;
-};
-
-static void pe_observe(void *user, const struct kgenome_cell_insn *in)
+/* One call of the object's one decode, from the walk's table (E2: kgenome_diag_walk_xfers; this route read every code section again through
+ * kgenome_diag_code_run, 13.5 M instructions on corp300 with the sigs database, M one/e2/s0_hist.txt). A call through an import slot is a node; a
+ * direct call is kept until the stubs are known, because a call to a stub is a call to the import. Bytes the walk did not reach are no call (a switch
+ * table of 32-bit offsets inside the code is not the end of the section: the walk reads past it). */
+static void pe_call(struct kgenome_diag_scan *s, struct pe_walk *w, const struct kgenome_cell_xfer *x, int wide)
 {
-	struct pe_obs *o = user;
-	struct pe_walk *w = o->w;
-
-	if (!in || o->s->halt)
+	if (x->op != KGENOME_CELL_CALL)
 		return;
-	if (in->op == KGENOME_CELL_CALL && (in->flags & KGENOME_CELL_F_INDIRECT) && in->n_op &&
-	    in->o[0].kind == KGENOME_CELL_O_MEM) {
-		const uint64_t slot = kgenome_cell_slot_of(in, o->wide, 0);
+	if ((x->flags & KGENOME_CELL_F_INDIRECT) && x->mem != KGENOME_CELL_XM_NONE) {
+		const uint64_t slot = kgenome_cell_xfer_slot(x, wide, 0);
 		const struct pe_imp *im = slot == KGENOME_BROKEN ? NULL : imp_find(&w->imp, slot);
 
 		if (im)
-			add_node(o->s, in->at, im);
-	} else if (in->op == KGENOME_CELL_CALL && !(in->flags & KGENOME_CELL_F_INDIRECT) &&
-		   in->target_va != KGENOME_BROKEN &&
-		   grow(o->s, (void **)&w->call, &w->cap_call, w->n_call, sizeof *w->call, 256u)) {
+			add_node(s, x->at, im);
+	} else if (!(x->flags & KGENOME_CELL_F_INDIRECT) && x->target_va != KGENOME_BROKEN &&
+		   grow(s, (void **)&w->call, &w->cap_call, w->n_call, sizeof *w->call, 256u)) {
 		struct pe_call *c = &w->call[w->n_call++];
 
-		c->at = in->at;
-		c->target_va = in->target_va;
+		c->at = x->at;
+		c->target_va = x->target_va;
 	}
 }
 
 /*
- * THE IMPORT TABLE THIS SCAN READS: the scanner's when it handed one over,
- * otherwise built here once from the scan's own bytes and kept. The PE route and
- * the API-hash run (whose emulator fills its IAT from it) take the same one.
+ * THE IMPORT TABLE THIS SCAN READS: the object's ONE table, made by its owner (the engine's oc_pe_imports, or a
+ * caller that holds the object) and handed over in kgenome_diag_inputs. The scan never builds one of its own
+ * (PIPE-2, 2026-12-06: it built a second table of the same bytes whenever the route was not SYMBOL). The PE
+ * route, the lineage and the API-hash run read the same one. A valid PE handed none has no import table here,
+ * and the scan says so (BAD_INPUT): a missing input, not "imports nothing".
  */
 const struct kgenome_pe_imptab *kgenome_diag_imports(struct kgenome_diag_scan *s,
 					     const struct kgenome_obj *obj)
 {
+	static const struct kgenome_pe_imptab none;
+	const struct kgenome_pe_info *p = obj ? kgenome_obj_pe(obj) : NULL;
+
 	if (s->imports) {
 		/* The scanner's table that stopped short is a partial import list, whoever
 		 * asks: the scan says so here and not only in the route that happens to run. */
 		kgenome_diag_note(s, s->imports->status);
 		return s->imports;
 	}
-	if (!s->imports_done) {
-		const struct kgenome_pe_info *p = obj ? kgenome_obj_pe(obj) : NULL;
-
-		if (p && p->valid) {
-			/* charged to the scan as it grows, and refused past its room (RP-L1): it was charged after it was made, by its count */
-			kgenome_pe_imptab_build_led(kof_buf_make(s->base, s->size), p, &s->own_imports, &s->led);
-			kgenome_diag_note(s, s->own_imports.status);
-		}
-		s->imports_done = 1;
-	}
-	return &s->own_imports;
+	if (obj && obj->format == KGENOME_FMT_PE && p && p->valid)
+		kgenome_diag_note(s, KGENOME_BAD_INPUT);
+	return &none;
 }
 
 void kgenome_diag_run_pe_symbol(struct kgenome_diag_scan *s,
@@ -249,12 +236,13 @@ void kgenome_diag_run_pe_symbol(struct kgenome_diag_scan *s,
 {
 	const struct kgenome_pe_info *p;
 	struct pe_walk w;
-	struct pe_obs ob;
 	struct kgenome_diag_walk *wk;
 	const struct kgenome_diag_stub *stub;
+	const struct kgenome_cell_xfer *xf;
 	const struct kgenome_pe_imptab *tab;
+	enum kgenome_status xst;
 	kof_buf f;
-	uint32_t i, n_stub;
+	uint32_t i, n_stub, n_xf;
 	int wide;
 
 	if (!obj || obj->format != KGENOME_FMT_PE)
@@ -264,7 +252,6 @@ void kgenome_diag_run_pe_symbol(struct kgenome_diag_scan *s,
 		return;
 	wide = p->pe32_plus != 0;
 	memset(&w, 0, sizeof w);
-	ob = (struct pe_obs){ s, &w, wide };
 	f.p = base;
 	f.n = size;
 	tab = kgenome_diag_imports(s, obj);
@@ -276,24 +263,20 @@ void kgenome_diag_run_pe_symbol(struct kgenome_diag_scan *s,
 		qsort(w.imp.v, w.imp.n, sizeof *w.imp.v, kof_cmp_u64);
 
 	/*
-	 * EVERY CODE SECTION (kgenome_pe_sec_is_code), from its first byte, read through the object's one decode. Unlike an ELF segment a PE
-	 * section does not contain the headers, so there is no desync to avoid; a section is decoded where its raw data begins.
+	 * EVERY CALL THE WALK READ, from its table (in address order): the walk descends from what runs over every code section (kgenome_pe_sec_is_code).
+	 * A table the walk could not make, or made in part (a cut walk), is said; the code is not read again.
 	 */
 	wk = kgenome_diag_scan_walk(s);
 	if (!kgenome_diag_walk_ensure(wk, obj, base, size, 1)) {
 		kgenome_diag_note(s, KGENOME_NOMEM);    /* the code could not be held: no nodes, said */
 		goto out;
 	}
-	for (i = 0; i < kgenome_diag_extent_count(obj); i++) {
-		uint64_t at, have = kgenome_diag_extent(obj, i, size, &at), va;
-
-		if (!have || (va = kgenome_image_off_to_addr(obj, at)) == KGENOME_BROKEN)
-			continue;
-		kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
-			.obj = obj, .base = base, .size = size, .off = at, .n = have, .va = va,
-			.fn = pe_observe, .user = &ob, .wk = wk });
+	xf = kgenome_diag_walk_xfers(wk, &n_xf, &xst);
+	kgenome_diag_note(s, xst);
+	for (i = 0; i < n_xf; i++) {
 		if (s->halt)
 			goto out;
+		pe_call(s, &w, &xf[i], wide);
 	}
 
 	/* The stubs, now that all of them are known (the walk met every `jmp [slot]` through a fixed slot): a direct call to one whose slot is an import is a call to the import. */

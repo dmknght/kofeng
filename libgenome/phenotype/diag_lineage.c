@@ -7,8 +7,8 @@
  * its index and an index is only final then. It adds links to nodes the routes made and makes none.
  *
  * WHAT IT READS. The nodes that sit on a call or a jump (a node whose `at` is that instruction), the
- * functions of the object (the engine's function table, read by index), each function's FRAME
- * (phenotype/frame.h), and the code through the shared
+ * functions of the object (the engine's function table, read by index), the walk's blocks of each and their
+ * facts (the frame's, deleted E17: diag_lineage_solve.c kgenome_lineage_blocks), and the code through the shared
  * reader (kgenome_diag_code_run: the walk's trace for an ELF, the decoder for a PE - one decode, whoever
  * asks). An object with no node on a call has nothing to link and costs one pass over its hits.
  *
@@ -26,24 +26,18 @@
 const struct kgenome_codemap *kgenome_lineage_codemap(struct kgenome_lineage *L)
 {
 	if (!L->cm_done) {
-		uint64_t bytes;
-
 		L->cm_done = 1;
 		/* a relocatable object's branches are holes: its code relocations say where its own calls go (codemap.c) */
 		const struct kgenome_elf_info *ei = L->obj->format == KGENOME_FMT_ELF ? kgenome_obj_elf(L->obj) : NULL;
 		const struct kgenome_elf_relocs *rt = ei && ei->valid && kgenome_elf_kind_relocatable(ei->kind)
 						      ? kgenome_diag_relocs(L->s, L->obj, KGENOME_ELF_RELOC_CODE) : NULL;
 
-		if (!kgenome_codemap_build(L->obj, L->base, L->size, rt, L->wk, &L->cm)) {
+		/* the table is the object's own size and not capped; the scan's ledger, which the build charges (E25), says whether the scan may keep it */
+		if (!kgenome_codemap_build(L->obj, L->base, L->size, rt, L->wk, &L->s->led, &L->cm)) {
 			/* a refused build is a map that is missing, and so are the links made through it: said */
 			kgenome_diag_note(L->s, L->cm.status ? L->cm.status : KGENOME_NOMEM);
-			return NULL;
-		}
-		bytes = (uint64_t)L->cm.n * sizeof *L->cm.v + (uint64_t)L->cm.n_to * sizeof *L->cm.by_to;
-		/* the table is the object's own size and not capped; the ledger says whether the scan may keep it */
-		if (!kgenome_lineage_charge(L, bytes)) {
-			kgenome_codemap_free(&L->cm);
-			L->cm_done = 2;
+			if (L->cm.status == KGENOME_OVER_BUDGET)
+				L->cm_done = 2;         /* (the ledger refused it: as the lineage's own charge of it did) */
 			return NULL;
 		}
 		kgenome_diag_note(L->s, L->cm.status);
@@ -127,8 +121,8 @@ int kgenome_lineage_fn_get(const struct kgenome_lineage *L, uint32_t fi, struct 
 
 	/* AN UNPARTITIONED EXTENT IS NOT A FUNCTION (trust NONE: the object declares no function, fntab_build.c): it has no entry to solve from and no callers, so it is
 	 * neither solved nor a call target here; its nodes stay unlinked by the static lineage. LIMIT, named: such an object gets links only from the emulate route (next:
-	 * the emulate-gap route reads the same table). A function's further ranges (kgenome_funcs_range) are read with it from its entry on (kgenome_frame_code_run,
-	 * 2026-11-30: the frame over every range); a range below the entry is not (the limit in frame.h).
+	 * the emulate-gap route reads the same table). A function's further ranges (kgenome_funcs_range) are read with it from its entry on (diag_lineage_solve.c
+	 * lin_ranges, 2026-11-30: the frame over every range, moved with the frame's deletion E17); a range below the entry is not.
 	 * TODO(owner): default applied 2026-11-16 = NONE units are not solved (measured cost: links apt 118->114, set356 8696->7402, pe120 1137->931, every loss
 	 * in code no metadata declares); the alternative is solving a NONE unit from the entry point until the emulate-gap route exists.
 	 * A DERIVED function (phase 2, fntab_derive.c: an entry the descent reached and the blocks it reaches) IS solved: it has an entry and a proven body.
@@ -211,7 +205,6 @@ static int fns_build(struct kgenome_lineage *L)
 	const struct kgenome_func_set *fs = kgenome_diag_funcs(L->s, L->obj);
 
 	L->fs = fs;
-	kgenome_lineage_frame_src(L, fs);
 	L->n_fn = fs->n;
 	return by_va_build(L);
 }
@@ -607,7 +600,6 @@ void kgenome_diag_run_lineage(struct kgenome_diag_scan *s, const struct kgenome_
 	L.size = size;
 	L.plan = plan;
 	L.wk = s->walk;
-	L.frames = kgenome_diag_frames(s);
 	L.sums.s = s;
 	L.abi = row;
 	kgenome_diag_noret_settle(s);
@@ -627,6 +619,9 @@ void kgenome_diag_run_lineage(struct kgenome_diag_scan *s, const struct kgenome_
 		kgenome_lineage_obligations(&L);
 		s->lstats = L.st;
 	}
+	/* what the lineage's own reads cost (E17-LIN-DECODE, E29: the walk keeps no trace after the making, so these are decodes) */
+	KOF_TRACE("[lineage] decoded %llu from_trace %llu skipped %llu\n", (unsigned long long)L.dec.decoded, (unsigned long long)L.dec.from_trace,
+		  (unsigned long long)L.dec.skipped);
 	free(L.site_at);
 	free(L.site_node);
 	free(L.site_fn);

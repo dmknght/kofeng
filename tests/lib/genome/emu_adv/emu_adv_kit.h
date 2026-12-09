@@ -246,7 +246,15 @@ static ADV_UNUSED void pe_run(struct prun *p, const struct pe_spec *s, uint64_t 
 	rq.info = &p->info;
 	rq.bud = &bud;
 	rq.rep = &p->rep;
-	p->e = kgenome_emu_unp_run_pe(&rq);
+	{
+		struct kgenome_pe_imptab imp;
+
+		/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+		kgenome_pe_imptab_build_led(kof_buf_make(rq.file, rq.n), rq.info, &imp, NULL);
+		rq.imports = &imp;
+		p->e = kgenome_emu_unp_run_pe(&rq);
+		kgenome_pe_imptab_free(&imp);
+	}
 	p->stop = p->e ? kgenome_emu_last_stop(p->e) : p->rep.stop;
 }
 

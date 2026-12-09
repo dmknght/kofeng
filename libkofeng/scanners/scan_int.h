@@ -16,6 +16,7 @@
 #define KOF_SCAN_INT_H
 
 #include "scan.h"
+#include "scan_routine.h"
 
 #include <pthread.h>
 
@@ -213,10 +214,9 @@ void sx_verdict_gap(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 
 /* ---- the normalised view (scan_norm*.c) ---- */
 void sx_norm_emit(struct kof_scanner *sc, struct kof_obj_ctx *ctx,       kof_buf buf);
-/* The view's DECRYPT step: the ranges a module declared (scan_norm_patch.c, sc->obj.npatch). */
+/* The view's DECRYPT step: the ranges a module declared (scan_norm_patch.c; kept in the object's store, kind KOF_STORE_PATCH). */
 void sx_norm_patch_apply(const struct kof_scanner *sc, uint8_t *dst, uint64_t dn, const uint8_t *keep);
 void sx_norm_patch_end(struct kof_scanner *sc);
-void sx_norm_patch_drop(struct kof_scanner *sc);
 uint32_t sx_norm_gather(struct kof_obj_ctx *ctx, struct kof_src_region *r, uint32_t cap);
 void sx_bits_set(uint8_t *b, uint64_t from, uint64_t to);
 void sx_norm_keep_bits(uint8_t *keep, uint64_t n, const struct kof_src_region *r,
@@ -227,8 +227,6 @@ void sx_norm_keep_exec_pe(uint8_t *keep, uint64_t n, const struct kgenome_pe_inf
 			  const struct kof_src_region *r, uint32_t nr);
 struct sx_endian;
 struct kgenome_offmap;
-/* The image description of a view, packed (scan_norm_img.c): a malloc'd block the child takes, NULL when memory was refused. */
-void *sx_norm_img(const struct kof_obj_ctx *ctx, const struct sx_endian *en, const struct kgenome_offmap *m, uint32_t *len);
 uint32_t sx_norm_syms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint8_t *out,
 		      uint32_t cap);
 
@@ -285,7 +283,8 @@ void sx_views_release(struct kof_scanner *sc);
 void sx_ext_release(struct kof_scanner *sc);
 void sx_walk_check(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		   const struct kof_module *m);
-void sx_lib_facts(struct kof_scanner *sc, struct kof_obj_ctx *ctx,       kof_buf buf);
+/* The static library's spans of the object (sc->cur.lib), made once per object (latch KOF_OL_LIB): step 2 (oc_contents), or an earlier reader's ask. */
+void sx_lib_facts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_buf buf);
 uint32_t sx_declared_resolve_scan(const struct kof_obj_ctx *ctx, uint32_t scan_mask,
 				  struct kof_range *out, uint32_t max_out);
 uint32_t sx_regions_present(const struct kof_obj_ctx *ctx, uint32_t wanted);
@@ -333,7 +332,7 @@ const struct kof_module *sx_derived_by(const struct kof_scanner *sc);
  * that be a declaration and not another loop.
  */
 enum kof_stage {
-	KOF_STAGE_FACTS = 0,    /* identify, regions, library facts - the host    */
+	KOF_STAGE_FACTS = 0,    /* step 1: the header - identify, declared regions; the host */
 	KOF_STAGE_SCORE,        /* a script's obfuscation scores, as written      */
 	KOF_STAGE_RECOVER,      /* what the object hides about itself - reported  */
 	KOF_STAGE_DETECT,       /* detectors on the object as it arrived          */
@@ -342,6 +341,7 @@ enum kof_stage {
 	KOF_STAGE_UNPACK,
 	KOF_STAGE_DECRYPT,
 	KOF_STAGE_CARVE,
+	KOF_STAGE_CONTENTS,     /* step 2: the object's tables, after the unpack call - the host's own, no module */
 	KOF_STAGE_EMBED,        /* the objects the host holds in its variables - the host's own, no module */
 	KOF_STAGE_NORMZ,        /* the object said plainly - the host's own      */
 	KOF_STAGE_SIMILAR,      /* similarity detectors, on the object that is left */
@@ -373,6 +373,7 @@ struct kof_pipeline {
 	uint8_t                          as_fmt;
 	/* the object's context, built by FACTS */
 	struct kof_obj_ctx               ctx;
+	uint8_t                          inherited; /* the image (format, arch, subtype...) came from a declared description: the metadata step was sx_inherit_image */
 	uint32_t                         present;   /* regions and symbol halves that exist */
 	/* what EXAMINE collected */
 	uint32_t                         want;

@@ -20,7 +20,6 @@
  * immediate, and no row compared the signatures of two functions that differ only in padding.
  */
 #include "adv_kit.h"
-#include <phenotype/frame.h>
 
 #define RO_VA   (ADV_BASE + 0x2000u)
 #define DATA_VA (ADV_BASE + 0x2000u)            /* .data with no .rodata, a text under 0x1000 bytes */
@@ -315,9 +314,7 @@ static int c4b_sign(int c64, unsigned nops, struct kgenome_cfg_sign *out)
 	struct as a;
 	struct elf_spec s;
 	struct wres r;
-	struct kgenome_frame_src fsrc;
-	struct kgenome_frame fr;
-	struct kgenome_cfg_sign_req rq;
+	struct kgenome_diag_fnsig fs;
 	const struct kgenome_func *f;
 	unsigned i;
 	int ok = 0;
@@ -344,19 +341,9 @@ static int c4b_sign(int c64, unsigned nops, struct kgenome_cfg_sign *out)
 	w_elf(&r, &s);
 	memset(out, 0, sizeof *out);
 	f = fn_start(&r, TOFF(&a, F));
-	if (f) {
-		memset(&fsrc, 0, sizeof fsrc);
-		fsrc.obj = &r.o;
-		fsrc.base = r.img;
-		fsrc.size = r.n;
-		fsrc.fs = &r.fs;
-		fsrc.wk = r.wk;
-		if (kgenome_frame_make(&fsrc, f->off, f->len, 0, &fr) == KGENOME_FRAME_OK) {
-			memset(&rq, 0, sizeof rq);
-			rq.g = &fr.cfg;
-			ok = kgenome_cfg_sign(&rq, out) == KGENOME_OK;
-		}
-		kgenome_frame_release(&fr, NULL);
+	if (f && kgenome_diag_walk_fnsig(r.wk, f->off, &fs) == KGENOME_DIAG_FNSIG_OK) {       /* (E17) the walk's record (the frame is gone) */
+		*out = fs.sign;
+		ok = 1;
 	}
 	w_free(&r);
 	as_free(&a);

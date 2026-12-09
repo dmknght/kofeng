@@ -101,14 +101,20 @@ static struct kgenome_emu *run(const uint8_t *f, struct kgenome_pe_info *pi, uin
 	struct kgenome_obj o;
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_budget bud;
+	struct kgenome_pe_imptab it;
+	struct kgenome_emu *e;
 
 	memset(&o, 0, sizeof o);
 	memset(&bud, 0, sizeof bud);
 	bud.max_insn = insn;
 	if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(pi), &o) || !pi->valid)
 		return NULL;
-	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
-		.file = f, .n = F_LEN, .info = pi, .bud = &bud, .rep = &rep, .oep = prog, .n_oep = 2 });
+	/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+	kgenome_pe_imptab_build_led(kof_buf_make(f, F_LEN), pi, &it, NULL);
+	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
+		.file = f, .n = F_LEN, .info = pi, .imports = &it, .bud = &bud, .rep = &rep, .oep = prog, .n_oep = 2 });
+	kgenome_pe_imptab_free(&it);
+	return e;
 }
 
 /* The rebuilt image, with an allowance for the import trace on top of what the run used. */

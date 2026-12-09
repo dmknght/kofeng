@@ -50,16 +50,11 @@
  * The last row is the host's own and has no modules: NORMZ is sx_norm_emit.
  */
 
-/*
- * FACTS: what is true of the object before any module looks - its format, its
- * regions, what a library left in it - and the per-object reset that makes
- * nothing from the last object visible. Host only; no module runs here.
- */
-static void st_facts(struct kof_pipeline *p)
+/* FACTS, step 1: the per-object reset - nothing of the last object is visible - and what the caller said about the scan. */
+static void facts_reset(struct kof_pipeline *p)
 {
 	struct kof_scanner *sc = p->sc;
 	const struct kof_scan_option *opt = p->opt;
-	struct kof_result *out = p->out;
 
 	memset(&p->ctx, 0, sizeof p->ctx);
 	/* No entry point until a parser finds one (kofctx.h: KOF_NA); a zero here read as "the first byte" (FORM-1). */
@@ -92,6 +87,14 @@ static void st_facts(struct kof_pipeline *p)
 	p->ctx.obj_size = p->buf.n;
 
 	kof_match_begin(&sc->match.m, p->buf);
+}
+
+/* FACTS, step 2: THE HEADER - what the object is (the image a producer declared, or the sniff and the parse), and the analysis of the
+ * object it renders. Owner 2026-12-06: "parse chỉ là header thường còn nội dung là bước sau". */
+static void facts_header(struct kof_pipeline *p)
+{
+	struct kof_scanner *sc = p->sc;
+	const struct kof_scan_option *opt = p->opt;
 
 	/*
 	 * THE CHILD'S OWN DECLARATION FIRST, then the caller's.
@@ -102,7 +105,8 @@ static void st_facts(struct kof_pipeline *p)
 	 * second is the specific claim: the caller's applies to the root of the
 	 * walk and would otherwise be re-applied to every object under it.
 	 */
-	if (!sx_inherit_image(sc, &p->ctx))
+	p->inherited = (uint8_t)sx_inherit_image(sc, &p->ctx);
+	if (!p->inherited)
 		sx_identify(sc, p->buf, &p->ctx,
 			 p->as_fmt ? p->as_fmt : (opt ? opt->as_format : 0u),
 			 opt ? opt->as_view : NULL, opt ? opt->as_view_len : 0u);
@@ -116,8 +120,29 @@ static void st_facts(struct kof_pipeline *p)
 		if (pr)
 			kof_prod_adopt(sc, pr);
 	}
-	/* THE IMPORT SET, before any decode (owner 2026-12-01): the header and the import table are what it reads (oc_impsearch) */
-	(void)oc_impsearch(sc, &p->ctx);
+}
+
+/*
+ * THE DECLARED LANGUAGE OVER THE PARSED KIND, for an object with no description of its own: a normalised script view (the fold, the form,
+ * scan_norm), whose bytes the parse read as one kind (the payload's own "<?php") while the producer declared the parent's. This is the one
+ * place the subtype is written a second time - a later step that knows better (measured: 625 Backdoor.Shell.Agent samples depend on it,
+ * objctx_script.c script_declare).
+ * TODO(owner): default applied 2026-12-06 (fix_pipe SUBTYPE Q2) = keep this overwrite. The alternative: the script parse is told the declared
+ * kind before it detects one (one write; the view's islands would then be carved with the declared language, output may move).
+ */
+static void lang_override(struct kof_pipeline *p)
+{
+	p->ctx.subtype = p->sc->cur.subtype;
+	p->ctx.subfamily = p->sc->cur.subfam;
+}
+
+/* FACTS, step 3: the language a producer declared - metadata of step 1. (The import set and the static library's spans were here; they read the
+ * object's contents and moved to step 2 after OPEN with the tables they read: the CONTENTS row, fix_pipe packages 8 and 8b.) */
+static void facts_lang(struct kof_pipeline *p)
+{
+	struct kof_scanner *sc = p->sc;
+	struct kof_result *out = p->out;
+
 	/*
 	 * AND THE LANGUAGE THE PRODUCER DECLARED BEATS THE ONE READ BACK.
 	 *
@@ -129,18 +154,44 @@ static void st_facts(struct kof_pipeline *p)
 	 * written for the language the object actually is. See
 	 * kof_src_declare_lang.
 	 */
+	/*
+	 * ONE WRITE OF THE SUBTYPE (PIPE-35, fixed 2026-12-06; owner: "chỉ nên lưu một lần lúc parse metadata"): an object whose image came from a
+	 * declared description (a script island, a rebuilt image) already had it written by that description at the metadata step
+	 * (sx_inherit_image), and the declared language is not written over it a second time.
+	 */
+	if (sc->cur.lang && !p->inherited)
+		lang_override(p);
+	else if (sc->cur.lang)
+		p->ctx.subfamily = sc->cur.subfam;      /* a description carries no family: the declaration's is its one writer */
 	if (sc->cur.lang) {
-		p->ctx.subtype = sc->cur.subtype;
-		p->ctx.subfamily = sc->cur.subfam;
-		/* And out to the caller, which has the same problem the engine
-		 * had: reading the bytes gives the wrong answer. */
-		out->subtype = sc->cur.subtype;
-		out->subfamily = sc->cur.subfam;
+		/* And out to the caller, which has the same problem the engine had: reading the bytes gives the wrong answer. Read from the one
+		 * carrier, whoever wrote it. */
+		out->subtype = p->ctx.subtype;
+		out->subfamily = p->ctx.subfamily;
 		out->lang_known = 1;
 	}
-	/* And the one fact about it that three later steps would each have
-	 * worked out for themselves - see sx_lib_facts. */
-	sx_lib_facts(sc, &p->ctx, p->buf);
+}
+
+/*
+ * CONTENTS, STEP 2 OF A DESCRIBED BINARY (fix_pipe packages 8 and 8b; owner 2026-12-06, decided: "1. các info parse từ header -> ... đây là metadata
+ * chung. Đây là bước 1 2. content lấy được từ section, segment nếu có. Ví dụ như bảng symbol và các cái liên quan 3. routine walk nếu bước 1 đủ căn
+ * cứ để unpack thì đặt nó rồi gọi module unpack"). A row of its own, after the header (FACTS) and the unpack call (UNWRAP..CARVE), before EMBED,
+ * NORMZ and everything that walks: the object's tables are gathered ONCE here and the readers made from them (oc_contents: the tables, the import
+ * set, the library spans; each the routine's, by format). Not a chain row: an opened object gets it too (the library spans' cut is a limit the
+ * object reports). Measured before the move (fix_pipe/one/c2run, scratch counters): no stage before EMBED read the import set or the library
+ * spans. What reads step 2's products earlier asks the same latches and is marked TODO(owner) where it reads: the symbol block (oc_syms_build),
+ * the walk (oc_walk), the similarity feed of an unpack module (sx_feed_cut), the emulator's PE imports (objctx_emu.c).
+ */
+static void st_contents(struct kof_pipeline *p)
+{
+	oc_contents(p->sc, &p->ctx);
+}
+
+/* FACTS, step 4: where the object's parts are - a declared region table - and which regions the loaded rules find present. */
+static void facts_regions(struct kof_pipeline *p)
+{
+	struct kof_scanner *sc = p->sc;
+	struct kof_result *out = p->out;
 
 	/*
 	 * A DECLARED REGION TABLE BEATS A PARSED ONE, and for an object that
@@ -179,6 +230,22 @@ static void st_facts(struct kof_pipeline *p)
 		p->present = sx_regions_present(&p->ctx, resolve);
 		p->present |= sx_sym_halves_present(&p->ctx, resolve);
 	}
+}
+
+/*
+ * FACTS: what is true of the object before any module looks - its format, its
+ * regions, what a library left in it - and the per-object reset that makes
+ * nothing from the last object visible. Host only; no module runs here.
+ */
+static void st_facts(struct kof_pipeline *p)
+{
+	struct kof_scanner *sc = p->sc;
+	const struct kof_scan_option *opt = p->opt;
+
+	facts_reset(p);
+	facts_header(p);
+	facts_lang(p);
+	facts_regions(p);
 	KOF_TRACE("[facts] object %llu byte(s), format %u, arch %u, level %u: regions wanted %x (kof_engine.scan_mask), present %x\n",
 		  (unsigned long long)p->buf.n, (unsigned)p->ctx.format, (unsigned)p->ctx.arch, (unsigned)kof_src_level_of(sc->cur.src),
 		  (unsigned)sc->eng->scan_mask, (unsigned)p->present);
@@ -365,6 +432,10 @@ static void st_examine(struct kof_pipeline *p)
 	 * The ask is OR-ed into what a producer asked: neither may cancel the
 	 * other.
 	 */
+	/* STEP 2 READ BEFORE THE UNPACK CALL (fix_pipe 8b): a diagnose's sign can be an import it needs, which is read from the symbol block (made from
+	 * step 2's tables: oc_syms_build asks them first), and the answer decides whether the unpack call interprets the object.
+	 * TODO(owner): the case where step 1 is not enough to decide the unpack (owner 2026-12-06: open, "xác định data như nào là đủ"). Default kept:
+	 * the block is built when this asks. Alternative: a sign that reads imports is asked after step 2, and the interpreter decision moves with it. */
 	if (kof_scan_diag_sign_asks(&p->ctx)) {
 		sc->obj.diag.ask = 1;
 		p->want |= KOF_ENG_USE_EMU;
@@ -401,37 +472,18 @@ static void st_script(struct kof_pipeline *p)
 }
 
 /*
- * SERVE: what the engine completed is declared on the object.
+ * SERVE: the block the engine completed, made before the result reads it.
  */
 static void st_serve(struct kof_pipeline *p)
 {
-	struct kof_scanner *sc = p->sc;
+	uint32_t ns = 0;
 
 	/*
-	 * WHAT THE ENGINE COMPLETED IS DECLARED ON THE OBJECT, so the result
-	 * carries it like any producer's - see kof_result.syms. A tool then shows
-	 * what the engine returned for a stager's symbols instead of reading the
-	 * file's table itself and printing a different answer.
+	 * WHAT THE ENGINE COMPLETED IS THE RESULT'S, READ IN PLACE (fix_pipe P4-SYMBOL, 2026-12-06): the block is completed here and
+	 * the result reads it where it is (kof_scan_result_syms, at tree_report), so a tool shows what the engine returned for a stager's
+	 * symbols. It was copied into the object's source here, charged to no ledger (UNCHARGED-TABLES, removed with the copy).
 	 */
-	{
-		uint32_t ns = 0;
-		const uint8_t *sb = kof_scan_served_syms(&p->ctx, &ns);
-
-		if (sb && ns && sc->cur.src) {
-			/* KNOWN DEFECT UNCHARGED-TABLES (2026-12-02, R) [sev L]: this copy of the served symbols is charged to NO ledger. A child's tables are charged with its record (kid_charge), but this source is the object in hand, whose record carries no charge.
-			 * Root cause: `sb` is the scanner's kept block (sc->syms.buf, reused for the next object), so the source must own a copy, and a source has no way to be charged after its record was made. Trigger: every object with served symbols (the result's kof_result.syms).
-			 * Effect: up to the symbol block (an ELF .symtab can be MBs) outside the ledger for the object's life; not measured. Reproducer: none (read). Fix: let the result read the kept block in place (the source needs no copy of what the scanner holds), or charge it through one allocation API for object tables (design note F1). */
-			uint8_t *own = malloc(ns);
-
-			if (!own) {
-				oc_scan_limit(sc);      /* the result carries no served symbols: said (engine_defect2 E2) */
-			} else {
-				memcpy(own, sb, ns);
-				kof_src_declare_syms(sc->cur.src, &own, ns);
-				free(own);              /* NULL when the source took it */
-			}
-		}
-	}
+	(void)kof_scan_served_syms(&p->ctx, &ns);
 }
 
 /*
@@ -469,13 +521,26 @@ static void st_analyse(struct kof_pipeline *p)
 }
 
 /*
+ * WAS THE OPENER A PACKER: the step of the module that opened the object (kof_step_hides_program: UNPACK or DECRYPT).
+ * TODO(owner): default applied 2026-12-06 (fix_pipe REGION-UPDATE question: step or level) = the opener's STEP. The alternative is the LEVEL of
+ * any child pushed here (the old packed_here: it also counted an emulated run's image, which no module produced; kof_result.emu_unpacked says
+ * that run on its own).
+ */
+static uint8_t opened_by_packer(const struct kof_scanner *sc)
+{
+	const struct kof_module *m = sc->obj.open.opened_by;
+
+	return m && kof_step_hides_program(m->step) ? 1u : 0u;
+}
+
+/*
  * PUBLISH: two facts of the object that the host asks for and cannot work out - whether the
  * emulator produced anything from it (kof_result.emu_unpacked) and whether a packer module
  * opened it (kof_result.opened_by_packer).
  *
  * Last, because the open stage and the analysis have both run. NOT FOR A VIEW, whose open stage
- * is its parent's, and not for an object with declared regions: neither has an open stage of its
- * own to report.
+ * is its parent's. An object with declared regions HAS an open stage of its own (a decrypt's
+ * child that a packer then opened: PIPE-22), so it is answered like any other.
  *
  * A VIEW IS KNOWN BY ITS LEVEL (KOF_LEVEL_NORMALIZE, the one carrier), not by
  * having declared regions: a script view used to be told apart by the one BODY
@@ -491,19 +556,25 @@ static void st_publish(struct kof_pipeline *p)
 	out->anomalies = oc_obj_anomalies(&p->ctx, &out->anomaly_fmt);
 	/* The image description the scan read the object with, a view's included: the one carrier (kof_result.image). */
 	out->image_fmt = (uint8_t)KOF_FMT_UNKNOWN;
-	if (p->ctx.file_header && (p->ctx.format == KOF_FMT_ELF || p->ctx.format == KOF_FMT_PE)) {
+	if (p->ctx.file_header && sx_routine_of(p->ctx.format)) {
 		out->image = p->ctx.file_header;
 		/* the lib's view, not the engine's wrapper around it (its account and its block): the first `supplied` bytes of the row's view */
 		out->image_len = kof_view_ops_of(p->ctx.format)->supplied;
 		out->image_fmt = p->ctx.format;
 		out->image_entry_off = p->ctx.entry_off;
 	}
-	if (!sc->cur.n_rgn && kof_src_level_of(sc->cur.src) != KOF_LEVEL_NORMALIZE) {
-		/* KNOWN DEFECT PN-1 (2026-11-23, Inference) [sev L]: "was the opener a packer" has two carriers: st_publish reads packed_here (ANY module of hiding step that produced here)
-		 * while kof_result.opened_by is the FIRST module that produced (kid_note_opened_by). Trigger: an object a non-packer module opens first and a packer
-		 * opens too (a RECOVER or UNWRAP child before an UNPACK one). Effect: the name shown is the first module's and is coloured as a packer's.
-		 * Reproducer: none yet (read). Fix: publish kof_step_hides_program(sc->obj.open.opened_by->step); packed_here stays for the emulator gate. */
-		out->opened_by_packer = sc->obj.open.packed_here ? 1u : 0u;
+	/*
+	 * WHO OPENED IT, AS ONE FACT (PIPE-22 and PN-1, fixed 2026-12-06; owner: "pack được xác định bằng packer"; "cái giải mã mà ra region thì
+	 * engine phải có cơ chế báo update region, thông tin region được overwrite"). A decode that yields regions reports them through ONE
+	 * mechanism, the producer's declaration (kof_src_declare_regions at the push), which FACTS installs over the parsed table
+	 * (facts_regions); having declared regions says nothing about whether a packer later opened the object, so it no longer hides the answer
+	 * (the `!sc->cur.n_rgn` guard is gone: a DECRYPT child holding a UPX file now says UPX opened it, tests/unit/unpack_chain.c row D).
+	 * The answer is read off the opener itself (`opened_by`, the first module that produced here, the same module kof_result.opened_by names):
+	 * a module of a step that hides the program. `packed_here` stays as the emulator gate's input (objctx_emu.c) and is not published.
+	 * A normalised view has no opener of its own.
+	 */
+	if (kof_src_level_of(sc->cur.src) != KOF_LEVEL_NORMALIZE) {
+		out->opened_by_packer = opened_by_packer(sc);
 		out->emu_unpacked     = sc->obj.emu.produced;
 	}
 }
@@ -777,21 +848,28 @@ static const struct stage_row {
 	unsigned          flags;
 	void            (*run)(struct kof_pipeline *);
 } pipeline[] = {
+	/* step 1: the header - what the object is, its declared regions */
 	{ KOF_STAGE_FACTS,     KOF_ANALYZE_UNWRAP,  0,                              st_facts },
 	{ KOF_STAGE_SCORE,     KOF_ANALYZE_UNWRAP,  0,                              st_score },
 	{ KOF_STAGE_RECOVER,   KOF_ANALYZE_RECOVER, 0,                              st_recover },
+	/* DETECT and what the object asks: the place unchanged (owner Q3: detection is attached by a callback later) */
 	{ KOF_STAGE_DETECT,    KOF_ANALYZE_UNWRAP,  0,                              st_detect },
 	{ KOF_STAGE_EXAMINE,   KOF_ANALYZE_UNWRAP,  0,                              st_examine },
+	/* the unpack call: the opening modules, given step 1's view of the object */
 	{ KOF_STAGE_UNWRAP,    KOF_ANALYZE_UNWRAP,  ROW_CHAIN,                      st_open },
 	{ KOF_STAGE_UNPACK,    KOF_ANALYZE_UNPACK,  ROW_CHAIN,                      st_open },
 	{ KOF_STAGE_DECRYPT,   KOF_ANALYZE_DECRYPT, ROW_CHAIN,                      st_open },
 	{ KOF_STAGE_CARVE,     KOF_ANALYZE_CARVE,   ROW_CHAIN | ROW_GROUP_END,      st_open },
+	/* step 2: the contents - after the unpack call, before anything that walks */
+	{ KOF_STAGE_CONTENTS,  KOF_ANALYZE_UNWRAP,  0,                              st_contents },
+	/* step 3: the walk, built on the first ask (oc_walk), and what reads steps 2 and 3 */
 	{ KOF_STAGE_EMBED,     KOF_ANALYZE_CARVE,   ROW_CHAIN,                      st_embed },
 	{ KOF_STAGE_NORMZ,     KOF_ANALYZE_NORMZ,   ROW_CHAIN | ROW_GROUP_END,      st_normz },
 	{ KOF_STAGE_SIMILAR,   KOF_ANALYZE_UNWRAP,  ROW_CHAIN | ROW_GROUP_END,      st_similar },
 	{ KOF_STAGE_SCRIPT,    KOF_ANALYZE_UNWRAP,  0,                              st_script },
 	{ KOF_STAGE_SERVE,     KOF_ANALYZE_UNWRAP,  0,                              st_serve },
 	{ KOF_STAGE_ANALYSE,     KOF_ANALYZE_UNWRAP,  0,                              st_analyse },
+	/* the result: what the object leaves, its verdict, the report */
 	{ KOF_STAGE_PUBLISH,   KOF_ANALYZE_UNWRAP,  0,                              st_publish },
 	{ KOF_STAGE_VERDICT,   KOF_ANALYZE_UNWRAP,  0,                              st_verdict },
 	{ KOF_STAGE_REPORT,    KOF_ANALYZE_UNWRAP,  0,                              st_report }
@@ -821,7 +899,7 @@ static int stage_slot(enum kof_stage s)
 static const char *__attribute__((unused)) stage_word(enum kof_stage s)
 {
 	static const char *const w[KOF_STAGE_COUNT] = {
-		"FACTS", "SCORE", "RECOVER", "DETECT", "EXAMINE", "UNWRAP", "UNPACK", "DECRYPT", "CARVE", "EMBED", "NORMZ", "SIMILAR", "SCRIPT",
+		"FACTS", "SCORE", "RECOVER", "DETECT", "EXAMINE", "UNWRAP", "UNPACK", "DECRYPT", "CARVE", "CONTENTS", "EMBED", "NORMZ", "SIMILAR", "SCRIPT",
 		"SERVE", "ANALYSE", "PUBLISH", "VERDICT", "REPORT"
 	};
 

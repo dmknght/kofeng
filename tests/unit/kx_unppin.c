@@ -46,6 +46,8 @@
 #include <genotype/image/elf_types.h>
 #include "normalizer_fx.h"
 #include "analyzers/parsers/binaries/funcs.h"
+#include <phenotype/diag_scan.h>
+#include <phenotype/diag_walk_sig.h>
 
 static int failures;
 
@@ -375,16 +377,27 @@ static void fnc1(void)
 	const struct kgenome_func *first = NULL;   /* a piece the cut made by bytes, not a function unit */
 	uint64_t fn_len;
 
+	struct kgenome_obj gobj;
+	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+
 	memset(&fs, 0, sizeof fs);
 	fv[0].off = 0x100;
 	fv[0].len = 0x200;
 	fs.v = fv;
 	fs.n = 1;
+	/* (E29) the holder of a piece is the walk's function, as the Blocks table now hands it (kv_mutation.c keeps the walk mtn_funcs made): the zero bytes
+	 * walk from offset 0 as one function, which holds 0x180 */
+	memset(&gobj, 0, sizeof gobj);
+	gobj.format = KGENOME_FMT_NONE;
+	gobj.arch = KGENOME_ARCH_X86_64;
+	gobj.obj_size = sizeof code;
+	CK(wk && kgenome_diag_walk_ensure(wk, &gobj, code, sizeof code, 0) == 1);
 	{
-		const struct kof_unit_name_req nq = { &fs, first, 0x180, 0x40, KOF_FMT_ELF, NULL, 0, code, sizeof code };
+		const struct kof_unit_name_req nq = { &fs, first, 0x180, 0x40, KOF_FMT_ELF, NULL, 0, code, sizeof code, wk };
 
 		(void)kof_unit_name(&nq, name, sizeof name);
 	}
+	kgenome_diag_walk_free(wk);
 	fn_len = first ? first->len : 0u;          /* kv_mutation.c mtn_mark: b->fn_len = first->len */
 	printf("  FNC-1: piece at 0x180 named \"%s\", fn_len=%llu\n", name, (unsigned long long)fn_len);
 	/* Named like a function and with no press target (kv_decl_blocks.c adds the hit only when fn_len != 0 and the name is not
@@ -453,7 +466,7 @@ static void unp1(kof_engine *eng)
 		 * rescan a view as a file (or the scan is given the view's description), so the regions are the declared ones. */
 		/* KNOWN DEFECT UNP-1 (2026-11-29, M): this row pins it, green until fixed. */
 		CK(dec_len && ne && (ext[0].off != dec_off || ext[0].len != dec_len));
-		kof_inspect_free(fp, view);
+		kof_inspect_free(fp, view, &ctx);
 		/* The view of the view the sample made (0afd9f...: SLIB_CODE 35148 -> 9836) needs a library span this fixture
 		 * does not build: what is pinned is the cause, the parse of the view's bytes against the parent's header. */
 	}

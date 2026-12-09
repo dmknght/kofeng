@@ -76,7 +76,7 @@ int main(void)
 	CK(ctx.format == KOF_FMT_TEXT);
 	CK(ctx.entry_off != 77);
 	CK(view && ((uint8_t *)view)[0] == 1);
-	kof_inspect_free(p, view);
+	kof_inspect_free(p, view, &ctx);
 
 	/* [refusing][refusing][accepting] */
 	row(&rows[0], KOF_FMT_SCRIPT, parse_no);
@@ -86,7 +86,7 @@ int main(void)
 	view = NULL;
 	p = kof_inspect_identify(kof_buf_make(b, sizeof b), &ctx, &view);
 	CK(p == &rows[2] && ctx.format == KOF_FMT_TEXT);
-	kof_inspect_free(p, view);
+	kof_inspect_free(p, view, &ctx);
 
 	/* every row refuses: no format, no view, and ctx is clean */
 	row(&rows[0], KOF_FMT_SCRIPT, parse_no);

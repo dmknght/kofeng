@@ -123,16 +123,20 @@ static struct kgenome_emu *run(unsigned char *f, size_t len,
 	itab_pe(&info);
 	static struct kof_obj_ctx ctx;
 	struct kgenome_emu_unp_report rep;
+	struct kgenome_pe_imptab imp;
+	struct kgenome_emu *e;
 
 	memset(&info, 0, sizeof info); itab_pe(&info);
 	memset(&ctx, 0, sizeof ctx);
 	if (!kof_pe_parse(kof_buf_make(f, len), itab_pe(&info), &ctx) || !info.valid)
 		return NULL;
-	return kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
+	/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+	kgenome_pe_imptab_build_led(kof_buf_make(f, len), &info, &imp, NULL);
+	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 			.file = f,
 			.n = len,
 			.info = &info,
-			.imports = NULL,
+			.imports = &imp,
 			.bud = NULL,
 			.idle = 0,
 			.hand_back = 0,
@@ -142,6 +146,8 @@ static struct kgenome_emu *run(unsigned char *f, size_t len,
 			.decl = decl,
 			.rep = &rep,
 		});
+	kgenome_pe_imptab_free(&imp);
+	return e;
 }
 
 /*

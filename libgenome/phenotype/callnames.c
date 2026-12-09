@@ -194,6 +194,9 @@ int kgenome_callnames_build(const struct kgenome_callnames_req *rq, struct kgeno
 	}
 	if (c.n_imp) {
 		qsort(c.imp, c.n_imp, sizeof *c.imp, kof_cmp_u64);
+		/* KNOWN DEFECT E2-CN (2026-12-07, R) [sev L]: kgenome_callnames_build reads every code extent again (kgenome_diag_code_run) though the object's walk keeps every call and
+		 * jmp (kgenome_diag_walk_xfers, E2). Trigger: kofexamine's disasm panel (kv_disasm.c -> kof_callnames_build), not the scan path. Effect: work done twice. Reproducer: none
+		 * (read; kofexamine parked, D18b). Fix: kgenome_callnames_req takes the object's walk and classifies its call table (kgenome_cell_plt_xfer), as diag_elfimp.c does. */
 		for (k = 0; k < kgenome_diag_extent_count(obj) && !c.fail; k++) {
 			uint64_t at, have = kgenome_diag_extent(obj, k, rq->file.n, &at), va;
 

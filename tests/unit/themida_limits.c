@@ -202,6 +202,7 @@ static int stubs_of(uint64_t *va_alloc, uint64_t *va_prot)
 	struct kgenome_budget bud;
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
+	struct kgenome_pe_imptab imp;
 	size_t n = pe_build(f, 0, 0, 0);
 
 	memset(&o, 0, sizeof o);
@@ -209,8 +210,11 @@ static int stubs_of(uint64_t *va_alloc, uint64_t *va_prot)
 	bud.max_insn = 10;
 	if (!kgenome_pe_image_parse(kof_buf_make(f, n), itab_pe(&pi), &o))
 		return 0;
+	/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+	kgenome_pe_imptab_build_led(kof_buf_make(f, n), &pi, &imp, NULL);
 	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
-		.file = f, .n = n, .info = &pi, .bud = &bud, .rep = &rep });
+		.file = f, .n = n, .info = &pi, .imports = &imp, .bud = &bud, .rep = &rep });
+	kgenome_pe_imptab_free(&imp);
 	if (!e)
 		return 0;
 	*va_alloc = kgenome_emu_win_addr_of(e, "VirtualAlloc");

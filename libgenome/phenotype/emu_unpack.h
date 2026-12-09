@@ -43,7 +43,11 @@ enum kgenome_emu_unp_refusal {
 	/* Nothing the loader would start: the object's start points (kgenome_elf_info.starts, kgenome_pe_info.starts) are
 	 * empty - a resource DLL, an IL-only image, a library with no constructor and no entry. Not damage. The name is the
 	 * ABI's; it was "no entry point" until the start points replaced the e_entry test (2026-11-23). */
-	KGENOME_EMU_UNP_REFUSED_NO_ENTRY
+	KGENOME_EMU_UNP_REFUSED_NO_ENTRY,
+	/* APPENDED (PIPE-2, 2026-12-06). The PE import table handed over is not one made from these bytes (none, or another
+	 * buffer's): the guest's IAT cannot be filled from it, and the run never builds one of its own (the object's owner
+	 * does, once). A missing input, not a fact about the file. */
+	KGENOME_EMU_UNP_REFUSED_NO_IMPORTS
 };
 const char *kgenome_emu_unp_refused_name(unsigned refused);
 
@@ -458,8 +462,8 @@ struct kgenome_emu_decl {
  * `info` and `imports` are the object's, parsed once by the scanner and handed
  * in: this reads the sections, the entry and the image base off `info` and
  * every import off `imports`, and walks neither again. `imports` is the table
- * kgenome_pe_imptab_build made from `file` (NULL, or one built from other bytes: the
- * run builds its own, with the same builder, and drops it when it is done).
+ * kgenome_pe_imptab_build made from `file`, by the object's owner (NULL, or one built
+ * from other bytes: the run is refused, NULL, rep->refused KGENOME_EMU_UNP_REFUSED_NO_IMPORTS; it never builds one, PIPE-2).
  * The API-hash resolution is not part of that analysis - it is what the
  * guest does when it runs - and stays here.
  */

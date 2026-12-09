@@ -10,8 +10,11 @@
  *   hostile     constructor pointers 0, all-ones, outside every segment (counted in n_bad, never listed); DT_INIT_ARRAY
  *               past the file; DT_INIT_ARRAYSZ 2^62 (bounded by the file, terminates); 20 constructors (16 kept, `cut`);
  *               every truncation of a full header; e_phnum 0xffff; the big-endian twin reads the same list
- *   lkm         ET_REL + .modinfo + init_module: LKM with its start (a file offset); without .modinfo: REL, no start;
- *               init_module in a section that is not code: counted, not listed
+ *   lkm         ET_REL + .modinfo + struct module: LKM with its init and exit, read from the relocations of .gnu.linkonce.this_module (named symbols,
+ *               the section's symbol + addend as strip leaves it, renamed symbols: the same starts); without .modinfo: REL, no start; an init in a
+ *               section that is not code: counted, not listed (E18)
+ *   walk        (E18) the walk's seeds by kind: a module whose only way in is its init has a walk; a plain object is read from its relocations; the
+ *               stripped and renamed twins of a REL and an LKM, and the .symtab twins of every linked kind, have the same walk blocks
  *   pe          PE32+: IMAGE_FILE_DLL x NATIVE x entry zero/nonzero x CLI header (none / mixed / IL-only) x TLS: the kind,
  *               the subtype axis, the start list; a TLS array with no terminator (bounded, `cut`); a callback outside code
  *   gate        the shape fires and the list decides: a library with a constructor opens (refused RAN); one with nothing to
@@ -25,6 +28,8 @@
 
 #include <kgenome.h>
 #include <genotype/image/fntab.h>
+#include <phenotype/diag_scan.h>
+#include <phenotype/diag_private.h>      /* kgenome_diag_walk_blocks (white box) */
 #include "../../info_itab.h"
 
 static int failures;
@@ -425,12 +430,32 @@ static void t_hostile(void)
 	CK(e.starts.n <= KGENOME_STARTS_MAX);
 }
 
-/* ---- a kernel module ---- */
-static uint32_t build_ko(uint8_t *f, int modinfo, int text_exec)
+/* ---- a kernel module, and a plain object file (E18: their starts and their walk come from their RELOCATIONS) ---- */
+
+/* The .text of both (at 0x100): f `push rbp; mov rbp,rsp; pop rbp; ret` at +0, init `call f; xor eax,eax; ret` at +0x10 (the call's bytes are the relocation's
+ * hole), exit `ret` at +0x20, g `nop; ret` at +0x28 (named by a word of .data in a REL), dead `nop; ret` at +0x30 (named by nothing). */
+#define KO_TEXT 0x100u
+struct kopt {
+	int mod;                    /* .modinfo and .gnu.linkonce.this_module: an LKM */
+	int init, exit;             /* struct module's init / exit relocations */
+	int call;                   /* .rela.text: init's call of f */
+	int data;                   /* .rela.data: a word of .data names g */
+	int sym;                    /* 0: named FUNC symbols; 1: what `strip` leaves (the section's symbol + addend); 2: named, but every name changed */
+	int text_exec;              /* .text is code (0: a module whose init lies in data) */
+};
+
+static uint32_t build_rel(uint8_t *f, const struct kopt *o)
 {
-	static const char shs[] = "\0.text\0.modinfo\0.symtab\0.strtab\0.shstrtab";
-	static const char str[] = "\0helper\0init_module";
-	uint8_t *sh, *sy;
+	static const char shs[] = "\0.text\0.data\0.modinfo\0.symtab\0.strtab\0.shstrtab\0.gnu.linkonce.this_module\0.rela.gnu.linkonce.this_module\0.rela.text\0.rela.data";
+	static const char str0[] = "\0f\0g\0init_module\0cleanup_module";
+	static const char str2[] = "\0a\0b\0zzzz_sesame\0zzzz_closed___";
+	static const uint8_t text[] = { 0x55, 0x48, 0x89, 0xe5, 0x5d, 0xc3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+					0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc3, 0, 0, 0, 0, 0, 0, 0, 0,
+					0xc3, 0, 0, 0, 0, 0, 0, 0, 0x90, 0xc3, 0, 0, 0, 0, 0, 0, 0x90, 0xc3 };
+	/* shstrtab name offsets */
+	enum { N_TEXT = 1, N_DATA = 7, N_MODINFO = 13, N_SYMTAB = 22, N_STRTAB = 30, N_SHSTRTAB = 38, N_THIS = 48, N_RTHIS = 74, N_RTEXT = 105, N_RDATA = 116 };
+	uint8_t *sh, *sy, *r;
+	uint32_t nsym, sf, sg, si, se;
 
 	g_be = 0;
 	memset(f, 0, ESZ);
@@ -442,49 +467,204 @@ static uint32_t build_ko(uint8_t *f, int modinfo, int text_exec)
 	w64(f + 40, 0x3000);
 	w16(f + 52, 64);
 	w16(f + 58, 64);
-	w16(f + 60, 6);
-	w16(f + 62, 5);
-	memset(f + 0x100, 0x90, 0x100);
+	w16(f + 60, 11);
+	w16(f + 62, 6);
+	memcpy(f + KO_TEXT, text, sizeof text);
 	memcpy(f + 0x2c00, "license=GPL", 12);
-	memcpy(f + 0x2e00, str, sizeof str);
+	memcpy(f + 0x2e00, o->sym == 2 ? str2 : str0, sizeof str0);
 	memcpy(f + 0x2f00, shs, sizeof shs);
-	/* .symtab at 0x2d00: null, helper (FUNC at .text+0), init_module (FUNC GLOBAL at .text+0x10) */
+	/* .symtab at 0x2d00 */
 	sy = f + 0x2d00 + 24;
-	w32(sy, 1); sy[4] = 0x02; w16(sy + 6, 1); w64(sy + 8, 0); w64(sy + 16, 0x10);
-	sy += 24;
-	w32(sy, 8); sy[4] = 0x12; w16(sy + 6, 1); w64(sy + 8, 0x10); w64(sy + 16, 0x10);
+	if (o->sym == 1) {              /* the section's own symbol: what a relocation keeps when the names are gone */
+		sy[4] = 0x03; w16(sy + 6, 1);
+		nsym = 2;
+		sf = sg = si = se = 1;
+	} else {
+		w32(sy, 1); sy[4] = 0x02; w16(sy + 6, 1); w64(sy + 8, 0x00); sy += 24;
+		w32(sy, 3); sy[4] = 0x02; w16(sy + 6, 1); w64(sy + 8, 0x28); sy += 24;
+		w32(sy, 5); sy[4] = 0x12; w16(sy + 6, 1); w64(sy + 8, 0x10); sy += 24;
+		w32(sy, 17); sy[4] = 0x12; w16(sy + 6, 1); w64(sy + 8, 0x20);
+		nsym = 5;
+		sf = 1; sg = 2; si = 3; se = 4;
+	}
+#define KO_ADD(at, ty, s, a) (o->sym == 1 ? (int64_t)(a) : (int64_t)(a) - (int64_t)(at))
+	/* .rela.gnu.linkonce.this_module at 0x2b00: init at +0x10, exit at +0x18 (R_X86_64_64) */
+	r = f + 0x2b00;
+	if (o->init) { w64(r, 0x10); w64(r + 8, ((uint64_t)si << 32) | 1u); w64(r + 16, (uint64_t)KO_ADD(0x10, 1, si, 0x10)); r += 24; }
+	if (o->exit) { w64(r, 0x18); w64(r + 8, ((uint64_t)se << 32) | 1u); w64(r + 16, (uint64_t)KO_ADD(0x20, 1, se, 0x20)); r += 24; }
+	/* .rela.text at 0x2b80: init's call of f (PLT32, the hole at +0x11, addend -4) */
+	if (o->call) { w64(f + 0x2b80, 0x11); w64(f + 0x2b88, ((uint64_t)sf << 32) | 4u); w64(f + 0x2b90, (uint64_t)(int64_t)-4); }
+	/* .rela.data at 0x2bc0: .data+0 names g (R_X86_64_64) */
+	if (o->data) { w64(f + 0x2bc0, 0); w64(f + 0x2bc8, ((uint64_t)sg << 32) | 1u); w64(f + 0x2bd0, (uint64_t)KO_ADD(0x28, 1, sg, 0x28)); }
+#undef KO_ADD
 	sh = f + 0x3000 + 64;
-	w32(sh, 1); w32(sh + 4, 1); w64(sh + 8, text_exec ? 6u : 2u); w64(sh + 24, 0x100); w64(sh + 32, 0x100);
-	sh += 64;
-	w32(sh, modinfo ? 7u : 9u); w32(sh + 4, 1); w64(sh + 8, 2); w64(sh + 24, 0x2c00); w64(sh + 32, 16);
-	sh += 64;
-	w32(sh, 16); w32(sh + 4, 2); w64(sh + 24, 0x2d00); w64(sh + 32, 72); w32(sh + 40, 4); w32(sh + 44, 2); w64(sh + 56, 24);
-	sh += 64;
-	w32(sh, 24); w32(sh + 4, 3); w64(sh + 24, 0x2e00); w64(sh + 32, sizeof str);
-	sh += 64;
-	w32(sh, 32); w32(sh + 4, 3); w64(sh + 24, 0x2f00); w64(sh + 32, sizeof shs);
-	if (!modinfo)
-		memcpy(f + 0x2f00 + 7, ".notinf", 7);       /* the section is there, under another name */
+	w32(sh, N_TEXT); w32(sh + 4, 1); w64(sh + 8, o->text_exec ? 6u : 2u); w64(sh + 24, KO_TEXT); w64(sh + 32, 0x40); sh += 64;
+	w32(sh, N_DATA); w32(sh + 4, 1); w64(sh + 8, 3u); w64(sh + 24, 0x200); w64(sh + 32, 0x10); sh += 64;
+	w32(sh, o->mod ? N_MODINFO : N_RDATA); w32(sh + 4, 1); w64(sh + 8, 2); w64(sh + 24, 0x2c00); w64(sh + 32, 16); sh += 64;   /* (no .modinfo: the section under another name) */
+	w32(sh, N_SYMTAB); w32(sh + 4, 2); w64(sh + 24, 0x2d00); w64(sh + 32, 24u * nsym); w32(sh + 40, 5); w32(sh + 44, o->sym == 1 ? 2u : 3u); w64(sh + 56, 24); sh += 64;
+	w32(sh, N_STRTAB); w32(sh + 4, 3); w64(sh + 24, 0x2e00); w64(sh + 32, sizeof str0); sh += 64;
+	w32(sh, N_SHSTRTAB); w32(sh + 4, 3); w64(sh + 24, 0x2f00); w64(sh + 32, sizeof shs); sh += 64;
+	w32(sh, o->mod ? N_THIS : N_DATA); w32(sh + 4, 1); w64(sh + 8, 3u); w64(sh + 24, 0x2a00); w64(sh + 32, 0x40); sh += 64;
+	w32(sh, N_RTHIS); w32(sh + 4, 4); w64(sh + 8, 0x40); w64(sh + 24, 0x2b00); w64(sh + 32, 24u * (unsigned)((o->init != 0) + (o->exit != 0)));
+	w32(sh + 40, 4); w32(sh + 44, 7); w64(sh + 56, 24); sh += 64;
+	w32(sh, N_RTEXT); w32(sh + 4, 4); w64(sh + 8, 0x40); w64(sh + 24, 0x2b80); w64(sh + 32, o->call ? 24u : 0u); w32(sh + 40, 4); w32(sh + 44, 1); w64(sh + 56, 24); sh += 64;
+	w32(sh, N_RDATA); w32(sh + 4, 4); w64(sh + 8, 0x40); w64(sh + 24, 0x2bc0); w64(sh + 32, o->data ? 24u : 0u); w32(sh + 40, 4); w32(sh + 44, 2); w64(sh + 56, 24);
 	return ESZ;
 }
 
+/* THE STARTS OF A MODULE ARE ITS struct module's init and exit, READ FROM THE RELOCATIONS (E18, owner: ".ko thì phải đi từ cái init module", "file ko mà strip
+ * thì sao?"). FLIPPED rows of E17's base, which found the start by the symbol NAME init_module: a module named so with no struct module now has no start (was
+ * one); a module whose symbols are what strip leaves (the section's symbol + addend) or whose names are changed now has its starts (was none). RED on the
+ * base: every row below that expects a start or an exit. */
 static void t_lkm(void)
 {
 	static uint8_t f[ESZ];
 	static struct kgenome_elf_info e;
 	itab_elf(&e);
 	struct kgenome_obj ob;
+	int v;
 
-	build_ko(f, 1, 1);
+	for (v = 0; v < 3; v++) {
+		build_rel(f, &(const struct kopt){ .mod = 1, .init = 1, .exit = 1, .call = 1, .sym = v, .text_exec = 1 });
+		CK(parse_elf(f, ESZ, &e, &ob));
+		CK(e.kind == KGENOME_ELF_K_LKM);
+		CK(e.starts.n == 2 && e.starts.v[0].src == KGENOME_START_MODINIT && e.starts.v[0].at == KO_TEXT + 0x10u &&
+		   e.starts.v[1].src == KGENOME_START_MODEXIT && e.starts.v[1].at == KO_TEXT + 0x20u);
+	}
+	/* no exit: the init alone; neither: no start (the name init_module is no start of its own) */
+	build_rel(f, &(const struct kopt){ .mod = 1, .init = 1, .text_exec = 1 });
 	CK(parse_elf(f, ESZ, &e, &ob));
-	CK(e.kind == KGENOME_ELF_K_LKM);
-	CK(e.starts.n == 1 && e.starts.v[0].src == KGENOME_START_MODINIT && e.starts.v[0].at == 0x110);
-	build_ko(f, 0, 1);
+	CK(e.starts.n == 1 && e.starts.v[0].src == KGENOME_START_MODINIT && e.starts.v[0].at == KO_TEXT + 0x10u);
+	build_rel(f, &(const struct kopt){ .mod = 1, .text_exec = 1 });
+	CK(parse_elf(f, ESZ, &e, &ob));
+	CK(e.kind == KGENOME_ELF_K_LKM && e.starts.n == 0 && e.starts.n_bad == 0);
+	/* without .modinfo: REL, no start (a plain object's relocations name no struct module) */
+	build_rel(f, &(const struct kopt){ .init = 1, .exit = 1, .text_exec = 1 });
 	CK(parse_elf(f, ESZ, &e, &ob));
 	CK(e.kind == KGENOME_ELF_K_REL && e.starts.n == 0);
-	build_ko(f, 1, 0);
+	/* init in a section that is not code: counted, not listed */
+	build_rel(f, &(const struct kopt){ .mod = 1, .init = 1, .exit = 1 });
 	CK(parse_elf(f, ESZ, &e, &ob));
-	CK(e.kind == KGENOME_ELF_K_LKM && e.starts.n == 0 && e.starts.n_bad == 1);
+	CK(e.kind == KGENOME_ELF_K_LKM && e.starts.n == 0 && e.starts.n_bad == 2);
+}
+
+/* ---- the walk's seeds by kind (E18: one dispatch on the kind, diag_wrapper_reach.c seed_rows) ---- */
+
+/* The walk of an object parsed from `f`: its blocks' (offset, length) in order, *n of them (at most 64). */
+static void walk_blocks(const uint8_t *f, uint32_t n, uint64_t (*out)[2], uint32_t *nb)
+{
+	static struct kgenome_elf_info e;
+	struct kgenome_obj ob;
+	struct kgenome_diag_walk *wk;
+	const struct kgenome_cfg_obj *g;
+	uint32_t i;
+
+	*nb = 0;
+	if (!parse_elf(f, n, &e, &ob))
+		return;
+	ob.file_header = &e;
+	wk = kgenome_diag_walk_new();
+	if (!wk)
+		return;
+	(void)kgenome_diag_walk_ensure(wk, &ob, f, n, 0);
+	g = kgenome_diag_walk_blocks(wk);
+	for (i = 0; g && i < g->n_b && i < 64u; i++) {
+		out[i][0] = g->b[i].off;
+		out[i][1] = g->b[i].len;
+	}
+	*nb = i;
+	kgenome_diag_walk_free(wk);
+}
+
+static int has_block(uint64_t (*b)[2], uint32_t n, uint64_t at)
+{
+	uint32_t i;
+
+	for (i = 0; i < n; i++)
+		if (b[i][0] == at)
+			return 1;
+	return 0;
+}
+
+/* RED on the base (E17: the walk of every relocatable object was EMPTY - no entry, no segment, no dynamic table - on the six sets too, M e18/wb): a module whose
+ * only way in is its struct module's init has a walk, from that init; its exit is read; a plain object is read from its relocations (a call's target, a word
+ * of data that names code); what nothing names is not read; the call of the next instruction is a relocation's hole, not a callee that cuts init in two.
+ * STRIPPED TWINS: the same object with named symbols, with what strip leaves (the section's symbol + addend) and with every name changed has the same walk. */
+static void t_walk_rel(void)
+{
+	static uint8_t f[ESZ];
+	uint64_t b[3][64][2];
+	uint32_t n[3], v;
+
+	/* the module with nothing but its init: one block, the init's (call-less: no .rela.text) */
+	build_rel(f, &(const struct kopt){ .mod = 1, .init = 1, .sym = 1, .text_exec = 1 });
+	f[KO_TEXT + 0x10] = 0x31; f[KO_TEXT + 0x11] = 0xc0; f[KO_TEXT + 0x12] = 0xc3;      /* init: xor eax,eax; ret */
+	walk_blocks(f, ESZ, b[0], &n[0]);
+	/* FLIPPED E24 (was n == 1, the init's block alone): the first byte of the code section is a seed of a REL and an LKM (sd_code_sections, E23-REL-UNSEEDED
+	 * fixed), so the section's start is read too - here the fixture's zero fill before init, read up to the init's block */
+	CK(n[0] == 2u && has_block(b[0], n[0], KO_TEXT) && has_block(b[0], n[0], KO_TEXT + 0x10u));
+	/* the module with init, exit and init's call of f: f, init (whole: the call is a hole), exit; g and dead not read */
+	for (v = 0; v < 3; v++) {
+		build_rel(f, &(const struct kopt){ .mod = 1, .init = 1, .exit = 1, .call = 1, .sym = (int)v, .text_exec = 1 });
+		walk_blocks(f, ESZ, b[v], &n[v]);
+	}
+	CK(n[0] == 3u && has_block(b[0], n[0], KO_TEXT) && has_block(b[0], n[0], KO_TEXT + 0x10u) && has_block(b[0], n[0], KO_TEXT + 0x20u));
+	CK(!has_block(b[0], n[0], KO_TEXT + 0x15u) && !has_block(b[0], n[0], KO_TEXT + 0x28u) && !has_block(b[0], n[0], KO_TEXT + 0x30u));
+	CK(n[1] == n[0] && !memcmp(b[1], b[0], sizeof b[0][0] * n[0]));
+	CK(n[2] == n[0] && !memcmp(b[2], b[0], sizeof b[0][0] * n[0]));
+	/* a plain object: f by the call's relocation, g by the word of .data, init by nothing (it is no start of a .o): f and g */
+	for (v = 0; v < 3; v++) {
+		build_rel(f, &(const struct kopt){ .call = 1, .data = 1, .sym = (int)v, .text_exec = 1 });
+		walk_blocks(f, ESZ, b[v], &n[v]);
+	}
+	CK(n[0] == 2u && has_block(b[0], n[0], KO_TEXT) && has_block(b[0], n[0], KO_TEXT + 0x28u));
+	CK(n[1] == n[0] && !memcmp(b[1], b[0], sizeof b[0][0] * n[0]));
+	CK(n[2] == n[0] && !memcmp(b[2], b[0], sizeof b[0][0] * n[0]));
+	/* .debug_info's relocations are not sources (strip deletes them): a non-loaded section's word naming dead is not read */
+	build_rel(f, &(const struct kopt){ .call = 1, .data = 1, .sym = 1, .text_exec = 1 });
+	w64(f + 0x3000 + 2u * 64u + 8u, 0);                                     /* .data no longer SHF_ALLOC: what it names is no seed */
+	walk_blocks(f, ESZ, b[0], &n[0]);
+	CK(n[0] == 1u && b[0][0][0] == KO_TEXT);
+}
+
+/* STRIPPED TWINS OF THE LINKED KINDS: a .symtab that names code the walk does not reach changes nothing (a .symtab name is no source: it does not survive strip;
+ * the price is the defect D3-081 names at its sink, diag_wrapper_reach.c sd_exports). EXEC, EXEC_DYN, PIE, PIE_STATIC and SHARED, each with and without the table. */
+static void t_walk_linked(void)
+{
+	static const struct { uint16_t et; int interp, dyn; unsigned kind; } k[] = {
+		{ 2, 0, 0, KGENOME_ELF_K_EXEC }, { 2, 1, 0, KGENOME_ELF_K_EXEC_DYN }, { 3, 1, 0, KGENOME_ELF_K_PIE },
+		{ 3, 0, 0, KGENOME_ELF_K_PIE_STATIC }, { 3, 0, 1, KGENOME_ELF_K_SHARED } };
+	static uint8_t f[ESZ];
+	static const char names[] = "\0.text\0.symtab\0.strtab\0.shstrtab";
+	uint64_t b[2][64][2];
+	uint32_t n[2], i, t;
+
+	for (i = 0; i < sizeof k / sizeof k[0]; i++) {
+		for (t = 0; t < 2u; t++) {
+			static struct kgenome_elf_info e;
+			struct kgenome_obj ob;
+			uint8_t *sh;
+
+			build_elf(f, &(const struct eopt){ .et = k[i].et, .interp = k[i].interp, .dyn = k[i].dyn, .entry = CT_ENTRY });
+			f[0x1400] = 0xc3;                               /* a `ret` in the middle of the code that only .symtab would name */
+			memcpy(f + 0x3000, names, sizeof names);
+			memcpy(f + 0x3a00, "\0hidden", 8);        /* (the tables outside every loaded segment: a loaded word that names code IS a source) */
+			w32(f + 0x3800 + 24, 1); f[0x3800 + 24 + 4] = 0x12; w16(f + 0x3800 + 24 + 6, 1); w64(f + 0x3800 + 24 + 8, VA + 0x1401);
+			w64(f + 40, 0x3100);
+			w16(f + 58, 64);
+			w16(f + 60, 5);
+			w16(f + 62, 4);
+			sh = f + 0x3100 + 64;
+			w32(sh, 1); w32(sh + 4, 1); w64(sh + 8, 6); w64(sh + 16, VA + 0x1000); w64(sh + 24, 0x1000); w64(sh + 32, 0x800); sh += 64;
+			w32(sh, 7); w32(sh + 4, t ? 0u : 2u); w64(sh + 24, 0x3800); w64(sh + 32, 48); w32(sh + 40, 3); w32(sh + 44, 1); w64(sh + 56, 24); sh += 64;
+			w32(sh, 15); w32(sh + 4, 3); w64(sh + 24, 0x3a00); w64(sh + 32, 8); sh += 64;
+			w32(sh, 23); w32(sh + 4, 3); w64(sh + 24, 0x3000); w64(sh + 32, sizeof names);
+			CK(parse_elf(f, ESZ, &e, &ob) && e.kind == k[i].kind);
+			walk_blocks(f, ESZ, b[t], &n[t]);
+		}
+		CK(n[0] && n[0] == n[1] && !memcmp(b[0], b[1], sizeof b[0][0] * n[0]));
+		CK(!has_block(b[0], n[0], 0x1401u));
+	}
 }
 
 /* ============================================================== PE bytes */
@@ -696,6 +876,7 @@ static void t_gate(void)
 		struct kgenome_emu_unp_report rep;
 		struct kgenome_budget bud;
 		struct kgenome_emu *em;
+		struct kgenome_pe_imptab imp;
 
 		build_pe(pf, &po);
 		xs(pf + 0x400, 0x1000);
@@ -709,7 +890,10 @@ static void t_gate(void)
 		CK(parse_pe(pf, PSZ, &p, &ob));
 		CK(kgenome_emu_unp_gate_pe(&ob, &p, pf, PSZ, &refused) == KGENOME_EMU_UNP_WHY_DENSE && refused == KGENOME_EMU_UNP_RAN);
 		kgenome_budget_default(&bud, PSZ, PSZ);
-		em = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = pf, .n = PSZ, .info = &p, .bud = &bud, .rep = &rep });
+		/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+		kgenome_pe_imptab_build_led(kof_buf_make(pf, PSZ), &p, &imp, NULL);
+		em = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){ .file = pf, .n = PSZ, .info = &p, .imports = &imp, .bud = &bud, .rep = &rep });
+		kgenome_pe_imptab_free(&imp);
 		CK(rep.entry == PBASE + 0x1010 && !rep.refused);
 		if (em)
 			kgenome_emu_free(em);
@@ -760,6 +944,8 @@ int main(void)
 	t_pie();
 	t_hostile();
 	t_lkm();
+	t_walk_rel();
+	t_walk_linked();
 	t_pe();
 	t_gate();
 	t_decide();

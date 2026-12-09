@@ -22,6 +22,7 @@
 #include <genotype/image/elf_image.h>
 #include <genotype/image/pe_image.h>
 
+
 struct kgenome_diag_scan {
 	struct kgenome_diag_hit *hit;
 	uint32_t             n_hit;
@@ -53,14 +54,11 @@ struct kgenome_diag_scan {
 	struct kgenome_diag_apihash_set          *own_apihash;
 	int                          apihash_done;
 	const struct kgenome_pe_imptab  *imports;           /* PE: see kgenome_diag_inputs */
-	struct kgenome_pe_imptab         own_imports;       /* built here when not handed over */
-	int                          imports_done;
 	const struct kgenome_diag_seq   *seq;               /* see kgenome_diag_inputs */
 	uint32_t                     n_seq;
 	/* KGENOME_LINEAGE_S_*: the stages to run, or 0 for the class's plan - see kgenome_diag_inputs. */
 	unsigned                     lineage_stages;
-	const struct kgenome_elf_relocs *relocs;            /* CODE relocations */
-	struct kgenome_elf_relocs        own_relocs;
+	const struct kgenome_elf_relocs *relocs;            /* CODE relocations: the owner's, handed over (PIPE-6: never built here) */
 	struct kgenome_elf_relocs        data_relocs;       /* DATA: the image builder's alone */
 	struct kgenome_diag_rcall       *rcall;             /* the call sites, see kgenome_diag_relcalls */
 	uint32_t                         n_rcall;
@@ -79,9 +77,6 @@ struct kgenome_diag_scan {
 	 * scanner's latch when it passed one, owned here otherwise. */
 	struct kgenome_diag_walk        *walk;
 	struct kgenome_diag_walk        *own_walk;
-	/* THE FRAMES OF THE FUNCTIONS (phenotype/frame.h), one cache per object: borrowed from the scanner's when it passed one, owned here otherwise (kgenome_diag_frames). */
-	struct kgenome_frame_cache      *frames;
-	struct kgenome_frame_cache      *own_frames;
 	/*
 	 * WHETHER THE ANSWER IS WHOLE - see kgenome_status.h. Every limit that fires
 	 * in any routine of this scan notes a value here (kgenome_diag_note), and
@@ -118,6 +113,11 @@ struct kgenome_diag_scan {
 	/* Which analysis routines actually ran - see KOF_DIAG_RUN_* and the
 	 * scenario table. Asked for and not written counts as not run. */
 	unsigned             ran;
+	/* KGENOME_DIAG_RUN_*: what the caller asked to run; the tables of the walk the scan makes are registered for these (E2, kgenome_diag_scan_walk) */
+	unsigned             run;
+	/* The route running now (one KGENOME_DIAG_RUN_* bit, kgenome_diag_scan_run_routes; 0 outside it): written on every node made (kgenome_diag_hit.route), so a
+	 * scan that adopts a walk's product made for more routes than it runs keeps its own routes' nodes (kgenome_diag_nodes_of_routes, E24) */
+	unsigned             route_now;
 	/*
 	 * THE OBJECT THE SCAN WAS MADE FROM, so a matcher can read a name a
 	 * node pointed at - see KGENOME_DIAG_H_SYMREF. Carried rather than

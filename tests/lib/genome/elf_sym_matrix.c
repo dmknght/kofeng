@@ -33,6 +33,7 @@
  */
 #include "fntab_kit.h"
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static uint8_t TX[0x100];
 
@@ -65,7 +66,7 @@ static void t_degenerate_strip(void)
 	 * (fntab_cov.c's sym_expect, line ~1267) for the identical reason the real strategy excludes
 	 * it (genotype/image/funcs.c: a size-0 NOTYPE names no function, only a label). */
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_hold(&ei, B, n), 0, &l);
 	CK(l.n == 0 && l.status == KGENOME_OK);
 	kgenome_fntab_list_free(&l);
 
@@ -118,7 +119,7 @@ static void t_nested_func_same_source(void)
 	CK(parse(B, n, &ei, &o));
 
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_hold(&ei, B, n), 0, &l);
 	/* the strategy itself keeps both - it has no overlap rule, only the merge does */
 	CK(l.n == 2 && l.status == KGENOME_OK);
 	CK(l.v[0].off == TEXT_OFF + 0x10 && l.v[0].len == 0x40);
@@ -146,7 +147,7 @@ static void t_nested_func_same_source(void)
 	n = elf_build(&in, B);
 	CK(parse(B, n, &ei, &o));
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_hold(&ei, B, n), 0, &l);
 	CK(l.n == 2);
 	memset(&s, 0, sizeof s);
 	kgenome_fntab_merge(&l, 0, &s);
@@ -158,7 +159,7 @@ static void t_nested_func_same_source(void)
 	n = elf_build(&in, B);
 	CK(parse(B, n, &ei, &o));
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(B, n), &ei, tabs_hold(&ei, B, n), 0, &l);
 	CK(l.n == 2);
 	memset(&s, 0, sizeof s);
 	kgenome_fntab_merge(&l, 0, &s);

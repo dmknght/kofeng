@@ -13,7 +13,9 @@
  *   - the syscall sweep on an ELF with a stager.
  *
  * Fixed here, each with the status it now sets: the relocation table (elf_image.c, NOMEM on the
- * table and on the scan that asked for it), the PE import gather and its growth (diag_pe.c),
+ * table and on the scan that reads it; the table is the object's, built in the sweep and handed over, PIPE-6: its status is
+ * the scan's), the PE import gather and its growth (diag_pe.c; the
+ * table is the object's, built in the sweep and handed over, PIPE-2: its status is the scan's),
  * the loader-walk list (diag_apihash.c, note_peb).
  *
  * Also held here, because it is a cut that cannot be swept: the emulator's API stub names fit
@@ -55,6 +57,8 @@ static __attribute__((unused)) struct sig scan_sig(int pe, unsigned run)
 	itab_pe(&pi);
 	struct kgenome_obj o;
 	struct kgenome_diag_scan *s;
+	struct kgenome_pe_imptab imp;
+	struct kgenome_elf_relocs rel;
 	struct sig g;
 	uint32_t i, k;
 
@@ -65,15 +69,37 @@ static __attribute__((unused)) struct sig scan_sig(int pe, unsigned run)
 		if (!kgenome_pe_image_parse(kof_buf_make(P.b, P.n), itab_pe(&pi), &o))
 			return g;
 		o.file_header = &pi;
-		s = kgenome_diag_scan_with(&o, P.b, P.n, run);
+		{
+			struct kgenome_diag_inputs in;
+
+			/* the PE's one import table, built by its owner and handed over (PIPE-2: the scan builds none); built inside
+			 * the sweep, so its allocations are refused too and a table that stopped short is said by the scan that reads it */
+			kgenome_pe_imptab_build_led(kof_buf_make(P.b, P.n), &pi, &imp, NULL);
+			memset(&in, 0, sizeof in);
+			in.imports = &imp;
+			s = kgenome_diag_scan_with_inputs(&o, P.b, P.n, run, &in);
+		}
 	} else {
 		memset(&ei, 0, sizeof ei); itab_elf(&ei);
 		if (!kgenome_elf_image_parse(kof_buf_make(E.b, E.n), itab_elf(&ei), &o))
 			return g;
 		o.file_header = &ei;
-		s = kgenome_diag_scan_with(&o, E.b, E.n, run);
+		{
+			struct kgenome_diag_inputs in;
+
+			/* the ELF's one CODE relocation table, built by its owner and handed over (PIPE-6: the scan builds none); built inside
+			 * the sweep, so its allocations are refused too and a table that stopped short is said by the scan that reads it */
+			(void)kgenome_elf_reloc_table_led(kof_buf_make(E.b, E.n), &ei, KGENOME_ELF_RELOC_CODE, &rel, NULL);
+			memset(&in, 0, sizeof in);
+			in.relocs = &rel;
+			s = kgenome_diag_scan_with_inputs(&o, E.b, E.n, run, &in);
+		}
 	}
 	if (!s) {
+		if (pe)
+			kgenome_pe_imptab_free(&imp);
+		else
+			kgenome_elf_reloc_table_free(&rel);
 		g.st = KGENOME_NOMEM;           /* a refused scan object is a said failure */
 		return g;
 	}
@@ -88,6 +114,10 @@ static __attribute__((unused)) struct sig scan_sig(int pe, unsigned run)
 	}
 	g.st = kgenome_diag_scan_status(s);
 	kgenome_diag_scan_free(s);
+	if (pe)
+		kgenome_pe_imptab_free(&imp);
+	else
+		kgenome_elf_reloc_table_free(&rel);
 	return g;
 }
 

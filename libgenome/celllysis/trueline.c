@@ -12,8 +12,9 @@
 
 #include <genotype/image/elf_types.h>
 #include <rangelist.h>
+#include <kofdebug.h>
 
-static void kgenome_true_find_syms(kof_buf file, const struct kgenome_elf_info *e,
+static void kgenome_true_find_syms(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 		       struct kgenome_true_all *out);
 
 /* ELF's own values: the symbol types this reads. */
@@ -489,13 +490,25 @@ static uint32_t sec_at_off(const struct kgenome_elf_info *e, uint64_t off)
  * gap contains author symbols and nothing is widened at all, and on the uclibc
  * bot the gaps are clean and the library closes up. No list, and no constant.
  */
-static void fill_gaps(const struct kgenome_elf_info *e, struct kof_rlist *lib,
-		      struct kof_rlist *mine, uint64_t obj)
+/*
+ * A GAP IS JUDGED ONLY AGAINST A WHOLE `mine` (PIPE-37, fixed 2026-12-06). The author extents are what refuses a gap; a list that dropped one
+ * (more than KGENOME_TRUE_MAX_SPANS_ALL extents: `overflow`) or was never allocated (`cap` 0) would let a gap over a dropped author symbol look
+ * clean, and the author's code would be cut as library. So no gap is closed then, and the caller is told (answer 1): the spans are the exact
+ * symbol extents only, and kgenome_true_all.truncated says the cut is not whole. Before the fix this was silent (measured: mine.overflow on 4/75
+ * symbol tier calls of corp300 and 16/119 of s164, fix_pipe/work/pipe5/ovrun).
+ */
+static int fill_gaps(const struct kgenome_elf_info *e, struct kof_rlist *lib,
+		     struct kof_rlist *mine, uint64_t obj)
 {
 	uint32_t i, j, n0;
 
 	if (lib->n < 2u)
-		return;
+		return 0;
+	if (mine->overflow || !mine->cap) {
+		KOF_TRACE("[cap] trueline: author extents %s (cap %u), no gap closed\n",
+			  mine->cap ? "past the list's bound" : "not allocated", KGENOME_TRUE_MAX_SPANS_ALL);
+		return 1;
+	}
 	kof_rl_normalise(mine);
 	/*
 	 * THE RUNS AS THEY WERE, because this loop adds to the list it is
@@ -505,7 +518,8 @@ static void fill_gaps(const struct kgenome_elf_info *e, struct kof_rlist *lib,
 	 * them, which is any distance at all. And kof_rl_add is used rather
 	 * than lib_add for the other half of the same reason: lib_add
 	 * compacts a full list, and a sort moves every entry this loop is
-	 * indexing. A list with no room simply stops filling.
+	 * indexing. A list with no room stops filling and says so (`overflow`,
+	 * read by lib_find_tiered into `truncated`).
 	 */
 	n0 = lib->n;
 	for (i = 0; i + 1u < n0; i++) {
@@ -531,22 +545,32 @@ static void fill_gaps(const struct kgenome_elf_info *e, struct kof_rlist *lib,
 			kof_rl_add(lib, obj, a, b - a);
 	}
 	kof_rl_normalise(lib);
+	return 0;
 }
 
-static void symbol_spans(kof_buf file, const struct kgenome_elf_info *e,
-			 struct kof_rlist *l, struct kof_rlist *mine)
+/* Returns 1 when the gaps were not closed because `mine` is not whole (fill_gaps); a full `l` says so by its own `overflow`. */
+static int symbol_spans(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
+			struct kof_rlist *l, struct kof_rlist *mine)
 {
-	struct kgenome_elf_symtab t;
+	const struct kgenome_elf_symrecs *rs = kgenome_elf_tables_of(tabs, KGENOME_ELF_SYMTAB_FULL);
+	const struct kgenome_elf_symtab *tp;
 	uint8_t grp_lib[GRP_MAX / 8u];
 	uint64_t si;
 	uint32_t pass, n_mark = l->n;
 
+	/* THE RECORDS ARE THE OBJECT'S ONE PARSE of .symtab (kgenome_elf_tables, PIPE-5): both passes below read them, neither parses the file.
+	 * No product is no answer, and said (`truncated`, read by the caller): a reader does not parse the table on its own (rule 10). */
+	if (!tabs)
+		return 1;
 	/* Stripped: the markers are all there is. The strings are the ones the symbol
 	 * table's sh_link names (kgenome_elf_symtab_of), not a section called ".strtab". */
-	if (!kgenome_elf_symtab_of(file, e, KGENOME_ELF_SYMTAB_FULL, &t) || !t.n || !t.strn)
-		return;
-	if (t.str >= file.n || t.strn > file.n - t.str)
-		return;
+	if (!rs || !rs->loc.n || !rs->loc.strn)
+		return 0;
+	if (rs->refused)
+		return 1;       /* the records could not be held: the symbol tier is not whole, said */
+	tp = &rs->loc;
+	if (tp->str >= file.n || tp->strn > file.n - tp->str)
+		return 0;
 
 	memset(grp_lib, 0, sizeof grp_lib);
 
@@ -559,15 +583,13 @@ static void symbol_spans(kof_buf file, const struct kgenome_elf_info *e,
 	for (pass = 0; pass < 2u; pass++) {
 		uint32_t grp = 0;
 
-		for (si = 0; si < t.n; si++) {
-			struct kgenome_elf_symbol sy;
+		for (si = 0; si < rs->nv; si++) {
+			const struct kgenome_elf_symbol sy = rs->v[si];
 			uint64_t lo = 0, hi = 0;
 			uint32_t nm;
 			uint8_t info;
 			int local;
 
-			if (!kgenome_elf_symbol_at(file, &t, si, &sy))
-				break;
 			nm = sy.nameoff;
 			info = sy.info;
 			if ((info & 0xfu) == STT_FILE_) {
@@ -595,7 +617,7 @@ static void symbol_spans(kof_buf file, const struct kgenome_elf_info *e,
 					continue;   /* it convicts no group */
 				if (!sy.shndx)
 					continue;   /* referenced, not written */
-				lib = sym_reserved(file, &t, nm);
+				lib = sym_reserved(file, tp, nm);
 				/*
 				 * OR IT SITS IN WHAT THE MARKERS ALREADY PROVED.
 				 *
@@ -633,7 +655,7 @@ static void symbol_spans(kof_buf file, const struct kgenome_elf_info *e,
 							   hi - lo);
 					continue;
 				}
-			} else if (!sym_reserved(file, &t, nm)) {
+			} else if (!sym_reserved(file, tp, nm)) {
 				/*
 				 * A global has no group, so its own name is the
 				 * only thing that can speak for it - and when
@@ -665,7 +687,7 @@ static void symbol_spans(kof_buf file, const struct kgenome_elf_info *e,
 		}
 	}
 	kof_rl_normalise(l);
-	fill_gaps(e, l, mine, file.n);
+	return fill_gaps(e, l, mine, file.n);
 }
 
 /*
@@ -741,17 +763,17 @@ int kgenome_true_has_addr(const struct kgenome_elf_info *e,
 	return kgenome_true_touches(lib, off, size);
 }
 
-void kgenome_true_find(kof_buf file, const struct kgenome_elf_info *e,
-		  struct kgenome_true_result *out)
+/* The marker tier into `out`; returns 1 when its list (KGENOME_TRUE_MAX_SPANS) dropped a span (`overflow`), which kgenome_true_result has no
+ * field to say and kgenome_true_all says through `truncated` (lib_find_tiered). */
+static int marker_tier(kof_buf file, const struct kgenome_elf_info *e,
+		       struct kgenome_true_result *out)
 {
 	struct kof_rlist l;
 	uint32_t s;
 
-	if (!out)
-		return;
 	memset(out, 0, sizeof *out);
 	if (!file.p || !file.n || !e || !e->valid)
-		return;
+		return 0;
 	kof_rl_init(&l, out->span, KGENOME_TRUE_MAX_SPANS);
 
 	/* Per loadable segment, so a hit in one cannot cut another. */
@@ -769,9 +791,27 @@ void kgenome_true_find(kof_buf file, const struct kgenome_elf_info *e,
 		marker_span(file.p + g->file_off, len, g->file_off, &l, file.n);
 	}
 	out->n = kof_rl_normalise(&l);
+	if (l.overflow)
+		KOF_TRACE("[cap] trueline: marker spans past %u, the rest dropped\n", KGENOME_TRUE_MAX_SPANS);
+	return l.overflow;
 }
 
-static void lib_find_tiered(kof_buf file, const struct kgenome_elf_info *e,
+void kgenome_true_find(kof_buf file, const struct kgenome_elf_info *e,
+		  struct kgenome_true_result *out)
+{
+	if (!out)
+		return;
+	(void)marker_tier(file, e, out);
+}
+
+/*
+ * A LIST THAT FILLED IS SAID (PIPE-38, fixed 2026-12-06): the marker tier's list (KGENOME_TRUE_MAX_SPANS), the symbol tier's `l`
+ * (KGENOME_TRUE_MAX_SPANS_ALL: lib_add drops past it, and so does fill_gaps' kof_rl_add) and fill_gaps refusing an incomplete `mine` (PIPE-37)
+ * each set out->truncated; the library spans are then fewer than the object's (library bytes stay in: the safe direction), and the engine
+ * reports it as a limit (scan_routine_elf elf_lib_facts: oc_scan_limit). Before the fix l.overflow was never read (measured: 3/75 symbol tier
+ * calls of corp300 and 19/119 of s164, fix_pipe/work/pipe5/ovrun).
+ */
+static void lib_find_tiered(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 			    struct kgenome_true_all *out, int with_markers)
 {
 	struct kof_rlist l;
@@ -783,7 +823,7 @@ static void lib_find_tiered(kof_buf file, const struct kgenome_elf_info *e,
 	if (with_markers) {
 		struct kgenome_true_result marks;
 
-		kgenome_true_find(file, e, &marks);
+		out->truncated = (uint8_t)marker_tier(file, e, &marks);
 		memcpy(out->span, marks.span, marks.n * sizeof marks.span[0]);
 		out->n = marks.n;
 	}
@@ -811,23 +851,29 @@ static void lib_find_tiered(kof_buf file, const struct kgenome_elf_info *e,
 		 * and this is reached from the scanner's own frame.
 		 *
 		 * A failed allocation costs the widening and nothing else - the
-		 * exact symbol extents are already in `l`.
+		 * exact symbol extents are already in `l` - and is said
+		 * (fill_gaps answers 1, `truncated`).
 		 */
 		struct kof_range *mine_v =
 			malloc(KGENOME_TRUE_MAX_SPANS_ALL * sizeof *mine_v);
 		struct kof_rlist mine;
 
 		kof_rl_init(&mine, mine_v, mine_v ? KGENOME_TRUE_MAX_SPANS_ALL : 0u);
-		symbol_spans(file, e, &l, &mine);
+		if (symbol_spans(file, e, tabs, &l, &mine))
+			out->truncated = 1;
 		free(mine_v);
 	}
 	out->n = kof_rl_normalise(&l);
+	if (l.overflow) {
+		KOF_TRACE("[cap] trueline: library spans past %u, the rest dropped\n", KGENOME_TRUE_MAX_SPANS_ALL);
+		out->truncated = 1;
+	}
 }
 
-void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e,
+void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 		      struct kgenome_true_all *out)
 {
-	lib_find_tiered(file, e, out, 1);
+	lib_find_tiered(file, e, tabs, out, 1);
 }
 
 
@@ -837,7 +883,7 @@ void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e,
  * owners, data/code blocks, DATAMIX-1) carries libc: ~600 libc strings and ~320 constants in the program set (constfp).
  * Critical (owner 2026-11-29: may need a rewrite). Fix: a code-side library recogniser (per-function libc signatures) as a
  * tier of its own feeding these spans. Reproducer: /mnt/games/normtest/fix_constfp/w (cfp.c, an.py). */
-void kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e,
+void kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 			 struct kgenome_true_all *out)
 {
 	if (!out)
@@ -846,9 +892,9 @@ void kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e,
 	if (!e || !file.p || !file.n)
 		return;
 	if (kgenome_elf_is_static(e))
-		kgenome_true_find_all(file, e, out);
+		kgenome_true_find_all(file, e, tabs, out);
 	else
-		kgenome_true_find_syms(file, e, out);
+		kgenome_true_find_syms(file, e, tabs, out);
 }
 
 /*
@@ -866,8 +912,8 @@ void kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e,
  * where it finds the handful of crt and loader pieces the linker put in - as of
  * a static one.
  */
-static void kgenome_true_find_syms(kof_buf file, const struct kgenome_elf_info *e,
+static void kgenome_true_find_syms(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 		       struct kgenome_true_all *out)
 {
-	lib_find_tiered(file, e, out, 0);
+	lib_find_tiered(file, e, tabs, out, 0);
 }

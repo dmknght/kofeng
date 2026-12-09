@@ -103,11 +103,11 @@
 #include "phenotype/emu_unpack.h"
 #include "phenotype/diag_vocab.h"
 #include "phenotype/diag_scan.h"
+#include "phenotype/diag_walk_sig.h"
 #include "phenotype/diag_text_names.h"
 #include "phenotype/diag_scan_state.h"
 #include "phenotype/diag_lineage.h"
 #include "phenotype/codemap.h"
-#include "phenotype/frame.h"
 #include "phenotype/callnames.h"
 
 #endif /* KGENOME_H */

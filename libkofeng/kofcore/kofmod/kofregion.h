@@ -142,6 +142,8 @@
  */
 #define KOF_SCAN_EMBEDDED (1u << 29)
 
+/* KNOWN DEFECT PIPE-15A (2026-12-06, M) [sev L]: the comment above KOF_SCAN_SYM_IMP says the highest format region bit is 9 (PDF); LNK uses bit 16 (lnk.h).
+ * Trigger: reading it to pick a bit. Effect: a wrong free range. Reproducer: grep -n '1u << 16' libkofeng/analyzers/parsers. Fix: say 16, or the rule to find it. */
 #define KOF_SCAN_SYM_IMP (1u << 30)
 #define KOF_SCAN_SYM_EXP (1u << 31)
 #define KOF_SCAN_SYM     (KOF_SCAN_SYM_IMP | KOF_SCAN_SYM_EXP)

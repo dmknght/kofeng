@@ -27,6 +27,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_parse.h"
 #include "../../libkofeng/kofcore/kofmod/elf.h"
 #include "../info_itab.h"
+#include "../tabs_hold.h"
 
 static int fails;
 
@@ -281,7 +282,7 @@ static void the_symbol_half_agrees_with_the_byte_half(void)
 		free(b);
 		return;
 	}
-	kgenome_true_find_all(kof_buf_make(b, n), &e, &lib);
+	kgenome_true_find_all(kof_buf_make(b, n), &e, tabs_hold(&e, b, n), &lib);
 
 	/*
 	 * The three functions the fixture lays out, asked the way norm_syms
@@ -353,7 +354,7 @@ int main(void)
 	else
 		ok("markers alone find nothing - there is no library text here");
 
-	kgenome_true_find_all(kof_buf_make(b, n), &e, &all);
+	kgenome_true_find_all(kof_buf_make(b, n), &e, tabs_hold(&e, b, n), &all);
 	if (!all.n) {
 		bad("the symbol tier found no library at all");
 		free(b);
@@ -390,7 +391,7 @@ int main(void)
 	{
 		struct kgenome_func_set fs;
 
-		kgenome_funcs_build(KOF_FMT_ELF, b, n, &e, &fs);
+		kgenome_funcs_build(KOF_FMT_ELF, b, n, &e, tabs_hold(&e, b, n), &fs);
 		if (fs.n == 3 && fs.v && fs.v[0].off == LIB_A_OFF &&
 		    fs.v[1].off == AUTHOR_OFF && fs.v[1].len == FN_LEN &&
 		    fs.v[2].off == LIB_B_OFF)
@@ -419,7 +420,7 @@ int main(void)
 			put64(t + SYM_ENT * 3u + 16u, FN_LEN / 2u);
 			put64(t + SYM_ENT * 2u + 8u, VBASE + AUTHOR_OFF + 16u);
 			put64(t + SYM_ENT * 2u + 16u, 32u);
-			kgenome_funcs_build(KOF_FMT_ELF, c, n, &e, &fs);
+			kgenome_funcs_build(KOF_FMT_ELF, c, n, &e, tabs_hold(&e, c, n), &fs);
 			if (fs.n == 1 && fs.v && fs.v[0].off == AUTHOR_OFF &&
 			    fs.v[0].len == FN_LEN)
 				ok("an alias and an inner label fold into the one function");
@@ -447,7 +448,7 @@ int main(void)
 			memset(&e2, 0, sizeof e2); itab_elf(&e2);
 			memset(&c2, 0, sizeof c2);
 			if (kof_elf_parse(kof_buf_make(c, n), &e2, &c2)) {
-				kgenome_funcs_build(KOF_FMT_ELF, c, n, &e2, &fs);
+				kgenome_funcs_build(KOF_FMT_ELF, c, n, &e2, tabs_hold(&e2, c, n), &fs);
 				if (!fs.n && !fs.v)
 					ok("no symbol table, no functions");
 				else

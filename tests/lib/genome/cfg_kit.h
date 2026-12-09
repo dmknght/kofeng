@@ -4,7 +4,7 @@
  * Header only; every helper is static and unused ones are quiet. Nothing here is a stored binary: the functions
  * the tests analyse are ASSEMBLED AT RUN TIME from an abstract program (nops, jumps, conditional branches,
  * calls, ret, indirect jumps, loops, a syscall) into the bytes of each architecture, DECODED by the lib's own
- * decoder (kgenome_cell_decode, once) and handed to kgenome_cfg_build. Inert code; nothing malware-shaped.
+ * decoder (kgenome_cell_decode, once) and walked as the engine walks an object (ck_walk_cfg). Inert code; nothing malware-shaped.
  *
  * Three things in here are ORACLES and are written without the lib's cfg code:
  *   ref_build   the blocks of an abstract program by the textbook rule (leader = entry, target, instruction after a
@@ -22,6 +22,7 @@
 
 #include <kgenome.h>
 #include <celllysis/cfg_private.h>
+#include <phenotype/fntab_build_private.h>     /* kgenome_fntab_blocks_own: the owner of every block (E19) */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -267,20 +268,156 @@ static CK_UNUSED void blob_map_ops(const struct prog *p, struct blob *x, const s
 	x->n_insn = n;
 }
 
-/* One call that builds the graph of a blob; `*in` is the decoded array (free it). */
+/*
+ * THE GRAPH IS THE WALK'S BLOCKS (E19, 2026-12-08: kgenome_cfg_build, the second cutter, is deleted; owner "block chỉ cắt 1 lần qua walk"). A
+ * test's bytes are walked as the engine walks an object: one descent (kgenome_cfg_obj_build) seeded at offset 0, the ownership of its blocks
+ * (kgenome_fntab_blocks_own), and the graph of every block it cut laid out from the entry (kgenome_cfg_of_obj) over the instructions the descent itself
+ * decoded (on_insn: nothing is decoded twice). What the walk never reaches is no block: code no path from the entry reaches is not in the graph (owner
+ * D3), so n_all == n_blk.
+ */
+struct ck_walk {
+	struct kgenome_cfg_obj g;               /* the object's blocks */
+	struct kgenome_cell_insn *in;           /* the descent's instructions, address order, one per offset */
+	uint32_t n_in, cap_in;
+	uint32_t *fb, n_fb;                     /* the blocks laid out: the entry's (offset 0) and every one after it */
+	uint64_t va0, len;
+};
+
+static CK_UNUSED int ck_seg_at(void *priv, uint64_t off, struct kgenome_image_seg *out)
+{
+	const struct ck_walk *w = priv;
+
+	(void)off;
+	out->lo = 0;
+	out->hi = w->len;
+	out->delta = (int64_t)w->va0;
+	return 1;
+}
+
+static CK_UNUSED uint64_t ck_off_of_va(void *priv, uint64_t va)
+{
+	const struct ck_walk *w = priv;
+
+	return va >= w->va0 && va < w->va0 + w->len ? va - w->va0 : KGENOME_BROKEN;
+}
+
+static CK_UNUSED uint64_t ck_on_insn(void *user, const struct kgenome_cell_insn *in, int path_start)
+{
+	struct ck_walk *w = user;
+
+	(void)path_start;
+	if (w->n_in == w->cap_in) {
+		w->cap_in = w->cap_in ? 2u * w->cap_in : 64u;
+		w->in = realloc(w->in, (size_t)w->cap_in * sizeof *w->in);
+	}
+	w->in[w->n_in++] = *in;
+	return KGENOME_BROKEN;
+}
+
+static CK_UNUSED int ck_insn_cmp(const void *a, const void *b)
+{
+	const uint64_t x = ((const struct kgenome_cell_insn *)a)->at, y = ((const struct kgenome_cell_insn *)b)->at;
+
+	return x < y ? -1 : x > y;
+}
+
+static CK_UNUSED void ck_walk_free(struct ck_walk *w)
+{
+	kgenome_cfg_obj_free(&w->g, NULL);
+	free(w->in);
+	free(w->fb);
+	memset(w, 0, sizeof *w);
+}
+
+/* Walk `len` bytes of `arch` at address `va0` from offset 0 (`want`: KGENOME_CFG_OBJ_Q_*) and lay out the function there. Returns the graph's status;
+ * the descent's own status is w->g.status. `w` is filled (free it with ck_walk_free), and `g` is always safe to free. */
+static CK_UNUSED enum kgenome_status ck_walk_cfg_ext(unsigned arch, int be, const uint8_t *b, uint64_t len, uint64_t code_len, uint64_t va0, uint32_t want,
+						     struct ck_walk *w, struct kgenome_cfg *g);
+static CK_UNUSED enum kgenome_status ck_walk_cfg(unsigned arch, int be, const uint8_t *b, uint64_t len, uint64_t va0, uint32_t want, struct ck_walk *w,
+						 struct kgenome_cfg *g)
+{
+	return ck_walk_cfg_ext(arch, be, b, len, len, va0, want, w, g);
+}
+
+/* The same over an image whose code is its first `code_len` bytes (the extent the walk may decode); the rest is data the walk reads (a jump table). */
+static CK_UNUSED enum kgenome_status ck_walk_cfg_ext(unsigned arch, int be, const uint8_t *b, uint64_t len, uint64_t code_len, uint64_t va0, uint32_t want,
+						     struct ck_walk *w, struct kgenome_cfg *g)
+{
+	struct kgenome_cell_space sp;
+	struct kgenome_cfg_obj_ext ext;
+	struct kgenome_cfg_obj_seed seed;
+	struct kgenome_cfg_obj_req rq;
+	uint32_t e, j, n = 0;
+
+	memset(w, 0, sizeof *w);
+	memset(g, 0, sizeof *g);
+	w->va0 = va0;
+	w->len = len;
+	memset(&sp, 0, sizeof sp);
+	sp.base = b;
+	sp.size = len;
+	sp.arch = arch;
+	sp.be = be;
+	sp.priv = w;
+	sp.seg_at = ck_seg_at;
+	sp.off_of_va = ck_off_of_va;
+	sp.raw = 1;
+	ext.off = 0;
+	ext.len = code_len;
+	seed.off = 0;
+	seed.src = KGENOME_FN_S_ENTRY;
+	memset(&rq, 0, sizeof rq);
+	rq.sp = &sp;
+	rq.ext = &ext;
+	rq.n_ext = 1;
+	rq.seed = &seed;
+	rq.n_seed = 1;
+	rq.want = want;
+	rq.on_insn = ck_on_insn;
+	rq.on_insn_user = w;
+	if (kgenome_cfg_obj_build(&rq, &w->g) == KGENOME_UNSUPPORTED)
+		return g->status = KGENOME_UNSUPPORTED;
+	kgenome_fntab_blocks_own(&w->g, NULL);
+	if (w->n_in) {
+		qsort(w->in, w->n_in, sizeof *w->in, ck_insn_cmp);
+		for (j = 1, n = 1; j < w->n_in; j++)
+			if (w->in[j].at != w->in[n - 1u].at)
+				w->in[n++] = w->in[j];
+		w->n_in = n;
+	}
+	e = kgenome_cfg_obj_block_at(&w->g, 0);
+	if (e == KGENOME_CFG_NONE || w->g.b[e].off != 0)
+		return g->status = KGENOME_OK;  /* nothing at the entry: an empty graph */
+	/* every block the walk cut, the entry's first: what is under test here is the CUT (one seed, so every block is reached from the entry); which entry
+	 * owns a block (a callee, a promoted tail jump: fntab_derive.c) is the ownership's, tested by t1_walk_* */
+	w->fb = malloc((size_t)w->g.n_b * sizeof *w->fb);
+	for (j = e; j < w->g.n_b; j++)
+		w->fb[w->n_fb++] = j;
+	return kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = &w->g, .blk = w->fb, .n_blk = w->n_fb, .in = w->in, .n_in = w->n_in,
+									  .arch = arch, .va_lo = va0 }, g);
+}
+
+/* One call that builds the graph of a blob: the walk of its bytes (ck_walk_cfg). `*in` is the blob's linear decode (free it); the walk decodes the same
+ * instructions at the same offsets, so the graph is laid out over `*in` and `first` of a block indexes it (blob_map_ops' op -> instruction map holds). */
 static CK_UNUSED enum kgenome_status blob_cfg(const struct isa_t *isa, const struct prog *p, struct blob *x,
 					      struct kgenome_cell_insn **in, struct kgenome_cfg *g)
 {
 	uint32_t n = blob_decode(isa, x, in);
-	struct kgenome_cfg_req rq;
+	struct ck_walk w;
+	enum kgenome_status st;
 
-	memset(&rq, 0, sizeof rq);
+	memset(g, 0, sizeof *g);
 	if (!n)
 		return KGENOME_BAD_INPUT;
 	blob_map_ops(p, x, *in, n);
-	rq.in = *in; rq.n_in = n; rq.arch = isa->arch; rq.be = isa->be;
-	rq.va_lo = x->va0; rq.va_hi = x->va0 + x->len; rq.bytes = x->b; rq.bytes_len = x->len;
-	return kgenome_cfg_build(&rq, g);
+	st = ck_walk_cfg(isa->arch, isa->be, x->b, x->len, x->va0, 0, &w, g);
+	if (st == KGENOME_OK && w.n_fb) {
+		kgenome_cfg_free(g, NULL);
+		st = kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = &w.g, .blk = w.fb, .n_blk = w.n_fb, .in = *in, .n_in = n,
+										 .arch = isa->arch, .va_lo = x->va0 }, g);
+	}
+	ck_walk_free(&w);
+	return st;
 }
 
 /* ---- the reference blocks, on the abstract program (no decoder, no lib cfg) ---- */
@@ -292,56 +429,120 @@ struct refg {
 	uint8_t  *reach;
 	uint32_t n_blk, n_edge;
 	uint32_t *ncall;        /* nb or NULL (none): the calls of each block that are no system call - nodes of the signed shape (cfg_sign.c, THE SHAPE GRAPH) */
+	uint32_t *last_op;      /* nb or NULL (the next block's first op less one): the last op of each block (ref_build: dead ops may follow a block) */
 };
-static CK_UNUSED void refg_free(struct refg *r) { free(r->first_op); free(r->term); free(r->succ); free(r->reach); free(r->ncall); memset(r, 0, sizeof *r); }
+static CK_UNUSED void refg_free(struct refg *r)
+{
+	free(r->first_op); free(r->term); free(r->succ); free(r->reach); free(r->ncall); free(r->last_op);
+	memset(r, 0, sizeof *r);
+}
 
+/* THE WALK'S RULE (E19: the graph is the walk's blocks, kgenome_cfg_build is gone): a conditional branch ends its block wherever it goes - one out of the
+ * function is a conditional exit, its fall-through the one edge (the old per-function cutter kept it inside the block). */
 static CK_UNUSED int op_is_term(const struct isa_t *isa, const struct op *o)
 {
 	(void)isa;
 	switch (o->kind) {
-	case O_JCC: case O_LOOP: return o->tgt != OUT;  /* a conditional branch out of the function is not a block end */
-	case O_JMP: case O_RET: case O_IJMP: case O_UD: case O_CRET: case O_B: return 1;
+	case O_JCC: case O_LOOP: case O_JMP: case O_RET: case O_IJMP: case O_UD: case O_CRET: case O_B: return 1;
 	default: return 0;
 	}
 }
 
+/* Calls of another function, as the walk reads a callee (an entry of its own, cut as one): every call leaves the blob; a MIPS call is spelt `bal` with its
+ * delay slot (the kit's O_CALL is a `jal` with no slot, which no compiler writes, and the walk reads the next word as its slot). */
+static CK_UNUSED void prog_calls_out(const struct isa_t *isa, struct prog *p)
+{
+	uint32_t k;
+
+	for (k = 0; k < p->n; k++)
+		if (p->op[k].kind == O_CALL) {
+			p->op[k].tgt = OUT;
+			if (isa_is_mips(isa))
+				p->op[k].kind = O_BAL;
+		}
+}
+
+/* The ops a path from op 0 reaches, on the abstract program (the walk decodes nothing else: owner D3). */
+static CK_UNUSED void ref_reached(const struct isa_t *isa, const struct prog *p, uint8_t *seen)
+{
+	uint32_t *stk = malloc((size_t)(p->n + 1u) * sizeof *stk), n_st = 0;
+
+	(void)isa;
+	if (!p->n) {
+		free(stk);
+		return;
+	}
+	stk[n_st++] = 0;
+	while (n_st) {
+		uint32_t i = stk[--n_st];
+
+		for (; i < p->n && !seen[i]; i++) {
+			const struct op *o = &p->op[i];
+
+			seen[i] = 1;
+			if ((o->kind == O_JCC || o->kind == O_LOOP) && o->tgt != OUT && !seen[o->tgt])
+				stk[n_st++] = o->tgt;
+			if (o->kind == O_JMP || o->kind == O_B) {
+				if (o->tgt != OUT && !seen[o->tgt])
+					stk[n_st++] = o->tgt;
+				break;
+			}
+			if (o->kind == O_RET || o->kind == O_IJMP || o->kind == O_UD)
+				break;
+		}
+	}
+	free(stk);
+}
+
+/* The blocks of the function at op 0 by the textbook rule over the REACHED ops (leader = entry, a reached branch's target, the op after a terminator). */
 static CK_UNUSED void ref_build(const struct isa_t *isa, const struct prog *p, struct refg *r)
 {
-	uint8_t *lead = calloc(p->n + 1u, 1);
+	uint8_t *lead = calloc(p->n + 1u, 1), *seen = calloc(p->n + 1u, 1);
 	uint32_t *blk_of = malloc((size_t)(p->n + 1u) * sizeof *blk_of), i, b, n_st = 0, *stk;
 
 	memset(r, 0, sizeof *r);
 	if (!p->n) {
 		free(lead);
+		free(seen);
 		free(blk_of);
 		return;
 	}
+	ref_reached(isa, p, seen);
 	lead[0] = 1;
 	for (i = 0; i < p->n; i++) {
 		const struct op *o = &p->op[i];
 
+		if (!seen[i])
+			continue;
 		if (op_is_term(isa, o) && i + 1u < p->n)
 			lead[i + 1u] = 1;
 		if ((o->kind == O_JMP || o->kind == O_JCC || o->kind == O_LOOP || o->kind == O_B) && o->tgt != OUT)
 			lead[o->tgt] = 1;
 	}
 	for (i = 0; i < p->n; i++) {
-		if (lead[i])
+		if (seen[i] && lead[i])
 			r->nb++;
 		blk_of[i] = r->nb - 1u;
 	}
-	r->first_op = malloc((size_t)r->nb * sizeof *r->first_op);
-	r->term = calloc(r->nb, 1);
-	r->succ = malloc((size_t)r->nb * sizeof *r->succ);
-	r->reach = calloc(r->nb, 1);
+	r->first_op = malloc((size_t)(r->nb + 1u) * sizeof *r->first_op);
+	r->term = calloc(r->nb + 1u, 1);
+	r->succ = malloc((size_t)(r->nb + 1u) * sizeof *r->succ);
+	r->reach = calloc(r->nb + 1u, 1);
+	r->last_op = malloc((size_t)(r->nb + 1u) * sizeof *r->last_op);
 	for (i = 0, b = 0; i < p->n; i++)
-		if (lead[i])
+		if (seen[i] && lead[i])
 			r->first_op[b++] = i;
 	for (b = 0; b < r->nb; b++) {
-		const uint32_t last_op = (b + 1u < r->nb ? r->first_op[b + 1u] : p->n) - 1u;
-		const struct op *o = &p->op[last_op];
-		const uint32_t next = b + 1u < r->nb ? b + 1u : KGENOME_CFG_NONE;
+		uint32_t last_op = r->first_op[b];
+		const struct op *o;
+		uint32_t next;
 
+		while (last_op + 1u < p->n && seen[last_op + 1u] && !lead[last_op + 1u])
+			last_op++;
+		r->last_op[b] = last_op;
+		o = &p->op[last_op];
+		/* the next block is the one at the op after this one, when that op is reached (a block's ops are contiguous) */
+		next = b + 1u < r->nb && r->first_op[b + 1u] == last_op + 1u ? b + 1u : KGENOME_CFG_NONE;
 		r->succ[b][0] = r->succ[b][1] = KGENOME_CFG_NONE;
 		r->term[b] = KGENOME_CFG_T_FALL;
 		if (!op_is_term(isa, o) || o->kind == O_CRET) {
@@ -350,6 +551,10 @@ static CK_UNUSED void ref_build(const struct isa_t *isa, const struct prog *p, s
 		}
 		switch (o->kind) {
 		case O_JCC: case O_LOOP:
+			if (o->tgt == OUT) {
+				r->succ[b][0] = next;   /* a conditional exit: the fall-through is the one edge */
+				break;
+			}
 			r->term[b] = KGENOME_CFG_T_COND;
 			r->succ[b][0] = blk_of[o->tgt];
 			r->succ[b][1] = next;
@@ -367,7 +572,7 @@ static CK_UNUSED void ref_build(const struct isa_t *isa, const struct prog *p, s
 			break;
 		}
 	}
-	stk = malloc((size_t)r->nb * sizeof *stk);
+	stk = malloc((size_t)(r->nb + 1u) * sizeof *stk);
 	r->reach[0] = 1;
 	stk[n_st++] = 0;
 	while (n_st) {
@@ -390,6 +595,7 @@ static CK_UNUSED void ref_build(const struct isa_t *isa, const struct prog *p, s
 		r->n_blk += r->reach[b];
 	free(stk);
 	free(lead);
+	free(seen);
 	free(blk_of);
 }
 
@@ -407,7 +613,7 @@ static CK_UNUSED int cfg_equals_ref(const struct kgenome_cfg *g, const struct re
 		const struct kgenome_cfg_block *k = &g->b[b];
 
 		const uint32_t f0 = x->insn_of_op[r->first_op[b]];
-		const uint32_t f1 = b + 1u < r->nb ? x->insn_of_op[r->first_op[b + 1u]] : x->n_insn;
+		const uint32_t f1 = r->last_op ? x->insn_of_op[r->last_op[b] + 1u] : b + 1u < r->nb ? x->insn_of_op[r->first_op[b + 1u]] : x->n_insn;
 
 		if (k->first != f0 || k->n_insn != f1 - f0 || k->term != r->term[b] || k->succ[0] != r->succ[b][0] ||
 		    k->succ[1] != r->succ[b][1] || k->reach != r->reach[b]) {
@@ -615,7 +821,7 @@ static CK_UNUSED void cnt_release(void *u, void *p, size_t n)
 	c->live -= (int64_t)n;
 	free(p);
 }
-#define COUNTING_MEM(c) { cnt_alloc, cnt_release, (c) }
+#define COUNTING_MEM(c) { cnt_alloc, cnt_release, (c), NULL }
 
 static CK_UNUSED double now_ms(void)
 {
@@ -704,6 +910,7 @@ static CK_UNUSED int gspec_sign(const struct isa_t *isa, const struct gspec *g, 
 	enum kgenome_status st;
 
 	gspec_prog(g, &p, NULL);
+	prog_calls_out(isa, &p);        /* (E19) MIPS: a call with its delay slot, as the walk reads one (the kit's bare `jal` has none) */
 	if (!blob_make(isa, &p, va0, &x)) {
 		prog_free(&p);
 		return 0;
@@ -773,6 +980,70 @@ static CK_UNUSED void gspec_ref(const struct gspec *g, struct refg *r)
 	}
 	for (b = 0; b < g->nb; b++)
 		r->n_blk += r->reach[b];
+}
+
+/*
+ * The reference graph of a gspec AS THE WALK CUTS IT (E19): a block that the block before it falls into is the same block unless a REACHABLE block's
+ * branch names it (a leader is the entry, a reached branch's target, the op after a terminator: code no path reaches names nothing, owner D3). The merged
+ * block keeps the calls of both, the terminator and successors of the last. Unreachable gspec blocks stay as blocks of their own with reach 0 (ref_sign
+ * reads reachable blocks only). gspec_ref stays one block per gspec block, for the tests that index it by the spec's blocks.
+ */
+static CK_UNUSED void gspec_ref_cut(const struct gspec *g, struct refg *r)
+{
+	struct refg a;
+	uint32_t b, nb = 0, grp[64], first[64], n_st = 0, stk[64];
+	uint8_t named[64];
+
+	gspec_ref(g, &a);
+	memset(named, 0, sizeof named);
+	for (b = 0; b < g->nb; b++)
+		if (a.reach[b] && (g->kind[b] == G_JUMP || g->kind[b] == G_COND))
+			named[g->t[b]] = 1;
+	for (b = 0; b < g->nb; b++) {
+		const int join = b && a.reach[b] && a.reach[b - 1u] && g->kind[b - 1u] == G_FALL && !named[b];
+
+		if (!join)
+			first[nb++] = b;
+		grp[b] = nb - 1u;
+	}
+	memset(r, 0, sizeof *r);
+	r->nb = nb;
+	r->first_op = calloc(nb, sizeof *r->first_op);
+	r->term = calloc(nb, 1);
+	r->succ = calloc(nb, sizeof *r->succ);
+	r->reach = calloc(nb, 1);
+	r->ncall = calloc(nb, sizeof *r->ncall);
+	for (b = 0; b < g->nb; b++) {
+		const uint32_t k = grp[b];
+		unsigned e;
+
+		r->first_op[k] = first[k];
+		r->ncall[k] += a.ncall[b];
+		r->term[k] = a.term[b];         /* the last gspec block of the group writes last */
+		for (e = 0; e < 2u; e++)
+			r->succ[k][e] = a.succ[b][e] == KGENOME_CFG_NONE ? KGENOME_CFG_NONE : grp[a.succ[b][e]];
+	}
+	r->reach[0] = 1;
+	stk[n_st++] = 0;
+	while (n_st) {
+		const uint32_t x = stk[--n_st];
+		unsigned e;
+
+		for (e = 0; e < 2u; e++) {
+			const uint32_t s = r->succ[x][e];
+
+			if (s == KGENOME_CFG_NONE)
+				continue;
+			r->n_edge++;
+			if (!r->reach[s]) {
+				r->reach[s] = 1;
+				stk[n_st++] = s;
+			}
+		}
+	}
+	for (b = 0; b < nb; b++)
+		r->n_blk += r->reach[b];
+	refg_free(&a);
 }
 
 #endif /* KGENOME_TESTS_CFG_KIT_H */

@@ -284,7 +284,7 @@ int kex_examine_bytes(kof_buf buf, const char *display, const char *dir)
 		rc = 1;
 	}
 out:
-	kof_inspect_free(f, view);
+	kof_inspect_free(f, view, &ctx);
 	return rc;
 }
 

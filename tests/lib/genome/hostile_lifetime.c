@@ -36,6 +36,8 @@
 
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
+#include "../../reltab_hold.h"
+#include "../../tabs_hold.h"
 
 /* ---- 1: the free rules ---------------------------------------------------------------------------- */
 
@@ -328,7 +330,9 @@ struct nt { const char *name; hk_case_fn fn; };
 	static struct hk_elf e; static struct kgenome_elf_info ei; struct kgenome_obj o; \
 	struct kgenome_diag_scan *s; \
 	(void)a; hk_elf(&e, 1, 0, 0); kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&ei), &o); o.file_header = &ei; \
-	s = kgenome_diag_scan(&o, e.b, e.n); (void)s; (void)(expr); return 0; }
+	s = kgenome_diag_scan_with_inputs(&o, e.b, e.n, KGENOME_DIAG_RUN_DEFAULT, \
+					  &(const struct kgenome_diag_inputs){ .relocs = reltab_hold(&o, e.b, e.n) }); /* PIPE-6 */ \
+	(void)s; (void)(expr); return 0; }
 
 NT(d_ran,      kgenome_diag_scan_ran(NULL))
 NT(d_count,    kgenome_diag_scan_count(NULL))
@@ -448,22 +452,28 @@ static uint64_t workload(unsigned which)
 		static __thread struct kgenome_pe_info pi;
 		struct kgenome_obj o;
 		struct kgenome_func_set fs;
+		struct kgenome_elf_relocs rt;
 		struct kgenome_diag_scan *s;
 
 		hk_elf(&e, (int)(i & 1u), 0, (int)(i >> 1));
 		kgenome_elf_image_parse(kof_buf_make(e.b, e.n), itab_elf(&ei), &o);
 		o.file_header = &ei;
-		kgenome_funcs_build(KGENOME_FMT_ELF, e.b, e.n, &ei, &fs);
+		kgenome_funcs_build(KGENOME_FMT_ELF, e.b, e.n, &ei, tabs_hold(&ei, e.b, e.n), &fs);
 		h = mix(h, fs.n);
 		for (k = 0; k < fs.n; k++)
 			h = mix(mix(h, fs.v[k].off), fs.v[k].len);
 		kgenome_funcs_free(&fs);
-		s = kgenome_diag_scan_with(&o, e.b, e.n, KGENOME_DIAG_RUN_ALL);
+		/* the ELF's one CODE relocation table, made by its owner and handed over (PIPE-6); this thread's own, freed after its scan
+		 * (reltab_hold.h keeps one process-wide list and is not for threads) */
+		memset(&rt, 0, sizeof rt);
+		(void)kgenome_elf_reloc_table_led(kof_buf_make(e.b, e.n), &ei, KGENOME_ELF_RELOC_CODE, &rt, NULL);
+		s = kgenome_diag_scan_with_inputs(&o, e.b, e.n, KGENOME_DIAG_RUN_ALL, &(const struct kgenome_diag_inputs){ .relocs = &rt });
 		if (s) {
 			h = mix(h, kgenome_diag_scan_count(s));
 			h = mix(h, kgenome_diag_scan_status(s));
 			kgenome_diag_scan_free(s);
 		}
+		kgenome_elf_reloc_table_free(&rt);
 		hk_pe(&pe, (int)(i & 1u));
 		kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &o);
 		h = mix(h, pi.anomalies);
@@ -517,6 +527,8 @@ static void *thread_main(void *arg)
 
 	pthread_barrier_wait(&barrier);               /* all eight start the cold tables together */
 	t->result = workload(t->which);
+	tabs_hold_free_all();                         /* the helpers' tables are this thread's (E26: E25-TABSHOLD-RACE, E25-ITAB-RACE) */
+	itab_release();
 	return NULL;
 }
 

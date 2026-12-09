@@ -6,7 +6,7 @@
 #include "diag_wrapper_private.h"
 
 /* the top twelve bits of core's one 64-bit multiplier (kof_hash64_slot keeps the high 32; the filter takes the top 12 of them) */
-#define GMISS_BIT(a) ((kof_hash64_slot((uint64_t)(a)) >> 20) & 4095u)
+#define GMISS_BIT(a) KGENOME_DIAG_WRAPPER_GMISS_BIT(a)
 
 /* Charge `n` bytes of the wrapper walk's own tables to the scan's ledger. 0 when
  * the allowance refuses (the ledger says KGENOME_OVER_BUDGET) - the caller keeps
@@ -138,18 +138,85 @@ static struct kgenome_diag_wrapper_glob *glob_find(struct kgenome_diag_wrapper_c
 	return NULL;
 }
 
-static void glob_put(struct kgenome_diag_wrapper_ctx *c, uint64_t addr, struct kgenome_diag_wrapper_val v)
+/* What a global holds before any node was stored there, in pass B: a placeholder of its address (V_GLOB, E24). */
+static struct kgenome_diag_wrapper_val glob_unset(uint64_t addr)
 {
-	struct kgenome_diag_wrapper_glob *g = glob_find(c, addr);
+	struct kgenome_diag_wrapper_val v = { KGENOME_DIAG_WRAPPER_V_GLOB, 0, (int64_t)addr };
+
+	return v;
+}
+
+/* The value a load of the global at `addr` takes in pass B: what the table holds, the placeholder when nothing was put there. */
+struct kgenome_diag_wrapper_val kgenome_diag_wrapper_glob_get(struct kgenome_diag_wrapper_ctx *c, uint64_t addr)
+{
+	const struct kgenome_diag_wrapper_glob *g = glob_find(c, addr);
+
+	return g ? g->v : glob_unset(addr);
+}
+
+/* A load of the global at `addr`: its value, a miss noted (gmiss: a second round may see it), and pass B's first round told what the piece took. A summary
+ * (gwho 0) reads nothing from the table: unknown. */
+struct kgenome_diag_wrapper_val kgenome_diag_wrapper_glob_load(struct kgenome_diag_wrapper_ctx *c, uint64_t addr)
+{
+	const struct kgenome_diag_wrapper_glob *g;
+	struct kgenome_diag_wrapper_val v;
+
+	if (!c->gwho)
+		return kgenome_diag_wrapper_unk;
+	g = glob_find(c, addr);
+	v = g ? g->v : glob_unset(addr);
+	if (!g)
+		c->gmiss[GMISS_BIT(addr) >> 6] |= 1ull << (GMISS_BIT(addr) & 63u);
+	if (c->pb_on)
+		kgenome_diag_wrapper_pb_note(c, KGENOME_DIAG_WRAPPER_PB_RGLOB, addr, v);
+	return v;
+}
+
+void kgenome_diag_wrapper_gpend_add(struct kgenome_diag_wrapper_ctx *c, uint32_t hit, uint8_t role, uint64_t addr)
+{
+	if (!kgenome_diag_wrapper_grow(c, (void **)&c->gpend, &c->cap_gpend, (uint64_t)c->n_gpend + 1u, sizeof *c->gpend))
+		return;         /* (refused and said: the link it would make is lost) */
+	c->gpend[c->n_gpend].addr = addr;
+	c->gpend[c->n_gpend].hit = hit;
+	c->gpend[c->n_gpend++].role = role;
+}
+
+/* A node was stored at `addr`: every call that took the global's placeholder before takes it (MAY, as every input of pass B). */
+static void gpend_take(struct kgenome_diag_wrapper_ctx *c, uint64_t addr, uint16_t node)
+{
+	uint32_t i;
+
+	for (i = 0; i < c->n_gpend; i++)
+		if (c->gpend[i].addr == addr && c->gpend[i].hit < c->s->n_hit && c->gpend[i].hit != node)
+			(void)kgenome_diag_note_in_how(c->s, &c->s->hit[c->gpend[i].hit], node, c->gpend[i].role,
+						       KGENOME_DIAG_KIND_PRODUCED, KGENOME_DIAG_LINK_MAY);
+}
+
+void kgenome_diag_wrapper_glob_put(struct kgenome_diag_wrapper_ctx *c, uint64_t addr, struct kgenome_diag_wrapper_val v)
+{
+	struct kgenome_diag_wrapper_glob *g;
+
+	if (!c->gwho)
+		return;                 /* a summary writes nothing to pass B's table */
+	g = glob_find(c, addr);
+	if (c->pb_on)
+		kgenome_diag_wrapper_pb_note(c, KGENOME_DIAG_WRAPPER_PB_WGLOB, addr, v);
 
 	if (g) {
+		if (g->v.t == KGENOME_DIAG_WRAPPER_V_NODE && v.t != KGENOME_DIAG_WRAPPER_V_NODE && g->who != c->gwho)
+			return;         /* another function's value does not unsay the node this one stored (no order between them) */
 		g->v = v;
+		g->who = c->gwho;
+		if (v.t == KGENOME_DIAG_WRAPPER_V_NODE)
+			gpend_take(c, addr, v.node);
 		return;
 	}
 	if (v.t != KGENOME_DIAG_WRAPPER_V_NODE)
 		return;                 /* only a produced value is worth a global */
 	if (c->gmiss[GMISS_BIT(addr) >> 6] & (1ull << (GMISS_BIT(addr) & 63u)))
-		c->need_round2 = 1;     /* it was read before it existed */
+		c->need_round2 = 1;     /* it was read before it existed, in this group */
+	if (c->gmiss_old[GMISS_BIT(addr) >> 6] & (1ull << (GMISS_BIT(addr) & 63u)))
+		kgenome_diag_wrapper_round2_lost(c);   /* ... and by a group whose instructions are gone (S3): a call that took it is linked below, any other use is not */
 	if (c->n_glob == c->cap_glob) {
 		uint32_t nc = c->cap_glob ? c->cap_glob * 2u : 64u;
 		struct kgenome_diag_wrapper_glob *ng;
@@ -165,7 +232,9 @@ static void glob_put(struct kgenome_diag_wrapper_ctx *c, uint64_t addr, struct k
 		c->cap_glob = nc;
 	}
 	c->glob[c->n_glob].addr = addr;
-	c->glob[c->n_glob++].v = v;
+	c->glob[c->n_glob].v = v;
+	c->glob[c->n_glob++].who = c->gwho;
+	gpend_take(c, addr, v.node);
 }
 
 /* Where a memory operand is, in a space the walk can name: the frame (a
@@ -248,14 +317,8 @@ static struct kgenome_diag_wrapper_val load(struct kgenome_diag_wrapper_ctx *c, 
 		switch (mem_loc(c, f, in, o, &key)) {
 		case LOC_STACK:
 			return kgenome_diag_wrapper_slot_get(f, (int32_t)key);
-		case LOC_GLOBAL: {
-			struct kgenome_diag_wrapper_glob *g = glob_find(c, (uint64_t)key);
-
-			if (!g)
-				c->gmiss[GMISS_BIT((uint64_t)key) >> 6] |=
-					1ull << (GMISS_BIT((uint64_t)key) & 63u);
-			return g ? g->v : kgenome_diag_wrapper_unk;
-		}
+		case LOC_GLOBAL:
+			return kgenome_diag_wrapper_glob_load(c, (uint64_t)key);
 		default:
 			return kgenome_diag_wrapper_unk;
 		}
@@ -283,7 +346,7 @@ static void store(struct kgenome_diag_wrapper_ctx *c, struct kgenome_diag_wrappe
 		kgenome_diag_wrapper_slot_put(c, f, (int32_t)key, v);
 		break;
 	case LOC_GLOBAL:
-		glob_put(c, (uint64_t)key, v);
+		kgenome_diag_wrapper_glob_put(c, (uint64_t)key, v);
 		break;
 	default:
 		break;
@@ -492,7 +555,7 @@ void kgenome_diag_wrapper_frame_step(struct kgenome_diag_wrapper_ctx *c, struct 
 				kgenome_diag_wrapper_slot_put(c, f, (int32_t)key, kgenome_diag_wrapper_unk);
 				break;
 			case LOC_GLOBAL:
-				glob_put(c, (uint64_t)key, kgenome_diag_wrapper_unk);
+				kgenome_diag_wrapper_glob_put(c, (uint64_t)key, kgenome_diag_wrapper_unk);
 				break;
 			default:
 				break;
@@ -500,6 +563,8 @@ void kgenome_diag_wrapper_frame_step(struct kgenome_diag_wrapper_ctx *c, struct 
 		}
 	}
 }
+
+
 
 /* What a call to something the walk does not kgenome_diag_wrapper_summarise leaves behind: the
  * registers the callee may use are gone, the frame and the globals are not. */

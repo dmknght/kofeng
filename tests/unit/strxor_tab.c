@@ -200,18 +200,27 @@ static void build(uint8_t *f, unsigned n, uint32_t rec_off[], uint16_t rec_len[]
 
 static uint8_t kid[FILE_LEN + 16u];
 static uint64_t kid_n, n_kids;
+/* the chain as main runs it (fix_pipe 2026-12-06, the UNPACK/DECRYPT characterisation, tests/unit/unpack_chain.c): who opened the
+ * root and whether that is a packer, and the level of the child */
+static unsigned root_packer, kid_level;
+static char root_by[16];
 
 static int on_object(const char *name, const void *bytes, uint64_t len, const struct kof_result *res,
 		     void *user)
 {
-	(void)res;
 	(void)user;
-	if (!strstr(name, "//") || strstr(name, ":norm"))
+	if (!strstr(name, "//")) {
+		root_packer = res->opened_by_packer;
+		snprintf(root_by, sizeof root_by, "%s", res->opened_by ? res->opened_by : "-");
+		return 0;
+	}
+	if (strstr(name, ":norm"))
 		return 0;
 	n_kids++;
 	if (!kid_n && bytes && len <= sizeof kid) {
 		memcpy(kid, bytes, (size_t)len);
 		kid_n = len;
+		kid_level = res->level;
 	}
 	return 0;
 }
@@ -233,6 +242,8 @@ static int scan(kof_scanner *sc, const char *path, const uint8_t *f, uint64_t n)
 	opt.max_object_bytes = 8u << 20;
 	n_kids = 0;
 	kid_n = 0;
+	root_packer = kid_level = 0;
+	root_by[0] = 0;
 	return kscan_path(sc, path, &opt, on_object, NULL) >= 0;
 }
 
@@ -284,6 +295,11 @@ int main(int argc, char **argv)
 			if (bad)
 				fail("the child differs from the parent with its strings readable");
 		}
+		printf("  root opened_by=%s opened_by_packer=%u, child level=%s\n", root_by, root_packer,
+		       kof_child_level_name(kid_level));
+		/* KNOWN DEFECT PIPE-21 (2026-12-06, M): this row pins it - a string decrypt is DECRYPT, so level UNPACK and a packer */
+		if (n_kids == 1 && (kid_level != KOF_LEVEL_UNPACK || root_packer != 1u || strcmp(root_by, "StrXor-Table")))
+			fail("the string table's chain is not main's (child level UNPACK, root opened_by StrXor-Table, opened_by_packer 1)");
 	}
 
 	/* Under the floor: the same code and the same data, ten records. */

@@ -16,6 +16,7 @@
 #include "hk.h"
 #include "lineage_img.h"
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
 
 struct lg_link {
 	uint32_t child, parent;
@@ -194,6 +195,7 @@ static LA_UNUSED int lg_scan(struct lg_scan *sc, const struct lg_img *g, int tar
 	}
 	memset(&in, 0, sizeof in);
 	in.lineage_stages = stages;
+	in.imports = imptab_hold(&sc->obj, g->b, g->n);    /* the PE's one import table, as the engine hands it (PIPE-2) */
 	sc->s = kgenome_diag_scan_with_inputs(&sc->obj, g->b, g->n, KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE, &in);
 	sc->parsed = 1;
 	return sc->s != NULL;

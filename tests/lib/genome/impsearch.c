@@ -16,6 +16,7 @@
 #include "hk.h"
 #include "callnames_img.h"
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static void rule(const char *const *names, uint32_t n, struct kgenome_impsearch *s)
 {
@@ -200,6 +201,10 @@ static void t_elf(void)
 	memset(&rq, 0, sizeof rq);
 	rq.file = kof_buf_make(b, sizeof b);
 	rq.elf = &ei;
+	/* NO PRODUCT HANDED (fix_pipe package 8, C1): the records are parsed once by their owner and never here, so a request without them is
+	 * BAD_INPUT and the set NONE - said, not a parse of its own */
+	CK(kgenome_impsearch_make(&rq, &S) == KGENOME_BAD_INPUT && S.state == KGENOME_IMPSEARCH_NONE && S.n == 0 && !S.v);
+	rq.tables = tabs_hold(&ei, b, sizeof b);
 	kgenome_ledger_init(&lg, 1u << 20);
 	rq.lg = &lg;
 	CK(kgenome_impsearch_make(&rq, &S) == KGENOME_OK && S.state == KGENOME_IMPSEARCH_COMPLETE && S.n == 3 && lg.used == kgenome_impsearch_bytes(&S));
@@ -215,6 +220,7 @@ static void t_elf(void)
 	/* the same bytes with no PT_INTERP: a static object - NONE, not an empty set; UNKNOWN, not NO */
 	ci_w(b + 56, 1, 2);
 	CK(kgenome_elf_image_parse(kof_buf_make(b, sizeof b), itab_elf(&ei), &o));
+	rq.tables = tabs_hold(&ei, b, sizeof b);
 	rq.lg = NULL;
 	CK(kgenome_impsearch_make(&rq, &S) == KGENOME_OK && S.state == KGENOME_IMPSEARCH_NONE && S.n == 0);
 	rule(NULL, 0, &E);

@@ -1,21 +1,20 @@
 /*
  * cfgsign.c - kof_cfgsign_function. See cfgsign.h for what it decides.
  *
- * ORDER OF WORK: THE EARLY DECISION (owner, 2026-11-30: "đếm lượng block và lượng call ngay khi phân tích. expect là early decision thay vì làm toàn bộ tính edge
- * rồi băm"): when the object's walk covers the function, its blocks inside the function's ranges and their calls (kgenome_frame_count: no decode, no graph) are
- * asked the floor (kgenome_cfg_anchor_counts, the one rule); below it the function is BELOW_FLOOR and no frame is made, no edge counted, nothing hashed
- * (measured on exp_t1perf/cfgx: 699,457 of 1,183,188 functions refused there, 25.4% of the frame and signing time, none of them one the full build admits).
- * A function the walk does not cover, and a viewer that keeps the graph (it draws a function below the floor too), go the full way: the FRAME of the function
- * (kgenome_frame_make through the object's cache: ONE decode through kgenome_diag_code_run, which given the object's walk READS the walk's trace and decodes
- * nothing, the precondition - can the algorithm hash this function - and the graph, built once for whoever asks: the signing and the lineage read the same one)
- * -> kgenome_cfg_sign -> the floor (kgenome_cfg_anchor). Nothing is decoded twice and no block is found twice.
+ * THE SIGNATURE IS THE WALK'S (E16, 2026-12-08; owner: "decode cả block -> CFG -> hash on the go", "chỉ đi 1 lần, decode 1 lần và phân tích 1 lần. Lưu vào
+ * engine rồi tái sử dụng"): every function of the object's walk has its CFG signature made once from the walk's blocks (kgenome_diag_walk_fnsig,
+ * phenotype/diag_walk_sig.c) and this reads it: no frame, no instruction, no graph is made here for a function the walk holds. The floor is the counts the
+ * record keeps (kgenome_cfg_anchor_counts, the one rule). A viewer that keeps the graph (rq->keep) asks the lib for the graph it draws with its instructions
+ * (kgenome_diag_fn_view_make) and signs that graph for the labels it shows: the same blocks, so the same keys.
+ * Before E16 a FRAME of the function (phenotype/frame.c) read its instructions again through the walk's trace and laid the walk's blocks out over them, per ask,
+ * after an early decision on the walk's counts (owner 2026-11-30, "early decision"): the stored record makes both moot - the lookup is the decision.
  */
 #include <stdlib.h>
 #include <string.h>
 
 #include <genotype/image/image_addr.h>
 #include <phenotype/diag_scan.h>
-#include <phenotype/frame.h>
+#include <phenotype/diag_walk_sig.h>
 
 #include "cfgsign.h"
 #include "genome_obj.h"
@@ -59,14 +58,13 @@ static enum kof_cfgsign_state finish(struct kof_cfgsign *out, enum kof_cfgsign_s
  * ALL the data the detection uses is derived from the ARCHITECTURE of the file (the decoded instructions, the function table, the blocks, the call identities, the regions), so every defect of the
  * restored image (a filtered call target, a wrong region, a carve that took the file's own bytes) reaches the signature and the diagnose conditions. The reliability of the unpackers is therefore part of
  * the accuracy of the detection, not a side issue.
- * IMPROVE substrate-1 (owner, 2026-11-01; DONE for decode and frame 2026-11-03, phase A3a): one product per step, each computed ONCE and reused:
- *   1. DECODE -> reused: a function is decoded once (the walk trace, read through kgenome_diag_code_run, DEC-1); later steps read that result.
- *   2. ANALYSE THE FRAME (blocks with their byte start, edges, call sites, the facts of the instructions that need no other input) -> reused: kgenome_frame (libgenome/phenotype/frame.h),
- *      built once per function by the object's cache and read by this function and by the lineage (which used to build its own graph with `.be = 0` and a different block rule).
- *   3. BUILD THE HASH for the CFG signature or for lineage FROM THE FRAME, by the condition that holds (the frame's state is the precondition: kgenome_frame_make decides from the decoded
- *      metadata, before the graph is built, whether the algorithm can compute it), and use the result.
- *   Lineage needs MORE than the frame (owner, 2026-11-03): it takes the frame and adds its own analysis step on top (links, shared values, summaries), then uses that result; the frame is the shared base.
- * Open: a frame of a function in a normalised view (the view's table is the parent's found again by bytes: phase A3b); a frame for the architectures whose walk has no trace (CN-6).
+ * IMPROVE substrate-1 (owner, 2026-11-01; frames 2026-11-03, phase A3a; E16 2026-12-08): one product per step, each computed ONCE and reused:
+ *   1. DECODE -> the walk decodes every instruction it reaches once; its blocks are the cut (BLOCK step 1).
+ *   2. THE GRAPH AND THE HASH -> every function of the walk (an entry block and the blocks it owns at or above it) is laid out from the blocks alone and signed
+ *      once, on the first ask, and the record is kept on the walk (kgenome_diag_walk_fnsig, phenotype/diag_walk_sig.c); this function reads the record.
+ *   3. A VIEWER that draws the graph asks the lib for the same blocks laid out over the instructions it shows (kgenome_diag_fn_view_make), and signs that
+ *      graph for its labels: the same keys (tests/unit/cfgsign_wk.c, the property).
+ * Open: the signature of a function in a normalised view (the view's walk is the parent's: phase A3b).
  * IMPROVE cfg-input-1 (owner, 2026-11-01; NOTE ONLY, nothing built): the signature is only as good as the IMAGE it is computed on, and the unpackers that produce that image are not reliable enough
  * today; this lowers the accuracy of the CFG mutation detection. Measured so far (one run each): the UPX module leaves the ARM and PowerPC branch-with-link targets FILTERED (only the x86 filter ids are
  * undone: bases/unp/upx_elf_00.c, IMPROVE upx-code-1): the restored image differs from the reference unpacker's in 3722 bytes (Mirai.gen ARM) and 8646 bytes (Mirai.r PowerPC), all call displacements, so
@@ -75,119 +73,133 @@ static enum kof_cfgsign_state finish(struct kof_cfgsign *out, enum kof_cfgsign_s
  * bases/decomp/appended_00.c). To do (not started): compare each unpacker module with its reference tool byte for byte on real samples and keep that comparison as the test of the module; and let the
  * engine SAY on the object that a block was left filtered or an image is unverified, so that the signing and the viewer can show it instead of presenting a signature as sound. */
 
-static enum kof_cfgsign_state state_of(enum kgenome_frame_state s)
+static enum kof_cfgsign_state state_of(enum kgenome_diag_fnsig_state s)
 {
 	switch (s) {
-	case KGENOME_FRAME_UNSUPPORTED: return KOF_CFGSIGN_UNSUPPORTED;
-	case KGENOME_FRAME_OVER_BUDGET: return KOF_CFGSIGN_OVER_BUDGET;
-	case KGENOME_FRAME_NOMEM: return KOF_CFGSIGN_NOMEM;
-	case KGENOME_FRAME_OK:                  /* (asked only of a frame that is not OK) */
-	case KGENOME_FRAME_UNDECODABLE: break;
+	case KGENOME_DIAG_FNSIG_UNSUPPORTED: return KOF_CFGSIGN_UNSUPPORTED;
+	case KGENOME_DIAG_FNSIG_OVER_BUDGET: return KOF_CFGSIGN_OVER_BUDGET;
+	case KGENOME_DIAG_FNSIG_NOMEM: return KOF_CFGSIGN_NOMEM;
+	case KGENOME_DIAG_FNSIG_OK:             /* (asked only of a state that is not OK) */
+	case KGENOME_DIAG_FNSIG_NONE: break;
 	}
 	return KOF_CFGSIGN_UNDECODABLE;
 }
 
-enum kof_cfgsign_state kof_cfgsign_function(const struct kof_cfgsign_req *rq, struct kof_cfgsign *out)
+/* The viewer's: the graph it draws, its instructions and the labels (the signature of the same graph: the same keys the walk keeps). */
+static enum kof_cfgsign_state sign_keep(const struct kof_cfgsign_req *rq, struct kof_cfgsign *out, struct kgenome_diag_walk *wk, struct kgenome_cfg_anchor_req *aq)
 {
-	const struct kof_cfgsign_host *h = rq ? rq->host : NULL;
+	const struct kof_cfgsign_host *h = rq->host;
 	const struct kgenome_cfg_mem *mem = h ? &h->mem : NULL;
-	struct kgenome_obj gobj;
-	struct kgenome_frame_src src;
-	struct kgenome_frame own;
-	const struct kgenome_frame *f;
-	struct kgenome_cfg_sign_req sq;
+	struct kgenome_diag_fn_view v;
 	struct kgenome_budget bud;
-	struct kgenome_cfg_anchor_req aq;
-	uint64_t *label = NULL;
-	size_t label_bytes = 0;
+	uint64_t *label;
+	size_t label_bytes;
 	enum kgenome_status st;
 
-	memset(out, 0, sizeof *out);
-	memset(&own, 0, sizeof own);
-	if (!rq || !rq->ctx || !rq->data.p || !rq->len || rq->off >= rq->data.n || rq->len > rq->data.n - rq->off)
-		return finish(out, KOF_CFGSIGN_UNDECODABLE);
-	kof_genome_obj(rq->ctx, &gobj);
-	memset(&src, 0, sizeof src);
-	src.obj = &gobj;
-	src.base = rq->data.p;
-	src.size = rq->data.n;
-	src.fs = rq->fs;
-	src.wk = rq->wk;
-	if (h)
-		src.mem = h->mem;
-	src.max_bytes = h && h->max_bytes ? h->max_bytes : DEFAULT_MAX_BYTES;
-	memset(&aq, 0, sizeof aq);
-	aq.min_blk = rq->floor ? rq->floor : KGENOME_CFG_ANCHOR_MIN;
-	if (!rq->keep) {
-		/* THE EARLY DECISION: the walk's counts, before any frame (see the head of this file) */
-		struct kgenome_frame_count fc;
-
-		if (kgenome_frame_count(&src, rq->off, rq->len, &fc) && !kgenome_cfg_anchor_counts(fc.n_blk, fc.n_call, &aq)) {
-			out->early = 1;
-			out->status = KGENOME_OK;
-			return finish(out, KOF_CFGSIGN_BELOW_FLOOR);
-		}
-	}
-	/* THE FRAME: from the object's cache when the caller has one (the lineage reads the same), else made here; a viewer that keeps the graph makes its own, with the instructions. */
-	if (rq->keep) {
-		(void)kgenome_frame_make(&src, rq->off, rq->len, KGENOME_FRAME_KEEP_INSN, &own);
-		f = &own;
-	} else {
-		f = kgenome_frame_of_extent(rq->frames, &src, rq->off, rq->len, &own);
-	}
-	if (!f) {
+	st = kgenome_diag_fn_view_make(&(const struct kgenome_diag_fn_view_req){ .obj = &rq->ctx->obj, .base = rq->data.p, .size = rq->data.n, .off = rq->off,
+										 .len = rq->len, .wk = wk, .mem = h ? h->mem : (struct kgenome_cfg_mem){ 0 },
+										 .max_bytes = h && h->max_bytes ? h->max_bytes : DEFAULT_MAX_BYTES }, &v);
+	out->mapped = v.mapped;
+	out->func_va = v.va;
+	out->n_insn = v.n_in;
+	out->n_skip = v.n_skip;
+	out->status = st;
+	if (st != KGENOME_OK && st != KGENOME_TRUNCATED)
+		return finish(out, st == KGENOME_UNSUPPORTED ? KOF_CFGSIGN_UNSUPPORTED : st == KGENOME_NOMEM ? KOF_CFGSIGN_NOMEM :
+				   st == KGENOME_OVER_BUDGET ? KOF_CFGSIGN_OVER_BUDGET : KOF_CFGSIGN_UNDECODABLE);
+	label_bytes = (size_t)v.cfg.n_all * sizeof *label;
+	label = kgenome_cfg_alloc(mem, label_bytes);
+	if (!label) {
+		kgenome_diag_fn_view_free(&v, mem);
 		out->status = KGENOME_NOMEM;
 		return finish(out, KOF_CFGSIGN_NOMEM);
 	}
-	out->be = f->be;
-	out->mapped = f->mapped;
-	out->func_va = f->va;
-	out->n_insn = f->n_insn;
-	out->n_skip = f->n_skip;
-	out->status = f->status;
-	if (f->state != KGENOME_FRAME_OK) {
-		kgenome_frame_release(&own, mem);
-		return finish(out, state_of((enum kgenome_frame_state)f->state));
-	}
 	memset(&bud, 0, sizeof bud);
-	bud.max_bytes = src.max_bytes;
-	if (rq->keep) {
-		label_bytes = (size_t)f->cfg.n_all * sizeof *label;
-		label = kgenome_cfg_alloc(mem, label_bytes);
-		if (!label) {
-			kgenome_frame_release(&own, mem);
+	bud.max_bytes = h && h->max_bytes ? h->max_bytes : DEFAULT_MAX_BYTES;
+	st = kgenome_cfg_sign(&(const struct kgenome_cfg_sign_req){ .g = &v.cfg, .label = label, .budget = &bud, .mem = h ? h->mem : (struct kgenome_cfg_mem){ 0 } },
+			      &out->sign);
+	out->status = kgenome_status_merge(st, v.cfg.status);
+	if (st == KGENOME_NOMEM || st == KGENOME_OVER_BUDGET) {
+		kgenome_cfg_release(mem, label, label_bytes);
+		kgenome_diag_fn_view_free(&v, mem);
+		memset(&out->sign, 0, sizeof out->sign);
+		return finish(out, st == KGENOME_NOMEM ? KOF_CFGSIGN_NOMEM : KOF_CFGSIGN_OVER_BUDGET);
+	}
+	out->in = v.in;
+	out->in_bytes_ = v.in_bytes_;
+	out->g = v.cfg;
+	out->label = label;
+	out->label_bytes_ = label_bytes;
+	return finish(out, kgenome_cfg_anchor(&out->g, aq) ? KOF_CFGSIGN_SIGNED : KOF_CFGSIGN_BELOW_FLOOR);
+}
+
+static enum kof_cfgsign_state sign_one(const struct kof_cfgsign_req *rq, struct kof_cfgsign *out, struct kgenome_diag_walk **own_wk_out)
+{
+	const struct kgenome_obj *gobj;
+	struct kgenome_diag_walk *wk;
+	struct kgenome_cfg_anchor_req aq;
+	struct kgenome_diag_fnsig fs;
+	enum kgenome_diag_fnsig_state st;
+
+	memset(out, 0, sizeof *out);
+	if (!rq || !rq->ctx || !rq->data.p || !rq->len || rq->off >= rq->data.n || rq->len > rq->data.n - rq->off)
+		return finish(out, KOF_CFGSIGN_UNDECODABLE);
+	gobj = &(rq->ctx)->obj;
+	out->be = kgenome_obj_big_endian(gobj) && !kgenome_obj_code_little_endian(gobj);
+	wk = rq->wk;
+	if (!wk || !kgenome_diag_walk_is_of(wk, rq->data.p, rq->data.n)) {
+		/* A TOOL ON REQUEST with no walk of the object (the CFG dialog, kofexaminer): the walk is THE cut of the object's code, so it is made here, once for this
+		 * call (nothing on the scan path comes here: the scan passes the object's walk) */
+		*own_wk_out = wk = kgenome_diag_walk_new();
+		if (!wk) {
 			out->status = KGENOME_NOMEM;
 			return finish(out, KOF_CFGSIGN_NOMEM);
 		}
-	}
-	memset(&sq, 0, sizeof sq);
-	sq.g = &f->cfg;
-	sq.label = label;
-	sq.budget = &bud;
-	sq.mem = src.mem;
-	st = kgenome_cfg_sign(&sq, &out->sign);
-	out->status = kgenome_status_merge(st, f->cfg.status);
-	if (st == KGENOME_NOMEM || st == KGENOME_OVER_BUDGET) {
-		const enum kof_cfgsign_state s = st == KGENOME_NOMEM ? KOF_CFGSIGN_NOMEM : KOF_CFGSIGN_OVER_BUDGET;
-
-		kgenome_cfg_release(mem, label, label_bytes);
-		kgenome_frame_release(&own, mem);
-		memset(&out->sign, 0, sizeof out->sign);
-		return finish(out, s);
-	}
-	{
-		const int pass = kgenome_cfg_anchor(&f->cfg, &aq);
-
-		if (rq->keep) {
-			/* the viewer's: the instructions, the graph and the labels go to the caller (kof_cfgsign_release) */
-			out->in = own.in;
-			out->in_bytes_ = own.in_bytes_;
-			out->g = own.cfg;
-			out->label = label;
-			out->label_bytes_ = label_bytes;
+		if (kgenome_diag_walkable(gobj)) {
+			(void)kgenome_diag_walk_ensure(wk, gobj, rq->data.p, rq->data.n, rq->keep);    /* (the trace only for a call that reads instructions) */
 		} else {
-			kgenome_frame_release(&own, mem);       /* a no-op when the frame is the cache's */
+			/*
+			 * AN OBJECT THE WALK DOES NOT READ BY ITS FORMAT (no image it accepts: a damaged header, a PE that is not x86 / x64; E17, owner: "walk luôn chạy") IS
+			 * WALKED AS A PAYLOAD from the function asked: its bytes with no format, the object's architecture, the entry at `off` (the walk of a payload, E14/E15).
+			 * It replaced a cut of the function's own extent (the frame's cut of an extent, deleted) - one more cutter beside the walk. LIMIT, named: a payload has no address
+			 * map (an offset stands for its address) and no seed but the entry, and is read little-endian; what the flow from the entry reaches is the function.
+			 * An architecture with no control-flow rules is still UNSUPPORTED (the walk's descent says so).
+			 */
+			const struct kgenome_obj raw = { .format = KGENOME_FMT_NONE, .arch = gobj->arch, .obj_size = rq->data.n, .entry_off = rq->off };
+
+			(void)kgenome_diag_walk_ensure(wk, &raw, rq->data.p, rq->data.n, rq->keep);
 		}
-		return finish(out, pass ? KOF_CFGSIGN_SIGNED : KOF_CFGSIGN_BELOW_FLOOR);
 	}
+	memset(&aq, 0, sizeof aq);
+	aq.min_blk = rq->floor ? rq->floor : KGENOME_CFG_ANCHOR_MIN;
+	if (rq->keep)
+		return sign_keep(rq, out, wk, &aq);
+	/* THE WALK'S RECORD of the function (made once for every function of the walk, on the first ask) */
+	st = kgenome_diag_walk_fnsig(wk, rq->off, &fs);
+	out->status = fs.status;
+	if (st != KGENOME_DIAG_FNSIG_OK)
+		return finish(out, state_of(st));
+	out->sign = fs.sign;
+	{
+		const uint64_t va = kgenome_image_off_to_addr(gobj, rq->off);
+
+		out->mapped = va != KGENOME_BROKEN;
+		out->func_va = out->mapped ? va : rq->off;
+	}
+	if (!kgenome_cfg_anchor_counts(fs.sign.n_blk, fs.n_call, &aq)) {
+		memset(&out->sign, 0, sizeof out->sign);        /* (below the floor: no signature is handed out, cfgsign.h) */
+		out->early = 1;
+		return finish(out, KOF_CFGSIGN_BELOW_FLOOR);
+	}
+	return finish(out, KOF_CFGSIGN_SIGNED);
+}
+
+enum kof_cfgsign_state kof_cfgsign_function(const struct kof_cfgsign_req *rq, struct kof_cfgsign *out)
+{
+	struct kgenome_diag_walk *own_wk = NULL;
+	enum kof_cfgsign_state st;
+
+	st = sign_one(rq, out, &own_wk);
+	kgenome_diag_walk_free(own_wk);
+	return st;
 }

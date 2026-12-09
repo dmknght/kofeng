@@ -70,7 +70,7 @@ static void t_pe_coff_declared_sizes_in_one_pass(void)
 	memset(&obj, 0, sizeof obj);
 	CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&info), &obj));
 
-	n = kof_syms_build_grow(KOF_FMT_PE, p.b, p.n, &info, NULL, &buf, &cap, &passes);
+	n = kof_syms_build_grow(&(const struct kof_syms_req){ .format = KOF_FMT_PE, .data = p.b, .data_n = p.n, .info = &info }, &buf, &cap, &passes);
 	CK(n > KOF_SYM_HDRLEN);
 	CK(buf != NULL);
 	if (buf) {

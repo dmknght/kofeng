@@ -51,16 +51,33 @@ static inline uint64_t *itab_block(struct itab_slot **tab, unsigned *n, unsigned
 	return (*tab)[(*n)++].blk;
 }
 
+/* THE TABLES ARE PER THREAD (E26, E25-ITAB-RACE fixed): hostile_lifetime's parallel instances call these from 8 threads, and one table per process grown by
+ * realloc with no lock raced (TSAN 30/30, "info_itab: out of memory" aborts and double frees: F19's flaky "parallel instances CRASHED"). A thread other than
+ * the main one gives its blocks back with itab_release before it ends (the main thread's stay reachable until exit). */
+static _Thread_local struct itab_slot *itab_elf_tab, *itab_pe_tab;
+static _Thread_local unsigned itab_elf_n, itab_elf_cap, itab_pe_n, itab_pe_cap;
+
+static inline __attribute__((unused)) void itab_release(void)
+{
+	unsigned i;
+
+	for (i = 0; i < itab_elf_n; i++)
+		free(itab_elf_tab[i].blk);
+	for (i = 0; i < itab_pe_n; i++)
+		free(itab_pe_tab[i].blk);
+	free(itab_elf_tab);
+	free(itab_pe_tab);
+	itab_elf_tab = itab_pe_tab = NULL;
+	itab_elf_n = itab_elf_cap = itab_pe_n = itab_pe_cap = 0;
+}
+
 static inline struct kgenome_elf_info *itab_elf(struct kgenome_elf_info *e)
 {
-	static struct itab_slot *tab;
-	static unsigned n, cap;
-
 	uint64_t *blk;
 
 	if (e->tab_tag == kgenome_tab_tag(e))
 		return e;       /* already bound: its entries stay (a call that only makes sure) */
-	blk = itab_block(&tab, &n, &cap, e, KGENOME_ELF_TABS_MAX_BYTES);
+	blk = itab_block(&itab_elf_tab, &itab_elf_n, &itab_elf_cap, e, KGENOME_ELF_TABS_MAX_BYTES);
 	memset(blk, 0, (size_t)KGENOME_ELF_TABS_MAX_BYTES);     /* a view wiped (memset, a fresh variable) had its tables wiped with it when they were arrays inside it */
 	kgenome_elf_info_bind(e, blk, KGENOME_ELF_MAX_SEGMENTS, KGENOME_ELF_MAX_SECTIONS);
 	return e;
@@ -68,14 +85,11 @@ static inline struct kgenome_elf_info *itab_elf(struct kgenome_elf_info *e)
 
 static inline struct kgenome_pe_info *itab_pe(struct kgenome_pe_info *p)
 {
-	static struct itab_slot *tab;
-	static unsigned n, cap;
-
 	uint64_t *blk;
 
 	if (p->tab_tag == kgenome_tab_tag(p))
 		return p;
-	blk = itab_block(&tab, &n, &cap, p, KGENOME_PE_TABS_MAX_BYTES);
+	blk = itab_block(&itab_pe_tab, &itab_pe_n, &itab_pe_cap, p, KGENOME_PE_TABS_MAX_BYTES);
 	memset(blk, 0, (size_t)KGENOME_PE_TABS_MAX_BYTES);
 	kgenome_pe_info_bind(p, blk, KGENOME_PE_MAX_SECTIONS);
 	return p;

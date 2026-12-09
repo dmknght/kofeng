@@ -1,7 +1,7 @@
 /*
  * cfg_switch.c - THE JUMP TABLE OF AN INDIRECT JUMP, read backward from the jump over instructions the caller decoded once (cfg_private.h,
- * kgenome_cfg_jtab_find / kgenome_cfg_jtab_bound). ONE reader of the shape for both callers: the function's graph (cfg_build.c, resolve_switches) and the
- * object's descent (cfg_obj.c, the tier-1 walk). Nothing is decoded here.
+ * kgenome_cfg_jtab_find / kgenome_cfg_jtab_bound). THE ONE reader of the shape: the object's descent (cfg_obj.c, the tier-1 walk; the function's graph
+ * had a second caller, cfg_build.c resolve_switches, deleted E19 with kgenome_cfg_build). Nothing is decoded here.
  *
  * THE SLICE. The jump's target is written as a sum: a constant, at most one LOAD of 4 or 8 bytes at (constant + index * scale), sign- or zero-extended,
  * and no free register. It is found by a backward slice over in[lo, ji): the producer of a register is the nearest instruction before that writes it
@@ -244,6 +244,9 @@ int kgenome_cfg_jtab_bound_in(const struct kgenome_cell_insn *in, uint32_t lo, u
 }
 
 /* The bound of the index read at `pos`: in the range, through register copies, or a `cmp [cell], imm` before the index was loaded from that cell. */
+/* KNOWN DEFECT E19-JB-BOUND (2026-12-08, M) [sev L]: bound_of() asks only the fall-through reading (`taken` 0), so a `cmp idx,3; jb DISPATCH` whose TAKEN side reaches the jump bounds nothing.
+ * Trigger: cmp edi,3; jb +1; ret; jmp [rdi*8+T]. Effect: the table is read until an entry leaves the code: 4 targets where 3 are cases (the deleted cutter's reader passed `taken`).
+ * Reproducer: tests/lib/genome/cfg_switch.c jae_guard_bounds_one_less "E19-JB-BOUND". Fix: when the block holding the cmp ends in a conditional branch whose target block is the jump's, ask with taken 1. */
 static int bound_of(const struct kgenome_cell_insn *in, uint32_t lo, uint32_t pos, uint8_t idx, uint64_t *bound)
 {
 	uint32_t p;

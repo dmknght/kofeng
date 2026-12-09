@@ -389,6 +389,9 @@ static struct kofa_fan *fan_open_for(struct fz_ctx *c, int *full)
 	return kofa_fan_open(&o, NULL);
 }
 
+/* KNOWN DEFECT PIPE-33 (2026-12-06, M) [sev L]: run_fan's digest differs run to run on one binary and seed (base snap_pipe2: 4c35b09a1e243ec9, 728c20ab511eccf9).
+ * Trigger: make fuzz-smoke. Effect: the digest cannot show a change. Reproducer: build/fuzz/fuzz_orbit --seed 1 --iters 2000, twice.
+ * Fix: digest only what the input decides, or drain the peer until it is empty (Inference: drain counts what has arrived by then). */
 static int run_fan(struct fz_ctx *c, const uint8_t *in, size_t n)
 {
 	struct kofa_fan *f;
@@ -441,6 +444,9 @@ FZ_ADAPTER(fan_stream, .name = "orbit/fan_stream",
 
 /* ---- mon ---- */
 
+/* KNOWN DEFECT PIPE-34 (2026-12-06, M) [sev M]: run_mon hung once (fuzz_orbit killed by the 1200 s timeout, rc 137): the child blocked in a socket send with a full
+ * buffer, the parent asleep, the adapter's backstop did not fire in 16 min. Trigger: make fuzz-smoke (1 of 2 base runs). Effect: a hang. Reproducer: fuzz_orbit
+ * --seed 1 --iters 2000, repeated. Fix: a non-blocking peer or alternate write and drain (Inference: one thread writes up to 100000 bytes it alone reads). */
 static int run_mon(struct fz_ctx *c, const uint8_t *in, size_t n)
 {
 	static const char *dirs[2];

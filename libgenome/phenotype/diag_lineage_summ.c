@@ -421,7 +421,8 @@ static void publish_ret(struct kgenome_lineage *L, uint32_t fi, int widen)
 }
 
 /*
- * THE FUNCTIONS THAT NEVER RETURN, from the function's own FRAME (phenotype/frame.h): no REACHABLE block ends in a `ret`, goes out of the function (a jump, a conditional jump or a loop past
+ * THE FUNCTIONS THAT NEVER RETURN, from the function's walk blocks and the facts the walk made of them (E17: the frame is deleted; kgenome_diag_walk_fn_returns, its rule,
+ * over the blocks the frame took, kgenome_lineage_blocks; no instruction read): no REACHABLE block ends in a `ret`, goes out of the function (a jump, a conditional jump or a loop past
  * its extent, or through a register or memory: a thunk) or runs on past the end of the extent into the next function's code (the last block, with no branch and no call to end it). What is
  * left is a function whose every path stops: a call that does not come back (`call abort` is the last instruction of the function when the compiler knows it), a trap (`ud2`, `hlt`), or a
  * loop with no way out. Decided from the bytes of each case (tests/lib/genome/lineage_frame.c, row NORET): a function of `ud2` alone does not return, one of `nop; nop` runs into the next,
@@ -429,14 +430,12 @@ static void publish_ret(struct kgenome_lineage *L, uint32_t fi, int widen)
  * returns, and could not tell a call that ends the function from a call the next function's code follows. An object stripped of names has no other way to know __stack_chk_fail and abort
  * from their callers; the imports are named (diag_lineage_chain.c). It was read off every branch of the extent in the linear decode, reachable or not, and the extent of the last function of
  * a section runs to the end of the section: a PE whose data sits in the code section had a `jcc` in the bytes of its tables and `stop()` was a function that returns (measured, lineage_chain
- * "stop() does not return" pe64 on the PE function table). Asked when a call to the function is met, once per function (the memo), and a frame is built for the callees that are called
- * and no others.
+ * "stop() does not return" pe64 on the PE function table). Asked when a call to the function is met, once per function (the memo).
  */
 int kgenome_lineage_noret(struct kgenome_lineage *L, uint32_t fi)
 {
 	struct kgenome_lineage_fn fn;
-	struct kgenome_frame own;
-	const struct kgenome_frame *fr;
+	uint32_t *fb, n_fb = 0;
 	int back;
 
 	if (L->noret_fn[fi])
@@ -444,14 +443,11 @@ int kgenome_lineage_noret(struct kgenome_lineage *L, uint32_t fi)
 	L->noret_fn[fi] = 2u;
 	if (!kgenome_lineage_fn_get(L, fi, &fn))
 		return 0;
-	memset(&own, 0, sizeof own);
-	fr = kgenome_frame_of_extent(L->frames, &L->fsrc, fn.off, fn.len, &own);
-	if (!fr)
-		return 0;
-	back = kgenome_frame_returns(fr, &L->fsrc);
+	fb = kgenome_lineage_blocks(L, &fn, &n_fb);
+	back = kgenome_diag_walk_fn_returns(L->wk, fb, n_fb);   /* (-1: no blocks, or the walk made no facts: a function that returns, as an unknown one is) */
+	kgenome_lineage_blocks_free(L, fb, n_fb);
 	if (back >= 0)
 		L->noret_fn[fi] = (uint8_t)(back ? 2u : 1u);
-	kgenome_frame_release(&own, &L->fsrc.mem);
 	return L->noret_fn[fi] == 1u;
 }
 

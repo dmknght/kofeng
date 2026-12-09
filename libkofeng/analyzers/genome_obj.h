@@ -1,28 +1,15 @@
 /*
- * genome_obj.h - the engine's object, handed to kgenome as the descriptor kgenome
- * defines.
+ * genome_obj.h - the engine's object, handed to kgenome as the descriptor kgenome defines.
  *
- * kgenome never sees `struct kof_obj_ctx`: it takes a `struct kgenome_obj`
- * (<genotype/image/obj.h>), and this is the one place that knows both. A HEAD
- * function of the engine - one that holds a context and calls the lib - builds
- * the descriptor here and passes it. The descriptor is a snapshot of the facts
- * the lib reads; it borrows nothing from the context except `file_header`.
+ * ONE CARRIER (fix_pipe SUBTYPE, PIPE-7/36, 2026-12-06): `struct kof_obj_ctx` holds the lib's `struct kgenome_obj` as its head
+ * (kofmod/kofctx.h, a union with the named members format, arch, subtype, subfamily, obj_size, entry_off, file_header). A HEAD
+ * function of the engine hands the lib `&ctx->obj`; the parsers hand it to the lib's parse, which writes the descriptor in place.
+ * There is no projection and no store any more (kof_genome_obj / kof_genome_obj_store, measured up to 5 copies per object, are gone).
+ * The layout is asserted in genome_obj.c.
  */
 #ifndef KOFENG_GENOME_OBJ_H
 #define KOFENG_GENOME_OBJ_H
 
 #include <genotype/image/obj.h>
-
-struct kof_obj_ctx;
-
-/* Fill `out` from `ctx`. */
-void kof_genome_obj(const struct kof_obj_ctx *ctx, struct kgenome_obj *out);
-
-/*
- * The other direction, for the parsers: the genome parse writes its answer into
- * a descriptor (format, arch, subtype, size, entry, parsed view) and this puts
- * those fields back into the context. Nothing else of the context is touched.
- */
-void kof_genome_obj_store(struct kof_obj_ctx *ctx, const struct kgenome_obj *obj);
 
 #endif /* KOFENG_GENOME_OBJ_H */

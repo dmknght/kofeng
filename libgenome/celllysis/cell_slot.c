@@ -14,21 +14,66 @@
 
 #include <string.h>
 
-uint64_t kgenome_cell_slot_of(const struct kgenome_cell_insn *in, int wide, uint64_t gotbase)
+/* How the memory operand of `in` names its address: the one reading of the operand both questions share. */
+static void xfer_mem(const struct kgenome_cell_insn *in, struct kgenome_cell_xfer *x)
 {
 	const struct kgenome_cell_operand *o = &in->o[0];
 
-	if (!in->n_op || o->kind != KGENOME_CELL_O_MEM || o->index != KGENOME_CELL_REG_NONE)
+	x->disp = 0;
+	x->mem = KGENOME_CELL_XM_NONE;
+	if (!in->n_op || o->kind != KGENOME_CELL_O_MEM)
+		return;
+	x->disp = o->disp;
+	if (o->index != KGENOME_CELL_REG_NONE || (o->seg != KGENOME_CELL_REG_NONE && o->seg != KGENOME_CELL_SEG_DS))
+		x->mem = KGENOME_CELL_XM_OTHER;        /* a table, or fs: and gs: (thread data) */
+	else if (o->flags & KGENOME_CELL_OF_RIPREL)
+		x->mem = KGENOME_CELL_XM_RIP;
+	else if (o->reg == KGENOME_CELL_REG_NONE)
+		x->mem = KGENOME_CELL_XM_ABS;
+	else if (o->reg == KGENOME_CELL_REG_BX)
+		x->mem = KGENOME_CELL_XM_BX;
+	else
+		x->mem = KGENOME_CELL_XM_OTHER;
+}
+
+uint64_t kgenome_cell_xfer_slot(const struct kgenome_cell_xfer *x, int wide, uint64_t gotbase)
+{
+	switch (x->mem) {
+	case KGENOME_CELL_XM_RIP:
+		return x->at_va == KGENOME_BROKEN ? KGENOME_BROKEN : x->at_va + x->len + (uint64_t)x->disp;
+	case KGENOME_CELL_XM_ABS:
+		return wide ? (uint64_t)x->disp : (uint64_t)x->disp & 0xffffffffu;
+	case KGENOME_CELL_XM_BX:
+		return !wide && gotbase ? (gotbase + (uint64_t)x->disp) & 0xffffffffu : KGENOME_BROKEN;
+	default:
 		return KGENOME_BROKEN;
-	if (o->seg != KGENOME_CELL_REG_NONE && o->seg != KGENOME_CELL_SEG_DS)
-		return KGENOME_BROKEN;          /* fs: and gs: are thread data */
-	if (o->flags & KGENOME_CELL_OF_RIPREL)
-		return in->at_va == KGENOME_BROKEN ? KGENOME_BROKEN : in->at_va + in->len + (uint64_t)o->disp;
-	if (o->reg == KGENOME_CELL_REG_NONE)
-		return wide ? (uint64_t)o->disp : (uint64_t)o->disp & 0xffffffffu;
-	if (!wide && o->reg == KGENOME_CELL_REG_BX && gotbase)
-		return (gotbase + (uint64_t)o->disp) & 0xffffffffu;
-	return KGENOME_BROKEN;
+	}
+}
+
+uint64_t kgenome_cell_slot_of(const struct kgenome_cell_insn *in, int wide, uint64_t gotbase)
+{
+	struct kgenome_cell_xfer x;
+
+	xfer_mem(in, &x);
+	x.at_va = in->at_va;
+	x.len = in->len;
+	return kgenome_cell_xfer_slot(&x, wide, gotbase);
+}
+
+int kgenome_cell_xfer_of(const struct kgenome_cell_insn *in, struct kgenome_cell_xfer *x)
+{
+	if (in->op != KGENOME_CELL_CALL && in->op != KGENOME_CELL_JMP)
+		return 0;
+	memset(x, 0, sizeof *x);
+	x->at = in->at;
+	x->at_va = in->at_va;
+	x->op = in->op;
+	x->len = in->len;
+	x->flags = in->flags;
+	x->target_va = (in->flags & KGENOME_CELL_F_INDIRECT) ? KGENOME_BROKEN : in->target_va;
+	if (in->flags & KGENOME_CELL_F_INDIRECT)
+		xfer_mem(in, x);
+	return 1;
 }
 
 _Static_assert(KGENOME_CELL_PLT_SECTIONS == KGENOME_ELF_MAX_SECTIONS, "the plt state holds as many sections as an ELF parse keeps");
@@ -81,35 +126,50 @@ static int plt_in_stub_area(const struct kgenome_cell_plt *p, uint64_t va)
 }
 
 /* `endbr64` / `endbr32`: f3 0f 1e fa / fb. The decoder classes it OTHER (it writes nothing and has no class of its own), so the bytes say it. */
-static int plt_is_endbr(const struct kgenome_cell_plt *p, const struct kgenome_cell_insn *in)
+int kgenome_cell_plt_endbr_at(const struct kgenome_cell_plt *p, uint64_t off)
 {
 	const uint8_t *b;
 
-	if (in->len != 4u || in->at > p->size || p->size - in->at < 4u)
+	if (off > p->size || p->size - off < 4u)
 		return 0;
-	b = p->base + in->at;
+	b = p->base + off;
 	return b[0] == 0xf3u && b[1] == 0x0fu && b[2] == 0x1eu && (b[3] == 0xfau || b[3] == 0xfbu);
+}
+
+static int plt_is_endbr(const struct kgenome_cell_plt *p, const struct kgenome_cell_insn *in)
+{
+	return in->len == 4u && kgenome_cell_plt_endbr_at(p, in->at);
+}
+
+int kgenome_cell_plt_xfer(const struct kgenome_cell_plt *p, const struct kgenome_cell_xfer *x, int endbr, uint64_t endbr_at, uint64_t endbr_va,
+			  struct kgenome_cell_plt_site *out)
+{
+	uint64_t slot;
+	int kind;
+
+	if (!(x->flags & KGENOME_CELL_F_INDIRECT) || x->mem == KGENOME_CELL_XM_NONE ||
+	    (slot = kgenome_cell_xfer_slot(x, p->wide, p->gotbase)) == KGENOME_BROKEN)
+		return KGENOME_CELL_PLT_NONE;
+	kind = x->op == KGENOME_CELL_JMP && plt_in_stub_area(p, x->at_va) ? KGENOME_CELL_PLT_STUB : KGENOME_CELL_PLT_SLOT;
+	out->slot = slot;
+	out->kind = (uint8_t)kind;
+	out->has_endbr = (uint8_t)(kind == KGENOME_CELL_PLT_STUB && endbr);
+	out->endbr_at = endbr_at;
+	out->endbr_va = endbr_va;
+	return kind;
 }
 
 int kgenome_cell_plt_at(struct kgenome_cell_plt *p, const struct kgenome_cell_insn *in, struct kgenome_cell_plt_site *out)
 {
+	struct kgenome_cell_xfer x;
 	int kind = KGENOME_CELL_PLT_NONE;
-	uint64_t slot;
 
 	if (!in) {
 		p->prev_endbr = 0;
 		return KGENOME_CELL_PLT_NONE;
 	}
-	if ((in->op == KGENOME_CELL_CALL || in->op == KGENOME_CELL_JMP) && (in->flags & KGENOME_CELL_F_INDIRECT) &&
-	    in->n_op && in->o[0].kind == KGENOME_CELL_O_MEM &&
-	    (slot = kgenome_cell_slot_of(in, p->wide, p->gotbase)) != KGENOME_BROKEN) {
-		kind = in->op == KGENOME_CELL_JMP && plt_in_stub_area(p, in->at_va) ? KGENOME_CELL_PLT_STUB : KGENOME_CELL_PLT_SLOT;
-		out->slot = slot;
-		out->kind = (uint8_t)kind;
-		out->has_endbr = (uint8_t)(kind == KGENOME_CELL_PLT_STUB && p->prev_endbr && p->prev_end_va == in->at_va);
-		out->endbr_at = p->prev_at;
-		out->endbr_va = p->prev_va;
-	}
+	if (kgenome_cell_xfer_of(in, &x))
+		kind = kgenome_cell_plt_xfer(p, &x, p->prev_endbr && p->prev_end_va == in->at_va, p->prev_at, p->prev_va, out);
 	p->prev_endbr = (uint8_t)plt_is_endbr(p, in);
 	p->prev_va = in->at_va;
 	p->prev_at = in->at;

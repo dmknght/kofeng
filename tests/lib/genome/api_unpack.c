@@ -196,7 +196,16 @@ static void t_pe_run_and_image(void)
 		rq.info = &pi;
 		rq.bud = &bud;
 		rq.rep = &rep;
-		em = kgenome_emu_unp_run_pe(&rq);
+		{
+			struct kgenome_pe_imptab imp;
+
+			/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+			kgenome_pe_imptab_build_led(kof_buf_make(rq.file, rq.n), rq.info, &imp, NULL);
+			rq.imports = &imp;
+			em = kgenome_emu_unp_run_pe(&rq);
+			kgenome_pe_imptab_free(&imp);
+			rq.imports = NULL;
+		}
 		CK(em != NULL);
 		CK(rep.insn > 0 && rep.insn <= bud.max_insn);
 		if (em) {
@@ -312,7 +321,16 @@ static int decl_case(void *arg)
 	rq.bud = &bud;
 	rq.decl = d;
 	rq.rep = &rep;
-	em = kgenome_emu_unp_run_pe(&rq);
+	{
+		struct kgenome_pe_imptab imp;
+
+		/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+		kgenome_pe_imptab_build_led(kof_buf_make(rq.file, rq.n), rq.info, &imp, NULL);
+		rq.imports = &imp;
+		em = kgenome_emu_unp_run_pe(&rq);
+		kgenome_pe_imptab_free(&imp);
+		rq.imports = NULL;
+	}
 	kgenome_emu_free(em);
 	gb_free(&g);
 	/* what the arrays cannot hold is counted, not read past and not forgotten */
@@ -429,7 +447,16 @@ static int fam_pe_run(void *arg)
 			rq.info = &info;
 			rq.bud = &bud;
 			rq.rep = &rep;
-			em = kgenome_emu_unp_run_pe(&rq);
+			{
+				struct kgenome_pe_imptab imp;
+
+				/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+				kgenome_pe_imptab_build_led(kof_buf_make(rq.file, rq.n), rq.info, &imp, NULL);
+				rq.imports = &imp;
+				em = kgenome_emu_unp_run_pe(&rq);
+				kgenome_pe_imptab_free(&imp);
+				rq.imports = NULL;
+			}
 			if (em) {
 				if (rep.insn > bud.max_insn)
 					hk_fails++;
@@ -482,7 +509,16 @@ static int fam_pe_run(void *arg)
 						rq.info = &info;
 						rq.bud = &bud;
 						rq.rep = &rep;
-						em = kgenome_emu_unp_run_pe(&rq);
+						{
+							struct kgenome_pe_imptab imp;
+
+							/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+							kgenome_pe_imptab_build_led(kof_buf_make(rq.file, rq.n), rq.info, &imp, NULL);
+							rq.imports = &imp;
+							em = kgenome_emu_unp_run_pe(&rq);
+							kgenome_pe_imptab_free(&imp);
+							rq.imports = NULL;
+						}
 						if (em) {
 							if (rep.insn > bud.max_insn)
 								hk_fails++;

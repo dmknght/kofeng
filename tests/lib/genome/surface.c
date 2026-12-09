@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static int fails;
 
@@ -127,7 +128,7 @@ static void image_and_sweeps(void)
 	kgenome_true_find(buf, &info, &tr);
 	CK(tr.n == 0);
 	memset(&ta, 0xff, sizeof ta);
-	kgenome_true_find_all(buf, &info, &ta);
+	kgenome_true_find_all(buf, &info, tabs_hold(&info, buf.p, buf.n), &ta);
 	CK(ta.n == 0);
 
 	/* the cross-reference sweep: a new map, a run begun and fed, freed */

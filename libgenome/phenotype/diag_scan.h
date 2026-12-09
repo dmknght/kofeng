@@ -287,6 +287,10 @@ struct kgenome_diag_hit {
 	/* THE INSTRUCTION `at` IS THE FIRST BYTE OF: its kind (enum kgenome_diag_ikind) and length, 0 when the route had none (above). Appended
 	 * (lgfix1): every member above keeps its offset. */
 	uint8_t ikind, ilen;
+	/* THE ROUTE THAT MADE IT (the low byte of one KGENOME_DIAG_RUN_* bit's index + 1, 0 = made outside a route: a stage, the settling): so a walk's product
+	 * made for a set of routes gives a scan that runs fewer of them its own (kgenome_diag_nodes_of_routes, E24). In the tail padding: neither the size
+	 * nor any offset moves. */
+	uint8_t route;
 };
 
 struct kgenome_cell_insn;
@@ -423,11 +427,15 @@ struct kgenome_diag_scan *kgenome_diag_scan_with(const struct kgenome_obj *obj,
 /*
  * ---- WHAT A CALLER MAY HAND OVER, BECAUSE IT HAS IT ALREADY ---------------
  *
- * Each is an input the routes would otherwise derive, and each is BORROWED and
- * must outlive the scan. NULL is the ordinary answer: the first route that needs
- * one builds it, and the scan owns what it built.
+ * Each is BORROWED and must outlive the scan. Two kinds (PIPE-32, 2026-12-06):
+ *   - BUILT BY THE SCAN when NULL (the first route that needs one builds it, and
+ *     the scan owns what it built; kgenome_diag_scan_own says which): funcs (or
+ *     funcs_fn), walk, apihash.
+ *   - NEVER BUILT BY THE SCAN: relocs, imports. They are the object's owner's (the
+ *     engine's); a valid object of their format handed none is read as having
+ *     none, and the scan says BAD_INPUT (PIPE-2 imports, PIPE-6 relocs).
  *
- *   relocs  - the object's relocation table; the scanner builds it for its gate
+ *   relocs  - the ELF's CODE relocation table; the scanner builds it for its gate
  *             and every route reads the same one.
  *   imports - the PE's import table; the symbol block spells it as records and
  *             the PE route matches call sites against its slots, one walk.
@@ -449,6 +457,10 @@ struct kgenome_diag_walk *kgenome_diag_walk_new(void);
  * product of the object and is meant to decode it once: a second pass is a
  * defect or a request for more than the first kept (the trace). */
 uint32_t kgenome_diag_walk_runs(const struct kgenome_diag_walk *wk);
+/* 1 when the walk was built over exactly these bytes (the same buffer and size): what it holds (trace, blocks) describes them. A view of the object is another
+ * buffer, and a walk of the parent says nothing about it. (Public since BLOCK step 2: a tool
+ * that holds a walk asks it before handing it to the signing of a function.) */
+int kgenome_diag_walk_is_of(const struct kgenome_diag_walk *wk, const uint8_t *base, uint64_t size);
 void kgenome_diag_walk_free(struct kgenome_diag_walk *);
 /* Give back the decode trace (a cache: a later reader that wants it decodes again, the
  * answer unchanged) and what the walk charged for it. The entries and the sites stay. */
@@ -475,6 +487,40 @@ void kgenome_diag_walk_hold_ledger(struct kgenome_diag_walk *, struct kgenome_le
 struct kgenome_cell_space;
 int kgenome_diag_walk_hold(struct kgenome_cell_space *sp, struct kgenome_diag_walk *wk);
 uint64_t kgenome_diag_walk_held_count(const struct kgenome_diag_walk *wk, uint64_t *asked);
+/*
+ * THE WALK REPORTS WHAT IT DECODES, ONCE (E2, 2026-12-07; owner: "cơ chế tạo API, báo với engine và dùng lại kết quả"). A reader of every instruction does
+ * not read the code again after the walk: it is registered on the walk BEFORE the walk is made, the walk's one decode hands it each instruction it decodes
+ * (in the order read, `path_start` on the first of a path the descent follows), and what it keeps is its own table, read later through its own API.
+ *   kgenome_diag_walk_want     the lib's own tables, KGENOME_DIAG_WALK_T_*: the codemap's references (kgenome_codemap_build reads them) and every call and
+ *                              jmp (the PE and ELF import routes read them).
+ *   kgenome_diag_walk_observe  a caller's observer (the engine's data-address map, scan_routine_elf.c); `reset` (may be NULL) is called when the walk is
+ *                              made again, what it kept being of the old walk.
+ * Both last for the walk's life and answer 0 when the walk is made already without them: a table not registered is a missing product its reader is told
+ * of (KGENOME_BAD_INPUT), never a second read. diag_walk_obs.c.
+ */
+#define KGENOME_DIAG_WALK_T_CODEMAP 1u
+#define KGENOME_DIAG_WALK_T_XFER    2u
+/* (4: the block records, deleted E22; the wrapper analysis reads the instructions of one group in hand, diag_wrapper_unit.c) */
+/* (8: the blocks' facts, deleted E22: made for the function in hand, kgenome_diag_fn_bits) */
+/* what each block writes (E15 step 2c: a callee's answer to a call, struct kgenome_diag_walk_bw), every architecture: the sweep's and the symbol route's */
+#define KGENOME_DIAG_WALK_T_CWR     16u
+/* (32: the trace kept after the making for the lineage, deleted E29: no instruction outlives the making on the scan path, diag_wrapper_walk.c) */
+#define KGENOME_DIAG_WALK_OBS_MAX   4u
+struct kgenome_cell_insn;
+typedef void (*kgenome_diag_walk_obs_fn)(void *user, const struct kgenome_cell_insn *in, int path_start);
+struct kgenome_diag_walk_obs {
+	kgenome_diag_walk_obs_fn fn;
+	void (*reset)(void *user);
+	void *user;
+};
+int kgenome_diag_walk_want(struct kgenome_diag_walk *wk, unsigned tables);
+/* THE TABLES A DIAGNOSE SCAN READS, from the routes it runs (KGENOME_DIAG_RUN_*): the symbol routes read the call table (T_XFER), the lineage the codemap
+ * (T_CODEMAP). The one rule for a walk the scan makes (kgenome_diag_scan_walk) and for one its caller makes before it (the engine, from the routes the
+ * object's diagnoses could run: E2b, a table no reader reads is not made). */
+unsigned kgenome_diag_walk_tables_for(unsigned run);
+int kgenome_diag_walk_observe(struct kgenome_diag_walk *wk, const struct kgenome_diag_walk_obs *o);
+/* The object can be walked: the test kgenome_diag_walk_ensure makes (a valid ELF; a valid PE of x86 or x64). */
+int kgenome_diag_walkable(const struct kgenome_obj *obj);
 struct kgenome_pe_imptab;
 struct kgenome_diag_scan;
 /*
@@ -484,12 +530,11 @@ struct kgenome_diag_scan;
  * the bit says so. The engine reads it to count a product that ran twice on one
  * object: it built it, and so did the scan.
  */
-#define KGENOME_DIAG_OWN_RELOCS   (1u << 0)
+/* bit 0 was KGENOME_DIAG_OWN_RELOCS: the scan builds no relocation table of its own (PIPE-6, 2026-12-06); the bit is not reused */
 #define KGENOME_DIAG_OWN_FUNCS    (1u << 1)
 #define KGENOME_DIAG_OWN_WALK     (1u << 2)
-#define KGENOME_DIAG_OWN_IMPORTS  (1u << 3)
 #define KGENOME_DIAG_OWN_APIHASH  (1u << 4)
-#define KGENOME_DIAG_OWN_FRAMES   (1u << 5)
+/* bit 5 was KGENOME_DIAG_OWN_FRAMES: a scan keeps no frames (BLOCK step 2, 2026-12-07: a frame is a layout of the walk's blocks, made for one use); the bit is not reused */
 unsigned kgenome_diag_scan_own(const struct kgenome_diag_scan *s);
 /* A head, and the two calls it is made of - see KOF_DIAG_DECLARE_SEQUENCE. */
 struct kgenome_diag_seq {
@@ -497,12 +542,12 @@ struct kgenome_diag_seq {
 	uint16_t first;
 	uint16_t then;
 };
-struct kgenome_frame_cache;
 struct kgenome_diag_inputs {
 	const struct kgenome_elf_relocs *relocs;
 	const struct kgenome_diag_apihash_set    *apihash;
 	/* The PE's import table, walked once for the symbol block and read here
-	 * for the slots - see kgenome_pe_imptab. NULL: the PE route walks its own. */
+	 * for the slots - see kgenome_pe_imptab. NULL: never built here; a valid PE
+	 * handed none has no import table, and the scan says BAD_INPUT (PIPE-2). */
 	const struct kgenome_pe_imptab  *imports;
 	/* The object's functions - see funcs.h. The scanner builds them once beside
 	 * its symbol block; a caller with none leaves this NULL and the first route
@@ -541,8 +586,6 @@ struct kgenome_diag_inputs {
 	 * on or off names it here. APPENDED to the struct: a caller built before it left it zero.
 	 */
 	unsigned                     lineage_stages;
-	/* The object's frames (phenotype/frame.h): the cache the signing of a function reads too, so the graph of a function is built once for both. NULL: the scan owns one. APPENDED. */
-	struct kgenome_frame_cache  *frames;
 	/*
 	 * THE OBJECT'S FUNCTION TABLE, ASKED FOR ONLY IF SOMETHING READS IT. `funcs` above is a table the caller already holds; this is the caller's way to make it when the first
 	 * reader asks (`funcs_fn(funcs_user)`: the engine's own product, one table for the object). A scan that never reads the table - the lineage returns before it for an object of

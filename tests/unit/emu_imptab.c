@@ -2,11 +2,13 @@
  * emu_imptab.c - the emulator fills a PE's IAT from the object's import table
  * and does not walk the directory itself.
  *
- * Three ways of calling kgenome_emu_unp_run_pe have to leave the same thunks in the
- * guest: with no table (the run builds one with kgenome_pe_imptab_build), with the
- * table the caller built from this very buffer (the scanner's shape - the
- * directory is walked once per object), and with a table built from OTHER bytes
- * (whose offsets would index the wrong buffer, so it must not be read). A named
+ * Three ways of calling kgenome_emu_unp_run_pe: with the table the caller built from
+ * this very buffer (the scanner's shape - the directory is walked once per object)
+ * the guest's thunks are filled from it; with no table, or with a table built from
+ * OTHER bytes (whose offsets would index the wrong buffer, so it must not be read),
+ * the run is refused and says why (KGENOME_EMU_UNP_REFUSED_NO_IMPORTS) and builds no
+ * table of its own (PIPE-2, 2026-12-06: it built one with kgenome_pe_imptab_build,
+ * and these rows read "no table and a handed table fill the same thunks"). A named
  * import becomes the stub's address; an import by ordinal is left as the file
  * wrote it, because this environment has no names for those.
  */
@@ -161,6 +163,21 @@ static void run(const char *what, unsigned char *f, size_t len,
 	kgenome_emu_free(e);
 }
 
+/* A run handed `tab` is refused before a machine is made, and the report says why. */
+static void refused(const char *what, unsigned char *f, size_t len,
+		    struct kgenome_pe_info *info, const struct kgenome_pe_imptab *tab)
+{
+	struct kgenome_emu_unp_report rep;
+	struct kgenome_budget bud = { .max_insn = 1000 };
+	struct kgenome_emu *e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
+			.file = f, .n = len, .info = info, .imports = tab, .bud = &bud, .rep = &rep });
+
+	ck(e == NULL, what);
+	ck(rep.refused == KGENOME_EMU_UNP_REFUSED_NO_IMPORTS && rep.insn == 0, "refused, and the report says why");
+	ck(!strcmp(kgenome_emu_unp_refused_name(rep.refused), "no import table of these bytes was handed over"), "and spells it");
+	kgenome_emu_free(e);
+}
+
 int main(void)
 {
 	size_t len = 0;
@@ -170,7 +187,7 @@ int main(void)
 		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_pe_imptab own, other;
-	uint64_t a0, a1, b0, b1, c0, c1;
+	uint64_t b0, b1;
 
 	memset(&own, 0, sizeof own);
 	memset(&other, 0, sizeof other);
@@ -193,11 +210,16 @@ int main(void)
 	ck(kgenome_pe_imptab_is_of(&own, kof_buf_make(f, len)), "the table knows its buffer");
 	ck(!kgenome_pe_imptab_is_of(&other, kof_buf_make(f, len)), "and not another");
 
-	run("run with no table", f, len, info, NULL, &a0, &a1);
 	run("run with the object's table", f, len, info, &own, &b0, &b1);
-	run("run with a table of other bytes", f, len, info, &other, &c0, &c1);
-	ck(a0 == b0 && a1 == b1, "no table and a handed table fill the same thunks");
-	ck(a0 == c0 && a1 == c1, "a table of other bytes is not read");
+	refused("run with no table: refused", f, len, info, NULL);
+	refused("run with a table of other bytes: refused, the table is not read", f, len, info, &other);
+	/* the same buffer read again with the right table: the refusals left nothing behind */
+	{
+		uint64_t d0, d1;
+
+		run("run with the object's table, after the refusals", f, len, info, &own, &d0, &d1);
+		ck(d0 == b0 && d1 == b1, "the same thunks as the first run");
+	}
 out:
 	kgenome_pe_imptab_free(&own);
 	kgenome_pe_imptab_free(&other);

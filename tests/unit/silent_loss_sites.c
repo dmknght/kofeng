@@ -171,7 +171,9 @@ static void sweep(unsigned site_len, const unsigned *sizes, unsigned ns)
 		if (sizes[i] <= 30000u)      /* below KGENOME_DIAG_EMU_SITES: followed  */
 			CK(g.match == 1 && g.st == KGENOME_OK);
 		else if (sizes[i] > 33000u)  /* past it: reported, not followed         */
-			CK(g.match == 0 && g.st == KGENOME_TRUNCATED);
+			/* FLIP E15 (2026-12-08): from 1,000,000 sites (5 MB) the walk the sweep reads is cut by its allowance; a cut walk is said now
+			 * (diag_sweep.c, OVER_BUDGET; the linear sweep read its own extents and had nothing to say), and the worse status is the scan's */
+			CK(g.match == 0 && (g.st == KGENOME_TRUNCATED || (sizes[i] >= 1000000u && g.st == KGENOME_OVER_BUDGET)));
 	}
 }
 

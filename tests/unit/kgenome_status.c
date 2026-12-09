@@ -37,13 +37,13 @@ static struct kgenome_diag_scan *scan_with(unsigned n, const struct kgenome_budg
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) && pl[i].parse &&
 		    pl[i].parse(buf, view, &ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 			struct kgenome_diag_inputs in;
 
 			memset(&in, 0, sizeof in);
 			in.budget = b;
-			kof_genome_obj(&ctx, &gobj);
-			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(&gobj, img, len,
+			gobj = &(&ctx)->obj;
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(gobj, img, len,
 							     KGENOME_DIAG_RUN_SYSCALL, &in);
 			view_rel(&ctx, view);
 			return r_;

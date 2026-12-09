@@ -73,9 +73,24 @@ typedef void (*kgenome_pe_import_fn)(void *user, uint64_t slot, const char *dll,
 				 uint64_t nameoff);
 
 /*
+ * THE CAP ON A PE's IMPORTS AND ON ITS NAMED EXPORTS, one number for both walks (kgenome_pe_imports, kgenome_pe_exports).
+ * TEMPORARY CAP, owner 2026-12-06 ("oke 256 chỉ là recommend tạm thời. cái này không thể fix cứng được. nhất là tùy target PE cụ
+ * thể. có thể tạm để trần là 2048"); not a fixed design value: the right bound depends on the target PE, and per-target sizing is
+ * open (SPEC fix_pipe §1 round 2). A walk that reaches it stops and says KGENOME_TRUNCATED; the engine reports that as a limit
+ * (pe_import_table: oc_status_said; the symbol block: KOF_SYM_TRUNC_SOURCE, oc_scan_limit). Measured before it was set (M,
+ * 2026-12-06, fix_pipe work/impexp): PE imports max 741 (corp300 120 PE, pe 800 PE), named exports max 1112; no object of those
+ * corpora reaches 2048. It replaced the export walk's own 4096 (EXP_NAMES_MAX), and the import walk had no count of its own (the
+ * total thunk budget below is the DoS bound on its work and stays).
+ * FIX LATER (owner 2026-12-06: "tạm thời là có và cả 2 cap đều comment lại cần fix sau này"): a temporary bound, it must become per-target;
+ * the ELF twin is KGENOME_ELF_DYNSYM_CAP (elf_image.h), the same number under a name of its own.
+ */
+#define KGENOME_PE_IMPEXP_CAP 2048u
+
+/*
  * Returns how many imports were reported. `status`, when not NULL, says whether
  * that is all of them: KGENOME_OK, or KGENOME_TRUNCATED when the TOTAL THUNK
- * BUDGET ran out - (file bytes / pointer width) thunks in all, which is what the
+ * BUDGET ran out, or when KGENOME_PE_IMPEXP_CAP imports were reported (the walk
+ * stops there) - (file bytes / pointer width) thunks in all, which is what the
  * file can hold if no two descriptors share a table, so an honest import
  * directory never reaches it and a directory built to make the walk quadratic
  * (256 descriptors pointing at one 4096-entry table, say) does. It replaced two
@@ -96,7 +111,7 @@ uint32_t kgenome_pe_imports(kof_buf f, const struct kgenome_pe_info *p,
  * image base", so it is left out rather than guessed. Exports BY ORDINAL with no
  * name are not reported: the record's identity is its name. `fn` returns 0 to
  * stop. Returns how many were handed over; `status`, when not NULL, is
- * KGENOME_TRUNCATED when NumberOfNames was cut at the walk's bound.
+ * KGENOME_TRUNCATED when NumberOfNames was cut at KGENOME_PE_IMPEXP_CAP.
  *
  * `rva` IS HANDED OVER AS THE DIRECTORY STORES IT, forwarder or not: when it
  * lies inside the export directory's own [rva, rva+size) range it is not a

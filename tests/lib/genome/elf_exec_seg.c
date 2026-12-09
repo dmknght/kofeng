@@ -33,6 +33,7 @@
 #include <genotype/image/fntab.h>
 #include <genotype/image/elf_image.h>
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static int fails;
 static unsigned long checks;
@@ -198,7 +199,7 @@ static void t_section_lies_segment_does_not(void)
 	CK(!kgenome_elf_seg_is_code(&ei.seg[1]));
 
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(EB, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(EB, n), &ei, tabs_hold(&ei, EB, n), 0, &l);
 	CK(l.status == KGENOME_OK);
 	CK(l.n == 1);
 	if (l.n == 1) {
@@ -230,7 +231,7 @@ static void t_segment_edge(void)
 	CK(parse(EB, n, &ei, &o));
 
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(EB, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(EB, n), &ei, tabs_hold(&ei, EB, n), 0, &l);
 	CK(l.n == 1);
 	if (l.n == 1)
 		CK(l.v[0].off == SEG0_LEN - 1u && l.v[0].len == 1);
@@ -260,7 +261,7 @@ static void t_no_segment_at_all(void)
 	CK(parse(EB, n, &ei, &o));
 
 	memset(&l, 0, sizeof l);
-	kgenome_fntab_symtab(kof_buf_make(EB, n), &ei, 0, &l);
+	kgenome_fntab_symtab(kof_buf_make(EB, n), &ei, tabs_hold(&ei, EB, n), 0, &l);
 	CK(l.n == 0);
 	kgenome_fntab_list_free(&l);
 }

@@ -21,6 +21,7 @@
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
 #include "../../libkofeng/analyzers/genome_obj.h"
 #include "view_rel.h"
+#include "../imptab_hold.h"
 
 static int fails __attribute__((unused));
 
@@ -96,7 +97,7 @@ static inline uint64_t cf_elf32(uint8_t *b, uint64_t cap, const uint8_t *code, u
 	return 0x54u + n;
 }
 
-/* Parse through the engine's own table, as a scan does, and run `run`. */
+/* Parse through the engine's own table, as a scan does, and run `run`; a PE is handed its import table, as the engine hands it. */
 static inline struct kgenome_diag_scan *cf_scan(const uint8_t *b, uint64_t n, unsigned run,
 				     struct kof_obj_ctx *ctx, void *view)
 {
@@ -111,10 +112,11 @@ static inline struct kgenome_diag_scan *cf_scan(const uint8_t *b, uint64_t n, un
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) &&
 		    pl[i].parse && pl[i].parse(buf, view, ctx)) {
-			struct kgenome_obj gobj;
-
-			kof_genome_obj(ctx, &gobj);
-			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with(&gobj, b, n, run);
+			const struct kgenome_obj *gobj = &ctx->obj;
+			struct kgenome_diag_inputs in_;
+			memset(&in_, 0, sizeof in_);
+			in_.imports = imptab_hold(gobj, b, n);  /* a PE's one import table, as the engine hands it (PIPE-2) */
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(gobj, b, n, run, &in_);
 			view_rel(ctx, view);
 			return r_;
 		}
@@ -256,10 +258,11 @@ static inline uint64_t cf_add_sections32(uint8_t *b, uint64_t len, uint64_t code
  */
 static inline uint64_t cf_kmod(uint8_t *b, uint64_t cap, unsigned n_fill, int swap)
 {
-	static const char shs[] = "\0.text\0.rela.text\0.symtab\0.strtab\0.shstrtab\0";
+	static const char shs[] = "\0.text\0.rela.text\0.symtab\0.strtab\0.shstrtab\0.modinfo\0.gnu.linkonce.this_module\0.rela.gnu.linkonce.this_module";
 	static const uint8_t text[] = {
 		0xe8, 0, 0, 0, 0, 0x48, 0x89, 0xc7, 0xe8, 0, 0, 0, 0, 0xc3
 	};
+	uint64_t mod_off, this_off, rthis_off;
 	static uint8_t str[1u << 18];
 	const char *n1 = swap ? "commit_creds" : "prepare_creds";
 	const char *n2 = swap ? "prepare_creds" : "commit_creds";
@@ -285,11 +288,18 @@ static inline uint64_t cf_kmod(uint8_t *b, uint64_t cap, unsigned n_fill, int sw
 	strn = at;
 	str_off = sym_off + (uint64_t)nsym * 24u;
 	shstr_off = str_off + strn;
-	sh_off = (shstr_off + sizeof shs + 7u) & ~7ull;
+	/* a kernel module's way in (E18: a relocatable object's walk starts at what its relocations name, never at a symbol's name): .modinfo, and struct
+	 * module whose init is the function (its relocation in .rela.gnu.linkonce.this_module, R_X86_64_64 against symbol 1) */
+	mod_off = (shstr_off + sizeof shs + 7u) & ~7ull;
+	this_off = mod_off + 16u;
+	rthis_off = this_off + 0x40u;
+	sh_off = rthis_off + 24u;
 	memcpy(b, "\177ELF\2\1\1", 7);
 	put16(b, 16, 1); put16(b, 18, 62); put32(b, 20, 1);
 	put64(b, 40, sh_off);
-	put16(b, 52, 64); put16(b, 58, 64); put16(b, 60, 6); put16(b, 62, 5);
+	put16(b, 52, 64); put16(b, 58, 64); put16(b, 60, 9); put16(b, 62, 5);
+	memcpy(b + mod_off, "license=GPL", 12);
+	put64(b + rthis_off, 0, 0x10); put64(b + rthis_off, 8, ((uint64_t)1u << 32) | 1u);
 	memcpy(b + text_off, text, sizeof text);
 	p = b + rela_off;                       /* 2 x Elf64_Rela */
 	put64(p, 0, 1); put64(p, 8, ((uint64_t)(n_fill + 2u) << 32) | 4u); put64(p, 16, (uint64_t)-4);
@@ -332,7 +342,14 @@ static inline uint64_t cf_kmod(uint8_t *b, uint64_t cap, unsigned n_fill, int sw
 	put64(p + 256, 32, strn); put64(p + 256, 48, 1);
 	put32(p + 320, 0, 34); put32(p + 320, 4, 3); put64(p + 320, 24, shstr_off); /* .shstrtab */
 	put64(p + 320, 32, sizeof shs); put64(p + 320, 48, 1);
-	return sh_off + 6u * 64u;
+	put32(p + 384, 0, 44); put32(p + 384, 4, 1); put64(p + 384, 8, 2);      /* .modinfo */
+	put64(p + 384, 24, mod_off); put64(p + 384, 32, 16);
+	put32(p + 448, 0, 53); put32(p + 448, 4, 1); put64(p + 448, 8, 3);      /* .gnu.linkonce.this_module */
+	put64(p + 448, 24, this_off); put64(p + 448, 32, 0x40);
+	put32(p + 512, 0, 79); put32(p + 512, 4, 4); put64(p + 512, 8, 0x40);   /* .rela.gnu.linkonce.this_module */
+	put64(p + 512, 24, rthis_off); put64(p + 512, 32, 24); put32(p + 512, 40, 3);
+	put32(p + 512, 44, 7); put64(p + 512, 48, 8); put64(p + 512, 56, 24);
+	return sh_off + 9u * 64u;
 }
 
 /* ---- x86-64 emitters, bytes only -------------------------------------------- */

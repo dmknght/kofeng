@@ -1,8 +1,9 @@
 /*
  * diag/cfg - the control-flow graph of one function and the signatures over it (celllysis/cfg.h), over code the bytes spell.
  *
- * The first byte picks the architecture (x86-64, i386, ARM, AArch64, MIPS LE, MIPS BE); the rest is code, decoded
- * instruction by instruction with the lib's own decoder (an undecodable byte is skipped), the extent is the whole input.
+ * The first byte picks the architecture (x86-64, i386, ARM, AArch64, MIPS LE, MIPS BE); the rest is code, WALKED as the engine walks an
+ * object (E19, 2026-12-08: kgenome_cfg_obj_build seeded at its first byte, the ownership kgenome_fntab_blocks_own, every block laid out by
+ * kgenome_cfg_of_obj over the instructions the walk decoded; kgenome_cfg_build, which took a caller-made instruction array, is deleted).
  *
  * Held:
  *   GRAPH     the blocks tile the instructions (first = the sum of the n_insn before it, n_insn > 0, the sum is the count), every
@@ -20,11 +21,101 @@
 #include "diag_seed.h"
 
 #include <celllysis/cfg.h>
+#include <celllysis/space.h>
+#include <phenotype/fntab_build_private.h>
 
-static uint64_t ids(void *u, uint32_t insn, const struct kgenome_cell_insn *in, uint8_t *kind)
+/* The callees' identities, made from the instruction index, a third of them unresolved (the lib stores them, never computes one) */
+static uint64_t ids(uint32_t insn)
 {
-	(void)u; (void)in; (void)kind;
 	return insn % 3u ? (uint64_t)insn * 0x9e3779b97f4a7c15ull : 0u;
+}
+
+struct wk_in {
+	struct fz_ctx *c;
+	struct kgenome_cell_insn *v;
+	uint32_t n, cap;
+	uint64_t va0, len;
+};
+
+static int wk_seg(void *priv, uint64_t off, struct kgenome_image_seg *out)
+{
+	const struct wk_in *w = priv;
+
+	(void)off;
+	out->lo = 0;
+	out->hi = w->len;
+	out->delta = (int64_t)w->va0;
+	return 1;
+}
+
+static uint64_t wk_off(void *priv, uint64_t va)
+{
+	const struct wk_in *w = priv;
+
+	return va >= w->va0 && va - w->va0 < w->len ? va - w->va0 : KGENOME_BROKEN;
+}
+
+static uint64_t wk_insn(void *user, const struct kgenome_cell_insn *in, int path_start)
+{
+	struct wk_in *w = user;
+
+	(void)path_start;
+	fz_step(&w->c->steps, 1);
+	if (w->n < w->cap)
+		w->v[w->n++] = *in;
+	return KGENOME_BROKEN;
+}
+
+static int insn_cmp(const void *a, const void *b)
+{
+	const uint64_t x = ((const struct kgenome_cell_insn *)a)->at, y = ((const struct kgenome_cell_insn *)b)->at;
+
+	return x < y ? -1 : x > y;
+}
+
+/* Walk the code and lay out every block from the entry; the walk's instructions (address order, one per offset) are left in w->v. */
+static enum kgenome_status walk_layout(struct wk_in *w, const uint8_t *code, unsigned arch, int be, struct kgenome_cfg *g)
+{
+	struct kgenome_cell_space sp;
+	struct kgenome_cfg_obj o;
+	const struct kgenome_cfg_obj_ext ext = { .off = 0, .len = w->len };
+	const struct kgenome_cfg_obj_seed seed = { .off = 0, .src = KGENOME_FN_S_ENTRY };
+	struct kgenome_cfg_obj_req rq;
+	uint32_t *fb, n_fb = 0, j, e, k = 0;
+	enum kgenome_status st;
+
+	memset(g, 0, sizeof *g);
+	memset(&sp, 0, sizeof sp);
+	sp.base = code; sp.size = w->len; sp.arch = arch; sp.be = be; sp.priv = w; sp.seg_at = wk_seg; sp.off_of_va = wk_off; sp.raw = 1;
+	memset(&rq, 0, sizeof rq);
+	rq.sp = &sp; rq.ext = &ext; rq.n_ext = 1; rq.seed = &seed; rq.n_seed = 1; rq.on_insn = wk_insn; rq.on_insn_user = w;
+	w->n = 0;
+	st = kgenome_cfg_obj_build(&rq, &o);
+	kgenome_fntab_blocks_own(&o, NULL);
+	if (w->n) {
+		qsort(w->v, w->n, sizeof *w->v, insn_cmp);
+		for (j = 1, k = 1; j < w->n; j++)
+			if (w->v[j].at != w->v[k - 1u].at)
+				w->v[k++] = w->v[j];
+		w->n = k;
+	}
+	e = kgenome_cfg_obj_block_at(&o, 0);
+	if (st == KGENOME_UNSUPPORTED || e == KGENOME_CFG_NONE || o.b[e].off != 0) {
+		kgenome_cfg_obj_free(&o, NULL);
+		return g->status = st == KGENOME_UNSUPPORTED ? st : KGENOME_OK;
+	}
+	fb = malloc((size_t)o.n_b * sizeof *fb);
+	if (!fb) {
+		kgenome_cfg_obj_free(&o, NULL);
+		return g->status = KGENOME_NOMEM;
+	}
+	for (j = e; j < o.n_b; j++)
+		fb[n_fb++] = j;
+	st = kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = &o, .blk = fb, .n_blk = n_fb, .in = w->v, .n_in = w->n, .arch = arch,
+									 .va_lo = w->va0 }, g);
+	free(fb);
+	kgenome_cfg_obj_free(&o, NULL);
+	return st;
 }
 
 /* A graph the bytes spell: nodes, edges sorted by source, marked for loops; the rows of every box asked for. */
@@ -121,7 +212,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	const struct isa { unsigned arch; int be; } isa[6] = { { KGENOME_ARCH_X86_64, 0 }, { KGENOME_ARCH_X86, 0 }, { KGENOME_ARCH_ARM, 0 },
 		{ KGENOME_ARCH_ARM64, 0 }, { KGENOME_ARCH_MIPS, 0 }, { KGENOME_ARCH_MIPS, 1 } };
 	unsigned a, pass;
-	uint32_t k = 0, pos = 1, i;
+	uint32_t k = 0, i;
 
 	if (n < 8)
 		return 0;
@@ -130,21 +221,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	v = malloc((n + 1u) * sizeof *v);
 	if (!v)
 		return 0;
-	while (pos < n && k < 4096u) {
-		const uint32_t room = (uint32_t)(n - pos);
-		const uint32_t l = kgenome_cell_decode(isa[a].arch, isa[a].be, in + pos, room > 16u ? 16u : room, 0x400000u + pos, &v[k]);
-
-		fz_step(&c->steps, 1);
-		if (!l) {
-			pos++;
-			continue;
-		}
-		v[k].at = pos;
-		k++;
-		pos += l;
-	}
 	for (pass = 0; pass < 2; pass++) {
-		struct kgenome_cfg_req rq;
 		struct kgenome_cfg_sign_req sq;
 		struct kgenome_cfg_view_req vq;
 		struct kgenome_cfg_view vw;
@@ -153,11 +230,13 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 		enum kgenome_status st;
 		uint32_t sum = 0;
 
-		memset(&rq, 0, sizeof rq);
-		rq.in = v; rq.n_in = k; rq.arch = isa[a].arch; rq.be = isa[a].be; rq.va_lo = 0x400000u; rq.va_hi = 0x400000u + n;
-		rq.bytes = in; rq.bytes_len = n; rq.flags = (in[0] & 0x80u) ? KGENOME_CFG_F_SPLIT_EXITS : 0u;
-		rq.callee.id_of = ids;
-		st = kgenome_cfg_build(&rq, &g[pass]);
+		struct wk_in w = { .c = c, .v = v, .cap = (uint32_t)n + 1u, .va0 = 0x400001u, .len = n - 1u };
+
+		st = walk_layout(&w, in + 1, isa[a].arch, isa[a].be, &g[pass]);
+		k = w.n;
+		for (i = 0; i < g[pass].n_call; i++)
+			if (g[pass].call[i].insn != KGENOME_CFG_NONE)
+				g[pass].call[i].id = ids(g[pass].call[i].insn);
 		FZ_CHECK(c, st == KGENOME_OK || st == KGENOME_TRUNCATED || st == KGENOME_NOMEM || st == KGENOME_BAD_INPUT, "build: a status the call cannot give");
 		if (st == KGENOME_NOMEM || st == KGENOME_BAD_INPUT) {
 			FZ_CHECK(c, g[pass].b == NULL && g[pass].n_all == 0, "a refused build holds blocks");
@@ -268,7 +347,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 }
 
 FZ_ADAPTER(cfg, .name = "kgenome/diag_cfg",
-	   .covers = "kgenome_cfg_build kgenome_cfg_free kgenome_cfg_sign kgenome_cfg_pct kgenome_cfg_pct_callee kgenome_cfg_overlap kgenome_cfg_keys_sign kgenome_mutation_block_min kgenome_cfg_anchor kgenome_cfg_anchor_counts kgenome_cfg_view_make kgenome_cfg_view_free "
+	   .covers = "kgenome_cfg_of_obj kgenome_cfg_free kgenome_cfg_sign kgenome_cfg_pct kgenome_cfg_pct_callee kgenome_cfg_overlap kgenome_cfg_keys_sign kgenome_mutation_block_min kgenome_cfg_anchor kgenome_cfg_anchor_counts kgenome_cfg_view_make kgenome_cfg_view_free "
 		 "kgenome_cfg_gv_make kgenome_gv_alloc kgenome_gv_free kgenome_gv_loops kgenome_gv_box_line kgenome_dom_make kgenome_dom_dominates kgenome_dom_free",
 	   .flags = 0, .backstop_s = 300, .steps_base = 100000u, .steps_per_byte = 64,
 	   .shape = FZ_REQ, .seeds = seeds, .run = run);

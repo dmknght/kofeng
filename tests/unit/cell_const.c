@@ -51,10 +51,10 @@ static int nx(struct kgenome_cell_cur *k, const struct kof_obj_ctx *ctx,
 	      const uint8_t *buf, uint64_t n, struct kgenome_cell_insn *in)
 {
 	struct kgenome_cell_space sp;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 
-	kof_genome_obj(ctx, &gobj);
-	kgenome_cell_space_init(&sp, &gobj, buf, n);
+	gobj = &(ctx)->obj;
+	kgenome_cell_space_init(&sp, gobj, buf, n);
 	return kgenome_cell_next(k, &sp, in);
 }
 

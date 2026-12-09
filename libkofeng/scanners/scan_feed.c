@@ -76,11 +76,11 @@ static int mutation_feed_func(struct mutation_feed *f, uint64_t len, uint32_t si
 	 * scan (kv_mutation.c's mtn_rescore, re-running the engine's own matcher on screen to show
 	 * a real score - by design, see that function's own header) with a ctx kofviewer built
 	 * through kof_inspect_identify, which never sets ctx->priv: kof_scan_of(ctx) then answers
-	 * NULL, and the three lines below used to dereference it unconditionally (->obj.diag.walk
-	 * directly, oc_funcs/oc_frames internally) - segfault on every object with a function,
-	 * every redraw. kof_cfgsign_function and kgenome_frame_of_extent already treat a NULL
-	 * wk/fs/frames as "nothing to reuse, decode fresh" (checked: no other caller relies on
-	 * these being non-NULL), so the degraded answer here is correct, not just crash-free.
+	 * NULL, and the lines below used to dereference it unconditionally (->obj.diag.walk
+	 * directly, oc_funcs internally) - segfault on every object with a function,
+	 * every redraw. kof_cfgsign_function treats a NULL wk/fs as "nothing to reuse": it makes
+	 * the object's walk for the call (BLOCK step 2: the walk is the one cut), so the degraded
+	 * answer here is correct, not just crash-free.
 	 */
 	struct kof_scanner *sc = kof_scan_of(f->ctx);
 
@@ -94,8 +94,6 @@ static int mutation_feed_func(struct mutation_feed *f, uint64_t len, uint32_t si
 	rq.host = f->cfg;
 	if (sc) {
 		rq.wk = sc->obj.diag.walk;              /* the table's decode, read and not made again */
-		rq.fs = oc_funcs(f->ctx);               /* the unit is an entry of the table: its frame is the object's, made once for every reader */
-		rq.frames = oc_frames(f->ctx);
 	}
 	if (kof_cfgsign_function(&rq, &cs) != KOF_CFGSIGN_SIGNED) {
 		if (!f->n_nosig++)
@@ -622,6 +620,12 @@ void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t
 {
 	cut->funcs = feed_wants_funcs(sc->mutation.set, ctx, present)
 			     ? oc_funcs(ctx) : NULL;
+	/* STEP 2 READ BEFORE STEP 2 (fix_pipe 8b): the library spans are a product of step 2 (oc_contents), and the feed is also asked by a module of
+	 * the unpack call that declares blocks (scan_unpack.c unpack_turn), before that step; it read the last object's spans then (sc->cur is not
+	 * wiped: tests/unit/step_order.c). It asks the latched builder, which answers this object's.
+	 * TODO(owner): the owner's model is "step 1 (header) -> unpack -> step 2 (contents)"; an unpack module scored by blocks is a case where step 1 is
+	 * not enough. Default kept: the spans are worked out when it asks. Alternative: an OPEN module's blocks are not scored before step 2. */
+	sx_lib_facts(sc, ctx, oc_mc(ctx)->data);
 	cut->lib = sc->cur.lib_ok ? &sc->cur.lib : NULL;
 	cut->fixed = kof_src_fixed_of(sc->cur.src, &cut->n_fixed);
 	/* DISABLED by the owner 2026-11-15: the ledger a function unit's CFG signature was made under. To re-enable: take this #if 0 out with mutation_feed_func's. */

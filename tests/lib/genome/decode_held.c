@@ -607,6 +607,15 @@ static void t_scan(int is64)
 		 * decoded once, as it should be - so `w2` held after all and the comparison below compared the trace with itself. A walk
 		 * whose trace is refused room (a cap of one byte: `capped`) is the scan that decodes everything. */
 		kgenome_diag_walk_set_cap(w2, 1u);
+		/* E24 (REV-WALK-REMAKE fixed): a walk made before a scan carries the routes' product only when they were registered before it was made (the
+		 * engine: oc_walk_routes); a scan never makes it again */
+		{
+			struct kgenome_diag_walk_routes r;
+
+			memset(&r, 0, sizeof r);
+			r.run = KGENOME_DIAG_RUN_SYSCALL;
+			CK(kgenome_diag_walk_routes(w1, &r));
+		}
 		CK(kgenome_diag_walk_ensure(w1, &x.o, x.b, x.n, 1));    /* held: a trace of these bytes */
 		memset(&in1, 0, sizeof in1);
 		memset(&in2, 0, sizeof in2);
@@ -627,13 +636,128 @@ static void t_scan(int is64)
 		/* FLIP 2026-11-30 (D3): the floor "half of what the sweep asks is served" held for the linear decode; the sweep's asks at offsets no path reached are
 		 * answered not code now, and are not served. The walk with no room for a trace still HOLDS (D3) and serves nothing */
 		CK(served <= asked);
-		CK(kgenome_diag_walk_held_count(w2, &asked) == 0);
-		CK(kgenome_diag_walk_capped(w2) > 0);                  /* the scan did ask for a trace, and was refused */
+		/* FLIPPED E23 (held_count(w2) == 0 -> > 0): the routes run while the walk is made (S4) and read its trace there; the caller's cap bounds only what is
+		 * KEPT after the making (diag_wrapper_walk.c), so w2 serves its routes from the trace in the making and keeps none: `capped` says so. Before E23 a cap
+		 * refused the trace to the routes too and, with no re-decode left, the scan lost every node (the same_hits row above, decode_held:621). */
+		CK(kgenome_diag_walk_held_count(w2, &asked) > 0);
+		/* FLIPPED E25 (capped(w2) > 0 -> == 0): a syscall scan has no reader of the instructions after the making (the routes read in it; since E29 no
+		 * scan reader keeps one), so no trace is asked to be kept and none is refused: nothing is capped, nothing kept */
+		CK(kgenome_diag_walk_capped(w2) == 0);
+		CK(!w2->tr);
 		kgenome_diag_scan_free(s1);
 		kgenome_diag_scan_free(s2);
 		kgenome_diag_walk_free(w1);
 		kgenome_diag_walk_free(w2);
 	}
+}
+
+/*
+ * ONE WALK FOR EVERY SCAN OF THE OBJECT (E24, REV-WALK-REMAKE): the routes' product is made once for every route registered (the engine's run bound), a scan
+ * that runs fewer takes its own routes' part, and nothing makes the walk again: a second scan on the same walk finds the product taken and says TRUNCATED.
+ * RED on the old code (M): the scan of SYSCALL alone on a walk registered for SYSCALL|SYMBOL unmade it and decoded the object a second time (runs == 2).
+ * Why the old tests missed it (b): every scan was given exactly the routes the walk was registered with.
+ */
+/*
+ * NO INSTRUCTION OUTLIVES THE MAKING ON THE SCAN PATH (E29; owner: "lệnh không lưu lâu", "chỉ đi 1 lần, decode 1 lần và phân tích 1 lần"). The engine registers
+ * the tables of every route a scan of the object could run, the lineage's included (kgenome_diag_walk_tables_for), then the routes, then makes the walk. Until
+ * E28 the lineage's registration (T_TRACE) kept the whole trace for the object after the making (019 of corp300: 19.1 MB, e29/w/m0_base). RED on the E28 code
+ * (e29/w/red_trace_after.log: tr != NULL, n_tseg > 0). Missed because (c): decode_held's rows checked that the trace's answers equal a decode, and the E25
+ * row checked a SYSCALL-only scan, never what a scan that also runs the lineage keeps after the making.
+ */
+static void t_no_trace_after(int is64)
+{
+	static uint8_t img[1u << 16];
+	struct obj x;
+	struct kgenome_diag_walk *w;
+	struct kgenome_diag_walk_routes r;
+	const unsigned code = is64 ? 0x78u : 0x54u;
+
+	rs = 991u + (uint64_t)is64;
+	elf_head(img, sizeof img, is64);
+	mixture(img, sizeof img, code, is64);
+	CK(obj_open(&x, img, sizeof img, is64));
+	w = kgenome_diag_walk_new();
+	CK(w && kgenome_diag_walk_want(w, kgenome_diag_walk_tables_for(KGENOME_DIAG_RUN_ALL)) == 1);
+	memset(&r, 0, sizeof r);
+	r.run = KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL;
+	CK(kgenome_diag_walk_routes(w, &r));
+	CK(kgenome_diag_walk_ensure(w, &x.o, x.b, x.n, 0) == 1);
+	if (w->tr || w->n_tseg || w->has_trace)
+		printf("  FAIL x86%s: the trace is held after the making (%u bytes, %u segments)\n", is64 ? "-64" : "", (unsigned)w->n_tr, (unsigned)w->n_tseg);
+	CK(!w->tr && !w->n_tseg && !w->has_trace);
+	kgenome_diag_walk_free(w);
+}
+
+static void t_walk_once(int is64)
+{
+	static uint8_t img[1u << 16];
+	struct obj x;
+	struct kgenome_diag_walk *wb, *wf;
+	struct kgenome_diag_walk_routes r;
+	struct kgenome_diag_inputs in;
+	struct kgenome_diag_scan *sb, *sf, *s2, *sy;
+	const unsigned code = is64 ? 0x78u : 0x54u;
+	unsigned at;
+	char tag[64];
+
+	rs = 777u + (uint64_t)is64;
+	elf_head(img, sizeof img, is64);
+	mixture(img, sizeof img, code, is64);
+	img[code] = 0xb8; img[code + 1] = is64 ? 1 : 4; img[code + 2] = img[code + 3] = img[code + 4] = 0;
+	img[code + 5] = is64 ? 0x0f : 0xcd; img[code + 6] = is64 ? 0x05 : 0x80;
+	for (at = code + 64u; at + 16u < sizeof img; at += 97u + rnd() % 64u) {
+		img[at] = 0xb8;
+		img[at + 1] = (uint8_t)(1u + rnd() % 60u);
+		img[at + 2] = img[at + 3] = img[at + 4] = 0;
+		img[at + 5] = is64 ? 0x0f : 0xcd;
+		img[at + 6] = is64 ? 0x05 : 0x80;
+	}
+	snprintf(tag, sizeof tag, "walk once, x86%s", is64 ? "-64" : "");
+	CK(obj_open(&x, img, sizeof img, is64));
+	wb = kgenome_diag_walk_new();
+	memset(&r, 0, sizeof r);
+	r.run = KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL;   /* the bound: every route a scan of the object could run */
+	CK(kgenome_diag_walk_routes(wb, &r));
+	CK(kgenome_diag_walk_ensure(wb, &x.o, x.b, x.n, 1));
+	memset(&in, 0, sizeof in);
+	in.walk = wb;
+	sb = kgenome_diag_scan_with_inputs(&x.o, x.b, x.n, KGENOME_DIAG_RUN_SYSCALL, &in);     /* fewer routes than the bound */
+	wf = kgenome_diag_walk_new();
+	in.walk = wf;
+	sf = kgenome_diag_scan_with_inputs(&x.o, x.b, x.n, KGENOME_DIAG_RUN_SYSCALL, &in);     /* the same scan on a walk of its own */
+	CK(sb && sf);
+	if (sb && sf) {
+		if (!same_hits(sb, sf))
+			printf("  FAIL %s: the subset of the product is not the scan of those routes\n", tag);
+		CK(same_hits(sb, sf));
+		CK(kgenome_diag_scan_count(sb) > 0);
+	}
+	if (kgenome_diag_walk_runs(wb) != 1u)
+		printf("  FAIL %s: the walk was made %u times\n", tag, kgenome_diag_walk_runs(wb));
+	CK(kgenome_diag_walk_runs(wb) == 1u);                  /* made once */
+	/* a second scan of the same walk: the product went to the first; said, and the walk is not made again */
+	in.walk = wb;
+	s2 = kgenome_diag_scan_with_inputs(&x.o, x.b, x.n, KGENOME_DIAG_RUN_SYSCALL, &in);
+	CK(s2 && kgenome_diag_scan_count(s2) == 0 && kgenome_diag_scan_status(s2) == KGENOME_TRUNCATED);
+	CK(kgenome_diag_walk_runs(wb) == 1u);
+	/* the other route only: the syscall route's nodes are not its own (kgenome_diag_nodes_of_routes). The scans that hold `wb` are freed before it (a walk
+	 * outlives its scans: E26, ASAN heap-use-after-free when it did not) */
+	kgenome_diag_scan_free(sb);
+	kgenome_diag_scan_free(s2);
+	sb = s2 = NULL;
+	kgenome_diag_walk_free(wb);
+	wb = kgenome_diag_walk_new();
+	CK(kgenome_diag_walk_routes(wb, &r));
+	CK(kgenome_diag_walk_ensure(wb, &x.o, x.b, x.n, 1));
+	in.walk = wb;
+	sy = kgenome_diag_scan_with_inputs(&x.o, x.b, x.n, KGENOME_DIAG_RUN_SYMBOL, &in);
+	CK(sy && kgenome_diag_scan_count(sy) == 0 && kgenome_diag_walk_runs(wb) == 1u);
+	kgenome_diag_scan_free(sb);
+	kgenome_diag_scan_free(sf);
+	kgenome_diag_scan_free(s2);
+	kgenome_diag_scan_free(sy);
+	kgenome_diag_walk_free(wb);
+	kgenome_diag_walk_free(wf);
 }
 
 /* ---- real code: this very test binary ------------------------------------------------------------ */
@@ -710,6 +834,10 @@ int main(int argc, char **argv)
 	t_refused();
 	t_scan(1);
 	t_scan(0);
+	t_walk_once(1);
+	t_walk_once(0);
+	t_no_trace_after(1);
+	t_no_trace_after(0);
 	t_self(argc > 0 ? argv[0] : NULL);
 	t_huge();
 	if (fails)

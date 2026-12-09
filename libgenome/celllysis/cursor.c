@@ -203,6 +203,17 @@ static void call_facts(struct kgenome_cell_cur *k, const struct kgenome_cell_spa
 		return;
 	/* One decode of the callee's first instruction answers both questions: nothing was overwritten
 	 * (keeps every register) and the pushed address is kept for the pop (not a plain call). */
+	if (sp->pops_at) {                              /* the owner of the decode knows it: nothing is read again */
+		const int pops = sp->pops_at(sp->held_priv, call->target);
+
+		if (pops >= 0) {
+			if (pops) {
+				k->st.call_keeps = 0xffffu;
+				k->st.call_plain = 0;
+			}
+			return;
+		}
+	}
 	memset(&t, 0, sizeof t);
 	t.at = call->target;
 	t.open = 1;
@@ -224,11 +235,20 @@ int kgenome_cell_step(struct kgenome_cell_cur *k, const struct kgenome_cell_spac
 int kgenome_cell_next(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp,
 		  struct kgenome_cell_insn *out)
 {
-	uint32_t n;
-
 	if (!cell_fetch(k, sp, out))
 		return 0;
-	n = out->n_op;
+	kgenome_cell_next_fetched(k, sp, out);
+	return 1;
+}
+
+int kgenome_cell_fetch(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp, struct kgenome_cell_insn *out)
+{
+	return cell_fetch(k, sp, out);
+}
+
+void kgenome_cell_next_fetched(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp, struct kgenome_cell_insn *out)
+{
+	const uint32_t n = out->n_op;
 
 	/*
 	 * AND AN INDIRECT BRANCH RESOLVED FROM WHAT IS KNOWN - see
@@ -256,5 +276,4 @@ int kgenome_cell_next(struct kgenome_cell_cur *k, const struct kgenome_cell_spac
 		call_facts(k, sp, out);
 	kgenome_cell_state_track(&k->st, out);
 	k->at += out->len;
-	return 1;
 }

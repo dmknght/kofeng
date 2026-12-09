@@ -187,6 +187,21 @@ int kgenome_elf_symtab_of(kof_buf f, const struct kgenome_elf_info *p,
 		      enum kgenome_elf_symtab_want want,
 		      struct kgenome_elf_symtab *t);
 
+/*
+ * THE CAP ON THE .dynsym RECORDS THE ONE WALK READS (kgenome_elf_tables_make, the one site it is applied since fix_pipe package 8), and so
+ * every reader that lists imports, exports, function seeds, OBJECT symbols or the symbol block from .dynsym: impsearch from_elf,
+ * kgenome_fntab_symtab, kgenome_image_embed_starts, kof_elf_syms.
+ * TEMPORARY CAP, owner 2026-12-06 ("tạm thời là có và cả 2 cap đều comment lại cần fix sau này ... value cap nhỏ chịu được"): the same
+ * 2048 as the PE import/export cap (KGENOME_PE_IMPEXP_CAP, pe_image.h) and a name of its own, because one name for an ELF table and a
+ * PE directory would say they are one bound; not a design value, FIX LATER: it must become per-target (SPEC fix_pipe §1 R2-2). A walk that
+ * reaches it reads the first KGENOME_ELF_DYNSYM_CAP records and says so (each reader's own cut word: KGENOME_TRUNCATED, P_CAP,
+ * KOF_SYM_TRUNC_SOURCE, and the engine reports it as a limit, oc_scan_limit) with a "[cap]" trace. A lookup BY INDEX (a relocation's
+ * r_sym, kgenome_elf_symbol_at) is not bounded by it: its work follows the relocations, not the table. .symtab is not capped.
+ * Measured before (M, SPEC R2-2): 33 ELF objects of the 5 corpora have more than 2048 .dynsym records (max 23396).
+ */
+#define KGENOME_ELF_DYNSYM_CAP 2048u
+
+
 /* One record, in the order and width this file was built with. Zero when it
  * could not be read whole, which ends a walk. */
 struct kgenome_elf_symbol {
@@ -198,6 +213,67 @@ struct kgenome_elf_symbol {
 
 int kgenome_elf_symbol_at(kof_buf f, const struct kgenome_elf_symtab *t, uint64_t i,
 		      struct kgenome_elf_symbol *s);
+
+/*
+ * THE OBJECT'S SYMBOL TABLES, EACH RECORD PARSED ONCE (fix_pipe package 8, PIPE-5; owner 2026-12-06: "các bước lấy các bảng gom lại 1 lần
+ * ở đây", and earlier "scanner KHÔNG lưu byte tên; chỉ offset+size"). Five readers walked .symtab / .dynsym each on its own (trueline's
+ * library spans twice, the symbol block, the import set, the embedded-object candidates, the function seeds): measured 2.0 to 4.95 record
+ * parses per object (fix_pipe/one/WHY.md, PIPE-5). Now ONE walker (kgenome_elf_tables_make, elf_tables.c) parses every record of both tables
+ * once, the engine keeps the product for the object (oc_tables, charged to its ledger) and hands it on the object's descriptor
+ * (kgenome_obj.tables); every reader reads the records from it.
+ * A RECORD IS kgenome_elf_symbol (24 bytes): the fields of Elf32/64_Sym in host order. No name byte is copied: a name stays in the file at
+ * loc.str + nameoff. A lookup BY INDEX (a relocation's r_sym) is not a walk and keeps kgenome_elf_symbol_at.
+ * THE .dynsym CAP (KGENOME_ELF_DYNSYM_CAP) IS APPLIED HERE ONCE, for every reader: a .dynsym that declares more is parsed to the cap
+ * (`capped`) and each reader still says the cut in its own word (it was four cap sites, one per reader).
+ * A table the ledger or memory refused is `refused` (nv 0) and the status says OVER_BUDGET / NOMEM: the readers then answer nothing for that
+ * table and say so (rule 4); there is no second path that parses the file instead (rule 10).
+ */
+struct kgenome_elf_symrecs {
+	struct kgenome_elf_symtab loc;      /* where the table is, as kgenome_elf_symtab_of answers it */
+	struct kgenome_elf_symbol *v;       /* records 0 .. nv-1, in the table's order */
+	uint64_t nv;                        /* loc.n, or KGENOME_ELF_DYNSYM_CAP of a .dynsym that holds more; 0 when refused */
+	uint8_t  present;                   /* kgenome_elf_symtab_of answered 1 for this table */
+	uint8_t  capped;                    /* a .dynsym that DECLARES more than the cap (loc.n_decl > KGENOME_ELF_DYNSYM_CAP) */
+	uint8_t  refused;                   /* the records could not be held (ledger, memory): nv 0 */
+};
+
+struct kgenome_elf_tables {
+	struct kgenome_elf_symrecs full;    /* .symtab (KGENOME_ELF_SYMTAB_FULL) */
+	struct kgenome_elf_symrecs dyn;     /* .dynsym (KGENOME_ELF_SYMTAB_DYN) */
+	uint8_t  best;                      /* KGENOME_ELF_SYMTAB_BEST's choice: 0 none, 1 full, 2 dyn */
+	enum kgenome_status status;         /* KGENOME_OK, KGENOME_OVER_BUDGET, KGENOME_NOMEM */
+};
+
+/* The request: the object's bytes, its parsed header, the caller's ledger the records are charged to (NULL: none). */
+struct kgenome_elf_tables_req {
+	kof_buf file;
+	const struct kgenome_elf_info *elf;
+	struct kgenome_ledger *lg;
+};
+
+/* Make the product. KGENOME_BAD_INPUT (no request, no output), KGENOME_OK (also for an object with no table, or no valid header: an empty
+ * product), KGENOME_OVER_BUDGET or KGENOME_NOMEM (a table refused: `refused`, the other table may be held). */
+enum kgenome_status kgenome_elf_tables_make(const struct kgenome_elf_tables_req *rq, struct kgenome_elf_tables *out);
+/* Give back the records (and their charge to `lg`, the ledger they were made with). */
+void kgenome_elf_tables_free(struct kgenome_elf_tables *t, struct kgenome_ledger *lg);
+/* The bytes the product holds: the one place its size is said, read by whoever charged it. */
+static inline uint64_t kgenome_elf_tables_bytes(const struct kgenome_elf_tables *t)
+{
+	return t ? (t->full.nv + t->dyn.nv) * (uint64_t)sizeof(struct kgenome_elf_symbol) : 0u;
+}
+/* The table `want` names, as kgenome_elf_symtab_of would choose it; NULL when there is none (or no product). */
+const struct kgenome_elf_symrecs *kgenome_elf_tables_of(const struct kgenome_elf_tables *t, enum kgenome_elf_symtab_want want);
+/* Did a reader that walks the records the table HOLDS lose some: the .dynsym cap cut them, or they were refused (a table at offset 0 has no
+ * record to read and loses none). */
+static inline int kgenome_elf_symrecs_cut(const struct kgenome_elf_symrecs *r)
+{
+	return r->refused || (r->loc.off && r->nv < r->loc.n);
+}
+/* How many records a reader that counts what the table DECLARES walks to (the symbol block, the import set): n_decl, or the cap. */
+static inline uint64_t kgenome_elf_symrecs_decl(const struct kgenome_elf_symrecs *r)
+{
+	return r->capped ? (uint64_t)KGENOME_ELF_DYNSYM_CAP : r->loc.n_decl;
+}
 
 /* How much of a symbol's name is reported. A name longer than this is cut, not skipped, and the
  * cut is REPORTED (kgenome_elf_relcalls' status): it was 64 and silent, which made a long
@@ -296,6 +372,9 @@ struct kgenome_elf_relocs {
  */
 #define KGENOME_ELF_RELOC_CODE 1u
 #define KGENOME_ELF_RELOC_DATA 2u
+/* (E18) With either kind: only the relocations that patch a LOADED section (SHF_ALLOC). A relocation of .debug_info names every function's start, and
+ * `strip --strip-debug` deletes it: a reader whose answer must not change with strip (the walk's seeds) does not read them, and does not hold them. */
+#define KGENOME_ELF_RELOC_LOADED 4u
 
 /* Build the table for `p`, of the kinds in `want`. Returns the record count;
  * zero with `out` empty when the object has no RELA relocations of those kinds
@@ -305,6 +384,10 @@ uint32_t kgenome_elf_reloc_table(kof_buf f, const struct kgenome_elf_info *p,
 /* The same, the records charged to `led` before they are taken (kgenome_elf_reloc_table_free gives them back). */
 uint32_t kgenome_elf_reloc_table_led(kof_buf f, const struct kgenome_elf_info *p, unsigned want, struct kgenome_elf_relocs *out,
 				     struct kgenome_ledger *led);
+/* The relocations that patch section `sec` alone (both kinds; 0: none): a reader that wants one section's records (an LKM's struct module, elf_kind.c)
+ * does not build every section's. */
+uint32_t kgenome_elf_reloc_table_of(kof_buf f, const struct kgenome_elf_info *p, uint32_t sec, struct kgenome_elf_relocs *out,
+				    struct kgenome_ledger *led);
 void     kgenome_elf_reloc_table_free(struct kgenome_elf_relocs *t);
 
 /*

@@ -26,6 +26,7 @@
 #include <celllysis/xref.h>
 #include <phenotype/diag_text_names.h>
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
 
 /* An ELF64 with `nseg` PT_LOAD segments, each described by {offset, filesz, memsz, flags}; `code` at `code_at`. Returns the file size. */
 struct seg {
@@ -117,7 +118,7 @@ static void f2(void)
 	kgenome_budget_default(&bud, p.n, kgenome_diag_code_bytes(&o, p.n));
 	bud.max_insn = bud.max_insn_resolve = 100;
 	bud.insn_spent = &spent;
-	a = kgenome_diag_apihash_run(&o, p.b, p.n, NULL, &bud);
+	a = kgenome_diag_apihash_run(&o, p.b, p.n, imptab_hold(&o, p.b, p.n), &bud);
 	CK(a != NULL);
 	if (a) {
 		CK(a->n_ldr > 0);                          /* the run did happen: the control of the row */
@@ -125,7 +126,7 @@ static void f2(void)
 	}
 	bud.max_insn = bud.max_insn_resolve = 1000000;
 	bud.insn_spent = &big;
-	a = kgenome_diag_apihash_run(&o, p.b, p.n, NULL, &bud);
+	a = kgenome_diag_apihash_run(&o, p.b, p.n, imptab_hold(&o, p.b, p.n), &bud);
 	CK(a != NULL);
 	if (a)
 		kgenome_diag_apihash_free(a);
@@ -235,8 +236,12 @@ static void f5(void)
 	img[0x100] = 0xe8; ds_p32(img, 0x101, 0); img[0x105] = 0xc3;
 	CK(parse_elf(0x300));
 	memset(&m, 0, sizeof m);
-	CK(kgenome_codemap_build(&obj, img, 0x300, NULL, NULL, &m) == 1);
-	CK(m.n == 4);                                      /* both extents were read: four refs */
+	CK(kgenome_codemap_build(&obj, img, 0x300, NULL, NULL, NULL, &m) == 1);
+	/* FLIPPED E25 (m.n == 4 -> what the walk reached): an ELF is read through its walk (F12: no linear read of a walkable object), which reads the code
+	 * a path from the entry reaches - the entry's `call +0 ; ret` (the call of the next instruction is no callee: two refs); the extents' order is still
+	 * held below (the walk's table is in address order whatever the segments' order) */
+	printf("  F5 descending extents: %u refs\n", m.n);
+	CK(m.n == 2);
 	for (i = 0; i < m.n; i++)
 		found += kgenome_codemap_at(&m, m.v[i].at) == &m.v[i];
 	CK(found == m.n);                                  /* F5: kgenome_codemap_at finds every ref, descending extents too */
@@ -257,11 +262,11 @@ static void f5(void)
 		img[0x100] = 0xe8; ds_p32(img, 0x101, 0); img[0x105] = 0xc3;
 		CK(parse_elf(0x300));
 		memset(&m, 0, sizeof m);
-		CK(kgenome_codemap_build(&obj, img, 0x300, NULL, NULL, &m) == 1);
+		CK(kgenome_codemap_build(&obj, img, 0x300, NULL, NULL, NULL, &m) == 1);
 		found = 0;
 		for (i = 0; i < m.n; i++)
 			found += kgenome_codemap_at(&m, m.v[i].at) == &m.v[i];
-		CK(m.n == 4 && found == m.n);
+		CK(m.n == 2 && found == m.n);      /* (FLIPPED E25, as above) */
 		kgenome_codemap_free(&m);
 	}
 }

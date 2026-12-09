@@ -149,7 +149,7 @@ static void *parse(struct fz_ctx *c, const uint8_t *in, size_t n)
 			FZ_CHECK(c, (dp != NULL) == (dview != NULL), "kof_inspect_declare: a row and no view, or a view and no row");
 			if (dp) {
 				FZ_CHECK(c, dp->format == f, "kof_inspect_declare answered another format's row");
-				kof_inspect_free(dp, dview);
+				kof_inspect_free(dp, dview, &dctx);
 			}
 		}
 		free(al);
@@ -272,7 +272,7 @@ static void drop(void *h)
 {
 	struct st *s = h;
 
-	kof_inspect_free(s->p, s->view);
+	kof_inspect_free(s->p, s->view, &s->ctx);
 	s->view = NULL;
 }
 

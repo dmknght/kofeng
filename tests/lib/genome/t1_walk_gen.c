@@ -25,7 +25,6 @@
 #include "cfg_kit.h"
 
 #include <celllysis/cfg.h>
-#include <phenotype/frame.h>
 #include <phenotype/diag_wrapper_private.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -954,31 +953,15 @@ static void t_mips_bal(void)
 	    r.g.call[0].tgt_blk == kgenome_cfg_obj_block_at(&r.g, 16), "T1T-5: n_insn %llu n_call %u f %s", (unsigned long long)r.g.n_insn, r.g.n_call,
 	    kgenome_cfg_obj_block_at(&r.g, 16) == KGENOME_CFG_NONE ? "unread" : "read");
 	run_free(&r);
-	/* the graph of one function [0, 16): the same call, one record, DIRECT */
+	/* the graph of one function [0, 16): the same call, one record, DIRECT (E19: the walk of the function's bytes laid out, kgenome_cfg_build gone) */
 	{
-		struct kgenome_cell_insn in[4];
-		struct kgenome_cfg_req rq;
+		struct ck_walk w;
 		struct kgenome_cfg g;
-		uint32_t n = 0, at = 0;
 
-		while (at < 16u && n < 4u) {
-			const uint32_t l = kgenome_cell_decode(KGENOME_ARCH_MIPS, 0, x.b + at, 16u - at, VA + at, &in[n]);
-
-			if (!l)
-				break;
-			in[n].at = at;
-			at += l;
-			n++;
-		}
-		memset(&rq, 0, sizeof rq);
-		rq.in = in;
-		rq.n_in = n;
-		rq.arch = KGENOME_ARCH_MIPS;
-		rq.va_lo = VA;
-		rq.va_hi = VA + 16u;
-		CKS(n == 4 && kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_call == 1 && g.call[0].insn == 0 && g.call[0].kind == KGENOME_CFG_CK_DIRECT,
-		    "T1T-5 graph: n %u calls %u", n, g.n_call);
+		CKS(ck_walk_cfg_ext(KGENOME_ARCH_MIPS, 0, x.b, x.len, 16u, VA, 0, &w, &g) == KGENOME_OK && w.n_in == 4 && g.n_call == 1 && g.call[0].insn == 0 &&
+		    g.call[0].kind == KGENOME_CFG_CK_DIRECT, "T1T-5 graph: n %u calls %u", w.n_in, g.n_call);
 		kgenome_cfg_free(&g, NULL);
+		ck_walk_free(&w);
 	}
 	blob_free(&x);
 	/* bltzal $t0, f: the word 0x0510 0003 (REGIMM rt=0x10, rs=8, offset 3 -> 16) - a call that may not happen: f is read, the path reads on */
@@ -1729,83 +1712,66 @@ static void r_jtab_shapes(void)
 	}
 }
 
-/* cfg_build.c resolve_switches (L376-L421): the jump-table reader of a function's graph through switch_src. A refusal of the allowance while the targets
- * are pushed must be said OVER_BUDGET. T1T-8 (fixed 2026-11-30): switch_tgt_push answered 0 for both a refused allowance and a refused allocation, and
- * the caller said NOMEM for both; it now answers which. Missed before: (b) no allowance fell between a graph and the target array's first growth. Bytes: the bounded switch of sw_bytes (4 cases) as one function [0, 0x48). */
-struct swsrc { const uint8_t *b; uint32_t n; };
-static int sw_read(void *u, uint64_t va, void *out, uint32_t len)
+/* THE LAYOUT OF A SWITCH (E19: kgenome_cfg_build's own table reader, resolve_switches, is deleted with it; the table is the walk's, Q_SWITCH, cfg_switch.c):
+ * kgenome_cfg_of_obj pushes the targets of a T_SWITCH block that are its function's (switch_tgt_push). A refusal of the allowance while the targets are
+ * pushed must be said OVER_BUDGET. T1T-8 (fixed 2026-11-30): switch_tgt_push answered 0 for both a refused allowance and a refused allocation, and the
+ * caller said NOMEM for both; it now answers which. Bytes: the bounded switch of sw_bytes (4 cases), code [0, 0x48), the table at 0x100. */
+static enum kgenome_status lay_sw(const struct ck_walk *w, struct kgenome_budget *bud, struct kgenome_cfg_mem mem, struct kgenome_cfg *g)
 {
-	const struct swsrc *s = u;
-
-	if (va < VA || va - VA > s->n || s->n - (va - VA) < len)
-		return 0;
-	memcpy(out, s->b + (va - VA), len);
-	return 1;
+	return kgenome_cfg_of_obj(&(const struct kgenome_cfg_obj_fn_req){ .g = &w->g, .blk = w->fb, .n_blk = w->n_fb, .in = w->in, .n_in = w->n_in,
+									  .arch = KGENOME_ARCH_X86_64, .va_lo = VA, .budget = bud, .mem = mem }, g);
 }
 
 static void r_cfg_build_switch(void)
 {
 	uint8_t b[0x200];
-	struct kgenome_cell_insn in[64];
-	struct kgenome_cfg_req rq;
+	struct ck_walk w;
 	struct kgenome_cfg g;
-	struct swsrc src;
 	struct kgenome_budget bud;
 	struct counting cn;
-	uint32_t n = 0, at = 0, mb, pinned = 0;
+	uint32_t mb, pinned = 0;
 
 	sw_bytes(b, sizeof b, 1, 3, 4);
-	while (at < 0x48u && n < 64u) {
-		const uint32_t l = kgenome_cell_decode(KGENOME_ARCH_X86_64, 0, b + at, 0x48u - at, VA + at, &in[n]);
-
-		if (!l) {
-			at++;
-			continue;
-		}
-		in[n].at = at;
-		at += l;
-		n++;
-	}
-	src.b = b;
-	src.n = sizeof b;
-	memset(&rq, 0, sizeof rq);
-	rq.in = in;
-	rq.n_in = n;
-	rq.arch = KGENOME_ARCH_X86_64;
-	rq.va_lo = VA;
-	rq.va_hi = VA + 0x48u;
-	rq.bytes = b;
-	rq.bytes_len = sizeof b;
-	rq.switch_src.read_at = sw_read;
-	rq.switch_src.user = &src;
-	CKS(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_switch_tgt == 4, "cfg_build switch: %u targets", g.n_switch_tgt);
+	CKS(ck_walk_cfg_ext(KGENOME_ARCH_X86_64, 0, b, sizeof b, 0x48u, VA, KGENOME_CFG_OBJ_Q_SWITCH, &w, &g) == KGENOME_OK && g.n_switch_tgt == 4,
+	    "the layout of a switch: %u targets", g.n_switch_tgt);
 	kgenome_cfg_free(&g, NULL);
 	/* the allowance, every size up to the full need: OVER_BUDGET or OK; never NOMEM without a refused allocation */
 	for (mb = 1; mb < 4096u; mb++) {
 		memset(&cn, 0, sizeof cn);
 		memset(&bud, 0, sizeof bud);
 		bud.max_bytes = mb;
-		rq.budget = &bud;
-		rq.mem = (struct kgenome_cfg_mem)COUNTING_MEM(&cn);
-		(void)kgenome_cfg_build(&rq, &g);
-		if (g_verbose && (mb < 8u || (mb % 64u) == 0u))
-			printf("    allowance %u: status %d targets %u n_all %u\n", mb, g.status, g.n_switch_tgt, g.n_all);
+		(void)lay_sw(&w, &bud, (struct kgenome_cfg_mem)COUNTING_MEM(&cn), &g);
 		if (g.status == KGENOME_NOMEM)
 			pinned++;
 		else
-			CKS(g.status == KGENOME_OK || g.status == KGENOME_OVER_BUDGET, "cfg_build allowance %u status %d", mb, g.status);
-		kgenome_cfg_free(&g, &rq.mem);
-		CKS(cn.live == 0, "cfg_build allowance %u leaks", mb);
+			CKS(g.status == KGENOME_OK || g.status == KGENOME_OVER_BUDGET, "layout allowance %u status %d", mb, g.status);
+		kgenome_cfg_free(&g, &(struct kgenome_cfg_mem)COUNTING_MEM(&cn));
+		CKS(cn.live == 0, "layout allowance %u leaks", mb);
 	}
 	CKS(pinned == 0, "an allowance answered NOMEM with no allocation refused (%u)", pinned);
-	/* T1T-8: the smallest switch function - 0: jmp [rax*8 + VA+0x100]; 7: ret; 8: ret, its table naming 7 and 8 - has a graph smaller than the first growth of
-	 * the target array (64 targets, 256 bytes): an allowance between the two refuses the push, and the build says OVER_BUDGET (it said NOMEM, though no
-	 * allocation was refused). `over` counts those allowances, so the row cannot pass by never reaching the case. */
+	/* every allocation refused in turn */
+	{
+		uint32_t fa;
+
+		for (fa = 1; fa <= 12u; fa++) {
+			memset(&cn, 0, sizeof cn);
+			cn.fail_at = fa;
+			(void)lay_sw(&w, NULL, (struct kgenome_cfg_mem)COUNTING_MEM(&cn), &g);
+			CKS(g.status == KGENOME_OK || g.status == KGENOME_NOMEM, "layout refuse #%u status %d", fa, g.status);
+			kgenome_cfg_free(&g, &(struct kgenome_cfg_mem)COUNTING_MEM(&cn));
+			CKS(cn.live == 0, "layout refuse #%u leaks", fa);
+		}
+	}
+	ck_walk_free(&w);
+	/* T1T-8: the smallest switch function - 0: jmp [rax*8 + VA+0x100]; 7: ret; 8: ret, its table naming 7 and 8 - the graph fits an allowance the pushed target
+	 * array does not: an allowance between the two refuses the push, and the layout says OVER_BUDGET (it said NOMEM, though no allocation was refused).
+	 * `over` counts those allowances, so the row cannot pass by never reaching the case. */
 	{
 		uint8_t m[0x120];
 		const uint32_t tva = VA + 0x100u;
 		const uint64_t w0 = VA + 7u, w1 = VA + 8u;
-		uint32_t nm = 0, nomem = 0, over = 0;
+		uint32_t nomem = 0, over = 0;
+		uint64_t graph;
 
 		memset(m, 0, sizeof m);
 		m[0] = 0xff; m[1] = 0x24; m[2] = 0xc5;
@@ -1813,143 +1779,51 @@ static void r_cfg_build_switch(void)
 		m[7] = 0xc3; m[8] = 0xc3;
 		memcpy(m + 0x100, &w0, 8);
 		memcpy(m + 0x108, &w1, 8);
-		at = 0;
-		while (at < 9u && nm < 3u) {
-			const uint32_t l = kgenome_cell_decode(KGENOME_ARCH_X86_64, 0, m + at, 9u - at, VA + at, &in[nm]);
-
-			in[nm].at = at;
-			at += l ? l : 1u;
-			nm++;
-		}
-		src.b = m;
-		src.n = sizeof m;
-		rq.in = in;
-		rq.n_in = nm;
-		rq.va_hi = VA + 9u;
-		rq.bytes = m;
-		rq.bytes_len = sizeof m;
+		CKS(ck_walk_cfg_ext(KGENOME_ARCH_X86_64, 0, m, sizeof m, 9u, VA, KGENOME_CFG_OBJ_Q_SWITCH, &w, &g) == KGENOME_OK && g.n_switch_tgt == 2,
+		    "T1T-8 fixture: %u targets", g.n_switch_tgt);
+		graph = (uint64_t)g.n_all * (sizeof(struct kgenome_cfg_block) + sizeof(uint32_t));
+		kgenome_cfg_free(&g, NULL);
 		for (mb = 1; mb < 2048u; mb++) {
 			memset(&cn, 0, sizeof cn);
+			memset(&bud, 0, sizeof bud);
 			bud.max_bytes = mb;
-			rq.budget = &bud;
-			rq.mem = (struct kgenome_cfg_mem)COUNTING_MEM(&cn);
-			(void)kgenome_cfg_build(&rq, &g);
-			if (g_verbose && (mb % 32u) == 0u)
-				printf("    small allowance %u: status %d targets %u n_all %u\n", mb, g.status, g.n_switch_tgt, g.n_all);
+			(void)lay_sw(&w, &bud, (struct kgenome_cfg_mem)COUNTING_MEM(&cn), &g);
 			nomem += g.status == KGENOME_NOMEM;
-			over += g.status == KGENOME_OVER_BUDGET && g.n_all && !g.n_switch_tgt;
-			kgenome_cfg_free(&g, &rq.mem);
+			over += g.status == KGENOME_OVER_BUDGET && mb >= graph;      /* the graph fitted: the push was refused */
+			kgenome_cfg_free(&g, &(struct kgenome_cfg_mem)COUNTING_MEM(&cn));
 		}
 		CKS(nomem == 0 && over > 0, "T1T-8: %u allowances answered NOMEM with nothing refused, %u OVER_BUDGET with the graph and no target", nomem, over);
-		rq.budget = NULL;
-		sw_bytes(b, sizeof b, 1, 3, 4);
-		src.b = b;
-		src.n = sizeof b;
-		rq.bytes = b;
-		rq.bytes_len = sizeof b;
-		rq.va_hi = VA + 0x48u;
-		rq.in = in;
-		n = 0;
-		at = 0;
-		while (at < 0x48u && n < 64u) {
-			const uint32_t l = kgenome_cell_decode(KGENOME_ARCH_X86_64, 0, b + at, 0x48u - at, VA + at, &in[n]);
-
-			if (!l) {
-				at++;
-				continue;
-			}
-			in[n].at = at;
-			at += l;
-			n++;
-		}
-		rq.n_in = n;
+		ck_walk_free(&w);
 	}
-	/* every allocation refused in turn */
-	{
-		uint32_t fa;
-
-		rq.budget = NULL;
-		for (fa = 1; fa <= 12u; fa++) {
-			memset(&cn, 0, sizeof cn);
-			cn.fail_at = fa;
-			rq.mem = (struct kgenome_cfg_mem)COUNTING_MEM(&cn);
-			(void)kgenome_cfg_build(&rq, &g);
-			CKS(g.status == KGENOME_OK || g.status == KGENOME_NOMEM, "cfg_build refuse #%u status %d", fa, g.status);
-			kgenome_cfg_free(&g, &rq.mem);
-			CKS(cn.live == 0, "cfg_build refuse #%u leaks", fa);
-		}
-	}
-	/* an 8-byte big-endian table entry (L408): the same function said big-endian, the table written big-endian */
-	{
-		uint32_t i;
-
-		for (i = 0; i < 4u; i++) {
-			const uint64_t w = VA + 0x20u + i;
-			unsigned j;
-
-			for (j = 0; j < 8u; j++)
-				b[0x100u + 8u * i + j] = (uint8_t)(w >> (8u * (7u - j)));
-		}
-		memset(&cn, 0, sizeof cn);
-		rq.mem = (struct kgenome_cfg_mem)COUNTING_MEM(&cn);
-		rq.be = 1;
-		(void)kgenome_cfg_build(&rq, &g);
-		CKS(g.n_switch_tgt == 4, "a big-endian table: %u targets", g.n_switch_tgt);
-		kgenome_cfg_free(&g, &rq.mem);
-		rq.be = 0;
-	}
-	/* a switch block with two predecessors and no bound (cfg_build.c switch_preds, L306: ambiguous, no bound read from either), and a table entry that names
-	 * the middle of an instruction (L417: the read stops there). 0: je 3; 2: nop; 3: jmp [rax*8 + VA+0x100]; 10: ret; 11: ret; the table: 10, 11, 4. */
+	/* (E19) the row "an 8-byte big-endian table entry" set the old cutter's `be` on x86 code; an x86 object is little-endian (its walk reads the table in
+	 * the object's order), so it went with the request. */
+	/* a switch block with two predecessors and no bound, and a table entry that names the middle of an instruction (the read stops there).
+	 * 0: je 3; 2: nop; 3: jmp [rax*8 + VA+0x100]; 10: ret; 11: ret; the table: 10, 11, 4. */
 	{
 		uint8_t m[0x120];
 		const uint32_t tva = VA + 0x100u;
-		const uint64_t w[3] = { VA + 10u, VA + 11u, VA + 4u };
-		struct kgenome_cell_insn mi[8];
-		uint32_t nm = 0, at2 = 0, i;
+		const uint64_t wv[3] = { VA + 10u, VA + 11u, VA + 4u };
+		uint32_t i;
 
 		memset(m, 0, sizeof m);
 		m[0] = 0x74; m[1] = 0x01; m[2] = 0x90;
 		m[3] = 0xff; m[4] = 0x24; m[5] = 0xc5;
 		memcpy(m + 6, &tva, 4);
 		m[10] = 0xc3; m[11] = 0xc3;
-		memcpy(m + 0x100, w, sizeof w);
-		while (at2 < 12u && nm < 8u) {
-			const uint32_t l = kgenome_cell_decode(KGENOME_ARCH_X86_64, 0, m + at2, 12u - at2, VA + at2, &mi[nm]);
-
-			mi[nm].at = at2;
-			at2 += l ? l : 1u;
-			nm++;
-		}
-		src.b = m;
-		src.n = sizeof m;
-		rq.in = mi;
-		rq.n_in = nm;
-		rq.va_hi = VA + 12u;
-		rq.bytes = m;
-		rq.bytes_len = sizeof m;
-		rq.budget = NULL;
-		rq.mem = (struct kgenome_cfg_mem){ NULL, NULL, NULL };
-		CKS(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_switch_tgt == 2, "two predecessors, a third entry inside an instruction: %u targets", g.n_switch_tgt);
+		memcpy(m + 0x100, wv, sizeof wv);
+		CKS(ck_walk_cfg_ext(KGENOME_ARCH_X86_64, 0, m, sizeof m, 12u, VA, KGENOME_CFG_OBJ_Q_SWITCH, &w, &g) == KGENOME_OK && g.n_switch_tgt == 2,
+		    "two predecessors, a third entry inside an instruction: %u targets", g.n_switch_tgt);
 		for (i = 0; i < g.n_all; i++)
 			if (g.b[i].term == KGENOME_CFG_T_SWITCH)
-				CKS(g.b[i].n_switch == 2 && !g.b[i].switch_capped, "the switch block: 2 cases, not capped");
+				CKS(g.b[i].n_switch == 2, "the switch block: 2 cases");
 		kgenome_cfg_free(&g, NULL);
-		rq.in = in;
-		rq.n_in = n;
-		rq.va_hi = VA + 0x48u;
-		rq.bytes = b;
-		rq.bytes_len = sizeof b;
-		src.b = b;
-		src.n = sizeof b;
+		ck_walk_free(&w);
 	}
-	/* an empty request (L152) and an allocation of 0 bytes (L54) */
+	/* an empty request and an allocation of 0 bytes (L54) */
 	{
-		struct kgenome_cfg_req e0;
 		void *p;
 
-		memset(&e0, 0, sizeof e0);
-		e0.arch = KGENOME_ARCH_X86_64;
-		(void)kgenome_cfg_build(&e0, &g);
+		CKS(kgenome_cfg_of_obj(NULL, &g) == KGENOME_BAD_INPUT, "an empty request");
 		kgenome_cfg_free(&g, NULL);
 		p = kgenome_cfg_alloc(NULL, 0);
 		CKS(p != NULL, "an allocation of nothing is one byte");
@@ -1957,19 +1831,9 @@ static void r_cfg_build_switch(void)
 	}
 }
 
-/* frame.c: the state names (L19-28) and a release of nothing (L461); the anchor's request forms (cfg_anchor.c) */
+/* the anchor's request forms (cfg_anchor.c). (The frame's state names and its release of nothing went with the frame, E17: phenotype/frame.c deleted.) */
 static void r_names(void)
 {
-	static const enum kgenome_frame_state st[] = { KGENOME_FRAME_OK, KGENOME_FRAME_UNDECODABLE, KGENOME_FRAME_UNSUPPORTED, KGENOME_FRAME_OVER_BUDGET, KGENOME_FRAME_NOMEM };
-	unsigned i, j;
-
-	for (i = 0; i < 5u; i++) {
-		CKS(kgenome_frame_state_name(st[i]) && strcmp(kgenome_frame_state_name(st[i]), "?"), "state %u has a name", i);
-		for (j = 0; j < i; j++)
-			CKS(strcmp(kgenome_frame_state_name(st[i]), kgenome_frame_state_name(st[j])), "states %u and %u share a name", i, j);
-	}
-	CKS(!strcmp(kgenome_frame_state_name((enum kgenome_frame_state)99), "?"), "an unknown state");
-	kgenome_frame_release(NULL, NULL);
 	/* the count-only floor: no request, a request with its own floor, no block */
 	{
 		struct kgenome_cfg_anchor_req a;
@@ -1986,28 +1850,14 @@ static void r_names(void)
  * identity the request needs, fails when one is missing or an identity is 0. Bytes: call +0; call +0; ret (one block, two calls). */
 static void r_anchor_callees(void)
 {
-	static const uint8_t b[] = { 0xe8, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0, 0xc3 };
-	struct kgenome_cell_insn in[3];
-	struct kgenome_cfg_req rq;
+	static const uint8_t b[] = { 0xe8, 0, 0x10, 0, 0, 0xe8, 0, 0x10, 0, 0, 0xc3 };   /* (E19) the callees outside the bytes: one block (was call +0: a callee entry in the walk) */
+	struct ck_walk w;
 	struct kgenome_cfg g;
 	struct kgenome_cfg_anchor_req a;
 	uint64_t need[2];
-	uint32_t n = 0, at = 0;
 
-	while (at < sizeof b && n < 3u) {
-		const uint32_t l = kgenome_cell_decode(KGENOME_ARCH_X86_64, 0, b + at, (uint32_t)(sizeof b - at), VA + at, &in[n]);
-
-		in[n].at = at;
-		at += l ? l : 1u;
-		n++;
-	}
-	memset(&rq, 0, sizeof rq);
-	rq.in = in;
-	rq.n_in = n;
-	rq.arch = KGENOME_ARCH_X86_64;
-	rq.va_lo = VA;
-	rq.va_hi = VA + sizeof b;
-	CKS(kgenome_cfg_build(&rq, &g) == KGENOME_OK && g.n_call == 2, "two calls (%u)", g.n_call);
+	CKS(ck_walk_cfg(KGENOME_ARCH_X86_64, 0, b, sizeof b, VA, 0, &w, &g) == KGENOME_OK && g.n_call == 2 && g.n_all == 1, "two calls (%u)", g.n_call);
+	ck_walk_free(&w);
 	if (g.n_call == 2) {
 		g.call[0].id = 0x11;
 		g.call[1].id = 0x22;

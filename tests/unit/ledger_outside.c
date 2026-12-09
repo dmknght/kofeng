@@ -39,12 +39,18 @@ int main(void)
 
 #include "caps_fix.h"
 #include "../../libkofeng/scanners/scan.h"
+#include <genotype/image/pe_image.h>
 
 #define CKM(c, ...) do { if (!(c)) { printf("  FAIL %s:%d  ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
 #define N_IMP   150000u
 #define N_REL   100000u
 #define SLACK   (1u << 20)
+/* WHAT THE PE ROW TESTS NOW (fix_pipe P5): the row was written for the LEDGER (RP-L1: the import table is charged as it grows) on a table of
+ * N_IMP = 150000 entries, 3.6 MB, which an uncharged table would have shown past SLACK. Under KGENOME_PE_IMPEXP_CAP the table is 2048 entries
+ * (48 KiB) and this measure no longer resolves it: a mutant that never charges the table passed this row (M, 2026-12-06). The table's charge
+ * is pinned on the table itself, below the cap (tests/unit/caps_pe.c, imptab_charged, which that mutant fails); this row keeps the rest of the
+ * PE scan inside the ledger. */
 
 static kof_scanner *sc;
 
@@ -280,7 +286,8 @@ int main(int argc, char **argv)
 		return 1;
 	(void)outside(pe, len, &g);     /* the kept buffers grow to this object once: the measure is of the next scan */
 	out = outside(pe, len, &g);
-	CKM(g.imp == N_IMP, "fixture: the import table holds %llu entries, not %u", (unsigned long long)g.imp, N_IMP);
+	/* the walk keeps KGENOME_PE_IMPEXP_CAP of the N_IMP thunks (the temporary cap, owner 2026-12-06): the table measured is that many */
+	CKM(g.imp == KGENOME_PE_IMPEXP_CAP, "fixture: the import table holds %llu entries, not %u", (unsigned long long)g.imp, KGENOME_PE_IMPEXP_CAP);
 	CKM(out < (int64_t)SLACK, "RP-L1: %lld bytes held outside the ledger while the PE is in hand (heap %llu, ledger %llu)", (long long)out,
 	    (unsigned long long)g.heap, (unsigned long long)g.held);
 	printf("ledger outside: pe imports %llu, outside the ledger %lld bytes\n", (unsigned long long)g.imp, (long long)out);

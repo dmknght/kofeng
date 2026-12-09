@@ -321,7 +321,7 @@ static void object_suite(void)
 		}
 		/* a second dump over the first overwrites, it does not fail */
 		CK(kof_dump_object(dir, kof_buf_make(m.e.b, m.e.n), m.p, &m.ctx, &st, err, sizeof err));
-		kof_inspect_free(m.p, m.view);
+		kof_inspect_free(m.p, m.view, &m.ctx);
 	}
 	/* no parser, no context: the whole object only; no bytes: no whole file */
 	{
@@ -673,7 +673,7 @@ static void hostile_suite(void)
 	/* the same dump with room: it works (the control for the rows above) */
 	snprintf(h.dir, sizeof h.dir, "%s/control", base);
 	CK(in_child(child_dump, &h, 20) == 0);
-	kof_inspect_free(m.p, m.view);
+	kof_inspect_free(m.p, m.view, &m.ctx);
 }
 
 int main(void)

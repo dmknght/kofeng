@@ -184,6 +184,7 @@ static void decodes(void)
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
+	struct kgenome_pe_imptab imp;
 	uint32_t it;
 	uint64_t va, l;
 	const uint8_t *bytes;
@@ -200,11 +201,13 @@ static void decodes(void)
 	ck(info->entry_rva == TEXT_RVA, "the entry point survived the parse");
 	ck(info->sec_count == 2, "both sections were read");
 
+	/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+	kgenome_pe_imptab_build_led(kof_buf_make(f, len), info, &imp, NULL);
 	e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 			.file = f,
 			.n = len,
 			.info = info,
-			.imports = NULL,
+			.imports = &imp,
 			.bud = NULL,
 			.idle = 0,
 			.hand_back = 0,
@@ -214,6 +217,7 @@ static void decodes(void)
 			.decl = NULL,
 			.rep = &rep,
 		});
+	kgenome_pe_imptab_free(&imp);
 	if (!e) {
 		ck(0, rep.refused ? kgenome_emu_unp_refused_name(rep.refused) : "no image could be built");
 		goto out;
@@ -273,7 +277,7 @@ static void refuses_arm64(void)
 	if (info)
 		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 
 	if (!f || !info || !ctx) {
 		ck(0, "out of memory building the fixture");
@@ -284,8 +288,8 @@ static void refuses_arm64(void)
 		ck(0, "the ARM64 variant did not parse");
 		goto out;
 	}
-	kof_genome_obj(ctx, &gobj);
-	ck(kgenome_emu_unp_gate_pe(&gobj, info, f, len, NULL) == KGENOME_EMU_UNP_NO,
+	gobj = &(ctx)->obj;
+	ck(kgenome_emu_unp_gate_pe(gobj, info, f, len, NULL) == KGENOME_EMU_UNP_NO,
 	   "the gate refuses a machine the decoder cannot read");
 out:
 	free(info);
@@ -386,7 +390,7 @@ static void selects_appended(void)
 	if (info)
 		itab_pe(info);
 	struct kof_obj_ctx *ctx = calloc(1, sizeof *ctx);
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 
 	if (!f || !info || !ctx) {
 		ck(0, "out of memory building the fixture");
@@ -399,8 +403,8 @@ static void selects_appended(void)
 	ck(info->sec_count == 2, "both sections were read");
 	ck(info->entry_sec == info->sec_count - 1u,
 	   "the entry is in the last section");
-	kof_genome_obj(ctx, &gobj);
-	ck(kgenome_emu_unp_gate_pe(&gobj, info, f, len, NULL) == KGENOME_EMU_UNP_WHY_APPENDED,
+	gobj = &(ctx)->obj;
+	ck(kgenome_emu_unp_gate_pe(gobj, info, f, len, NULL) == KGENOME_EMU_UNP_WHY_APPENDED,
 	   "the gate selects it, and for the appended-stub reason");
 out:
 	free(info);

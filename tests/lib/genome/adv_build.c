@@ -1,7 +1,7 @@
 /*
  * adv_build.c - SECTION G OF THE OWNER'S LIST (2026-12-01, "G. Khác biệt giữa các bản build (ảnh hưởng tới độ bền chữ ký, không phải gãy)"): the same
  * function built two ways, each object written from bytes (adv_kit.h) and read through the lib's walk, function table, frame and CFG signature
- * (kgenome_frame_make, kgenome_cfg_sign). Every row asserts the CORRECT outcome of the owner's "Kế tiếp"; a row today's engine does not meet stays
+ * (kgenome_diag_walk_fnsig: the walk's stored signature). Every row asserts the CORRECT outcome of the owner's "Kế tiếp"; a row today's engine does not meet stays
  * FAILING under its id (ADV-G<n>). x86 rows run in i386 AND x86-64.
  *
  * ROWS
@@ -16,7 +16,6 @@
  * tests' cold parts are PE .pdata chains (fntab_pe.c), never an ELF cold part found by the walk.
  */
 #include "adv_kit.h"
-#include <phenotype/frame.h>
 
 #define DATA_VA (ADV_BASE + 0x2000u)
 
@@ -33,27 +32,18 @@ struct gm { uint64_t off, len; struct kgenome_cfg_sign sig; int ok; };
 static void sign_fn(struct wres *r, uint64_t off, struct gm *out)
 {
 	const struct kgenome_func *f = fn_start(r, off);
-	struct kgenome_frame_src fsrc;
-	struct kgenome_frame fr;
-	struct kgenome_cfg_sign_req rq;
+	struct kgenome_diag_fnsig fs;
 
 	memset(out, 0, sizeof *out);
 	if (!f)
 		return;
 	out->off = f->off;
 	out->len = f->len;
-	memset(&fsrc, 0, sizeof fsrc);
-	fsrc.obj = &r->o;
-	fsrc.base = r->img;
-	fsrc.size = r->n;
-	fsrc.fs = &r->fs;
-	fsrc.wk = r->wk;
-	if (kgenome_frame_make(&fsrc, f->off, f->len, 0, &fr) == KGENOME_FRAME_OK) {
-		memset(&rq, 0, sizeof rq);
-		rq.g = &fr.cfg;
-		out->ok = kgenome_cfg_sign(&rq, &out->sig) == KGENOME_OK;
+	/* (E17) the walk's record of the function (the frame is gone; E16 proved the two signatures equal on every function of the six sets) */
+	if (kgenome_diag_walk_fnsig(r->wk, f->off, &fs) == KGENOME_DIAG_FNSIG_OK) {
+		out->sig = fs.sign;
+		out->ok = 1;
 	}
-	kgenome_frame_release(&fr, NULL);
 }
 
 /* M: push ebp; mov ebp,esp; call connect; test eax,eax; jz L; call write; L: pop ebp; ret */

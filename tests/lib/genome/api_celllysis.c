@@ -22,6 +22,7 @@
 #include "hk.h"
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 /* ---- the constant map ------------------------------------------------------------------------- */
 
@@ -1074,9 +1075,9 @@ static void t_true(void)
 	hk_elf(&e, 1, 0, 0);
 	f = kof_buf_make(e.b, e.n);
 	CK(kgenome_elf_image_parse(f, itab_elf(&ei), &o));
-	kgenome_true_find_object(f, &ei, &lib);
+	kgenome_true_find_object(f, &ei, tabs_hold(&ei, f.p, f.n), &lib);
 	CK(lib.n == 0);
-	kgenome_true_find_all(f, &ei, &lib);
+	kgenome_true_find_all(f, &ei, tabs_hold(&ei, f.p, f.n), &lib);
 	CK(lib.n == 0);
 	{
 		struct kgenome_true_result res;
@@ -1086,13 +1087,13 @@ static void t_true(void)
 	CK(kgenome_true_has_addr(&ei, &lib, 0x400000, 1) == 0);
 	/* the output is cleared even when the object is refused, and a NULL output is ignored */
 	memset(&lib, 0x55, sizeof lib);
-	kgenome_true_find_object(kof_buf_make(NULL, 0), &ei, &lib);
+	kgenome_true_find_object(kof_buf_make(NULL, 0), &ei, NULL, &lib);
 	CK(lib.n == 0);
 	memset(&lib, 0x55, sizeof lib);
-	kgenome_true_find_object(f, NULL, &lib);
+	kgenome_true_find_object(f, NULL, NULL, &lib);
 	CK(lib.n == 0);
-	kgenome_true_find_object(f, &ei, NULL);
-	kgenome_true_find_all(f, &ei, NULL);
+	kgenome_true_find_object(f, &ei, tabs_hold(&ei, f.p, f.n), NULL);
+	kgenome_true_find_all(f, &ei, tabs_hold(&ei, f.p, f.n), NULL);
 	kgenome_true_find(f, &ei, NULL);
 	CK(kgenome_true_has_addr(NULL, &lib, 0x400000, 1) == 0);
 	CK(kgenome_true_has_addr(&ei, &lib, 0x400000, 0) == 0);

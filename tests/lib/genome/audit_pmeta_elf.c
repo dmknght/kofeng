@@ -167,8 +167,13 @@ static void pma4(void)
 	CK(n != 0 && ak_table(img, n, &fs));
 	/* FLIP 2026-11-30 (owner: no symbol is a function source): a relocatable object has no entry, no loaded word and no .dynsym, so nothing seeds the walk
 	 * and f1 / f2 are no functions; every code byte is still in a unit (NONE). (Reported to the owner as T1-Q1: ET_REL - .o, .ko - has no seed at all.) */
+	/* FLIPPED E24 (E23-REL-UNSEEDED fixed): the first byte of every code section seeds a REL's walk (diag_wrapper_seed.c sd_code_sections, a structure
+	 * that survives strip, not a name), so f1 (the start of .text) and fx (the start of .fixup) are walk functions; f2, which nothing names and which is
+	 * not first in its section, is still none (the named limit at sd_code_sections) */
 	i = kgenome_funcs_start(&fs, 0x40);
-	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust == KGENOME_FN_TRUST_NONE);
+	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust != KGENOME_FN_TRUST_NONE);
+	i = kgenome_funcs_start(&fs, 0x68);
+	CK(i != KGENOME_FUNCS_NONE && fs.v[i].trust != KGENOME_FN_TRUST_NONE);
 	CK(kgenome_funcs_start(&fs, 0x60) == KGENOME_FUNCS_NONE);
 	CK(ak_uncovered(&fs, 0x40, 0x68) == 0);
 	CK(ak_uncovered(&fs, 0x68, 0x6e) == 0);

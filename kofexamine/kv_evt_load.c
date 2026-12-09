@@ -103,7 +103,7 @@ static void evt_carried_image(struct view *v, uint32_t sel, size_t jlen,
 		 * row is picked, so a kept view would describe
 		 * the previous one.
 		 */
-		kof_inspect_free(c->fmt, c->info);
+		kof_inspect_free(c->fmt, c->info, &c->ctx);
 		c->info = NULL;
 		c->fmt = kof_inspect_identify(c->buf, &c->ctx,
 					      &c->info);

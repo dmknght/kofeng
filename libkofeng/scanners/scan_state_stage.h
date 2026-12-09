@@ -279,13 +279,6 @@ struct kof_scan_match {
  */
 struct kof_scan_syms {
 	/*
-	 * THE IMPORTS A MODULE REPORTED for this object - see sym_import in
-	 * struct kof_content. Owned strings; merged into the symbol block when
-	 * it is built, and per object like the block they complete.
-	 */
-	struct kof_sym_decl *decl;
-	uint32_t cap_decl;
-	/*
 	 * THE OBJECT'S SYMBOL RECORDS, built at most once per object.
 	 *
 	 * Lazily: most objects are never asked, and the block is up to a quarter

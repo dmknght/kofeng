@@ -11,54 +11,94 @@
 #include <stdint.h>
 #include <range.h>   /* struct kof_range - core */
 #include "kofcontent.h"
+#include <genotype/image/obj.h>   /* struct kgenome_obj: the object descriptor, one carrier (below) */
 
 struct kof_obj_ctx {
-	uint8_t  format;      /* enum kof_format */
-	uint8_t  arch;        /* enum kof_arch */
-
 	/*
-	 * What KIND of thing this format holds, in the format's own vocabulary.
+	 * THE OBJECT DESCRIPTOR, ONE CARRIER (fix_pipe SUBTYPE, PIPE-7/36, owner 2026-12-06: "Lưu giữ thông tin trong engine, không copy sang. ABI đổi được.
+	 * không bumb version"). The members below ARE the lib's `struct kgenome_obj` (genotype/image/obj.h): the parse writes them through `obj`
+	 * (kof_elf_parse / kof_pe_parse hand &ctx->obj to the lib) and every call into the lib is handed &ctx->obj; nothing projects them into a
+	 * second struct any more (kof_genome_obj and kof_genome_obj_store are gone). `subfamily` is the descriptor's `reserved` byte, which the lib never
+	 * writes. The layout is asserted against kgenome_obj in analyzers/genome_obj.c. file_header moved here from after resolve_entry (layout change, no
+	 * ABI version bump: owner).
 	 *
-	 * A third prefilter axis beside format and architecture, and the reason it is
-	 * an axis rather than more format values is the test that separated DOCOLE
-	 * from DOCZIP: those are different formats because a document's parts live in
-	 * different PLACES in each, so a module written for one cannot run against the
-	 * other. A shared library and an executable are read identically - same
-	 * parser, same view, same regions - so they are one format and two kinds.
-	 *
-	 * Deliberately NOT normalised across formats, unlike arch. The value is
-	 * whatever the format's own header field says: for ELF it is e_type verbatim,
-	 * for PE it is composed from the DLL characteristic and the subsystem, and
-	 * those two are no more comparable than EM_AARCH64 is to
-	 * IMAGE_FILE_MACHINE_ARM64. So the values are declared in elf.h and pe.h and
-	 * the numbers COLLIDE between formats - KOF_ELF_REL and KOF_PE_DLL are both 1.
-	 *
-	 * That is safe rather than sloppy, because the target is tested first: the
-	 * subtype test is only ever reached for an object of a format the module
-	 * already declared. The build refuses a module that names one format's
-	 * subtypes while targeting another, so the collision cannot be reached by
-	 * accident.
-	 *
-	 * Zero for a format with no such notion, which is every container.
+	 * THE HEAD, MEMBER BY MEMBER: what it is, the step that writes it (fix_pipe 8b: step 1 the header, step 2 the contents) and its writer.
+	 *   format, arch    step 1: the parser that identified the object (sx_identify -> kof_parser.parse), or the producer's description
+	 *                   (sx_inherit_image); a declared format with no parser is set by sx_identify alone (viewless formats).
+	 *   subtype         step 1: the parser, or the description (sx_inherit_image); the one second write is the declared language over a
+	 *                   normalised script view (scan_pipeline.c lang_override, TODO(owner) there).
+	 *   subfamily       step 1: the script parse, or the producer's declaration (scan_pipeline.c facts_lang).
+	 *   obj_size        step 1: the object's length, set at the object's begin (facts_reset); a container parser writes the same value.
+	 *   entry_off       step 1: KOF_NA at the object's begin (facts_reset), then the parser or the description.
+	 *   file_header     step 1: the parsed view (the scanner's view cache), or the description read in place.
+	 *   tables          step 2: the object's tables (oc_tables, after the unpack call), or the parent's adopted by a view (objprod.c);
+	 *                   +8 B on the head (fix_pipe 8, owner: "được").
+	 * TODO(owner) (owner 2026-12-06: "tất cả các value data trong đây phải được full review và optimize lại về sau"): every value in this struct,
+	 * head and vtable alike - full review and optimisation later.
 	 */
-	uint8_t  subtype;
-	/*
-	 * WHICH FAMILY OF THAT FORMAT, when the subtype itself is not known.
-	 *
-	 * KOF_SUBFAM_NONE for every format that has no such notion, which is
-	 * all of them but KOF_FMT_SCRIPT. It exists because a script can be
-	 * recognised down to a family and no further: "<% ... %>" is asp, aspx
-	 * or jsp and a page carrying no directive does not say which, so the
-	 * subtype is 0 and the family is not. See kof_module_precond, which
-	 * declines a module whose declared subtypes all sit in some OTHER
-	 * family - the one thing the family is certain about.
-	 *
-	 * This was the `reserved` byte, so the layout is unchanged.
-	 */
-	uint8_t  subfamily;
+	union {
+		struct kgenome_obj obj;
+		struct {
+			uint8_t  format;      /* enum kof_format */
+			uint8_t  arch;        /* enum kof_arch */
 
-	uint64_t obj_size;
-	uint64_t entry_off;   /* KOF_NA if not applicable, KOF_BROKEN if unresolved */
+			/*
+			 * What KIND of thing this format holds, in the format's own vocabulary.
+			 *
+			 * A third prefilter axis beside format and architecture, and the reason it is
+			 * an axis rather than more format values is the test that separated DOCOLE
+			 * from DOCZIP: those are different formats because a document's parts live in
+			 * different PLACES in each, so a module written for one cannot run against the
+			 * other. A shared library and an executable are read identically - same
+			 * parser, same view, same regions - so they are one format and two kinds.
+			 *
+			 * Deliberately NOT normalised across formats, unlike arch. The value is
+			 * whatever the format's own header field says: for ELF it is e_type verbatim,
+			 * for PE it is composed from the DLL characteristic and the subsystem, and
+			 * those two are no more comparable than EM_AARCH64 is to
+			 * IMAGE_FILE_MACHINE_ARM64. So the values are declared in elf.h and pe.h and
+			 * the numbers COLLIDE between formats - KOF_ELF_REL and KOF_PE_DLL are both 1.
+			 *
+			 * That is safe rather than sloppy, because the target is tested first: the
+			 * subtype test is only ever reached for an object of a format the module
+			 * already declared. The build refuses a module that names one format's
+			 * subtypes while targeting another, so the collision cannot be reached by
+			 * accident.
+			 *
+			 * Zero for a format with no such notion, which is every container.
+			 */
+			uint8_t  subtype;
+			/*
+			 * WHICH FAMILY OF THAT FORMAT, when the subtype itself is not known.
+			 *
+			 * KOF_SUBFAM_NONE for every format that has no such notion, which is
+			 * all of them but KOF_FMT_SCRIPT. It exists because a script can be
+			 * recognised down to a family and no further: "<% ... %>" is asp, aspx
+			 * or jsp and a page carrying no directive does not say which, so the
+			 * subtype is 0 and the family is not. See kof_module_precond, which
+			 * declines a module whose declared subtypes all sit in some OTHER
+			 * family - the one thing the family is certain about.
+			 *
+			 * This was the `reserved` byte, so the layout is unchanged.
+			 */
+			uint8_t  subfamily;
+
+			uint64_t obj_size;
+			uint64_t entry_off;   /* KOF_NA if not applicable, KOF_BROKEN if unresolved */
+
+			/*
+			 * The parsed structure for format, or NULL if the format has none.
+			 * A void pointer so that adding a format neither widens this struct nor
+			 * puts a pointer in front of every module that will never use it.
+			 * Modules do not name it: they call the accessor their format header
+			 * provides, so its type and layout stay internal.
+			 */
+			const void *file_header;
+
+			/* THE OBJECT'S TABLES (kgenome_obj.tables): the engine's product, made once after the header (oc_tables); a module does not read it. */
+			const struct kgenome_elf_tables *tables;
+		};
+	};
 
 	/*
 	 * Turn a region mask into the ranges it names: sorted by offset, touching or
@@ -92,14 +132,6 @@ struct kof_obj_ctx {
 	uint32_t (*resolve_entry)(const struct kof_obj_ctx *ctx, uint32_t index,
 				  struct kof_range *out, uint32_t max_out);
 
-	/*
-	 * The parsed structure for format, or NULL if the format has none.
-	 * A void pointer so that adding a format neither widens this struct nor
-	 * puts a pointer in front of every module that will never use it.
-	 * Modules do not name it: they call the accessor their format header
-	 * provides, so its type and layout stay internal.
-	 */
-	const void *file_header;
 
 	/* Byte level access to the object. */
 	const struct kof_content *content;

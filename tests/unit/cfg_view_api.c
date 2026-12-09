@@ -77,24 +77,49 @@ struct direct {
 	uint32_t n_in;
 };
 
+/* THE LIB'S GRAPH of the same bytes, laid out as the scene lays them out (E17: the object here is no image the walk reads, so it is walked as a payload from the
+ * function - kof_cfgsign_function's rule - and the graph is the walk's blocks of the function over the instructions shown, kgenome_diag_fn_view_make) */
 static int direct_make(struct direct *d, const struct isa_t *isa, const struct prog *p)
 {
 	struct blob x;
-	struct kgenome_cfg_req rq;
 	struct kgenome_cfg_sign_req sq;
+	struct kgenome_elf_info ei;
+	struct kgenome_obj obj, raw;
+	struct kgenome_diag_walk *wk;
+	struct kgenome_diag_fn_view v;
+	uint8_t *buf;
+	uint64_t n;
 
 	memset(d, 0, sizeof *d);
 	if (!blob_make(isa, p, BASE_OFF, &x))
 		return 0;
-	d->n_in = blob_decode(isa, &x, &d->in);
-	memset(&rq, 0, sizeof rq);
-	rq.in = d->in; rq.n_in = d->n_in; rq.arch = isa->arch; rq.be = isa->be;
-	rq.va_lo = BASE_OFF; rq.va_hi = BASE_OFF + x.len; rq.bytes = x.b; rq.bytes_len = x.len;
-	CK(kgenome_cfg_build(&rq, &d->g) == KGENOME_OK);
-	d->label = calloc(d->g.n_all, sizeof *d->label);
+	n = (uint64_t)BASE_OFF + x.len + PAD_AFTER;
+	buf = calloc((size_t)n, 1);
+	memcpy(buf + BASE_OFF, x.b, x.len);
+	memset(&ei, 0, sizeof ei);
+	ei.elf_data = isa->be ? KGENOME_ELFDATA_BE : 1;
+	memset(&obj, 0, sizeof obj);
+	obj.format = KGENOME_FMT_ELF;
+	obj.arch = (uint8_t)isa->arch;
+	obj.obj_size = n;
+	obj.file_header = &ei;
+	memset(&raw, 0, sizeof raw);
+	raw.format = KGENOME_FMT_NONE;
+	raw.arch = obj.arch;
+	raw.obj_size = n;
+	raw.entry_off = BASE_OFF;
+	wk = kgenome_diag_walk_new();
+	CK(wk && kgenome_diag_walk_ensure(wk, &raw, buf, n, 1));
+	CK(kgenome_diag_fn_view_make(&(const struct kgenome_diag_fn_view_req){ .obj = &obj, .base = buf, .size = n, .off = BASE_OFF, .len = x.len, .wk = wk }, &v) == KGENOME_OK);
+	d->in = v.in;                           /* (taken: the view's instructions and graph are the direct's now) */
+	d->n_in = v.n_in;
+	d->g = v.cfg;
+	d->label = calloc(d->g.n_all ? d->g.n_all : 1u, sizeof *d->label);
 	memset(&sq, 0, sizeof sq);
 	sq.g = &d->g; sq.label = d->label;
 	CK(kgenome_cfg_sign(&sq, &d->s) == KGENOME_OK);
+	kgenome_diag_walk_free(wk);
+	free(buf);
 	blob_free(&x);
 	return 1;
 }
@@ -145,7 +170,7 @@ static void same_as_direct(const struct kof_cfgview *v, const struct direct *d, 
 					s1 = r;
 				r += d->g.b[j].reach;
 			}
-			CKM(o->off == BASE_OFF + d->in[b->first].at, "%s: block %u offset %llx", where, k, (unsigned long long)o->off);
+			CKM(o->off == d->in[b->first].at, "%s: block %u offset %llx", where, k, (unsigned long long)o->off);       /* (the frame's instructions carry file offsets) */
 			CKM(o->n_insn == b->n_insn && o->term == b->term && o->succ[0] == s0 && o->succ[1] == s1 && o->in_deg == b->in_deg && o->out_deg == b->out_deg &&
 			    o->label == (uint32_t)d->label[i] && o->n_call == b->n_call && o->call_kinds == b->call_kinds, "%s: block %u differs", where, k);
 		}
@@ -232,12 +257,15 @@ static void not_a_function(void)
 	request(&rq, &s);
 	CK(kof_cfgview_build(&rq, &v) == 1 && v.status == KGENOME_OK);
 	kof_cfgview_free(&v);
-	/* an offset or a size that is not an entry of the function table: a data row, a window inside a function, the right offset with another size */
+	/* FLIP (E26, item 7; owner: "function chính là object block rồi"): WHICH offset is a function is the walk's answer, not the table's. These objects have no
+	 * format, so the walk is the walk of a payload from the offset asked (cfgsign.c): an offset inside the function is that payload's entry, and the length is the
+	 * extent shown, not the function's identity. Both were "not a function" when the table's entry (its offset and its .len) decided. RED on the E25 tree. The
+	 * walk's refusal of an offset that is no entry block of an object it reads by its format is cfg_view_scene's data row (an ELF). */
 	rq.func_off = BASE_OFF + 1u;
-	CK(kof_cfgview_build(&rq, &v) == 0 && v.status == KGENOME_BAD_INPUT && v.text && strstr(v.text, "not a function") && !v.view.blk && !v.call);
+	CK(kof_cfgview_build(&rq, &v) == 1 && v.func_off == BASE_OFF + 1u && v.view.n_blk >= 1u);
 	kof_cfgview_free(&v);
 	rq.func_off = BASE_OFF; rq.func_len = s.f_len - 1u;
-	CK(kof_cfgview_build(&rq, &v) == 0 && v.status == KGENOME_BAD_INPUT && strstr(v.text, "not a function"));
+	CK(kof_cfgview_build(&rq, &v) == 1 && v.status == KGENOME_OK && v.func_len == s.f_len - 1u);
 	kof_cfgview_free(&v);
 	/* an extent that leaves the object, one of size 0, an offset past the end, no object */
 	rq.func_len = s.n;
@@ -268,7 +296,10 @@ static void not_a_function(void)
 	prog_free(&p);
 }
 
-/* A function cut inside its last instruction: TRUNCATED, and the graph of what decoded is still made. */
+/* A function whose bytes end inside an instruction after its `ret` (E17 FLIP, with the reason): the graph is the walk's blocks, and the walk does not reach the
+ * instruction after the `ret`, so the graph is whole (OK) and the bytes it does not reach are shown as bytes that decode as nothing (skipped). It was TRUNCATED when the
+ * object was cut over its extent with no walk (the frame's cut of an extent, deleted): a linear read met the cut instruction. The same with the last instruction whole: the
+ * walk still does not reach it (5 instructions, 5 bytes skipped), where the linear read decoded it (6, 0). */
 static void truncated(void)
 {
 	static const uint8_t code[] = { 0x90, 0x74, 0x02, 0x90, 0x90, 0xc3, 0xb8, 0x11, 0x22 };     /* nop; jz +2; nop; nop; ret; mov eax, imm32 (cut after 3 of 5) */
@@ -279,17 +310,17 @@ static void truncated(void)
 	scene_make(&s, &ISAS[0], code, sizeof code);
 	request(&rq, &s);
 	CK(kof_cfgview_build(&rq, &v) == 1);
-	CKM(v.status == KGENOME_TRUNCATED, "status %d", (int)v.status);
-	CK(v.view.n_blk >= 3 && v.n_skip == 1 && v.view.canon != 0 && strstr(v.text, "skipped-bytes=1") != NULL && v.text && strstr(v.text, "status=truncated"));
+	CKM(v.status == KGENOME_OK, "status %d", (int)v.status);
+	CK(v.view.n_blk >= 3 && v.n_skip == 3 && v.n_insn == 5 && v.view.canon != 0 && v.text && strstr(v.text, "skipped-bytes=3") != NULL && !strstr(v.text, "status=truncated"));
 	kof_cfgview_free(&v);
-	/* the same function with its last instruction whole: complete */
+	/* the same function with its last instruction whole: the walk does not reach it either */
 	{
 		static const uint8_t whole[] = { 0x90, 0x74, 0x02, 0x90, 0x90, 0xc3, 0xb8, 0x11, 0x22, 0x33, 0x44 };
 
 		scene_free(&s);
 		scene_make(&s, &ISAS[0], whole, sizeof whole);
 		request(&rq, &s);
-		CK(kof_cfgview_build(&rq, &v) == 1 && v.status == KGENOME_OK && v.n_insn == 6 && v.n_skip == 0);
+		CK(kof_cfgview_build(&rq, &v) == 1 && v.status == KGENOME_OK && v.n_insn == 5 && v.n_skip == 5);
 		kof_cfgview_free(&v);
 	}
 	scene_free(&s);
@@ -437,24 +468,24 @@ static void calls_blocks_and_counts(void)
 	char want[64];
 
 	memset(code, 0x90, sizeof code);
-	/* jmp +4 over four int3 (a block nothing reaches), then a call, a ret; then 100 calls and a ret in a block of their own after a jz */
-	code[at++] = 0xeb; code[at++] = 0x04;
-	for (i = 0; i < 4; i++)
-		code[at++] = 0xcc;
-	code[at++] = 0xe8; code[at++] = 0x00; code[at++] = 0x00; code[at++] = 0x00; code[at++] = 0x00;          /* call +0: to the next instruction */
+	/* six nops, then a call; then 100 calls and a ret in a block of their own after a jz (BLOCK step 2).
+	 * The calls are `call rax; nop x3` (was `call +0`: its target, the next instruction, is a call target and so a function of its own in the cut) */
+	for (i = 0; i < 6; i++)
+		code[at++] = 0x90;      /* (was `jmp +4` over four int3: a jump over bytes nothing reads is a tail jump in the cut, its target a function of its own) */
+	code[at++] = 0xff; code[at++] = 0xd0; code[at++] = 0x90; code[at++] = 0x90; code[at++] = 0x90;          /* call rax */
 	code[at++] = 0x74; code[at++] = 0x00;                                                                   /* jz +0 */
 	for (i = 0; i < 100; i++) {
-		code[at++] = 0xe8; code[at++] = 0x00; code[at++] = 0x00; code[at++] = 0x00; code[at++] = 0x00;
+		code[at++] = 0xff; code[at++] = 0xd0; code[at++] = 0x90; code[at++] = 0x90; code[at++] = 0x90;
 	}
 	code[at++] = 0xc3;
 	scene_make(&s, &ISAS[0], code, at);
 	request(&rq, &s);
 	CK(kof_cfgview_build(&rq, &v) == 1);
-	CKM(v.view.n_unr == 1 && v.n_call == 101, "unreachable %u calls %u", v.view.n_unr, v.n_call);
+	CKM(v.view.n_unr == 0 && v.n_call == 101, "unreachable %u calls %u", v.view.n_unr, v.n_call);
 	if (v.n_call == 101) {
-		/* layout: block 0 = jmp, block 1 = the int3s (unreachable), block 2 = call + jz, block 3 = the 100 calls: view indices 0, -, 1, 2 */
-		CKM(v.call[0].blk == 1, "the first call is in view block %u, want 1 (layout block 2)", v.call[0].blk);
-		CKM(v.call[1].blk == 2 && v.call[100].blk == 2, "the 100 calls are in view block %u / %u, want 2", v.call[1].blk, v.call[100].blk);
+		/* layout: block 0 = the nops, the call and the jz, block 1 = the 100 calls */
+		CKM(v.call[0].blk == 0, "the first call is in view block %u, want 0", v.call[0].blk);
+		CKM(v.call[1].blk == 1 && v.call[100].blk == 1, "the 100 calls are in view block %u / %u, want 1", v.call[1].blk, v.call[100].blk);
 	}
 	/* 48 notes are held, the rest counted: 24 listed, the other 77 said in a line */
 	CKM(v.gv.n_note == KOF_CFGVIEW_NOTES && v.gv.note_total == 101, "notes held %u total %u", v.gv.n_note, v.gv.note_total);

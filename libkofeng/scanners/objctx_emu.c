@@ -440,10 +440,10 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	if (is_pe) {
 		const struct kgenome_pe_info *info = kof_pe(ctx);
 
-		struct kgenome_obj gobj;
+		const struct kgenome_obj *gobj;
 
-		kof_genome_obj(ctx, &gobj);
-		if (!force && kgenome_emu_unp_gate_pe(&gobj, info, b.p, b.n, &refused) ==
+		gobj = &(ctx)->obj;
+		if (!force && kgenome_emu_unp_gate_pe(gobj, info, b.p, b.n, &refused) ==
 			      KGENOME_EMU_UNP_NO) {
 			emu_no_start(sc, refused);
 			return 0;
@@ -537,6 +537,10 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 				if (layers)
 					oc_emu_kept_drop(sc);
 				kept_insn = sc->obj.emu.kept.em ? kgenome_emu_insn_count(sc->obj.emu.kept.em) : 0u;
+				/* STEP 2 READ IN THE UNPACK CALL (fix_pipe 8b): the import table is step 2's (oc_contents); the emulated unpack, a module of
+				 * the unpack call, asks the latched builder (oc_pe_imports) first, so it is walked here (measured 7 objects in UNPACK on
+				 * corp300, fix_pipe/one/c2run). TODO(owner): the case where step 1 is not enough for the unpack (owner 2026-12-06: open,
+				 * "xác định data như nào là đủ"). Default kept: walked when the run asks. */
 				e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 						.file = b.p,
 						.n = b.n,
@@ -561,10 +565,8 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	} else {
 		const struct kgenome_elf_info *info = kof_elf(ctx);
 
-		struct kgenome_obj gobj;
-
-		kof_genome_obj(ctx, &gobj);
-		if (!force && kgenome_emu_unp_gate(&gobj, info, b.p, b.n, &refused) ==
+		const struct kgenome_obj *gobj = &ctx->obj;
+		if (!force && kgenome_emu_unp_gate(gobj, info, b.p, b.n, &refused) ==
 			      KGENOME_EMU_UNP_NO) {
 			emu_no_start(sc, refused);
 			return 0;

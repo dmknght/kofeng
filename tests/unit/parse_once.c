@@ -13,7 +13,9 @@
  * WHAT IS HELD TO, per scanned object tree (the root, and the views and children it made):
  *   - kgenome_elf_image_parse / kgenome_pe_image_parse: once for the root and never for its
  *     normalised view - "the view's header is never parsed" (CLAUDE.md, derived objects);
- *   - kgenome_pe_imports: at most once; kgenome_true_find_object: at most once;
+ *   - kgenome_true_find_object: at most once;
+ *   - the PE import table (kgenome_pe_imptab_build, _led): once per object's bytes, by its one owner (the engine's
+ *     oc_pe_imports); a reader that built a table of its own for the same bytes is a second build (PIPE-2);
  *   - kof_exe_norm_masked: at most once - one view per object, and not for the view;
  *   - the engine's pattern sweep (kofpix_sweep): the bytes it walked, over the tree, are
  *     at most one pass over every object in it - a region is swept once, not once per mask.
@@ -52,6 +54,39 @@ int __wrap_kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info, 
 	return __real_kgenome_elf_image_parse(file, info, obj);
 }
 
+/* The PE import table: every build, and the distinct object bytes it was built for (PIPE-2). */
+static struct { const void *p; uint64_t n; } imp_seen[64];
+static unsigned n_imp_seen;
+
+static void imp_note(kof_buf f)
+{
+	unsigned i;
+
+	n_pe_imports++;
+	for (i = 0; i < n_imp_seen; i++)
+		if (imp_seen[i].p == f.p && imp_seen[i].n == f.n)
+			return;
+	if (n_imp_seen < 64u) {
+		imp_seen[n_imp_seen].p = f.p;
+		imp_seen[n_imp_seen].n = f.n;
+		n_imp_seen++;
+	}
+}
+
+void __real_kgenome_pe_imptab_build(kof_buf f, const struct kgenome_pe_info *p, struct kgenome_pe_imptab *t);
+void __wrap_kgenome_pe_imptab_build(kof_buf f, const struct kgenome_pe_info *p, struct kgenome_pe_imptab *t)
+{
+	imp_note(f);
+	__real_kgenome_pe_imptab_build(f, p, t);
+}
+
+void __real_kgenome_pe_imptab_build_led(kof_buf f, const struct kgenome_pe_info *p, struct kgenome_pe_imptab *t, struct kgenome_ledger *led);
+void __wrap_kgenome_pe_imptab_build_led(kof_buf f, const struct kgenome_pe_info *p, struct kgenome_pe_imptab *t, struct kgenome_ledger *led)
+{
+	imp_note(f);
+	__real_kgenome_pe_imptab_build_led(f, p, t, led);
+}
+
 int __real_kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info, struct kgenome_obj *obj);
 int __wrap_kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info, struct kgenome_obj *obj)
 {
@@ -59,11 +94,11 @@ int __wrap_kgenome_pe_image_parse(kof_buf file, struct kgenome_pe_info *info, st
 	return __real_kgenome_pe_image_parse(file, info, obj);
 }
 
-void __real_kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e, struct kgenome_true_all *out);
-void __wrap_kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e, struct kgenome_true_all *out)
+void __real_kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs, struct kgenome_true_all *out);
+void __wrap_kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs, struct kgenome_true_all *out)
 {
 	n_true++;
-	__real_kgenome_true_find_object(file, e, out);
+	__real_kgenome_true_find_object(file, e, tabs, out);
 }
 
 uint64_t __real_kof_exe_norm_masked(const struct kof_exe_norm_req *rq, struct kof_exe_norm_res *res);
@@ -178,6 +213,7 @@ static void scan_it(const char *what, const uint8_t *b, uint64_t len, int pe)
 	opt.max_object_bytes = 64u << 20;
 	for (i = 0; i < 2; i++) {       /* twice on ONE scanner: nothing may leak into the next object */
 		n_elf_parse = n_pe_parse = n_pe_imports = n_true = n_norm = n_symtab = 0;
+		n_imp_seen = 0;
 		n_decode = n_would = n_sniff_plain = n_sniff_keep = n_parse_keep = n_parse_plain = n_tag_scans = 0;
 		swept = 0;
 		memset(&r, 0, sizeof r);
@@ -190,6 +226,9 @@ static void scan_it(const char *what, const uint8_t *b, uint64_t len, int pe)
 			CK(n_elf_parse + n_pe_parse == 0u && n_parse_keep + n_parse_plain >= 1u);
 		CK(pe < 0 || (pe ? n_elf_parse == 0 : n_pe_parse == 0));
 		CK(n_true <= 1u);
+		/* PIPE-2: one import table per object's bytes, built by its owner and read by every reader */
+		printf("  %-34s pe_imptab builds=%u objects_built_for=%u\n", "", n_pe_imports, n_imp_seen);
+		CK(n_pe_imports == n_imp_seen);
 		if (pe < 0)
 			printf("  %-34s identify: sniff_keep=%u parse_keep=%u parse_plain=%u tag_scans=%u\n", "",
 			       n_sniff_keep, n_parse_keep, n_parse_plain, n_tag_scans);

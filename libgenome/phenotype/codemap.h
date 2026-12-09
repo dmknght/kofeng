@@ -1,7 +1,7 @@
 /*
  * codemap.h - where an object's code branches, calls and enters the kernel, and which of those places point at one another.
  *
- * ONE LINEAR READ of the object's code, through the same cursor and the same register model the diagnose routes use (celllysis), kept as a
+ * ONE READ of the object's code - the walk's (E2), or one linear read where no walk reads the object - and the register model the diagnose routes use (celllysis), kept as a
  * table that a viewer, a report or a later analysis can ask. It answers four questions and no more: what each branch instruction is and where it
  * goes (jump, conditional jump, loop, call), which of them goes BACKWARD, what number a syscall instruction carries, and who
  * refers to a given place (the cross references). A name for a place - a symbol, an import - is not the lib's to give: it holds offsets and the
@@ -20,6 +20,8 @@
 
 #include "../genotype/image/obj.h"
 #include "../kgenome_status.h"
+
+struct kgenome_ledger;
 
 struct kgenome_diag_walk;
 
@@ -65,6 +67,10 @@ struct kgenome_codemap {
 	uint32_t n_to;
 	/* KGENOME_OK, or KGENOME_NOMEM: short for want of memory, not for want of code. */
 	enum kgenome_status status;
+	/* THE LEDGER THE TABLE IS CHARGED TO (E25, E23-CODEMAP-UNCHARGED fixed): the caller's, handed to kgenome_codemap_build (NULL: none, a tool's own
+	 * table); `charged` is what the table holds on it, given back by kgenome_codemap_free. */
+	struct kgenome_ledger *led;
+	uint64_t charged;
 };
 
 /*
@@ -72,10 +78,17 @@ struct kgenome_codemap {
  * header is all code) - and fill `out`. `relocs`, when not NULL, is the object's CODE relocation table (kgenome_elf_reloc_table): a branch whose
  * displacement a relocation patches is flagged KGENOME_CMF_RELOC and given no target. Returns 1 when `out` holds an answer (possibly empty), 0 when
  * the architecture has no decoder or memory was refused; `out` is then empty and owns nothing. Free it with kgenome_codemap_free.
- * `wk`, when not NULL, is the object's walk: an instruction it holds is read from its trace and not decoded again (kgenome_diag_code_run).
+ * `wk`, when not NULL and the object is one a walk reads (kgenome_diag_walkable), is the object's walk: the references are ITS table, made by its one
+ * decode (KGENOME_DIAG_WALK_T_CODEMAP, registered before it is made; a walk not yet made is made here with it) and the code is not read again (E2). A
+ * walk made without the table is a missing product: 0, status KGENOME_BAD_INPUT. A cut walk gives what it read, status KGENOME_OVER_BUDGET. An object a
+ * walk reads and no walk handed (the CFG dialog) is read through a walk made here for the table, never linearly (E25, F12); an object no walk reads
+ * (kgenome_diag_walkable 0) is read here once. THE SYSCALL NUMBERS of a walk's table are made while the walk is made, each window read once through its
+ * trace (kgenome_codemap_walk_numbers), with the relocations registered with the walk; nothing is read here. `led` (may be NULL) is charged with every
+ * table the build allocates (refused: 0, status KGENOME_OVER_BUDGET).
  */
 int kgenome_codemap_build(const struct kgenome_obj *obj, const uint8_t *base, uint64_t size,
-			  const struct kgenome_elf_relocs *relocs, struct kgenome_diag_walk *wk, struct kgenome_codemap *out);
+			  const struct kgenome_elf_relocs *relocs, struct kgenome_diag_walk *wk, struct kgenome_ledger *led,
+			  struct kgenome_codemap *out);
 void kgenome_codemap_free(struct kgenome_codemap *m);
 
 /* The reference of the instruction at `at`, or NULL. */

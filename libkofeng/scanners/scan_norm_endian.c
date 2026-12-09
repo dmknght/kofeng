@@ -55,14 +55,14 @@ static int rule_can_use_view(const struct kof_scanner *sc, const struct kof_obj_
 int sx_endian_begin(struct kof_scanner *sc, struct kof_obj_ctx *ctx, kof_buf buf,
 		    struct sx_endian *en)
 {
-	struct kgenome_obj g;
+	const struct kgenome_obj *g;
 	enum kgenome_status st;
 
 	memset(en, 0, sizeof *en);
-	if (!ctx || ctx->format != KOF_FMT_ELF || !ctx->file_header)
+	if (!ctx || !sx_routine_of(ctx->format) || !sx_routine_of(ctx->format)->byte_order_twin || !ctx->file_header)
 		return 0;
-	kof_genome_obj(ctx, &g);
-	if (!kgenome_obj_big_endian(&g))
+	g = &(ctx)->obj;
+	if (!kgenome_obj_big_endian(g))
 		return 0;       /* little-endian: nothing here may change a byte */
 	if (!rule_can_use_view(sc, ctx)) {
 		KOF_TRACE("[norm] endian: big-endian, but no loaded rule could use the twin - skipped\n");
@@ -70,11 +70,11 @@ int sx_endian_begin(struct kof_scanner *sc, struct kof_obj_ctx *ctx, kof_buf buf
 	}
 	en->eligible = 1;
 	/* An architecture with no twin keeps its order; only UTF-16BE is handled. */
-	if (!kgenome_endian_has_twin(g.arch)) {
+	if (!kgenome_endian_has_twin(g->arch)) {
 		KOF_TRACE("[norm] endian: big-endian, architecture has no twin order - only wide text is handled\n");
 		return 1;
 	}
-	st = kgenome_endian_plan_build(buf, &g, &en->plan);
+	st = kgenome_endian_plan_build(buf, g, &en->plan);
 	KOF_TRACE("[norm] endian: twin plan built, %u byte(s) dropped as overlapping\n", en->plan.dropped);
 	/* A cut header is the parse's finding already; any other incomplete answer
 	 * is ours to say, because the view will be the object half in each order.

@@ -9,12 +9,16 @@
  *              decoder writes at its offset, field for field (ROUND TRIP of the packed trace)
  *   TABLE      the function table of the walk (kgenome_diag_funcs_with_walk): the entry and every direct call target that was read is a function start of trust
  *              DERIVED; entries sorted and disjoint; no byte the walk did not reach is inside a function's first range
- *   EARLY      kgenome_frame_count of every function against the frame's own graph: the counts are at least the graph's, so the floor the early decision asks
- *              never refuses a function the full build admits (cfgsign.c, THE EARLY DECISION)
+ *   (EARLY     went with the frame, E17: the early count was the frame's; since E16 the stored record of the walk is the decision, and
+ *              tests/unit/cfgsign_wk.c holds that its keys are the keeping call's)
  *   IDEM       a second ensure makes no second walk (kgenome_diag_walk_runs); a second table equals the first; a walk without a trace has the same blocks
  *   CAPPED     a trace cut at every size (kgenome_diag_walk_set_cap) serves the same instructions (decoded again past the cut, said by `capped`)
  *   HOSTILE    an entry outside the code, an entry inside an instruction, code that is junk, a call into the ELF header, a text of one byte
+ *   OWNER      (BLOCK step 1, 2026-12-07) every block of the walk says it is decoded (K_DECODED) and names the function it is part of (`fn`, the entry block):
+ *              an entry names itself, an owner is an entry, and the blocks naming a derived function's entry are exactly the walk blocks inside its ranges
+ *              (the table and the blocks are one fact); hand-made blocks: a jump-table case is its dispatcher's, a tail-jumped block its own
  * Seeds are fixed and printed with every failure (SEED=). No malware: the bytes are assembled here.
+ * Why the old tests missed OWNER: (a) the block had no owner and no decoded state to check; the derivation's owners lived in a local array.
  * Why the old tests missed what this covers: (b) the walk's tests are single shapes (cfg_obj_elf.c is disabled, decode_held.c holds one object): no row
  * compared a random object's walk, trace and table to an independent reach, nor cut the trace at every size.
  */
@@ -22,12 +26,12 @@
 
 #include <celllysis/cfg.h>
 #include <celllysis/cfg_private.h>
-#include <phenotype/frame.h>
 #include <genotype/image/obj.h>
 #include <phenotype/fntab_build_private.h>
 #include <phenotype/diag_wrapper_private.h>
 #include <genotype/image/pe_image.h>
 #include "../../info_itab.h"
+#include "cut_kit.h"
 
 static unsigned long g_ck;
 static int g_verbose;            /* argv[1]: print the walk's entries of an object that fails */
@@ -269,6 +273,56 @@ static int same_insn(const struct kgenome_cell_insn *a, const struct kgenome_cel
 }
 
 /* ---- the rows over one generated object ---- */
+/* OWNER: the blocks' owners against the table of the same walk (see ROWS). Answers the number of disagreements. */
+static uint32_t owner_check(const struct kgenome_cfg_obj *gb, const struct kgenome_func_set *fs)
+{
+	uint32_t i, bad = 0;
+
+	if (!gb)
+		return 1;
+	if (!gb->fn_made || gb->fn_status != KGENOME_OK)
+		return 1;
+	for (i = 0; i < gb->n_b; i++) {
+		const uint32_t f = gb->b[i].fn;
+
+		if (!(gb->b[i].bits & KGENOME_CFG_OBJ_K_DECODED))
+			bad++;
+		if (f != KGENOME_CFG_NONE && (f >= gb->n_b || gb->b[f].fn != f))
+			bad++;
+	}
+	for (i = 0; i < fs->n; i++) {
+		const struct kgenome_func *fn = &fs->v[i];
+		const uint32_t eb = kgenome_cfg_obj_block_at(gb, fn->off);
+		uint32_t nr = kgenome_funcs_n_ranges(fs, i), r, in_rng = 0, named = 0, b;
+
+		if (fn->end_source != KGENOME_FN_E_REACH)
+			continue;
+		if (eb == KGENOME_CFG_NONE || gb->b[eb].off != fn->off || gb->b[eb].fn != eb) {
+			bad++;
+			continue;
+		}
+		if (!nr)
+			nr = 1;
+		for (r = 0; r < nr; r++) {
+			struct kgenome_func_range rg = kgenome_funcs_range(fs, i, r);
+
+			if (!rg.len) {
+				rg.off = fn->off;
+				rg.len = fn->len;
+			}
+			for (b = 0; b < gb->n_b; b++)
+				if (gb->b[b].off >= rg.off && gb->b[b].off < rg.off + rg.len) {
+					in_rng++;
+					bad += gb->b[b].fn != eb;
+				}
+		}
+		for (b = 0; b < gb->n_b; b++)
+			named += gb->b[b].fn == eb;
+		bad += named != in_rng;
+	}
+	return bad;
+}
+
 static void one_object(struct gen *g, uint64_t seed, const char *name)
 {
 	struct obj1 x;
@@ -376,43 +430,16 @@ static void one_object(struct gen *g, uint64_t seed, const char *name)
 				}
 			}
 		}
+		/* OWNER: the blocks and the table are one fact */
+		{
+			const uint32_t ob = owner_check(kgenome_diag_walk_blocks(wk), &fs);
+
+			CKS(ob == 0, "SEED=%llu %s owners: %u disagreements with the table", (unsigned long long)seed, name, ob);
+		}
 		/* IDEM: the same table again */
 		kgenome_diag_funcs_with_walk(&x.o, B, x.n, wk, &fs2);
 		CKS(fs.n == fs2.n && (!fs.n || !memcmp(fs.v, fs2.v, (size_t)fs.n * sizeof *fs.v)) && fs.state == fs2.state && fs.partial == fs2.partial,
 		    "SEED=%llu %s a second table differs", (unsigned long long)seed, name);
-		/* EARLY: the walk's counts against the frame's graph, every function */
-		for (i = 0; i < fs.n; i++) {
-			struct kgenome_frame_src s;
-			struct kgenome_frame_count fc;
-			struct kgenome_frame fr;
-			struct kgenome_cfg_anchor_req aq;
-			uint32_t k, calls = 0;
-
-			if (fs.v[i].trust != KGENOME_FN_TRUST_DERIVED)
-				continue;
-			memset(&s, 0, sizeof s);
-			s.obj = &x.o;
-			s.base = B;
-			s.size = x.n;
-			s.fs = &fs;
-			s.wk = wk;
-			if (!kgenome_frame_count(&s, fs.v[i].off, fs.v[i].len, &fc)) {
-				CKS(0, "SEED=%llu %s no early count for a derived function at %llu", (unsigned long long)seed, name, (unsigned long long)fs.v[i].off);
-				continue;
-			}
-			if (kgenome_frame_make(&s, fs.v[i].off, fs.v[i].len, 0, &fr) != KGENOME_FRAME_OK) {
-				kgenome_frame_release(&fr, NULL);
-				continue;
-			}
-			for (k = 0; k < fr.cfg.n_call; k++)
-				calls += (uint32_t)kgenome_cfg_shape_call(&fr.cfg.call[k]);
-			memset(&aq, 0, sizeof aq);
-			CKS(fc.n_blk >= fr.cfg.n_blk && fc.n_call >= calls, "SEED=%llu %s fn %llu early %u blk %u call, graph %u blk %u call", (unsigned long long)seed, name,
-			    (unsigned long long)fs.v[i].off, fc.n_blk, fc.n_call, fr.cfg.n_blk, calls);
-			CKS(!kgenome_cfg_anchor(&fr.cfg, &aq) || kgenome_cfg_anchor_counts(fc.n_blk, fc.n_call, &aq), "SEED=%llu %s fn %llu refused early, admitted by the graph",
-			    (unsigned long long)seed, name, (unsigned long long)fs.v[i].off);
-			kgenome_frame_release(&fr, NULL);
-		}
 		kgenome_funcs_free(&fs);
 		kgenome_funcs_free(&fs2);
 	}
@@ -665,11 +692,6 @@ static void t_hostile(void)
 	/* API edges */
 	CKS(kgenome_diag_walk_blocks(NULL) == NULL && kgenome_diag_walk_runs(NULL) == 0 && kgenome_diag_walk_capped(NULL) == 0, "walk API on NULL");
 	kgenome_diag_walk_free(NULL);
-	{
-		struct kgenome_frame_count fc;
-
-		CKS(!kgenome_frame_count(NULL, 0, 1, &fc) && !kgenome_frame_count(NULL, 0, 1, NULL), "frame_count NULL");
-	}
 }
 
 /* fntab_derive.c promote_jumps (the survivor of the decision-site mutation `own[case] == own[b]`): a block that a jump of the body AND a case of the body's own
@@ -705,6 +727,15 @@ static void t_derive_switch_case(void)
 	memset(&pt, 0, sizeof pt);
 	memset(&d, 0, sizeof d);
 	d.parts = &pt;
+	/* blocks the walk did not make have no owners: the table says so and lists nothing */
+	kgenome_fntab_blocks_derive(&g, &d);
+	CKS(d.fn.n == 0 && d.over && pt.n == 0, "derive before the ownership: %u functions, over %d", d.fn.n, d.over);
+	kgenome_fntab_list_free(&d.fn);
+	memset(&d, 0, sizeof d);
+	d.parts = &pt;
+	kgenome_fntab_blocks_own(&g, NULL);
+	CKS(g.fn_made && g.fn_status == KGENOME_OK && b[0].fn == 0 && b[1].fn == 0 && b[2].fn == 0, "OWNER: a case is its dispatcher's (%u %u %u)", b[0].fn, b[1].fn,
+	    b[2].fn);
 	kgenome_fntab_blocks_derive(&g, &d);
 	CKS(d.status == KGENOME_OK && d.fn.n == 1 && d.fn.v[0].off == 0 && pt.n == 2, "a case reached by a jump too: one function of three runs (%u functions, %u parts)",
 	    d.fn.n, pt.n);
@@ -716,8 +747,35 @@ static void t_derive_switch_case(void)
 	memset(&d, 0, sizeof d);
 	pt.n = 0;
 	d.parts = &pt;
+	kgenome_fntab_blocks_own(&g, NULL);
+	CKS(b[0].fn == 0 && b[1].fn == 1 && b[2].fn == 2, "OWNER: a tail-jumped block owns itself (%u %u %u)", b[0].fn, b[1].fn, b[2].fn);
 	kgenome_fntab_blocks_derive(&g, &d);
 	CKS(d.fn.n == 3 && (d.fn.v[2].source & KGENOME_FN_S_DERIVED_JUMP), "jumps only: every far block a tail-called function (%u)", d.fn.n);
+	/* the ownership's own working arrays on a ledger with no room: refused and said, every block without an owner, the table empty and cut */
+	{
+		struct kgenome_ledger lg0;
+
+		kgenome_ledger_init(&lg0, 1u);
+		kgenome_fntab_blocks_own(&g, &lg0);
+		CKS(g.fn_status == KGENOME_OVER_BUDGET && b[0].fn == KGENOME_CFG_NONE && b[1].fn == KGENOME_CFG_NONE && lg0.used == 0, "OWNER refused: status %d used %llu",
+		    (int)g.fn_status, (unsigned long long)lg0.used);
+		kgenome_fntab_list_free(&d.fn);
+		memset(&d, 0, sizeof d);
+		pt.n = 0;
+		d.parts = &pt;
+		kgenome_fntab_blocks_derive(&g, &d);
+		CKS(d.fn.n == 0 && d.over && d.status == KGENOME_OVER_BUDGET, "derive after a refused ownership: %u functions status %d", d.fn.n, (int)d.status);
+		kgenome_fntab_blocks_own(&g, NULL);     /* the rows below read the owners again */
+		/* the ownership's bound of promotion passes fired (fn_over): the table keeps what it has and says the cut */
+		kgenome_fntab_list_free(&d.fn);
+		memset(&d, 0, sizeof d);
+		pt.n = 0;
+		d.parts = &pt;
+		g.fn_over = 1;
+		kgenome_fntab_blocks_derive(&g, &d);
+		CKS(d.fn.n == 3 && d.over && d.status == KGENOME_OK, "derive after a cut ownership: %u functions over %d status %d", d.fn.n, d.over, (int)d.status);
+		g.fn_over = 0;
+	}
 	kgenome_fntab_list_free(&d.fn);
 	/* the derivation's working arrays are charged to the walk's ledger while they live (T1-D1's arrays, fixed 2026-11-30: plain malloc, charged to nothing):
 	 * a roomy ledger sees them and gets them back, the answer unchanged; a ledger with no room refuses them, said (over, OVER_BUDGET on both), nothing kept */
@@ -749,74 +807,54 @@ static void t_derive_switch_case(void)
 	free(pt.root);
 }
 
-/* frame.c over a function of SEVERAL RANGES (the survivors of the decision-site mutation in leaves() and ranges_of()): a jump between the ranges is not leaving,
- * one into the gap between them is; a range below the entry's end and one past the object are not read. Function 0: [0,5) `jmp 0x20`; its range 1 [0x20,0x28):
- * `jne 0x18; jmp 0; ret`; ranges [2,4) (inside range 0) and [0x1000,+4) (past the object) are skipped. Then the same bytes as a PE: `call; int3` exits there
- * (KGENOME_CFG_F_TRAP_EXITS, frame_make's PE rule). */
+/* THE FACTS OF A WALK FUNCTION'S EXITS (E17: the frame over a function of several ranges went with the frame; a function is the walk's blocks its entry owns, so a
+ * table's further ranges are not read and what was asserted of them is asserted of the walk's function). `jmp 0x20` at 0 into code nothing else names: the walk
+ * derives a function of its own at 0x20 (a tail jump), so function 0 is one block that leaves: it comes back (kgenome_diag_walk_fn_returns 1). `call 0x10; int3;
+ * nop; ret`: the int3 behind the call ends the flow (a trap), the nop and ret are no block of the function, which is one block; 0x10 is `ret`. */
+/* (E17) does the walk function at entry block `e` come back: the walk's facts over its blocks (kgenome_diag_walk_fn_graph's list) */
+static int ret_of(struct kgenome_diag_walk *wk, uint32_t e)
+{
+	uint32_t n = 0;
+	const uint32_t *fb = wk && e != KGENOME_CFG_NONE ? kgenome_diag_walk_fn_graph(wk, e, &n) : NULL;
+
+	return kgenome_diag_walk_fn_returns(wk, fb, n);
+}
+
+static struct kgenome_diag_walk *fact_walk(struct kgenome_obj *o, const uint8_t *code, uint64_t n)
+{
+	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+
+	memset(o, 0, sizeof *o);
+	o->format = KGENOME_FMT_NONE;   /* a payload: the walk reads it from its first byte (E14/E15) */
+	o->arch = KGENOME_ARCH_X86_64;
+	o->obj_size = n;
+	o->entry_off = 0;
+	CKS(wk && kgenome_diag_walk_ensure(wk, o, code, n, 1), "a payload walk with facts");
+	return wk;
+}
+
 static void t_frame_ranges(void)
 {
 	static uint8_t t[0x40];
-	struct kgenome_elf_info ei;
-	itab_elf(&ei);
-	struct kgenome_pe_info pi;
-	itab_pe(&pi);
 	struct kgenome_obj o;
-	struct kgenome_func v[1];
-	struct kgenome_func_range rng[3] = { { 2, 2, 0 }, { 0x20, 8, 0 }, { 0x1000, 4, 0 } };
-	uint32_t by[3] = { 0, 1, 2 };
-	struct kgenome_func_set fs;
-	struct kgenome_frame_src s;
-	struct kgenome_frame f;
-	uint32_t b, leaves = 0, first_leaves = 0;
+	struct kgenome_diag_walk *wk;
+	uint32_t n = 0;
 
 	memset(t, 0xcc, sizeof t);
 	memcpy(t, "\xe9\x1b\x00\x00\x00", 5);
 	memcpy(t + 0x20, "\x75\xf6\xe9\xd9\xff\xff\xff\xc3", 8);
-	memset(&ei, 0, sizeof ei); itab_elf(&ei);
-	ei.elf_data = 1;
-	memset(&o, 0, sizeof o);
-	o.format = KGENOME_FMT_ELF;
-	o.arch = KGENOME_ARCH_X86_64;
-	o.obj_size = sizeof t;
-	o.file_header = &ei;
-	memset(v, 0, sizeof v);
-	v[0].off = 0;
-	v[0].len = 5;
-	memset(&fs, 0, sizeof fs);
-	fs.v = v;
-	fs.n = 1;
-	fs.rng = rng;
-	fs.rng_by_fn = by;
-	fs.n_rng = 3;
-	memset(&s, 0, sizeof s);
-	s.obj = &o;
-	s.base = t;
-	s.size = sizeof t;
-	s.fs = &fs;
-	s.facts = 1;
-	CKS(kgenome_frame_make(&s, 0, 5, 0, &f) == KGENOME_FRAME_OK && f.ranges == 2 && f.len == 0x28 && f.n_insn == 4, "two ranges read: ranges %u len %llu n %u",
-	    f.ranges, (unsigned long long)f.len, f.n_insn);
-	for (b = 0; f.bits && b < f.cfg.n_all; b++) {
-		leaves += !!(f.bits[b] & KGENOME_FRAME_B_LEAVES);
-		if (f.cfg.b[b].first == 0)
-			first_leaves = !!(f.bits[b] & KGENOME_FRAME_B_LEAVES);
-	}
-	CKS(f.bits && leaves == 1 && !first_leaves, "the jump between the ranges stays, the one into the gap leaves (%u leaving, first %u)", leaves, first_leaves);
-	kgenome_frame_release(&f, NULL);
-	/* as a PE: `call 0x10; int3; nop; ret` - the int3 behind the call ends the flow, the nop and ret are a block nothing reaches; an ELF's code goes on */
+	wk = fact_walk(&o, t, sizeof t);
+	CKS(kgenome_diag_walk_fn_of(wk, 0) == 0 && kgenome_diag_walk_fn_graph(wk, 0, &n) && n == 1u, "the tail jump: function 0 is one block (%u)", n);
+	CKS(ret_of(wk, 0) == 1, "the tail jump leaves: the function comes back");
+	kgenome_diag_walk_free(wk);
 	memset(t, 0xcc, sizeof t);
 	memcpy(t, "\xe8\x0b\x00\x00\x00\xcc\x90\xc3", 8);
 	t[0x10] = 0xc3;
-	memset(&pi, 0, sizeof pi); itab_pe(&pi);
-	o.format = KGENOME_FMT_PE;
-	o.file_header = &pi;
-	s.fs = NULL;
-	CKS(kgenome_frame_make(&s, 0, 8, 0, &f) == KGENOME_FRAME_OK && f.cfg.n_blk == 1 && f.cfg.n_all == 2, "PE: the int3 after a call is the exit (%u blocks)", f.cfg.n_all);
-	kgenome_frame_release(&f, NULL);
-	o.format = KGENOME_FMT_ELF;
-	o.file_header = &ei;
-	CKS(kgenome_frame_make(&s, 0, 8, 0, &f) == KGENOME_FRAME_OK && f.cfg.n_all == 1, "ELF: the same int3 does not end the block (%u blocks)", f.cfg.n_all);
-	kgenome_frame_release(&f, NULL);
+	wk = fact_walk(&o, t, sizeof t);
+	n = 0;
+	CKS(kgenome_diag_walk_fn_graph(wk, 0, &n) && n == 1u, "call; int3: the trap ends the flow, one block (%u)", n);
+	CKS(ret_of(wk, 0) == 0, "call; int3: no ret, no exit, the last instruction is not a call: it does not come back");
+	kgenome_diag_walk_free(wk);
 }
 
 /* THE WALK'S RECORDS PAST ONE CHUNK (M1 + M6, 2026-12-01): the records are kept in read order packed against the record before (offset and delta dropped

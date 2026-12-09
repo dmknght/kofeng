@@ -90,6 +90,11 @@ uint32_t sx_regions_of_all(const struct kof_obj_ctx *ctx)
  *
  * Still gated on `wanted`, so the block is not built for an object no module
  * asks about - which is nearly all of them.
+ *
+ * STEP 2 READ AT STEP 1 (fix_pipe 8b): the symbol block is made from the object's tables (step 2), and this runs in FACTS, for the prefilter of
+ * DETECT; the block's builder asks the latched tables first (oc_syms_build), so they are made here when a loaded rule wants a SYM region.
+ * TODO(owner): a SYM rule in DETECT is the case where step 1 is not enough (owner 2026-12-06: open, "xác định data như nào là đủ"). Default kept:
+ * the block is built when FACTS asks. Alternative: SYM rules run after step 2 (output may move).
  */
 uint32_t sx_sym_halves_present(const struct kof_obj_ctx *ctx,
 				   uint32_t wanted)
@@ -197,7 +202,7 @@ uint32_t sx_declared_resolve_scan(const struct kof_obj_ctx *ctx,
 /* An ELF's or a PE's description is a PACK (kgenome_*_info_pack): the view and its tables in one block, which is the source's. The view is that
  * block read in place - the header is copied into the scanner's view buffer, the tables are NOT: its pointers point into the source's block, which
  * outlives the object's scan, and nothing writes through them. */
-static int inherit_binary(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const struct kof_src_desc *d, const struct kof_parser *p)
+static int inherit_binary(struct kof_scanner *sc, const struct kof_scan_routine *r, const struct kof_src_desc *d, const struct kof_parser *p)
 {
 	void *v = sc->cache.view[d->fmt];
 	int ok;
@@ -211,8 +216,7 @@ static int inherit_binary(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const
 		}
 	}
 	memset(v, 0, p->view_size);     /* a block the last object left was given back with it (sx_views_release) */
-	ok = d->fmt == KOF_FMT_PE ? kgenome_pe_info_unpack(&((struct kof_pe_view *)v)->info, d->info, d->info_len)
-				  : kgenome_elf_info_unpack(&((struct kof_elf_view *)v)->info, d->info, d->info_len);
+	ok = r->inherit(v, d->info, d->info_len);
 	if (!ok) {
 		OC_LIMIT(sc, "image description is not a pack, the object stays raw");
 		return 0;
@@ -224,14 +228,16 @@ int sx_inherit_image(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 {
 	const struct kof_src_desc *d = kof_src_desc_of(sc->cur.src);
 	const struct kof_parser *p;
+	const struct kof_scan_routine *r;
 
 	if (!d || d->fmt >= KOF_TARGET_COUNT)
 		return 0;
 	p = kof_parser_of(d->fmt);
 	if (!p)
 		return 0;
-	if (d->fmt == KOF_FMT_ELF || d->fmt == KOF_FMT_PE) {
-		if (!inherit_binary(sc, ctx, d, p))
+	r = sx_routine_of(d->fmt);
+	if (r) {
+		if (!inherit_binary(sc, r, d, p))
 			return 0;
 	} else {
 		/* A view of flat fields (a script island's) is its description's bytes. A container's view owns tables and holds pointers: it cannot
@@ -656,8 +662,10 @@ void sx_dense_code_unread(struct kof_scanner *sc,
 /*
  * WHICH BYTES OF THIS OBJECT BELONG TO THE STATIC LIBRARY - ASKED ONCE, HERE.
  *
- * Beside the parse, because that is what it needs and because every consumer
- * of the answer runs after it: the normaliser leaves these bytes out of the
+ * At step 2 (oc_contents, after the unpack call), because it reads the object's symbol records (step 2's tables), and ONCE PER OBJECT (latch
+ * KOF_OL_LIB): sc->cur is overwritten for each object and not wiped, so a reader that ran before step 2 read the LAST object's spans (fix_pipe 8b,
+ * tests/unit/step_order.c: the similarity feed of an OPEN module that declares blocks, sx_feed_cut). Such a reader asks this first now.
+ * Every other consumer runs after step 2: the normaliser leaves these bytes out of the
  * view, the block builder puts a block on the library side of enum
  * kgenome_mutation_side when it lands in one, and both used to work it out for
  * themselves. See kof_scanner.cur.lib.
@@ -676,9 +684,14 @@ void sx_dense_code_unread(struct kof_scanner *sc,
  * covers and nothing between symbols - is asked always.
  */
 
-void sx_lib_facts(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
+void sx_lib_facts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		      kof_buf buf)
 {
+	const struct kof_scan_routine *r;
+
+	if (sc->obj.latch[KOF_OL_LIB])
+		return;
+	sc->obj.latch[KOF_OL_LIB] = 1;
 	sc->cur.lib.n = 0;
 	sc->cur.lib_ok = 0;
 	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE) {
@@ -719,12 +732,11 @@ void sx_lib_facts(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		sc->cur.lib_ok = sc->cur.lib.n != 0;
 		return;
 	}
-	if (!ctx || ctx->format != KOF_FMT_ELF || !ctx->file_header)
+	r = ctx ? sx_routine_of(ctx->format) : NULL;
+	if (!r || !r->lib_facts || !ctx->file_header)
 		return;
 	if (!buf.p || !buf.n)
 		return;
-	/* Which tier the object needs is the object's question, answered in one
-	 * place - see kgenome_true_find_object. */
-	kgenome_true_find_object(buf, kof_elf(ctx), &sc->cur.lib);
-	sc->cur.lib_ok = 1;
+	KOF_TRACE("[routine] fmt %s -> its routine's lib_facts (%llu bytes)\n", kof_format_name(ctx->format), (unsigned long long)buf.n);
+	r->lib_facts(sc, ctx, buf);
 }

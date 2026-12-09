@@ -553,80 +553,6 @@ static void c_debug(const struct kof_obj_ctx *ctx, uint32_t name_id, uint64_t va
 }
 
 /*
- * ONE RUN OF CODE FOR THE XREF SWEEP: where its bytes are in the file, how many
- * of them there are, and the address the first one is mapped at.
- */
-struct xref_run {
-	uint64_t at, have, va;
-};
-
-/*
- * THE CODE THE XREF SWEEP READS, as runs; returns how many.
- *
- * THE LINKER'S VIEW (the section table) IS KEPT HERE, AND ONLY HERE, because the
- * sweep's answers depend on how the code is cut into runs and not only on which
- * bytes are in them: a run is where the register map starts empty, where a
- * region starts, and a section is what the budget in c_data_xref is ordered by.
- * MEASURED over 1100 x86 ELF files with the whole PT_LOAD+PF_X segment as the
- * one run, 311 of the 317 files the section sweep read completely came back with
- * different answers (USER and the region flags move with the region cut). The
- * instructions inside a run are not this function's business: they come from
- * kgenome_diag_code_run, the one reader every walk of the code shares, so the cut is
- * the only thing this sweep chooses for itself.
- *
- * THE LOADER'S VIEW WHEN THERE ARE NO EXECUTABLE SECTIONS - an object with no
- * section table, or one whose table marks nothing executable: a
- * stripped-to-the-bone payload, a packer's output, a forged header that hides
- * the code from a reader of sections. That was answered "nothing refers to it"
- * with the code never read, while every other walk of the engine read it from
- * the segments. The runs are kgenome_diag_code_range's - the one definition of the
- * code ranges of an ELF: PT_LOAD with PF_X, started after the ELF and program
- * headers when the segment holds them.
- *
- * NOT kgenome_diag_walk_range, which also moves the start to the entry point when
- * the sections give none. MEASURED over the 96 sectionless x86 ELF files here,
- * 44 give different answers with it, and the reason is the budget, not the
- * code: this sweep counts its eight kilobytes from the start of the run, so a
- * start at the entry reads the bytes after it and reports "complete" (cut = 0)
- * for code before it that was never read. From the headers it reads the front
- * and says PARTIAL when it stopped short, which is the honest answer.
- */
-static uint32_t xref_runs(const struct kgenome_elf_info *e, uint64_t size,
-			  struct xref_run *r)
-{
-	uint32_t i, n = 0;
-
-	for (i = 0; i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
-		const struct kgenome_elf_sec *sec = &e->sec[i];
-		uint64_t have, at;
-
-		if (!kgenome_elf_sec_is_code(sec))
-			continue;               /* PROGBITS, executable */
-		have = kgenome_elf_sec_extent(sec, size, &at);
-		if (!have)
-			continue;
-		r[n].at = at;
-		r[n].have = have;
-		r[n].va = sec->mem_addr;
-		n++;
-	}
-	if (n)
-		return n;
-	for (i = 0; i < e->seg_count && i < KGENOME_ELF_MAX_SEGMENTS &&
-		    n < KGENOME_ELF_MAX_SECTIONS; i++) {
-		uint64_t at = 0, have = kgenome_diag_code_range(e, i, size, &at);
-
-		if (!have)
-			continue;
-		r[n].at = at;
-		r[n].have = have;
-		r[n].va = e->seg[i].mem_addr + (at - e->seg[i].file_off);
-		n++;
-	}
-	return n;
-}
-
-/*
  * WHAT THE CODE DOES WITH ONE DATA ADDRESS.
  *
  * The sweep is over the EXECUTABLE sections only, and it is one sweep for the
@@ -639,6 +565,8 @@ static uint32_t xref_runs(const struct kgenome_elf_info *e, uint64_t size,
  * decoder is an x86 decoder. Any other object answers zero, which a rule reads
  * as "nothing known" rather than "not used" - see KGENOME_XREF_PARTIAL.
  */
+/* KNOWN DEFECT PIPE-17 (2026-12-06, M) [sev L]: c_data_xref is the content slot data_xref (kof_data_xref), which no module in bases/ calls; only tests/unit/api_engine_slots.c.
+ * Trigger: none. Effect: an ABI slot kept for no module. Reproducer: grep -rn kof_data_xref bases tests. Fix: retire with the next ABI move (owner). */
 static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
 			    uint64_t size)
 {
@@ -646,8 +574,7 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
 	uint32_t f;
 
 	if (!sc->obj.latch[KOF_OL_USE]) {
-		const struct kgenome_elf_info *e = ctx->file_header;
-		uint32_t i;
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
 
 		sc->obj.latch[KOF_OL_USE] = 1;
 		kof_prod_ran(sc, KOF_PROD_USE);
@@ -662,182 +589,8 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
 		 * every candidate on every non-x86 file, silently, and the
 		 * shellcode finder did exactly that for one build.
 		 */
-		if (ctx->format != KOF_FMT_ELF || !e ||
-		    (ctx->arch != KGENOME_ARCH_X86 && ctx->arch != KGENOME_ARCH_X86_64))
+		if (!r || !r->use_map || !ctx->file_header || !r->use_map(sc, ctx))
 			return KGENOME_XREF_PARTIAL;
-		/*
-		 * EVERY executable section, under ONE budget.
-		 *
-		 * Not the first one: the first executable section of an
-		 * ordinary ELF is .init, twenty three bytes that name no
-		 * variable, and stopping there answered "nothing is called"
-		 * for every file. The budget is what bounds the work, and it
-		 * is a total rather than a per-section limit so that a file
-		 * with many small executable sections costs the same as one
-		 * with a single large one.
-		 */
-		{
-			uint32_t left = KGENOME_XREF_MAX, pass, nrun;
-			uint64_t biggest = 0, total = 0;
-			struct xref_run run[KGENOME_ELF_MAX_SECTIONS];
-			kof_buf b = kof_src_buf(sc->cur.src);
-
-			/*
-			 * THE RUNS ARE DECIDED ONCE, here, and the three
-			 * questions below - which is biggest, what is swept,
-			 * how much exists - read the same table. They used to
-			 * walk the section table three times with the same
-			 * clip, which is three chances to disagree.
-			 *
-			 * THE SIZE THAT IS THERE, not the size that is claimed
-			 * (see xref_runs).
-			 */
-			nrun = xref_runs(e, b.n, run);
-			for (i = 0; i < nrun; i++) {
-				if (run[i].have > biggest)
-					biggest = run[i].have;
-				total += run[i].have;
-			}
-
-			sc->obj.diag.use = kgenome_xref_new();
-			/*
-			 * WHAT THE COMPILER PUT THERE, from the ELF's own
-			 * structure and not from symbols - the files this has
-			 * to work on are stripped.
-			 *
-			 *   the start points              _start, DT_INIT,
-			 *   (kgenome_elf_info.starts)     the preinit and init
-			 *                                 arrays (frame_dummy)
-			 *   .fini_array                   __do_global_dtors_aux
-			 *   every executable section the
-			 *   entry is not in (flags, no name) .init .fini .plt
-			 *
-			 * What those regions call is startup as well, resolved
-			 * inside the map - which is the only way the tm_clones
-			 * pair is ever found, since nothing names them.
-			 */
-			/* the declared bit 0 of an ARM Thumb pointer put back: the map was always handed the pointer as written */
-			for (i = 0; sc->obj.diag.use && i < e->starts.n && i < KGENOME_STARTS_MAX; i++)
-				kgenome_xref_startup(sc->obj.diag.use, e->starts.v[i].at | e->starts.v[i].thumb);
-			for (i = 0; sc->obj.diag.use && i < e->sec_count &&
-				    i < KGENOME_ELF_MAX_SECTIONS; i++) {
-				const struct kgenome_elf_sec *sec = &e->sec[i];
-				uint32_t w = ctx->arch == KGENOME_ARCH_X86 ? 4u : 8u;
-				uint64_t k, have;
-
-				if (kgenome_elf_sec_is_stub(e, i))
-					kgenome_xref_startup(sc->obj.diag.use, sec->mem_addr);
-				if (sec->type != 15u)
-					continue;   /* FINI_ARRAY: the init arrays are start points, above */
-				/*
-				 * THE LOOP'S LENGTH IS THE OBJECT'S, NOT THE
-				 * SECTION HEADER'S.
-				 *
-				 * sh_size is a 64-bit field the file chooses,
-				 * and running to it turned one forged section
-				 * header into a scan that never returns: a
-				 * .init_array declaring 0x7000000000000000
-				 * asks for 2^60 turns, each reading bytes the
-				 * object does not hold and recording a zero
-				 * that the map discards. Nothing faults, so
-				 * nothing reports - the scan simply stops
-				 * coming back, on a file that is otherwise an
-				 * ordinary binary.
-				 *
-				 * Clipped rather than refused, the way every
-				 * other length out of a header is handled
-				 * here: a truncated .init_array still names
-				 * the constructors it does hold.
-				 */
-				have = kof_clip_len(b.n, sec->file_off,
-						    sec->file_size);
-				/*
-				 * AND THE READS ARE THE BUFFER'S. Eight c_rd8
-				 * calls and eight shifts per entry, each one
-				 * re-deriving the match context and re-doing
-				 * the bounds arithmetic, where kof_rd_u64 is
-				 * the same check once - the accessor every
-				 * other reader in this engine uses.
-				 */
-				/* KNOWN DEFECT KIND-D4 (2026-11-23, R) [sev M]: c_data_xref's raw .fini_array read takes the word width from the architecture
-				 * (4 only for x86) and little-endian always, so a 32-bit ARM/MIPS or a big-endian ELF hands the map wrong addresses.
-				 * Trigger: an ELF32 ARM or a big-endian MIPS object with a .fini_array. Effect: destructors are not named startup, junk is.
-				 * Reproducer: none built (the map is internal). Fix: read the array through the lib's one reader of the loader tables
-				 * (kgenome_elf_loader_arrays, mask FINI), shared with range_facts.c's startup_elf, which reads class and byte order right. */
-				for (k = 0; k + w <= have; k += w) {
-					uint64_t v = 0;
-					uint32_t v32 = 0;
-
-					if (w == 8u) {
-						if (!kof_rd_u64(b, sec->file_off
-								+ k, 0, &v))
-							break;
-					} else {
-						if (!kof_rd_u32(b, sec->file_off
-								+ k, 0, &v32))
-							break;
-						v = v32;
-					}
-					/*
-					 * The table is 64 entries and an
-					 * .init_array can declare more than
-					 * the object has room for; past full,
-					 * every further turn records nothing.
-					 */
-					if (!kgenome_xref_startup(sc->obj.diag.use, v))
-						break;
-				}
-			}
-			/*
-			 * LARGEST SECTION FIRST, and the budget is why.
-			 *
-			 * Section table order puts .init, .plt, .plt.got and
-			 * .plt.sec ahead of .text, and those are stubs that name
-			 * no variable. Sweeping them first spends the budget on
-			 * them: measured over 4940 ELF files in one lab, .text
-			 * was left NOTHING in 56 of them and was cut short in
-			 * another 466 - a tenth of the corpus analysed wrongly,
-			 * and silently, because the answer for an address in an
-			 * unswept section is "nothing refers to it".
-			 *
-			 * By size and not by the name ".text", because the name
-			 * is a convention and the size is the thing that
-			 * matters: whatever holds the most code is where the
-			 * code is.
-			 */
-			for (pass = 0; sc->obj.diag.use && left && pass < 2; pass++)
-			for (i = 0; sc->obj.diag.use && left && i < nrun; i++) {
-				uint32_t n;
-				struct kgenome_obj gobj;
-				int big = run[i].have >= biggest;
-
-				if ((pass == 0) != (big != 0))
-					continue;
-				n = run[i].have < left ? (uint32_t)run[i].have
-						       : left;
-				/*
-				 * The instructions come from the shared reader:
-				 * the object's trace where the diagnose walk made
-				 * one and still holds it, the one decoder
-				 * otherwise. Same answer either way.
-				 */
-				kgenome_xref_begin(sc->obj.diag.use, ctx->arch);
-				kof_genome_obj(ctx, &gobj);
-				kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
-					.wk = sc->obj.diag.walk, .obj = &gobj, .base = b.p, .size = b.n,
-					.off = run[i].at, .n = n, .va = run[i].va,
-					.fn = kgenome_xref_feed, .user = sc->obj.diag.use });
-				left -= n;
-				if (n < run[i].have)
-					sc->obj.diag.use_cut = 1;
-			}
-			/* The budget is a total, so the sweep was cut exactly when the
-			 * executable bytes the object holds exceed it: a run swept in
-			 * part leaves n < have, one never reached leaves nothing
-			 * behind to compare, and the total says both. */
-			if (total > KGENOME_XREF_MAX)
-				sc->obj.diag.use_cut = 1;
-		}
 	}
 	if (!sc->obj.diag.use)
 		return KGENOME_XREF_PARTIAL;
@@ -995,6 +748,9 @@ static uint32_t c_region_entropy(const struct kof_obj_ctx *ctx, uint32_t mask)
  * exactly the old cost, and a replacement policy that needs its own bookkeeping
  * would spend on every hit what it saves on rare misses.
  */
+/* KNOWN DEFECT PIPE-12 (2026-12-06, R) [sev L]: entropy is computed here (memo), in kofmeta's cache and in the emulator gate; sx_dense_code_unread asks through this slot.
+ * Trigger: a PE with a metadata entropy leaf and the emulator gate. Effect: one section's entropy computed more than once (overlap at runtime is Inference).
+ * Reproducer: none (read). Fix: one memo per object read by all. */
 static uint32_t c_entropy_at(const struct kof_obj_ctx *ctx, uint64_t off,
 			     uint64_t len)
 {
@@ -1081,12 +837,12 @@ static int c_dis_next(const struct kof_obj_ctx *ctx, struct kgenome_cell_insn *o
 	kof_buf b = oc_mc(ctx)->data;
 
 	struct kgenome_cell_space sp;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 
 	if (!sc || !out || !b.p)
 		return 0;
-	kof_genome_obj(ctx, &gobj);
-	kgenome_cell_space_init(&sp, &gobj, b.p, b.n);
+	gobj = &(ctx)->obj;
+	kgenome_cell_space_init(&sp, gobj, b.p, b.n);
 	/* A module walking code reads what the walk already decoded, when it holds this object's. */
 	kgenome_diag_walk_hold(&sp, sc->obj.diag.walk);
 	return kgenome_cell_next(&sc->cur.cell, &sp, out);

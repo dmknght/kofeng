@@ -162,13 +162,13 @@ static struct kgenome_diag_scan *scan_budget(unsigned n_fillers, const struct kg
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) && pl[i].parse &&
 		    pl[i].parse(buf, view, &ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 			struct kgenome_diag_inputs in;
 
 			memset(&in, 0, sizeof in);
 			in.budget = b;
-			kof_genome_obj(&ctx, &gobj);
-			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(&gobj, img, len,
+			gobj = &(&ctx)->obj;
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(gobj, img, len,
 							     KGENOME_DIAG_RUN_SYSCALL, &in);
 			view_rel(&ctx, view);
 			return r_;
@@ -223,15 +223,14 @@ static void tiny_budget(void)
 	memset(&b, 0, sizeof b);
 	/* FLIP 2026-12-01 (M6 of fix_t1fix: the walk's bitmap of reached starts is charged to the scan's ledger, as the walk's other memory is): the allowance is
 	 * the first block of 64 nodes and 1 KiB for what the walk holds after it is made (425 bytes for this object); with 64 nodes alone no node fitted */
-	b.max_bytes = 64u * sizeof(struct kgenome_diag_hit) + 1024u;
+	/* FLIP E14 (2026-12-08): the sweep reads the walk's blocks and nothing else (the linear decode beside the walk is gone), and the walk is made
+	 * first, its descent's allowance being what the ledger has left: a small allowance now cuts the WALK (OVER_BUDGET, the code it did not read is not
+	 * swept) before the node store is ever full. So this row is the walk's cut: 64 nodes and 64 KiB keep a part of the 303 nodes (128, M), say
+	 * OVER_BUDGET, and stay inside the allowance. (It was: the node store refused past 64 with 1 KiB of room, the rest decoded linearly.) */
+	b.max_bytes = 64u * sizeof(struct kgenome_diag_hit) + 65536u;
 	s = scan_budget(300, &b);
 	CK(s != NULL);
-	{
-		struct kgenome_diag_drops dr;
-
-		kgenome_diag_scan_drops(s, &dr);
-		CK(dr.refused > 0u && kgenome_diag_scan_count(s) + dr.unlinked + dr.nocap == 64u);
-	}
+	CK(kgenome_diag_scan_count(s) > 0u && kgenome_diag_scan_count(s) < 303u);
 	CK(kgenome_diag_scan_status(s) == KGENOME_OVER_BUDGET);
 	{
 		uint64_t peak = 0, used = kgenome_diag_scan_bytes(s, &peak);

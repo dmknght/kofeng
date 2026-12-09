@@ -20,37 +20,23 @@
  * reachable blocks and the calls, at least 4 (owner, 2026-11-30, measured): see KGENOME_CFG_ANCHOR_MIN below for the
  * numbers and cfg_anchor.c for the decision.
  *
- * ONE BUILDER. The blocks of a function used to be made by the lineage solver only (diag_lineage_solve.c) and
- * stored as addresses that every graph walk re-resolved by binary search. Both now read this: successors are
- * block INDICES, resolved once (rule 5), and the lineage's blocks ARE these blocks (rule 10).
- *
- * WHAT THE CALLER GIVES. The instructions, DECODED ONCE by the caller (no decode here), in increasing address
- * order, with the extent [va_lo, va_hi) of the function. A branch whose target is not an instruction of the
- * array is a way OUT of the function (a tail call): it is no edge. A call is never an edge or a block end.
- * x86 `rep`, `cmov`, `setcc` and `call` have no rule: they do not split a block.
- *
- * WHAT IS IN THE GRAPH. EVERY block of the array is made (`n_all`, the lineage seeds unreached code), and each
- * carries `reach`: reachable from the entry along edges. The signature, the degrees, `n_blk` and `n_edge` count
- * REACHABLE blocks only (padding, literal pools and code reached only through a jump table are not the
- * function's shape: ARM Gafgyt exact recall .35 -> .71, M).
+ * ONE CUTTER (E19, 2026-12-08; owner: "block chỉ cắt 1 lần qua walk, dispatch theo cut"). The blocks are cut once, by the object's walk
+ * (kgenome_cfg_obj_build, cfg_obj.c, below); the graph of a function is the blocks it owns laid out (kgenome_cfg_of_obj, cfg_build.c).
+ * kgenome_cfg_build, which cut a function again from a caller-made instruction array (with its own jump-table reader through a caller's
+ * `switch_src`, a callee callback and `site` marks), is deleted with its request. What the walk never reaches is no block (owner D3), so
+ * the layout's n_all is n_blk; `reach`, degrees and the calls are the layout's (graph_finish). Successors are block INDICES (rule 5).
  *
  * MEMORY IS THE CALLER'S: every allocation goes through `struct kgenome_cfg_mem` (the engine charges its scan
  * ledger there; NULL callbacks mean malloc/free). A refusal is a status, never a crash and never a leak: the
  * product built so far is released and the status says NOMEM. `budget->max_bytes` (0 or no budget: none)
  * bounds what one call may hold; over it the call allocates nothing and says OVER_BUDGET - "cannot say", not
- * "no blocks" (rule 4). Time is linear in the instructions (and n log n nowhere): there is no cap on blocks.
+ * "no blocks" (rule 4). There is no cap on blocks.
  *
  * THREADS. No writable global state; a call touches only what it is handed.
  *
- * REACH_INDIRECT (owner work package, 2026-11-04, cfg_build.c): an indirect `jmp` - through a register or a
- * `[base+index*scale+disp]` memory operand - is resolved against a switch/jump table when the caller supplies
- * `req->switch_src` (cfg_build.c's own comment has the five-step algorithm and its named limits). Resolved, it is
- * KGENOME_CFG_T_SWITCH with its N targets in the auxiliary array `switch_tgt[]` (kgenome_cfg_block.switch_first/n_switch),
- * read like `call[]` and NEVER folded into `succ[2]`/`reach`/`n_blk`/`n_edge`: this keeps the WHAT IS IN THE GRAPH
- * paragraph above (and cfg_sign.c's measured WL signature) completely unchanged for every existing caller, because
- * `switch_src` is NULL for all of them today - the feature is strictly additive and opt-in, never a default. The one
- * caller `switch_src` exists for is fntab_reach.c's REACH_INDIRECT gap (its own header comment): a lower-bound reach
- * walk that wants the table's real edges to size a function's extent, NOT the similarity signature.
+ * REACH_INDIRECT: an indirect `jmp` the walk resolved against its jump table (Q_SWITCH, cfg_switch.c) is KGENOME_CFG_T_SWITCH with its
+ * targets in the auxiliary array `switch_tgt[]` (kgenome_cfg_block.switch_first/n_switch), read like `call[]` and NEVER folded into
+ * `succ[2]`/`reach`/`n_blk`/`n_edge`: code reached only through a jump table is not the function's shape (cfg_sign.c's measured WL signature).
  */
 #ifndef KGENOME_CFG_H
 #define KGENOME_CFG_H
@@ -130,10 +116,9 @@
 
 /*
  * REACH_INDIRECT (owner work package, 2026-11-04): the cost cap on how many jump-table entries ONE switch site reads when no
- * `cmp`/`sub` against an immediate bounds the index (step 3 of kgenome_cfg_switch_resolve, cfg_build.c). This is a cap on
- * COST, never a claimed true table size (rule 4): a site that reads exactly this many valid entries sets
- * kgenome_cfg_block.switch_capped, which says "more cases may exist, unread" rather than silently treating the cap as the
- * table's end. A found `cmp`/`sub` bound (the common case: the compiler's own bounds check) is used exactly and is not
+ * `cmp`/`sub` against an immediate bounds the index (the walk's reader, cfg_switch.c). This is a cap on COST, never a claimed
+ * true table size (rule 4): a site that reads exactly this many valid entries is counted in kgenome_cfg_obj.n_sw_capped, which
+ * says "more cases may exist, unread" rather than silently treating the cap as the table's end. A found `cmp`/`sub` bound (the common case: the compiler's own bounds check) is used exactly and is not
  * clamped by this number when it is smaller; a bound LARGER than this cap is itself clamped here (named limit: a hostile
  * or obfuscated bounds check cannot make one call read without end).
  */
@@ -141,12 +126,10 @@
 
 /* How a block ends. EXIT: ret, iret, a trap, an indirect or far jump, a jump out of the extent. A conditional exit
  * (an ARM conditional return, a conditional jump out of the extent) keeps its fall-through and is FALL.
- * SWITCH (REACH_INDIRECT): an indirect jmp that kgenome_cfg_build resolved against a caller-supplied `switch_src` (cfg_req.switch_src)
- * into one or more real targets - the auxiliary array `kgenome_cfg.switch_tgt[block.switch_first .. +block.n_switch)`, instruction
- * INDICES exactly like `kgenome_cfg_call.insn` (never block indices: resolution runs before blocks are finalised, mirroring how
- * `call[]` is a fact beside the block and not inside `succ[2]`, cfg_build.c). It is NEVER produced when `switch_src` is NULL (every
- * existing caller: lineage, codenotes, cfgview, kofexaminer --blocks): an indirect jmp that cannot or was not asked to be resolved
- * stays EXIT exactly as before - this is the one and only behaviour change gate, and it is additive. `succ[0]`/`succ[1]` of a SWITCH
+ * SWITCH (REACH_INDIRECT): an indirect jmp the walk resolved against its jump table (kgenome_cfg_obj_build with Q_SWITCH, cfg_switch.c)
+ * into one or more targets of the function - the auxiliary array `kgenome_cfg.switch_tgt[block.switch_first .. +block.n_switch)`,
+ * instruction INDICES exactly like `kgenome_cfg_call.insn` (a fact beside the block, not inside `succ[2]`). A walk that did not ask
+ * for tables (no Q_SWITCH), or a table it could not read, leaves the jump EXIT. `succ[0]`/`succ[1]` of a SWITCH
  * block stay KGENOME_CFG_NONE and `out_deg` 0: switch edges are NOT folded into `reach`/`n_blk`/`n_edge`/`in_deg` or the WL signature's
  * message passing (cfg_sign.c is unchanged and untouched by this work package) - the measured decision that code reached only through
  * a jump table is not part of a function's structural shape (ARM Gafgyt .35 -> .71, above) stays exactly as it was; `switch_tgt[]` is
@@ -163,9 +146,9 @@ enum kgenome_cfg_term {
 /*
  * WHAT A CALL (OR A SYSTEM CALL) IS, as a fact the graph carries and never interprets. The lib knows an instruction's class and flags
  * (a call, an indirect call, a syscall instruction); WHAT is called - an import's name, a local function, a syscall number - is the
- * caller's knowledge (the call-name table, the codemap, the function table), so the caller hands it in through
- * `kgenome_cfg_req.callee` as an opaque 64-bit identity and a kind, once per call instruction of a REACHABLE block. 0 is "unresolved".
- * The lib stores it in `kgenome_cfg.call` and the second signature (policy CALLEES) scores it; the structural label never reads it.
+ * caller's knowledge (the call-name table, the codemap, the function table): a caller writes it on `kgenome_cfg.call` as an opaque
+ * 64-bit identity (and may set the kind); 0 is "unresolved", what the layout leaves. The second signature (policy CALLEES) scores it;
+ * the structural label never reads it. (E19: the per-call callback went with kgenome_cfg_build; no engine caller writes an identity.)
  */
 enum kgenome_cfg_call_kind {
 	KGENOME_CFG_CK_NONE = 0,
@@ -191,12 +174,9 @@ struct kgenome_cfg_block {
 	uint32_t call_first;            /* its calls and system calls are kgenome_cfg.call[call_first .. call_first + n_call) (reachable blocks only) */
 	uint32_t n_call;                /* how many: no cap */
 	/*
-	 * REACH_INDIRECT: valid only when `term == KGENOME_CFG_T_SWITCH` (always 0/0 otherwise, including every build where `switch_src` was NULL).
-	 * Its resolved targets are kgenome_cfg.switch_tgt[switch_first .. switch_first + n_switch), INSTRUCTION indices (as kgenome_cfg_call.insn is),
-	 * not block indices - resolution runs before blocks exist. `switch_capped` says resolution stopped because it reached
-	 * KGENOME_CFG_SWITCH_MAX_CASES (or a found cmp/sub bound larger than it) while every entry read so far was valid: more cases may be unread
-	 * (rule 4, report a cap, never claim "this is all of them"). It is 0 when resolution stopped on the first invalid entry (a callback refusal, an
-	 * entry outside [va_lo, va_hi), or an entry that does not land on a decoded instruction) - the ordinary, expected end of a real table.
+	 * REACH_INDIRECT: valid only when `term == KGENOME_CFG_T_SWITCH` (always 0/0 otherwise). Its resolved targets are
+	 * kgenome_cfg.switch_tgt[switch_first .. switch_first + n_switch), INSTRUCTION indices (as kgenome_cfg_call.insn is). `switch_capped` is never
+	 * set since E19 (the deleted cutter's): the walk counts a capped table in kgenome_cfg_obj.n_sw_capped.
 	 */
 	uint32_t switch_first;
 	uint32_t n_switch;
@@ -208,7 +188,7 @@ struct kgenome_cfg_block {
 	uint8_t  term;                  /* enum kgenome_cfg_term */
 	uint8_t  reach;                 /* 1: reachable from block 0 */
 	uint8_t  call_kinds;            /* bit (1 << kind) for every kind among its calls */
-	uint8_t  switch_capped;         /* REACH_INDIRECT: 1 = resolution stopped at the cost cap, not at an invalid entry (see above) */
+	uint8_t  switch_capped;         /* never set since E19 (see above); kept: the record's layout */
 };
 
 /* The caller's allocator. NULL `alloc` = malloc and NULL `release` = free. `release` is told the size it was asked for. `resize` (APPENDED, MEM-1,
@@ -222,90 +202,29 @@ struct kgenome_cfg_mem {
 };
 
 /* ONE allocation through the caller's allocator (NULL callbacks: malloc / free); NULL when refused. `release` is told the size asked for. The one implementation:
- * the graph, its view, the frame (phenotype/frame.h) and the signing (analyzers/cfgsign.c) all allocate through it. */
+ * the graph, its view and the signing (analyzers/cfgsign.c) all allocate through it. */
 void *kgenome_cfg_alloc(const struct kgenome_cfg_mem *mem, size_t n);
 void kgenome_cfg_release(const struct kgenome_cfg_mem *mem, void *p, size_t n);
-
-/*
- * Request flags. SPLIT_EXITS: a conditional branch whose target is not in the function STILL ends its block (the exit is dropped, the
- * fall-through stays the only edge). The signature does not set it (a conditional tail call is not a block end there: measured, the
- * survey's winner), the lineage solver does, so its blocks - and the per-block predicates and stage selection that follow them - are
- * the ones it always had.
- */
-#define KGENOME_CFG_F_SPLIT_EXITS 1u
-/* x86: an `int3` or `hlt` right after a call ends the path, as a `ud2` does. It is the compiler's mark that the call does not return (MSVC puts one after every call it knows is
- * noreturn: the exit of the function is the call), so the code after it is not the next instruction of this path. Whether it applies is the CALLER's knowledge of the toolchain
- * (the frame sets it for a PE); the table of the architecture does not say it, because the same bytes are padding in a function that goes on. */
-#define KGENOME_CFG_F_TRAP_EXITS  2u
-
-/* The caller's knowledge of a callee, asked once per call or syscall instruction of a reachable block. Returns the identity (0: unresolved)
- * and may set *kind to an enum kgenome_cfg_call_kind; left 0 the lib's own reading stands (indirect, syscall, otherwise DIRECT). */
-struct kgenome_cfg_callee_src {
-	uint64_t (*id_of)(void *user, uint32_t insn, const struct kgenome_cell_insn *in, uint8_t *kind);
-	void *user;
-};
-
-/*
- * REACH_INDIRECT: the caller's access to the object's bytes AT AN ARBITRARY VA (cfg_build.c sees only `req->bytes`/`bytes_len`, which the
- * caller already gives it for a DIFFERENT reason (MIPS branch classification) and which is not necessarily VA-addressable - a PE's RVA is not
- * a file offset - so a switch table, which usually sits in a different section from the code, needs the caller's own image/VA map. Mirrors
- * `kgenome_cfg_callee_src` exactly: one callback, NULL = the feature is off (cfg_build.c then never attempts switch resolution at all, so a
- * caller that does not fill this pays nothing and sees nothing different - see enum kgenome_cfg_term, KGENOME_CFG_T_SWITCH).
- *
- * `read_at`: fill `out` with `len` bytes read at address `va`, judged by the CALLER to be inside bytes it considers part of the object (its
- * image, not necessarily "executable" - a jump table lives in rodata). Returns 1 on a full, trusted read; 0 otherwise (unmapped, short, or the
- * caller does not want to vouch for it) - kgenome_cfg_build treats 0 exactly like an out-of-range table entry (rule 4: stop, record why).
- */
-struct kgenome_cfg_switch_src {
-	int (*read_at)(void *user, uint64_t va, void *out, uint32_t len);
-	void *user;
-};
-
-struct kgenome_cfg_req {
-	const struct kgenome_cell_insn *in;     /* decoded by the caller, strictly increasing at_va */
-	uint32_t n_in;
-	unsigned arch;                          /* enum kgenome_arch; no table row for it: UNSUPPORTED */
-	int      be;                            /* big-endian code */
-	uint64_t va_lo, va_hi;                  /* the function's extent: a target outside it leaves the function */
-	/*
-	 * THE OBJECT BYTES `in[i].at` INDEXES - today only KGENOME_CFG_F_TRAP_EXITS reads them (the literal
-	 * 0xcc/0xf4 of a one-byte int3/hlt right after a CALL). MIPS used to need them too, to tell `b` (beq
-	 * r,r) from a genuine conditional branch, because the decoder gave a branch no registers (CS-4, fixed);
-	 * the decoder now does, so NULL costs a MIPS caller nothing. NULL with TRAP_EXITS set simply never
-	 * finds the mark; nothing is TRUNCATED on that account alone.
-	 */
-	const uint8_t *bytes;
-	uint64_t       bytes_len;
-	const uint8_t *site;                    /* optional, n_in bytes: non-zero = a diagnose site at this instruction */
-	int      cut;                           /* the caller's decode stopped before the extent's end: status TRUNCATED */
-	unsigned flags;                         /* KGENOME_CFG_F_* */
-	struct kgenome_cfg_callee_src callee;   /* optional: identities of callees; NULL id_of = every call unresolved */
-	struct kgenome_cfg_switch_src switch_src; /* optional (REACH_INDIRECT): NULL read_at = no switch resolution attempted, ever (additive, see above) */
-	struct kgenome_budget *budget;          /* optional; max_bytes bounds this call */
-	struct kgenome_cfg_mem mem;
-};
 
 struct kgenome_cfg {
 	struct kgenome_cfg_block *b;            /* n_all blocks in layout order */
 	uint32_t n_all;                         /* every block */
 	uint32_t n_blk;                         /* reachable blocks */
 	uint32_t n_edge;                        /* edges between reachable blocks */
-	uint32_t n_site;                        /* instructions of reachable blocks marked by `site` */
+	uint32_t n_site;                        /* never set since E19 (the deleted cutter's `site` marks); kept: the record's layout */
 	uint32_t n_sys;                         /* syscall instructions of reachable blocks */
 	struct kgenome_cfg_call *call;          /* the calls and syscalls of reachable blocks, in instruction order (NULL when there are none) */
 	uint32_t n_call;                        /* entries in `call` */
 	uint32_t call_cap_;                     /* private: entries allocated */
 	/* REACH_INDIRECT: resolved switch targets, instruction indices, in the order found (table order), sliced per block by
-	 * kgenome_cfg_block.switch_first/n_switch exactly as `call` is by call_first/n_call. NULL when `req->switch_src.read_at` was NULL or no
-	 * switch resolved: a caller that did not ask pays nothing and sees nothing (see enum kgenome_cfg_term, KGENOME_CFG_T_SWITCH). */
+	 * kgenome_cfg_block.switch_first/n_switch exactly as `call` is by call_first/n_call. NULL when no switch of the function resolved. */
 	uint32_t *switch_tgt;
 	uint32_t n_switch_tgt;                  /* entries in `switch_tgt` */
 	uint32_t switch_cap_;                   /* private: entries allocated */
 	enum kgenome_status status;
 };
 
-/* Build the graph of `req->in`. The result is zeroed first, so it is always safe to free. Returns out->status. */
-enum kgenome_status kgenome_cfg_build(const struct kgenome_cfg_req *req, struct kgenome_cfg *out);
+/* (E19) A graph is made by kgenome_cfg_of_obj (below) from the walk's blocks. */
 void kgenome_cfg_free(struct kgenome_cfg *g, const struct kgenome_cfg_mem *mem);
 
 /* ---- the signature ---- */
@@ -380,7 +299,7 @@ int kgenome_cfg_anchor(const struct kgenome_cfg *g, const struct kgenome_cfg_anc
 /*
  * THE FLOOR ON COUNTS ALONE, the one place the rule is written (kgenome_cfg_anchor asks it with the graph's counts): 1 when n_blk >= 1 and (n_blk + n_call) / 2 >=
  * the request's floor. `n_call` counts calls that are no system call. The or-flags are not read (they need the graph). THE EARLY DECISION asks it before any
- * graph is built, with counts that are at least the graph's (kgenome_frame_count): a refusal there is a refusal of the graph's counts too.
+ * graph is built, with counts that are the graph's (the walk's stored record, kgenome_diag_walk_fnsig): a refusal there is a refusal of the graph's counts too.
  */
 int kgenome_cfg_anchor_counts(uint32_t n_blk, uint32_t n_call, const struct kgenome_cfg_anchor_req *req);
 
@@ -526,7 +445,10 @@ enum kgenome_cfg_obj_why {
 	KGENOME_CFG_OBJ_W_OUTSIDE,              /* not inside a code extent (or the extent ends inside the instruction) */
 	KGENOME_CFG_OBJ_W_OVERLAP,              /* inside an instruction another path decoded */
 	KGENOME_CFG_OBJ_W_BUDGET,               /* the work bound fired before it was read */
-	KGENOME_CFG_OBJ_W_ISA                   /* a call into the other instruction set (ARM `blx label`: Thumb code): not read with this space */
+	KGENOME_CFG_OBJ_W_ISA,                  /* a call into the other instruction set (ARM `blx label`: Thumb code), or a place whose interworking bit names it (an odd
+						 * ARM place, kgenome_cfg_isa_place): not read with this space */
+	KGENOME_CFG_OBJ_W_ALIGN                 /* (appended 2026-12-07, F3) not on an instruction boundary of a fixed-width ISA (a seed, a target or a code pointer at
+						 * +1..3 of a word): not entered, counted in n_misaligned */
 };
 
 #define KGENOME_CFG_OBJ_B_SEED     0x01u        /* a seed starts it */
@@ -537,8 +459,13 @@ enum kgenome_cfg_obj_why {
 #define KGENOME_CFG_OBJ_B_ASSUMED  0x20u        /* it starts a callee that was resolved as RETURNING by assumption (its answer depended on a recursion cycle) */
 #define KGENOME_CFG_OBJ_B_POINTED  0x40u        /* a code pointer names it (want KGENOME_CFG_OBJ_Q_CODEPTR: an immediate or a `lea` address of a non-flow instruction) */
 #define KGENOME_CFG_OBJ_B_SWITCHED 0x80u        /* a jump table's entry names it (want KGENOME_CFG_OBJ_Q_SWITCH) */
+/* kgenome_cfg_obj_block.bits: facts of the block that are not where it was entered from (B_*: `flags` has no free bit). */
 /* What its instructions do to the stack pointer (kgenome_cfg_isa_sp; x86 rows only, every other row leaves it 0). */
 #define KGENOME_CFG_OBJ_K_FREES    0x01u        /* the first of its instructions that moves the stack pointer raises it (leave, pop, add sp): it frees a frame it did not build */
+/* (2026-12-07, BLOCK step 1; owner: "block cũng sẽ có 1 flag tuyên bố đã decode chưa", "khi block đã có cfg ... ngang bằng việc nó đã decode xong") the descent read the
+ * block to its end and fixed its terminator and successors: its CFG is attached. Set on every block of `b[]` (a place the descent named and did not read is a
+ * loose row or an entry with its why, never a block). It does not say that instructions are held: no instruction is stored with a block. */
+#define KGENOME_CFG_OBJ_K_DECODED  0x02u
 
 struct kgenome_cfg_obj_block {
 	uint64_t off;                           /* file offset of its first instruction */
@@ -549,8 +476,13 @@ struct kgenome_cfg_obj_block {
 	uint8_t  term;                          /* enum kgenome_cfg_obj_term */
 	uint8_t  stop;                          /* enum kgenome_cfg_obj_why: why the flow stops after it - T_STOP, or a T_COND / T_COND_EXIT whose fall-through stops (succ[1] NONE) */
 	uint8_t  flags;                         /* KGENOME_CFG_OBJ_B_* */
-	uint8_t  stack;                         /* KGENOME_CFG_OBJ_K_* (was padding: the layout did not move) */
+	uint8_t  bits;                          /* KGENOME_CFG_OBJ_K_* (was `stack`, padding before: the layout did not move) */
 	uint32_t sw_first, n_sw;                /* T_SWITCH: its targets, block indices in kgenome_cfg_obj.sw */
+	/* (2026-12-07, BLOCK step 1; owner: "function chính là object block rồi") THE FUNCTION IT IS PART OF: the index of the entry block that owns it (an entry
+	 * block names itself), KGENOME_CFG_NONE when no entry reaches it or the ownership was not made (kgenome_cfg_obj.fn_made). Written once, by the walk's
+	 * derivation of entries and bodies (phenotype/fntab_derive.c kgenome_fntab_blocks_own); every reader of "which function holds this block" reads it.
+	 * In the tail padding: the block stays 48 bytes. */
+	uint32_t fn;
 };
 
 #define KGENOME_CFG_OBJ_C_INDIRECT 0x01u        /* through a register or memory: no target */
@@ -588,6 +520,9 @@ struct kgenome_cfg_obj_loose {
 						 * maps into an extent: a code pointer, entered (B_POINTED). A value that maps outside the extents or into another instruction is not code: ignored */
 #define KGENOME_CFG_OBJ_Q_SWITCH  0x02u         /* an indirect jump that is no import slot: its jump table (cfg_switch.c, the one reader) over the path's own instructions; read to the
 						 * bound the code states, else until an entry leaves the extents, at most KGENOME_CFG_SWITCH_MAX_CASES (n_sw_capped: a cost bound, said) */
+#define KGENOME_CFG_OBJ_Q_HOLES   0x04u         /* (E17 part C) a relocatable object: a direct call of the very next instruction is a relocation's hole (the linker writes its target),
+						 * not a callee - its block goes on and nothing is entered there (the callee, when it is the object's own, is a relocation
+						 * target the caller seeds). Without it every call of a .o / .ko cut its function at the next instruction (M: diag_graph_bin X2) */
 
 /*
  * THE LIBRARY ANCHOR (A3, owner 2026-11-30: "cái phần libc mà cần phân tích sẽ cho vào deep analysis"). On a statically linked object the C library sits ABOVE the program;
@@ -650,6 +585,14 @@ struct kgenome_cfg_obj {
 	uint32_t anchor_invalid;                /* an anchor was found at or below main (or main unknown): nothing skipped */
 	uint32_t n_beyond;                      /* targets at or above a valid anchor, not entered */
 	uint32_t n_deferred;                    /* anchor search: callees and pointers deferred past its depth (entered when below the anchor) */
+	/* (appended 2026-12-07, F3 ADV-ALIGN) refusals of a place off the ISA's instruction alignment (W_ALIGN), one per time a seed, a target or a code pointer
+	 * names it; each is also said, as its seed's entry or as a loose row */
+	uint32_t n_misaligned;
+	/* (appended 2026-12-07, BLOCK step 1) the ownership of the blocks (kgenome_cfg_obj_block.fn): `fn_made` 1 once it was made; `fn_status` OK, or OVER_BUDGET /
+	 * NOMEM when its working arrays were refused (then every `fn` is KGENOME_CFG_NONE, said); `fn_over` 1 when its bound of tail-jump promotion passes fired
+	 * (what was promoted stays: fntab_derive.c PROMOTE_PASSES) */
+	uint32_t fn_made, fn_over;
+	enum kgenome_status fn_status;
 };
 
 /* Build the blocks. The result is zeroed first, so it is always safe to free. Returns out->status. */
@@ -657,5 +600,32 @@ enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req,
 void kgenome_cfg_obj_free(struct kgenome_cfg_obj *g, const struct kgenome_cfg_mem *mem);
 /* The block that holds file offset `off` (O(log n)), or KGENOME_CFG_NONE. */
 uint32_t kgenome_cfg_obj_block_at(const struct kgenome_cfg_obj *g, uint64_t off);
+
+/*
+ * THE GRAPH OF ONE FUNCTION IS THE OBJECT'S BLOCKS IT OWNS (2026-12-07, BLOCK step 2; owner: "block chỉ cắt 1 lần qua walk, dispatch theo cut. Cái này là
+ * absolute logic"). Nothing is cut here: the blocks, their byte starts, their instruction counts and their edges are the descent's (kgenome_cfg_obj_build);
+ * this lays them out as a `struct kgenome_cfg` (layout order = address order, successors as indices among `blk`) and fills what the graph adds on top of the
+ * cut - `reach` from the entry, degrees, the calls and system calls of the reachable blocks (cfg_build.c graph_finish).
+ * A terminator is mapped by ONE table (cfg_build.c obj_term_class): FALL and COND_EXIT run on (FALL); COND stays COND when its target is one of `blk`, else
+ * it is a conditional exit (FALL, the fall-through its one edge); JUMP stays JUMP when its target is one of `blk`, else EXIT (a jump out of the function);
+ * STOP runs on into bytes the descent did not read (FALL with no successor: the descent's proof counts it as a way back); RET, INDIRECT, EXIT and NORET are EXIT; SWITCH is SWITCH with the targets that are among `blk` (instruction indices in `switch_tgt`, and as cfg.h says
+ * of SWITCH never in succ[] or reach), EXIT when none is. A successor that is not among `blk` (another function's block) is no edge.
+ * `in` holds the instructions of every block of `blk` in address order (more may sit between them: not the function's, no block indexes them); a block whose
+ * first instruction or whose count is not found there is a request with another function's instructions: BAD_INPUT, nothing kept.
+ */
+struct kgenome_cfg_obj_fn_req {
+	const struct kgenome_cfg_obj *g;        /* the object's blocks */
+	const uint32_t *blk;                    /* the function's blocks: indices into g->b, increasing (address order), the entry first */
+	uint32_t n_blk;
+	const struct kgenome_cell_insn *in;
+	uint32_t n_in;
+	unsigned arch;                          /* enum kgenome_arch; no row: UNSUPPORTED */
+	uint64_t va_lo;                         /* the address of the entry: kgenome_cfg_block.at counts from it */
+	int cut;                                /* the caller's read of the instructions stopped short: status TRUNCATED */
+	struct kgenome_budget *budget;          /* optional; max_bytes bounds this call */
+	struct kgenome_cfg_mem mem;
+};
+/* The result is zeroed first, so it is always safe to free (kgenome_cfg_free). Returns out->status. */
+enum kgenome_status kgenome_cfg_of_obj(const struct kgenome_cfg_obj_fn_req *req, struct kgenome_cfg *out);
 
 #endif /* KGENOME_CFG_H */

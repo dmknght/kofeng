@@ -612,10 +612,13 @@ struct kof_result {
 	 * computed from what the host can see drifts from the engine's, and
 	 * both look authoritative.
 	 *
+	 * And an object whose block the engine COMPLETED (an import a module
+	 * reported) carries that block: the engine's own, read in place.
+	 *
 	 * BORROWED FOR THE CALL. The bytes belong to the object and are valid
 	 * until the callback returns; a host that wants them afterwards copies
 	 * them, as it already copies the regions. NULL and 0 for everything the
-	 * engine did not render.
+	 * engine did not render or complete.
 	 */
 	const uint8_t *syms;
 	uint32_t n_syms;

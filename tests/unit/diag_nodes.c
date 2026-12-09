@@ -215,7 +215,7 @@ static void one_arch(const uint8_t *b, uint64_t n, const char *what, int region)
 {
 	static unsigned char view[1u << 20];
 	struct kof_obj_ctx ctx;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	struct kgenome_diag_scan *s;
 	const struct kgenome_diag_hit *a, *r, *x;
 	uint32_t ia = 0;
@@ -226,8 +226,8 @@ static void one_arch(const uint8_t *b, uint64_t n, const char *what, int region)
 		fails++;
 		return;
 	}
-	kof_genome_obj(&ctx, &gobj);
-	s = kgenome_diag_scan(&gobj, b, n);
+	gobj = &(&ctx)->obj;
+	s = kgenome_diag_scan(gobj, b, n);
 	if (!s) {
 		printf("  FAIL %s: no scan\n", what);
 		fails++;
@@ -256,6 +256,10 @@ static void one_arch(const uint8_t *b, uint64_t n, const char *what, int region)
 	 * from a socket corrects the word to net-recv, and the diagnose below
 	 * still matches because a rule names the level it means. */
 	r = find(s, KGENOME_NUCLEO_MEM_READ, NULL);
+	/* FLIP E14 (2026-12-08): on i386 the descriptor `pop ebx` takes is the socket's push, which the sweep over the walk's blocks now carries to the
+	 * read (its block's predecessors, not a window that began after the push): the word is corrected to net-recv, as the note above says it may be */
+	if (!r)
+		r = find(s, KGENOME_NUCLEO_NET_READ, NULL);
 	x = find(s, KGENOME_NUCLEO_EXEC_REG, NULL);
 	CK(r != NULL);
 	CK(x != NULL);
@@ -295,7 +299,7 @@ static void one_arch(const uint8_t *b, uint64_t n, const char *what, int region)
 		 */
 		CK(nb == 3);
 		CK(kgenome_diag_scan_at(s, bind[0])->cap == KGENOME_NUCLEO_ALLOC_EXEC);
-		CK(kgenome_diag_scan_at(s, bind[1])->cap == KGENOME_NUCLEO_MEM_READ);
+		CK(kgenome_diag_scan_at(s, bind[1])->cap == KGENOME_NUCLEO_MEM_READ || kgenome_diag_scan_at(s, bind[1])->cap == KGENOME_NUCLEO_NET_READ);
 		CK(kgenome_diag_scan_at(s, bind[2])->cap == KGENOME_NUCLEO_EXEC_REG);
 	}
 	kgenome_diag_scan_free(s);
@@ -323,7 +327,7 @@ static void unlinked_does_not_match(void)
 	};
 	static unsigned char view[1u << 20];
 	struct kof_obj_ctx ctx;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	struct kgenome_diag_scan *s;
 
 	/* mmap(RWX) into rax, then a read whose buffer came from NOWHERE
@@ -361,8 +365,8 @@ static void unlinked_does_not_match(void)
 		fails++;
 		return;
 	}
-	kof_genome_obj(&ctx, &gobj);
-	s = kgenome_diag_scan(&gobj, b, sizeof b);
+	gobj = &(&ctx)->obj;
+	s = kgenome_diag_scan(gobj, b, sizeof b);
 	CK(s != NULL);
 	if (!s)
 		return;
@@ -413,7 +417,7 @@ static void unreadable_prot_is_not_zero(void)
 	};
 	static unsigned char view[1u << 20];
 	struct kof_obj_ctx ctx;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	struct kgenome_diag_scan *s;
 	const struct kgenome_diag_hit *h;
 	uint8_t b[0x100];
@@ -434,8 +438,8 @@ static void unreadable_prot_is_not_zero(void)
 		fails++;
 		return;
 	}
-	kof_genome_obj(&ctx, &gobj);
-	s = kgenome_diag_scan(&gobj, b, sizeof b);
+	gobj = &(&ctx)->obj;
+	s = kgenome_diag_scan(gobj, b, sizeof b);
 	CK(s != NULL);
 	if (!s)
 		return;
@@ -484,7 +488,7 @@ static void deep_in_a_big_segment(void)
 	static uint8_t b[0x4100];
 	static unsigned char view[1u << 20];
 	struct kof_obj_ctx ctx;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	struct kgenome_diag_scan *s;
 	const struct kgenome_diag_hit *a, *r, *x;
 	uint32_t ia = 0;
@@ -511,13 +515,17 @@ static void deep_in_a_big_segment(void)
 		fails++;
 		return;
 	}
-	kof_genome_obj(&ctx, &gobj);
-	s = kgenome_diag_scan(&gobj, b, sizeof b);
+	gobj = &(&ctx)->obj;
+	s = kgenome_diag_scan(gobj, b, sizeof b);
 	CK(s != NULL);
 	if (!s)
 		return;
 	a = find(s, KGENOME_NUCLEO_ALLOC_EXEC, &ia);
 	r = find(s, KGENOME_NUCLEO_MEM_READ, NULL);
+	/* FLIP E14 (2026-12-08): on i386 the descriptor `pop ebx` takes is the socket's push, which the sweep over the walk's blocks now carries to the
+	 * read (its block's predecessors, not a window that began after the push): the word is corrected to net-recv, as the note above says it may be */
+	if (!r)
+		r = find(s, KGENOME_NUCLEO_NET_READ, NULL);
 	x = find(s, KGENOME_NUCLEO_EXEC_REG, NULL);
 	CK(a != NULL);
 	CK(r != NULL);
@@ -550,7 +558,7 @@ static void scenarios_are_separable(void)
 {
 	static unsigned char view[1u << 20];
 	struct kof_obj_ctx ctx;
-	struct kgenome_obj gobj;
+	const struct kgenome_obj *gobj;
 	struct kgenome_diag_scan *all, *one, *none;
 	uint32_t n_all, n_one;
 
@@ -562,11 +570,11 @@ static void scenarios_are_separable(void)
 		return;
 	}
 
-	kof_genome_obj(&ctx, &gobj);
-	all  = kgenome_diag_scan(&gobj, x64, sizeof x64);
-	one  = kgenome_diag_scan_with(&gobj, x64, sizeof x64,
+	gobj = &(&ctx)->obj;
+	all  = kgenome_diag_scan(gobj, x64, sizeof x64);
+	one  = kgenome_diag_scan_with(gobj, x64, sizeof x64,
 				  KGENOME_DIAG_RUN_SYSCALL);
-	none = kgenome_diag_scan_with(&gobj, x64, sizeof x64, 0u);
+	none = kgenome_diag_scan_with(gobj, x64, sizeof x64, 0u);
 
 	CK(all != NULL);
 	CK(one != NULL);

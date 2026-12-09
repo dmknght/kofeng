@@ -34,7 +34,7 @@
 /* THE SYMBOL STRATEGIES ALONE (kgenome_fntab_symtab, kgenome_fntab_pdata), merged as every table is: the exact sources, which need no decode. The whole function table - the unwind data
  * (.eh_frame), .dynsym and the entry walk as well, chosen by the selector - is kgenome_diag_funcs_with_walk (phenotype/fntab_build.c), the one routine every consumer asks. */
 void kgenome_funcs_build(uint32_t format, const uint8_t *data, uint64_t data_n,
-		     const void *info, struct kgenome_func_set *out)
+		     const void *info, const struct kgenome_elf_tables *tabs, struct kgenome_func_set *out)
 {
 	struct kgenome_fntab_list l;
 
@@ -45,7 +45,7 @@ void kgenome_funcs_build(uint32_t format, const uint8_t *data, uint64_t data_n,
 	/* The SYMBOL strategies alone (the exact ones), merged as every table is. The whole table - the unwind data and the walk too - is
 	 * kgenome_diag_funcs_with_walk (phenotype/fntab_build.c), which needs the decode this layer does not have. */
 	if (format == KGENOME_FMT_ELF)
-		kgenome_fntab_symtab(kof_buf_make(data, data_n), info, 0, &l);
+		kgenome_fntab_symtab(kof_buf_make(data, data_n), info, tabs, 0, &l);   /* an ELF: its symbol records (kgenome_elf_tables) */
 	else if (format == KGENOME_FMT_PE)
 		kgenome_fntab_pdata(kof_buf_make(data, data_n), info, &l);
 	else
@@ -541,9 +541,10 @@ static int offcmp(const void *a, const void *b)
 	return x < y ? -1 : x > y ? 1 : 0;
 }
 
-void kgenome_fntab_symtab(kof_buf file, const struct kgenome_elf_info *e, int dyn, struct kgenome_fntab_list *out)
+void kgenome_fntab_symtab(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs, int dyn,
+			  struct kgenome_fntab_list *out)
 {
-	struct kgenome_elf_symtab t;
+	const struct kgenome_elf_symrecs *rs;
 	uint64_t si;
 	const uint32_t first = out->n;
 	uint32_t i, n_zero = 0;
@@ -551,15 +552,20 @@ void kgenome_fntab_symtab(kof_buf file, const struct kgenome_elf_info *e, int dy
 
 	if (!file.p || !e || !e->valid)
 		return;
-	if (!kgenome_elf_symtab_of(file, e, dyn ? KGENOME_ELF_SYMTAB_DYN : KGENOME_ELF_SYMTAB_FULL, &t))
+	/* the object's symbol records, parsed once (kgenome_elf_tables, PIPE-5): read here, not parsed again. None handed is said (BAD_INPUT). */
+	if (!tabs) {
+		out->status = KGENOME_BAD_INPUT;
 		return;
-	for (si = 1; si < t.n; si++) {
-		struct kgenome_elf_symbol sy;
+	}
+	if (!(rs = kgenome_elf_tables_of(tabs, dyn ? KGENOME_ELF_SYMTAB_DYN : KGENOME_ELF_SYMTAB_FULL)))
+		return;
+	if (kgenome_elf_symrecs_cut(rs))
+		out->partial |= KGENOME_FNTAB_P_CAP;    /* the .dynsym cap (elf_image.h), or the records refused: a bound of cost, said */
+	for (si = 1; si < rs->nv; si++) {
+		const struct kgenome_elf_symbol sy = rs->v[si];
 		const struct kgenome_elf_sec *sec;
 		struct kgenome_func f;
 		uint64_t off, value;
-		if (!kgenome_elf_symbol_at(file, &t, si, &sy))
-			break;
 		/* WHAT IS A FUNCTION HERE (CN-3, fixed): STT_FUNC, STT_GNU_IFUNC (a resolver: its body is code), and a NOTYPE symbol that declares a size
 		 * (an assembly label with .size). A FUNC or IFUNC that declares no size names a place and no body: it is listed with the flag SIZE0 and its
 		 * end is the next symbol or the end of its section (below), never an exact end. */

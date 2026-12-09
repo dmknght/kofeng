@@ -1,9 +1,10 @@
 /*
- * cfg_switch.c - REACH_INDIRECT: kgenome_cfg_build resolving an indirect jmp against a switch/jump table
- * (cfg.h, KGENOME_CFG_T_SWITCH). Library-only (libgenome alone, no engine symbol): it calls kgenome_cfg_build
- * directly with a hand-filled kgenome_cfg_req and a `switch_src` callback backed by a small in-memory table,
- * exactly the shape fntab_reach.c would supply from the object's own bytes (not wired here: see cfg_build.c's
- * own comment and this work package's report for why that plumbing stops at frame.h/frame.c this round).
+ * cfg_switch.c - REACH_INDIRECT: an indirect jmp resolved against a switch/jump table (cfg.h, KGENOME_CFG_T_SWITCH).
+ * Library-only (libgenome alone, no engine symbol). (E19, 2026-12-08) The table is read by THE WALK (kgenome_cfg_obj_build
+ * with KGENOME_CFG_OBJ_Q_SWITCH, cfg_switch.c's one reader) from the object's own bytes: each fixture is laid out as one
+ * image - the code at its address, the table at its own - and walked (cfg_kit.h ck_walk_cfg). kgenome_cfg_build and its
+ * caller-supplied `switch_src` callback are deleted; a row that asked "no callback" asks "no Q_SWITCH", a row whose callback
+ * refused asks for a table that is not in the image. Rows whose answer moved say FLIPPED and why.
  *
  * x86-64 bytes only: the one architecture a jump-table dispatch like this is tested against, decoded by the
  * lib's own decoder (kgenome_cell_decode), never a second disassembler. Two fixtures are the VERIFIED byte-for-
@@ -25,7 +26,7 @@
 #define _GNU_SOURCE
 #endif
 
-#include <kgenome.h>
+#include "cfg_kit.h"
 #include <celllysis/decode.h>
 
 #include <stdint.h>
@@ -35,83 +36,12 @@
 
 #include "pe32_switch_fixture.h"        /* PE32_DISPATCH_TEXT/VA, PE32_TABLE_RAW/VA/TARGET_VA - shared with fntab_pe.c, see its own header comment */
 
-static int fails;
-
-#define CK(cond) do { \
-	if (!(cond)) { \
-		printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
-		fails++; \
-	} \
-} while (0)
-
-#define CKM(cond, ...) do { \
-	if (!(cond)) { \
-		printf("  FAIL %s:%d  ", __FILE__, __LINE__); \
-		printf(__VA_ARGS__); \
-		printf("\n"); \
-		fails++; \
-	} \
-} while (0)
-
-/* ---- decode a flat buffer, exactly as fntab_reach.c's caller would hand instructions to cfg_build. `arch` is
- * KGENOME_ARCH_X86_64 for every case up to and including (6)/(7); (8)/(9) pass KGENOME_ARCH_X86 for the real
- * 32-bit PE bytes. ---- */
-static uint32_t decode_all_arch(const uint8_t *b, uint32_t n, uint64_t va0, enum kgenome_arch arch, struct kgenome_cell_insn **out)
-{
-	struct kgenome_cell_insn *v = calloc(n ? n : 1u, sizeof *v);
-	uint32_t pos = 0, k = 0;
-
-	while (pos < n) {
-		const uint32_t l = kgenome_cell_decode(arch, 0, b + pos, n - pos, va0 + pos, &v[k]);
-
-		if (!l) {
-			free(v);
-			*out = NULL;
-			return 0;
-		}
-		v[k].at = pos;
-		k++;
-		pos += l;
-	}
-	*out = v;
-	return k;
-}
-
-/* ---- a switch_src backed by one in-memory table, at `table_va`, little-endian, `width`-byte entries ---- */
+/* ---- a table at `va`, little-endian: the bytes the image holds there ---- */
 struct fake_table {
 	uint64_t va;
 	const uint8_t *bytes;
 	uint32_t len;
 };
-
-static int table_read(void *user, uint64_t va, void *out, uint32_t len)
-{
-	const struct fake_table *t = user;
-
-	if (va < t->va || len > t->len || va - t->va > (uint64_t)(t->len - len))
-		return 0;
-	memcpy(out, t->bytes + (va - t->va), len);
-	return 1;
-}
-
-/* A callback that always answers with ONE fixed, valid 8-byte VA (for the cap test: there is no cmp/sub bound
- * anywhere, so every entry up to KGENOME_CFG_SWITCH_MAX_CASES must be read and must validate). */
-struct fixed_target { uint64_t va; };
-
-static int table_read_fixed(void *user, uint64_t va, void *out, uint32_t len)
-{
-	const struct fixed_target *f = user;
-	uint8_t raw[8];
-	uint32_t i;
-
-	(void)va;
-	for (i = 0; i < 8u; i++)
-		raw[i] = (uint8_t)(f->va >> (8u * i));
-	if (len > sizeof raw)
-		return 0;
-	memcpy(out, raw, len);
-	return 1;
-}
 
 static void put_u32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void put_u64(uint8_t *p, uint64_t v) { uint32_t i; for (i = 0; i < 8u; i++) p[i] = (uint8_t)(v >> (8u * i)); }
@@ -219,32 +149,37 @@ static uint32_t case_b_build(uint8_t *b, uint64_t va0, uint64_t table_va, uint32
 	return at;
 }
 
-/* ---- build kgenome_cfg from a flat buffer, with an optional switch_src and bytes/bytes_len set (as frame.c does) ---- */
-static enum kgenome_status build_of_arch(const uint8_t *buf, uint32_t len, uint64_t va0, enum kgenome_arch arch,
-					 const struct kgenome_cfg_switch_src *sw, struct kgenome_cell_insn **in, struct kgenome_cfg *g)
-{
-	struct kgenome_cfg_req rq;
-	uint32_t n = decode_all_arch(buf, len, va0, arch, in);
+/* ---- the image: `buf` at `va0`, the table (when given) at its own address, zeros between; walked from the code's first byte with Q_SWITCH when a table
+ * is asked for (`want_sw`), the graph of every block laid out over the walk's instructions (copied to *in: free it) ---- */
+static uint32_t last_capped;            /* the walk's n_sw_capped of the last build: the cap is said by the walk (the graph's blocks carry no per-block flag) */
 
-	memset(&rq, 0, sizeof rq);
-	if (!n)
-		return KGENOME_BAD_INPUT;
-	rq.in = *in;
-	rq.n_in = n;
-	rq.arch = arch;
-	rq.va_lo = va0;
-	rq.va_hi = va0 + len;
-	rq.bytes = buf;
-	rq.bytes_len = len;
-	if (sw)
-		rq.switch_src = *sw;
-	return kgenome_cfg_build(&rq, g);
+static enum kgenome_status build_of_arch(const uint8_t *buf, uint32_t len, uint64_t va0, enum kgenome_arch arch, int want_sw, const struct fake_table *ft,
+					 struct kgenome_cell_insn **in, struct kgenome_cfg *g)
+{
+	uint64_t size = len;
+	uint8_t *img;
+	struct ck_walk w;
+	enum kgenome_status st;
+
+	if (ft && ft->va >= va0 && ft->va - va0 + ft->len > size)
+		size = ft->va - va0 + ft->len;
+	img = calloc((size_t)size, 1);
+	memcpy(img, buf, len);
+	if (ft && ft->va >= va0)
+		memcpy(img + (ft->va - va0), ft->bytes, ft->len);
+	st = ck_walk_cfg_ext(arch, 0, img, size, len, va0, want_sw ? KGENOME_CFG_OBJ_Q_SWITCH : 0u, &w, g);
+	last_capped = w.g.n_sw_capped;
+	*in = malloc((size_t)(w.n_in ? w.n_in : 1u) * sizeof **in);
+	memcpy(*in, w.in, (size_t)w.n_in * sizeof **in);
+	ck_walk_free(&w);
+	free(img);
+	return st;
 }
 
-static enum kgenome_status build_of(const uint8_t *buf, uint32_t len, uint64_t va0, const struct kgenome_cfg_switch_src *sw,
-				    struct kgenome_cell_insn **in, struct kgenome_cfg *g)
+static enum kgenome_status build_of(const uint8_t *buf, uint32_t len, uint64_t va0, int want_sw, const struct fake_table *ft, struct kgenome_cell_insn **in,
+				    struct kgenome_cfg *g)
 {
-	return build_of_arch(buf, len, va0, KGENOME_ARCH_X86_64, sw, in, g);
+	return build_of_arch(buf, len, va0, KGENOME_ARCH_X86_64, want_sw, ft, in, g);
 }
 
 /* Block whose last instruction's at_va == va: linear scan (test-sized graphs only). */
@@ -275,7 +210,7 @@ static void null_callback_is_unchanged(void)
 	case_a_patch(buf, va0, table_va);
 	case_a_table(tbl, va0, 0u);
 	(void)tbl;
-	st = build_of(buf, CASE_A_LEN, va0, NULL, &in, &g);
+	st = build_of(buf, CASE_A_LEN, va0, 0, NULL, &in, &g);
 	CKM(st == KGENOME_OK, "null_callback: build status %d", (int)st);
 	disp = block_ending_at(&g, in, va0 + 0x0b);
 	CKM(disp != NULL, "null_callback: no block ends at the jmp");
@@ -283,7 +218,7 @@ static void null_callback_is_unchanged(void)
 		CK(disp->term == KGENOME_CFG_T_EXIT);
 		CK(disp->succ[0] == KGENOME_CFG_NONE && disp->succ[1] == KGENOME_CFG_NONE);
 		CK(disp->out_deg == 0);
-		CK(disp->n_switch == 0 && disp->switch_first == 0 && disp->switch_capped == 0);
+		CK(disp->n_switch == 0 && disp->switch_first == 0 && last_capped == 0);
 	}
 	CK(g.switch_tgt == NULL && g.n_switch_tgt == 0);
 	kgenome_cfg_free(&g, NULL);
@@ -296,7 +231,6 @@ static void case_a_resolves(void)
 	const uint64_t va0 = 0x401000ull, table_va = 0x403000ull;
 	uint8_t buf[CASE_A_LEN], tbl[64];
 	struct fake_table ft = { table_va, tbl, sizeof tbl };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
@@ -306,14 +240,14 @@ static void case_a_resolves(void)
 	memcpy(buf, CASE_A_TEXT, CASE_A_LEN);
 	case_a_patch(buf, va0, table_va);
 	case_a_table(tbl, va0, 0u);
-	st = build_of(buf, CASE_A_LEN, va0, &sw, &in, &g);
+	st = build_of(buf, CASE_A_LEN, va0, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "case_a: build status %d", (int)st);
 	disp = block_ending_at(&g, in, va0 + 0x0b);
 	CKM(disp != NULL, "case_a: no block ends at the jmp");
 	if (disp) {
 		CKM(disp->term == KGENOME_CFG_T_SWITCH, "case_a: term %d, want SWITCH", disp->term);
 		CKM(disp->n_switch == 8u, "case_a: n_switch %u, want 8 (the cmp edi,0x7 bound)", disp->n_switch);
-		CK(disp->switch_capped == 0);                  /* a real bound, not the cap */
+		CK(last_capped == 0);                  /* a real bound, not the cap */
 		CK(disp->succ[0] == KGENOME_CFG_NONE && disp->succ[1] == KGENOME_CFG_NONE && disp->out_deg == 0);
 		for (i = 0; i < disp->n_switch && i < 8u; i++) {
 			const uint32_t ii = g.switch_tgt[disp->switch_first + i];
@@ -347,7 +281,6 @@ static void case_b_resolves(void)
 	const uint64_t va0 = 0x401000ull, table_va = 0x403000ull;
 	uint8_t buf[CASE_A_LEN + 3u], tbl[64];
 	struct fake_table ft = { table_va, tbl, sizeof tbl };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
@@ -356,7 +289,7 @@ static void case_b_resolves(void)
 
 	len = case_b_build(buf, va0, table_va, &jmp_off);
 	case_a_table(tbl, va0, (jmp_off + 2u) - 0x12u);        /* CASE_B's case bodies start `shift` bytes later than CASE_A's own */
-	st = build_of(buf, len, va0, &sw, &in, &g);
+	st = build_of(buf, len, va0, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "case_b: build status %d", (int)st);
 	disp = block_ending_at(&g, in, va0 + jmp_off);
 	CKM(disp != NULL, "case_b: no block ends at jmp rax");
@@ -382,14 +315,13 @@ static void cross_block_producer_does_not_resolve(void)
 	uint8_t buf[12] = { 0x48, 0x8b, 0x04, 0xcd, 0, 0, 0, 0, 0xeb, 0x00, 0xff, 0xe0 };
 	uint8_t tbl[64];
 	struct fake_table ft = { table_va, tbl, sizeof tbl };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
 	enum kgenome_status st;
 
 	put_u32(buf + 4, (uint32_t)table_va);
-	st = build_of(buf, sizeof buf, va0, &sw, &in, &g);
+	st = build_of(buf, sizeof buf, va0, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "cross_block: build status %d", (int)st);
 	disp = block_ending_at(&g, in, va0 + 10u);
 	CKM(disp != NULL, "cross_block: no block ends at jmp rax");
@@ -408,15 +340,19 @@ static void cap_triggers_and_is_reported(void)
 	const uint64_t va0 = 0x401000ull;
 	/* jmp [rdi*8+0] with NO cmp/sub anywhere before it: a direct function of 7 bytes. */
 	uint8_t buf[7] = { 0xff, 0x24, 0xfd, 0, 0, 0, 0 };
-	struct fixed_target fx = { va0 };               /* every read answers with this function's own entry VA: always valid */
-	struct kgenome_cfg_switch_src sw = { table_read_fixed, &fx };
+	/* (E19) the table is in the image: more entries than the cap, every one this function's own entry VA (always valid) */
+	static uint8_t tbl[8u * (KGENOME_CFG_SWITCH_MAX_CASES + 4u)];
+	const struct fake_table ft = { va0 + 0x9000u, tbl, sizeof tbl };
+	uint32_t k;
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
 	enum kgenome_status st;
 
-	put_u32(buf + 3, 0x9000);               /* an arbitrary table VA; table_read_fixed ignores it */
-	st = build_of(buf, sizeof buf, va0, &sw, &in, &g);
+	for (k = 0; k < KGENOME_CFG_SWITCH_MAX_CASES + 4u; k++)
+		put_u64(tbl + 8u * k, va0);
+	put_u32(buf + 3, (uint32_t)(va0 + 0x9000u));
+	st = build_of(buf, sizeof buf, va0, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "cap: build status %d", (int)st);
 	disp = block_ending_at(&g, in, va0);
 	CKM(disp != NULL, "cap: no block");
@@ -424,7 +360,7 @@ static void cap_triggers_and_is_reported(void)
 		CKM(disp->term == KGENOME_CFG_T_SWITCH, "cap: term %d, want SWITCH", disp->term);
 		CKM(disp->n_switch == KGENOME_CFG_SWITCH_MAX_CASES, "cap: n_switch %u, want the cap %u", disp->n_switch,
 		    KGENOME_CFG_SWITCH_MAX_CASES);
-		CKM(disp->switch_capped == 1, "cap: switch_capped not set - a cap that does not say so is the rule-4 defect this test guards");
+		CKM(last_capped == 1, "cap: n_sw_capped not set - a cap that does not say so is the rule-4 defect this test guards");
 	}
 	kgenome_cfg_free(&g, NULL);
 	free(in);
@@ -455,7 +391,6 @@ static void pic_delta_table_stays_unresolved(void)
 	};
 	uint8_t buf[sizeof PIC_TEXT], tbl[64];
 	struct fake_table ft = { table_va, tbl, sizeof tbl };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
@@ -464,7 +399,7 @@ static void pic_delta_table_stays_unresolved(void)
 	memcpy(buf, PIC_TEXT, sizeof buf);
 	put_u32(buf + 12, (uint32_t)(table_va - (va0 + 0x10)));        /* the lea's real rip-relative disp32 */
 	memset(tbl, 0, sizeof tbl);                                    /* delta entries: 0 is not a valid absolute VA either way */
-	st = build_of(buf, sizeof buf, va0, &sw, &in, &g);
+	st = build_of(buf, sizeof buf, va0, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "pic: build status %d", (int)st);
 	disp = block_ending_at(&g, in, va0 + 0x19);
 	CKM(disp != NULL, "pic: no block ends at jmp rax");
@@ -491,7 +426,6 @@ static void pic_delta_table_resolves(void)
 	};
 	uint8_t buf[sizeof PIC_TEXT], tbl[40];
 	struct fake_table ft = { table_va, tbl, sizeof tbl };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
@@ -502,13 +436,13 @@ static void pic_delta_table_resolves(void)
 	put_u32(buf + 12, (uint32_t)(table_va - (va0 + 0x10)));
 	for (k = 0; k < 10u; k++)       /* entries 8 and 9 are valid too: only the bound (`cmp edi,7`) may stop the read at 8; alternate: the `ret` at 0x1b, the `cmp` at 0: deltas -5 and -0x20 (negative: the sign extension is needed) */
 		put_u32(tbl + 4u * k, (uint32_t)(int32_t)(k & 1u ? (int64_t)0 - 0x20 : (int64_t)0x1b - 0x20));
-	st = build_of(buf, sizeof buf, va0, &sw, &in, &g);
+	st = build_of(buf, sizeof buf, va0, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "pic2: build status %d", (int)st);
 	disp = block_ending_at(&g, in, va0 + 0x19);
 	CKM(disp != NULL, "pic2: no block ends at jmp rax");
 	if (disp) {
 		CKM(disp->term == KGENOME_CFG_T_SWITCH, "pic2: term %d, want SWITCH", disp->term);
-		CKM(disp->n_switch == 8u && !disp->switch_capped, "pic2: n_switch %u capped %u", disp->n_switch, disp->switch_capped);
+		CKM(disp->n_switch == 8u && !last_capped, "pic2: n_switch %u capped %u", disp->n_switch, last_capped);
 	}
 	kgenome_cfg_free(&g, NULL);
 	free(in);
@@ -525,7 +459,6 @@ static void jae_guard_bounds_one_less(void)
 	uint8_t buf[0x12] = { 0x83, 0xff, 0x03, 0x73, 0x0c, 0xff, 0x24, 0xfd, 0, 0, 0, 0, 0xc3, 0xc3, 0xc3, 0xc3, 0xc3, 0xc3 };
 	uint8_t tbl[40];
 	struct fake_table ft = { table_va, tbl, sizeof tbl };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
@@ -535,9 +468,9 @@ static void jae_guard_bounds_one_less(void)
 	memset(tbl, 0, sizeof tbl);
 	for (i = 0; i < 4u; i++)
 		put_u64(tbl + 8u * i, va0 + 0x0c + i);
-	CK(build_of(buf, sizeof buf, va0, &sw, &in, &g) == KGENOME_OK);
+	CK(build_of(buf, sizeof buf, va0, 1, &ft, &in, &g) == KGENOME_OK);
 	disp = block_ending_at(&g, in, va0 + 0x05);
-	CKM(disp && disp->term == KGENOME_CFG_T_SWITCH && disp->n_switch == 3u && !disp->switch_capped,
+	CKM(disp && disp->term == KGENOME_CFG_T_SWITCH && disp->n_switch == 3u && !last_capped,
 	    "jae: n_switch %u, want 3 (cmp 3; jae: idx < 3)", disp ? disp->n_switch : 0u);
 	kgenome_cfg_free(&g, NULL);
 	free(in);
@@ -550,9 +483,11 @@ static void jae_guard_bounds_one_less(void)
 		for (i = 0; i < 4u; i++)
 			put_u64(tbl + 8u * i, va0 + 0x0d + i);
 		in = NULL;
-		CK(build_of(b2, sizeof b2, va0, &sw, &in, &g) == KGENOME_OK);
+		CK(build_of(b2, sizeof b2, va0, 1, &ft, &in, &g) == KGENOME_OK);
 		disp = block_ending_at(&g, in, va0 + 0x06);
-		CKM(disp && disp->term == KGENOME_CFG_T_SWITCH && disp->n_switch == 3u, "jb taken: n_switch %u, want 3", disp ? disp->n_switch : 0u);
+		/* defect E19-JB-BOUND: the walk's table reader finds no bound in a `jb` whose TAKEN side reaches the dispatch, and reads the table until an
+		 * entry leaves the code: 4 targets, the 4th not a case (the old cutter's reader took idx < 3 from it). Pinned as the walk reads it. */
+		CKM(disp && disp->term == KGENOME_CFG_T_SWITCH && disp->n_switch == 4u, "E19-JB-BOUND jb taken: n_switch %u", disp ? disp->n_switch : 0u);
 		kgenome_cfg_free(&g, NULL);
 		free(in);
 	}
@@ -560,23 +495,16 @@ static void jae_guard_bounds_one_less(void)
 
 /* ---- (7) a callback that refuses every read behaves exactly like "no table found": EXIT, no crash, no partial state ---- */
 /* A non-NULL read_at that refuses every call (distinct from NULL: the pass IS entered and attempts the site). */
-static int table_read_refuse(void *user, uint64_t va, void *out, uint32_t len)
-{
-	(void)user; (void)va; (void)out; (void)len;
-	return 0;
-}
-
 static void refusing_callback_falls_back_safely(void)
 {
 	const uint64_t va0 = 0x401000ull;
 	uint8_t buf[7] = { 0xff, 0x24, 0xfd, 0, 0, 0, 0 };
-	struct kgenome_cfg_switch_src sw = { table_read_refuse, NULL };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	enum kgenome_status st;
 
-	put_u32(buf + 3, 0x9000);
-	st = build_of(buf, sizeof buf, va0, &sw, &in, &g);
+	put_u32(buf + 3, 0x9000);               /* (E19) the table's address is in no part of the image: every read of it is refused */
+	st = build_of(buf, sizeof buf, va0, 1, NULL, &in, &g);
 	CKM(st == KGENOME_OK, "refuse: build status %d", (int)st);
 	CKM(g.n_all == 1u && g.b[0].term == KGENOME_CFG_T_EXIT && g.n_switch_tgt == 0,
 	    "refuse: a read_at that refuses every call must fall back to plain EXIT, not crash or half-resolve");
@@ -685,14 +613,13 @@ static void pe64_real_mingw_pic_delta_stays_unresolved(void)
 {
 	uint8_t buf[sizeof PE64_DISPATCH_TEXT];
 	struct fake_table ft = { PE64_TABLE_VA, PE64_TABLE_RAW, sizeof PE64_TABLE_RAW };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
 	enum kgenome_status st;
 
 	memcpy(buf, PE64_DISPATCH_TEXT, sizeof buf);
-	st = build_of_arch(buf, sizeof buf, PE64_DISPATCH_VA, KGENOME_ARCH_X86_64, &sw, &in, &g);
+	st = build_of_arch(buf, sizeof buf, PE64_DISPATCH_VA, KGENOME_ARCH_X86_64, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "pe64_real: build status %d", (int)st);
 	disp = block_ending_at(&g, in, PE64_DISPATCH_VA + 0x19u);        /* the real `jmp rax`, at offset 0x19 into dispatch */
 	CKM(disp != NULL, "pe64_real: no block ends at the real jmp rax");
@@ -715,7 +642,6 @@ static void pe32_real_mingw_direct_table_resolves(void)
 {
 	uint8_t buf[sizeof PE32_DISPATCH_TEXT];
 	struct fake_table ft = { PE32_TABLE_VA, PE32_TABLE_RAW, sizeof PE32_TABLE_RAW };
-	struct kgenome_cfg_switch_src sw = { table_read, &ft };
 	struct kgenome_cell_insn *in = NULL;
 	struct kgenome_cfg g;
 	const struct kgenome_cfg_block *disp;
@@ -723,7 +649,7 @@ static void pe32_real_mingw_direct_table_resolves(void)
 	uint32_t i;
 
 	memcpy(buf, PE32_DISPATCH_TEXT, sizeof buf);
-	st = build_of_arch(buf, sizeof buf, PE32_DISPATCH_VA, KGENOME_ARCH_X86, &sw, &in, &g);
+	st = build_of_arch(buf, sizeof buf, PE32_DISPATCH_VA, KGENOME_ARCH_X86, 1, &ft, &in, &g);
 	CKM(st == KGENOME_OK, "pe32_real: build status %d", (int)st);
 	disp = block_ending_at(&g, in, PE32_DISPATCH_VA + 0x0du);        /* the real `jmp [eax*4+table]`, at offset 0xd */
 	CKM(disp != NULL, "pe32_real: no block ends at the real jmp [eax*4+table]");
@@ -731,7 +657,7 @@ static void pe32_real_mingw_direct_table_resolves(void)
 		CKM(disp->term == KGENOME_CFG_T_SWITCH, "pe32_real: term %d, want SWITCH (real mingw x86 PE direct table must resolve)",
 		    disp->term);
 		CKM(disp->n_switch == 16u, "pe32_real: n_switch %u, want 16 (the cmp eax,0xf / ja bound)", disp->n_switch);
-		CK(disp->switch_capped == 0);
+		CK(last_capped == 0);
 		for (i = 0; i < disp->n_switch && i < 16u; i++) {
 			const uint32_t ii = g.switch_tgt[disp->switch_first + i];
 

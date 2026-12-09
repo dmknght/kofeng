@@ -3,7 +3,7 @@
  * -dr sw_x86.exe, VA 0x00401500..0x0040161b, gcc 14.2.0, 2026-11-04/05): a single `jmp DWORD PTR
  * [eax*4+0x404044]` against a real 16-entry table of ABSOLUTE dir32 pointers living in .rdata at VA 0x00404044 -
  * a DIFFERENT section from .text. Shared (rule: one carrier, not duplicated) between tests/lib/genome/cfg_switch.c
- * (feeds these bytes straight to kgenome_cfg_build with a flat in-memory fake table) and fntab_pe.c (builds a
+ * (lays these bytes and the table out as one image and walks it with Q_SWITCH) and fntab_pe.c (builds a
  * real two-section PE32 image around them, to exercise fntab_reach.c's own cross-section VA->file-offset
  * translation). Every absolute address baked into these bytes - the jmp's own disp32 and the table's 16 entries -
  * depends on the dispatch function sitting at EXACTLY VA 0x00401500 and the table at EXACTLY VA 0x00404044: a

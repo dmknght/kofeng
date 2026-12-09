@@ -95,6 +95,7 @@ SDK_HDR := $(SDK)/include/kofeng.h \
            $(SDK)/include/celllysis/capability_ids.h \
            $(SDK)/include/celllysis/capability_flags.h \
            $(SDK)/include/celllysis/mutation_window.h \
+           $(SDK)/include/genotype/image/obj.h \
            $(SDK)/include/genotype/image/elf_types.h \
            $(SDK)/include/genotype/image/pe_types.h \
            $(SDK)/include/genotype/image/clr_types.h \

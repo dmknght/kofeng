@@ -23,3 +23,4 @@ kof_spill_dir_free	takes no bytes: the free space read when the directory was op
 kof_spill_dir_file	not byte-drivable: makes an unnamed file in a checked directory; tests/unit/antarc_spill.c checks the file (owner, mode, no link) and a path swapped for a link
 kof_spill_dir_space	not byte-drivable: asks the filesystem of a descriptor for its free space
 kof_spill_dir_close	takes no bytes: closes the directory handle and frees it
+kof_inspect_tables	reached only through kof_inspect_identify / kof_inspect_declare, which call it after every parse that succeeds; the kofexamine/inspect adapter drives both (fix_pipe package 8)

@@ -394,6 +394,17 @@ void kgenome_diag_emu_run_rel_gaps(struct kgenome_diag_scan *s,
 		s->halt = 1;
 		kgenome_diag_note(s, KGENOME_NOMEM);
 	}
+	/* a relocation site no function of the table holds is not emulated: said, never a silent OK (E23: an ET_REL function no relocation
+	 * names was no function of the walk until E24 seeded the code sections; the rule stays for any site the walk does not hold) */
+	{
+		uint32_t k;
+
+		for (k = 0; k < sg.n; k++)
+			if (kgenome_funcs_at(fgp, sg.site[k].call_at) == KGENOME_FUNCS_NONE) {
+				kgenome_diag_note(s, KGENOME_TRUNCATED);
+				break;
+			}
+	}
 	if (sg.n && fgp->n) {
 		ret = malloc((size_t)fgp->n * sizeof *ret);
 		flags = calloc((size_t)fgp->n * 3u + sg.n, 1);

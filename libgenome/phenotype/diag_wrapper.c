@@ -52,266 +52,219 @@
 
 
 /*
- * ---- THE LEVELS, AS A WORKLIST -------------------------------------------------------------------
+ * ---- THE LEVELS, GROUP BY GROUP, CALLEE FIRST (E22) -------------------------------------------------------------
  *
- * A level adds the functions whose straight line ends in a call to a wrapper found by the one before.
- * It was a pass over EVERY call target per level, each asking "could this function come out differently
- * now" (kgenome_diag_wrapper_tseen_retry): a chain of D functions that each call the next, laid out in
- * ascending address order, finds one function per pass, so D passes of D questions - D*D, charged to the
- * step budget a pass at a time, which a chain of 2000 spent whole: the answer was lost (OVER_BUDGET, no
- * node) for a program of twelve kilobytes. MEASURED: 31,376 / 125,251 / 500,501 questions at depth 250 /
- * 500 / 1000 (tests/lib/genome/diag_graph_bin.c counts them).
- *
- * The question can only come out differently for a function when one of the targets ITS WALK MET has since
- * become a wrapper (that is what tseen records), so a function is asked again exactly then: every function
- * records who met it (`dep`, a list per target), and a wrapper that is added puts the functions that met it on
- * the worklist. The ORDER is the old one, so the answers are the same: a level visits its functions in
- * ascending address order, a function that meets a wrapper added EARLIER IN THE SAME LEVEL is asked in this
- * level (it is further on in the order), one that met a wrapper added after its turn is asked in the next.
- * The first level is still a pass over every target (nothing has been asked yet); a function that met more
- * targets than a record holds (`more`) is asked again every level that follows an addition, as before.
- *
- * What bounds it is what bounded it: the step budget (kgenome_budget.max_steps), charged one step a function
- * asked, and a level that cannot be paid for says KGENOME_OVER_BUDGET.
+ * A level adds the functions whose straight line ends in a call to a wrapper found before. A function's answer depends only on the code it reads
+ * and on which of the targets ITS WALK MET are wrappers (tseen). The groups come callee first (diag_wrapper_unit.c), so every target a function of a
+ * group meets outside the group is final when the group is in hand, and the levels are a fixpoint INSIDE the group: a function is asked again only
+ * when a target it met became a wrapper in this group (kgenome_diag_wrapper_tseen_retry), with the group's instructions still in hand. (It was a
+ * worklist over every call target of the object, level by level in address order, reading each function again at every level that could change
+ * it.) What bounds it is what bounded it: the step budget (kgenome_budget.max_steps), one step a function asked; a pass that cannot be paid for says
+ * KGENOME_OVER_BUDGET.
  */
-struct wl_edge {
-	uint32_t who;
-	int32_t  next;
-};
 
-struct wl {
-	int32_t  *head;                 /* per target: its first dependent edge, -1 for none */
-	struct wl_edge *edge;
-	uint32_t n_edge, cap_edge;
-	uint32_t *heap;                 /* this level's targets, a min-heap by index */
-	uint32_t n_heap;
-	uint32_t *next;                 /* the next level's, unordered, once each */
-	uint32_t n_next;
-	uint32_t *more;                 /* targets that met more than a record holds */
-	uint32_t n_more;
-	uint8_t  *flag;                 /* per target: WL_HEAP, WL_NEXT, WL_MORE */
-};
-#define WL_HEAP 1u
-#define WL_NEXT 2u
-#define WL_MORE 4u
-
-static void wl_free(struct wl *l)
+/* The level-0 summary of the function that holds site `site` (the old first loop's body): 1 when it was asked. */
+static void level0(struct kgenome_diag_wrapper_ctx *c, uint64_t site)
 {
-	free(l->head);
-	free(l->edge);
-	free(l->heap);
-	free(l->next);
-	free(l->more);
-	free(l->flag);
-	memset(l, 0, sizeof *l);
-}
-
-static int wl_init(struct kgenome_diag_wrapper_ctx *c, struct wl *l)
-{
-	const uint32_t n = c->wk->n_tgt;
-	uint32_t i;
-
-	if (!kgenome_diag_wrapper_charge(c, (uint64_t)n * (sizeof *l->head + 3u * sizeof *l->heap + sizeof *l->flag)))
-		return 0;
-	l->head = malloc((size_t)n * sizeof *l->head);
-	l->heap = malloc((size_t)n * sizeof *l->heap);
-	l->next = malloc((size_t)n * sizeof *l->next);
-	l->more = malloc((size_t)n * sizeof *l->more);
-	l->flag = calloc(n, sizeof *l->flag);
-	if (!l->head || !l->heap || !l->next || !l->more || !l->flag) {
-		kgenome_diag_note(c->s, KGENOME_NOMEM);
-		wl_free(l);
-		return 0;
-	}
-	for (i = 0; i < n; i++)
-		l->head[i] = -1;
-	return 1;
-}
-
-static void heap_push(uint32_t *h, uint32_t *n, uint32_t v)
-{
-	uint32_t i = (*n)++;
-
-	while (i && h[(i - 1u) / 2u] > v) {
-		h[i] = h[(i - 1u) / 2u];
-		i = (i - 1u) / 2u;
-	}
-	h[i] = v;
-}
-
-static uint32_t heap_pop(uint32_t *h, uint32_t *n)
-{
-	const uint32_t top = h[0], last = h[--(*n)];
-	uint32_t i = 0;
-
-	for (;;) {
-		uint32_t c = 2u * i + 1u;
-
-		if (c >= *n)
-			break;
-		if (c + 1u < *n && h[c + 1u] < h[c])
-			c++;
-		if (h[c] >= last)
-			break;
-		h[i] = h[c];
-		i = c;
-	}
-	if (*n)
-		h[i] = last;
-	return top;
-}
-
-/* function `who` met target `callee` and it was not a wrapper: ask `who` again when it becomes one */
-static int wl_depend(struct kgenome_diag_wrapper_ctx *c, struct wl *l, uint32_t callee, uint32_t who)
-{
-	if (l->n_edge == l->cap_edge) {
-		uint32_t nc = l->cap_edge ? l->cap_edge * 2u : 256u;
-		struct wl_edge *ne;
-
-		if (!kgenome_diag_wrapper_charge(c, (uint64_t)(nc - l->cap_edge) * sizeof *ne))
-			return 0;
-		ne = realloc(l->edge, (size_t)nc * sizeof *ne);
-		if (!ne) {
-			kgenome_diag_note(c->s, KGENOME_NOMEM);
-			return 0;
-		}
-		l->edge = ne;
-		l->cap_edge = nc;
-	}
-	l->edge[l->n_edge].who = who;
-	l->edge[l->n_edge].next = l->head[callee];
-	l->head[callee] = (int32_t)l->n_edge++;
-	return 1;
-}
-
-/* After an attempt at target `i`: who it met, and whether it met too many to record. 0: an edge could not be kept. */
-static int wl_record(struct kgenome_diag_wrapper_ctx *c, struct wl *l, uint32_t i)
-{
-	const struct kgenome_diag_wrapper_tseen *t = &c->tseen[i];
-	uint8_t k;
-
-	for (k = 0; k < t->n; k++) {
-		int ti = kgenome_diag_wrapper_tgt_index(c, t->cal[k]);
-
-		if (ti >= 0 && !wl_depend(c, l, (uint32_t)ti, i))
-			return 0;
-	}
-	if (t->more && !(l->flag[i] & WL_MORE)) {
-		l->flag[i] = (uint8_t)(l->flag[i] | WL_MORE);
-		l->more[l->n_more++] = i;
-	}
-	return 1;
-}
-
-/* target `i` became a wrapper: the functions that met it are asked, in this level when they are further on */
-static void wl_notify(struct wl *l, uint32_t i)
-{
-	int32_t e;
-
-	for (e = l->head[i]; e >= 0; e = l->edge[e].next) {
-		const uint32_t j = l->edge[e].who;
-
-		if (l->flag[j] & (WL_HEAP | WL_NEXT))
-			continue;
-		if (j > i) {
-			l->flag[j] = (uint8_t)(l->flag[j] | WL_HEAP);
-			heap_push(l->heap, &l->n_heap, j);
-		} else {
-			l->flag[j] = (uint8_t)(l->flag[j] | WL_NEXT);
-			l->next[l->n_next++] = j;
-		}
-	}
-}
-
-/* One function asked: 1 when it became a wrapper. */
-static int wl_attempt(struct kgenome_diag_wrapper_ctx *c, struct wl *l, uint32_t i, uint32_t *added)
-{
+	uint64_t entry;
 	struct kgenome_diag_wrapper_summary *t;
 	unsigned nt, v;
-	int got = 0;
+	int ti;
 
-	if (kgenome_diag_wrapper_summary_of(c, c->wk->tgt[i]) || !kgenome_diag_wrapper_tseen_retry(c, &c->tseen[i]))
-		return 0;
-	nt = kgenome_diag_wrapper_summarise(c, c->wk->tgt[i], &c->tseen[i], 0);
+	if (!kgenome_diag_wrapper_entry_of(c, site, &entry) || kgenome_diag_wrapper_summary_of(c, entry))
+		return;
+	ti = kgenome_diag_wrapper_tgt_index(c, entry);
+	/* A function with several sites is summarised once, and again only if a wrapper has appeared among what its walk met - see struct
+	 * kgenome_diag_wrapper_tseen. */
+	if (ti >= 0 && !kgenome_diag_wrapper_tseen_retry(c, &c->tseen[ti]))
+		return;
+	nt = kgenome_diag_wrapper_summarise(c, entry, ti >= 0 ? &c->tseen[ti] : NULL, 1);
 	t = c->var;
-	for (v = 0; v < nt; v++) {
-		if (!kgenome_diag_wrapper_summary_insert(c, &t[v]))
-			break;
-		(*added)++;
-		got = 1;
-	}
-	if (!wl_record(c, l, i))
-		c->over_steps = 1;              /* an edge could not be kept: the ledger or memory has said so */
-	return got;
+	/*
+	 * A CAP CUT THE SUMMARY OF THE FUNCTION THAT HOLDS THIS SITE, and it cost an explanation when the sweep could not read the site either (the cap is
+	 * what left it unexplained) or when the summary that WAS made is partial (a wrapper whose other arms were dropped): the scan says so.
+	 *
+	 * NOT FOR EVERY CUT. A function of two hundred instructions that holds a syscall deep inside is the ordinary case in a static libc, the body bound
+	 * ends its walk, nothing was found and the sweep read the site directly - that loses no evidence and is not reported, or every static binary would
+	 * come back "partial". (One case this does not catch: a wrapper whose every arm is cut before it yields a summary, at a site the sweep read from
+	 * the caller's stale constants - W_PENDING in tests/unit/diag_wrapper_limits.c.)
+	 */
+	if (c->cut && (nt > 0 || kgenome_diag_wrapper_site_open(c, site) || kgenome_diag_wrapper_site_wrapped(c->s, site)))
+		kgenome_diag_note(c->s, KGENOME_TRUNCATED);
+	for (v = 0; v < nt; v++)
+		(void)kgenome_diag_wrapper_summary_insert(c, &t[v]);
 }
 
-static void wl_levels(struct kgenome_diag_wrapper_ctx *c)
+/* The levels inside the group in hand: its call targets t[0, n) (indices into the walk's targets) asked until a pass adds nothing. */
+static void levels(struct kgenome_diag_wrapper_ctx *c, const uint32_t *t, uint32_t n)
 {
-	struct kgenome_diag_scan *s = c->s;
-	struct wl l;
-	uint32_t i, added, k;
+	uint32_t k, added = 1;
 
-	memset(&l, 0, sizeof l);
-	if (!wl_init(c, &l))
+	while (added && !c->over_steps) {
+		added = 0;
+		if (c->s->bud.max_steps && c->steps + n > c->s->bud.max_steps) {
+			kgenome_diag_note(c->s, KGENOME_OVER_BUDGET);  /* another pass cannot be paid for: what it would have added was never looked for */
+			c->over_steps = 1;
+			break;
+		}
+		c->steps += n;
+		for (k = 0; k < n && !c->over_steps; k++) {
+			const uint32_t i = t[k];
+			struct kgenome_diag_wrapper_summary *ts;
+			unsigned nt, v;
+
+			if (kgenome_diag_wrapper_summary_of(c, c->wk->tgt[i]) || !kgenome_diag_wrapper_tseen_retry(c, &c->tseen[i]))
+				continue;
+			nt = kgenome_diag_wrapper_summarise(c, c->wk->tgt[i], &c->tseen[i], 0);
+			ts = c->var;
+			for (v = 0; v < nt; v++) {
+				if (!kgenome_diag_wrapper_summary_insert(c, &ts[v]))
+					break;
+				added++;
+			}
+		}
+	}
+}
+
+/* Pass B over the group in hand, and its second round inside it (S3: from the first round's record, which is the group's alone). */
+static void group_pass_b(struct kgenome_diag_wrapper_ctx *c, const uint32_t *keys, uint32_t n)
+{
+	c->need_round2 = 0;
+	c->pb_on = 1;
+	kgenome_diag_wrapper_pass_b(c, keys, n);
+	c->pb_on = 0;
+	/*
+	 * THE SECOND ROUND ONLY WHEN IT CAN DIFFER: a global read in this group before the group wrote it, or a helper's result asked before the group's
+	 * helper set it (need_round2). From the record: a piece none of whose shared inputs changed has its writes put back; the others are analysed
+	 * again from the instructions in hand. A record the allowance refused (pb_lost) is a round that cannot be made: counted, said.
+	 */
+	if (c->need_round2) {
+		if (c->pb_lost)
+			kgenome_diag_wrapper_round2_lost(c);
+		else
+			kgenome_diag_wrapper_pass_b_again(c);
+	}
+	kgenome_diag_wrapper_pb_free(c);
+	c->pb_lost = 0;
+	/* what this group read before anything wrote it: a later group that writes it cannot make the round (gmiss_old) */
+	{
+		unsigned w;
+
+		for (w = 0; w < KGENOME_DIAG_WRAPPER_GMISS_WORDS; w++) {
+			c->gmiss_old[w] |= c->gmiss[w];
+			c->gmiss[w] = 0;
+		}
+	}
+}
+
+/* The group of the unit that holds `off` (UINT32_MAX: no block there). */
+static uint32_t gid_at(const struct kgenome_cfg_obj *g, const struct kgenome_diag_wrapper_units *u, uint64_t off)
+{
+	const uint32_t b = kgenome_cfg_obj_block_at(g, off);
+
+	return b == KGENOME_CFG_NONE ? UINT32_MAX : u->gid[g->b[b].fn < g->n_b ? g->b[b].fn : b];
+}
+
+/*
+ * THE GROUPS IN ORDER: each one's instructions in hand once (diag_wrapper_unit.c), its level-0 summaries (the functions that hold its sites), its
+ * levels, its pass B; then dropped. `sb`/`tb`: the walk's sites and call targets bucketed by group (counting sort over the units' group numbers).
+ */
+static void run_groups(struct kgenome_diag_wrapper_ctx *c)
+{
+	const struct kgenome_cfg_obj *g = c->wk->g;
+	struct kgenome_diag_wrapper_units u;
+	uint32_t *s0 = NULL, *sv = NULL, *t0 = NULL, *tv = NULL, k, i;
+	uint64_t bytes = 0;
+
+	if (!g || !g->n_b || !kgenome_diag_wrapper_units_make(c, &u))
 		return;
-	/* what the first level (the functions that hold a site) already met */
-	for (i = 0; i < c->wk->n_tgt; i++)
-		if (c->tseen[i].done && !wl_record(c, &l, i))
-			goto out;
-	/* LEVEL ONE: every target, in order - nothing has been asked yet */
-	if (s->bud.max_steps && c->steps + c->wk->n_tgt > s->bud.max_steps) {
-		kgenome_diag_note(s, KGENOME_OVER_BUDGET);
+	bytes = ((uint64_t)u.n_g + 1u) * 2u * sizeof *s0 + ((uint64_t)c->wk->n_site + (uint64_t)c->wk->n_tgt + 2u) * sizeof *sv;
+	if (!kgenome_diag_wrapper_charge(c, bytes)) {
+		bytes = 0;
 		goto out;
 	}
-	c->steps += c->wk->n_tgt;
-	added = 0;
-	for (i = 0; i < c->wk->n_tgt; i++) {
-		/* this pass reaches every j > i by itself: the heap is for the levels after it */
-		l.flag[i] = (uint8_t)(l.flag[i] & ~WL_HEAP);
-		if (wl_attempt(c, &l, i, &added))
-			wl_notify(&l, i);
-		l.n_heap = 0;
+	s0 = calloc((size_t)u.n_g + 1u, sizeof *s0);
+	t0 = calloc((size_t)u.n_g + 1u, sizeof *t0);
+	sv = malloc(((size_t)c->wk->n_site + 1u) * sizeof *sv);
+	tv = malloc(((size_t)c->wk->n_tgt + 1u) * sizeof *tv);
+	if (!s0 || !t0 || !sv || !tv) {
+		kgenome_diag_note(c->s, KGENOME_NOMEM);
+		goto out;
 	}
-	for (i = 0; i < c->wk->n_tgt; i++)
-		l.flag[i] = (uint8_t)(l.flag[i] & ~WL_HEAP);
-	/* LATER LEVELS: what the additions of the one before reach, and the targets that met too many to record */
-	while (added && !c->over_steps) {
-		uint32_t n_cand;
+	for (i = 0; i < c->wk->n_site; i++) {
+		const uint32_t gi = gid_at(g, &u, c->wk->site[i]);
 
-		added = 0;
-		for (k = 0; k < l.n_more; k++)
-			if (!(l.flag[l.more[k]] & WL_NEXT) && !kgenome_diag_wrapper_summary_of(c, c->wk->tgt[l.more[k]])) {
-				l.flag[l.more[k]] = (uint8_t)(l.flag[l.more[k]] | WL_NEXT);
-				l.next[l.n_next++] = l.more[k];
-			}
-		n_cand = l.n_next;
-		if (!n_cand)
-			break;
-		if (s->bud.max_steps && c->steps + n_cand > s->bud.max_steps) {
-			/* another level cannot be paid for: whatever it would have added was never looked for */
-			kgenome_diag_note(s, KGENOME_OVER_BUDGET);
-			break;
-		}
-		c->steps += n_cand;
-		/* this level is what was queued; the additions of THIS level reach further functions of it */
-		for (k = 0; k < l.n_next; k++) {
-			l.flag[l.next[k]] = (uint8_t)((l.flag[l.next[k]] & ~WL_NEXT) | WL_HEAP);
-			heap_push(l.heap, &l.n_heap, l.next[k]);
-		}
-		l.n_next = 0;
-		while (l.n_heap && !c->over_steps) {
-			i = heap_pop(l.heap, &l.n_heap);
-			l.flag[i] = (uint8_t)(l.flag[i] & ~WL_HEAP);
-			if (wl_attempt(c, &l, i, &added))
-				wl_notify(&l, i);
-			if (s->bud.max_steps && ++c->steps > s->bud.max_steps) {
-				c->over_steps = 1;
-				kgenome_diag_note(s, KGENOME_OVER_BUDGET);
-			}
-		}
+		if (gi < u.n_g)
+			s0[gi + 1u]++;
 	}
+	for (i = 0; i < c->wk->n_tgt; i++) {
+		const uint32_t gi = gid_at(g, &u, c->wk->tgt[i]);
+
+		if (gi < u.n_g)
+			t0[gi + 1u]++;
+	}
+	for (k = 0; k < u.n_g; k++) {
+		s0[k + 1u] += s0[k];
+		t0[k + 1u] += t0[k];
+	}
+	{
+		uint32_t *sp = malloc(((size_t)u.n_g + 1u) * sizeof *sp), *tp = malloc(((size_t)u.n_g + 1u) * sizeof *tp);
+
+		if (!sp || !tp) {
+			free(sp);
+			free(tp);
+			kgenome_diag_note(c->s, KGENOME_NOMEM);
+			goto out;
+		}
+		memcpy(sp, s0, ((size_t)u.n_g + 1u) * sizeof *sp);
+		memcpy(tp, t0, ((size_t)u.n_g + 1u) * sizeof *tp);
+		for (i = 0; i < c->wk->n_site; i++) {
+			const uint32_t gi = gid_at(g, &u, c->wk->site[i]);
+
+			if (gi < u.n_g)
+				sv[sp[gi]++] = i;
+		}
+		for (i = 0; i < c->wk->n_tgt; i++) {
+			const uint32_t gi = gid_at(g, &u, c->wk->tgt[i]);
+
+			if (gi < u.n_g)
+				tv[tp[gi]++] = i;
+		}
+		free(sp);
+		free(tp);
+	}
+	for (k = 0; k < u.n_g && !c->over_steps && !c->s->halt; k++) {
+		const uint32_t *keys = u.key + u.g0[k];
+		const uint32_t nk = u.g0[k + 1u] - u.g0[k];
+
+		c->ugrp = k + 1u;
+		if (!kgenome_diag_wrapper_unit_load(c, keys, nk))
+			continue;               /* cut: counted and said */
+		/* THE TRACE IS THE GROUP'S INSTRUCTIONS while the group is in hand (E28: no copy): the ledger's eviction (walk_evict) must not give it back under
+		 * the reader, so the walk is held as a code run holds it (kgenome_diag_code_run); a charge that does not fit is refused and said instead */
+		c->wk->busy++;
+		for (i = s0[k]; i < s0[k + 1u] && !c->over_steps; i++)
+			level0(c, c->wk->site[sv[i]]);
+		/* (the levels look for calls of a wrapper: none is known yet, none is asked - the old rule: no level-0 wrapper, no levels) */
+		if (c->n_ws)
+			levels(c, tv + t0[k], t0[k + 1u] - t0[k]);
+		if (c->n_ws)
+			group_pass_b(c, keys, nk);
+		kgenome_diag_wrapper_unit_drop(c);
+		c->wk->busy--;
+	}
+	c->ugrp = 0;
 out:
-	wl_free(&l);
+	free(s0);
+	free(t0);
+	free(sv);
+	free(tv);
+	if (bytes) {
+		kgenome_ledger_release(&c->s->led, bytes);
+		c->charged -= bytes;
+	}
+	kgenome_diag_wrapper_unit_free(c);
+	kgenome_diag_wrapper_units_free(c, &u);
 }
 
 void kgenome_diag_run_wrappers(struct kgenome_diag_scan *s,
@@ -339,6 +292,9 @@ void kgenome_diag_run_wrappers(struct kgenome_diag_scan *s,
 	c.base = base;
 	kgenome_cell_space_init(&c.sp, obj, base, size);
 	c.size = size;
+	/* KNOWN DEFECT PTRW-ARCH-1C (2026-12-07, R) [sev M]: the wrapper context built here takes its width from the arch NAME, a copy of PTRW-ARCH-1B's rule:
+	 * 4 for ARM64/PPC64/MIPS64. Trigger: a 64-bit RISC object. Effect not measured (Inference). Reproducer: none (read).
+	 * Fix: c.w = kgenome_obj_ptr_size(obj) (obj.h), c.wide = c.w == 8. */
 	c.wide = obj->arch == KGENOME_ARCH_X86_64;
 	c.w = c.wide ? 8 : 4;
 	c.wk = wk;
@@ -397,81 +353,9 @@ void kgenome_diag_run_wrappers(struct kgenome_diag_scan *s,
 		kgenome_diag_note(s, KGENOME_NOMEM);
 		goto out;
 	}
-	for (i = 0; i < wk->n_site; i++) {
-		uint64_t entry;
-		struct kgenome_diag_wrapper_summary *t;
-		unsigned nt, v;
-
-		int ti;
-
-		if (!kgenome_diag_wrapper_entry_of(&c, wk->site[i], &entry))
-			continue;
-		if (kgenome_diag_wrapper_summary_of(&c, entry))
-			continue;
-		ti = kgenome_diag_wrapper_tgt_index(&c, entry);
-		/* A function with several sites is summarised once, and again only if
-		 * a wrapper has appeared among what its walk met - see struct kgenome_diag_wrapper_tseen. */
-		if (ti >= 0 && !kgenome_diag_wrapper_tseen_retry(&c, &c.tseen[ti]))
-			continue;
-		nt = kgenome_diag_wrapper_summarise(&c, entry, ti >= 0 ? &c.tseen[ti] : NULL, 1);
-		t = c.var;
-		/*
-		 * A CAP CUT THE SUMMARY OF THE FUNCTION THAT HOLDS THIS SITE, and it cost an
-		 * explanation when the sweep could not read the site either (the cap is
-		 * what left it unexplained) or when the summary that WAS made is partial
-		 * (a wrapper whose other arms were dropped): the scan says so.
-		 *
-		 * NOT FOR EVERY CUT. A function of two hundred instructions that holds a
-		 * syscall deep inside is the ordinary case in a static libc, the body bound ends
-		 * its walk, nothing was found and the sweep read the site directly - that
-		 * loses no evidence and is not reported, or every static binary would
-		 * come back "partial". (Measured on the prof set: see the report. One
-		 * case this does not catch: a wrapper whose every arm is cut before
-		 * it yields a summary, at a site the sweep read from the caller's stale
-		 * constants - W_PENDING in tests/unit/diag_wrapper_limits.c.)
-		 */
-		if (c.cut && (nt > 0 || kgenome_diag_wrapper_site_open(&c, wk->site[i]) ||
-			      kgenome_diag_wrapper_site_wrapped(s, wk->site[i])))
-			kgenome_diag_note(s, KGENOME_TRUNCATED);
-		for (v = 0; v < nt; v++)
-			(void)kgenome_diag_wrapper_summary_insert(&c, &t[v]);
-	}
-	if (c.n_ws)
-		wl_levels(&c);
+	run_groups(&c);
 	if (!c.n_ws)
 		goto opaque;
-	/*
-	 * TWICE, because a descriptor kept in a global is stored where the program
-	 * dials out and read where it listens, and which of the two functions comes
-	 * first in the file is the compiler's business. The second walk starts with
-	 * every global the first one saw produced, so a read that came before the
-	 * write in address order still finds it. The nodes it makes are the first
-	 * walk's again, merged by site at the end of the scan, with the links the
-	 * first walk could not yet have.
-	 */
-	{
-		unsigned round;
-
-		/*
-		 * THE SECOND ROUND ONLY WHEN IT CAN DIFFER. It starts with the
-		 * globals the first produced, so it changes the result exactly
-		 * when some global was read before the first round had written it
-		 * (need_round2) or a call asked for what a helper returns before the
-		 * walk had reached the helper. Otherwise it would decode the whole image again
-		 * to arrive at the same nodes: MEASURED, kgenome_diag_wrapper_pass_b is a full linear
-		 * decode and this was the third of three over the same bytes.
-		 */
-		for (round = 0; round < 2u; round++) {
-			if (round && !c.need_round2)
-				break;
-			for (i = 0; i < kgenome_diag_extent_count(obj); i++) {
-				uint64_t at, have = kgenome_diag_extent(obj, i, size, &at);
-
-				if (have)
-					kgenome_diag_wrapper_pass_b(&c, at, have);
-			}
-		}
-	}
 	/* A wrapper some caller made a node for is answered at its callers; the
 	 * node the sweep made at the syscall inside it spoke for every caller at
 	 * once and for none of them, and is set aside. */
@@ -490,14 +374,8 @@ opaque:
 		}
 	}
 out:
-	/* The trace STAYS with a walk the scanner owns, to the end of the object:
-	 * the xref sweep reads the same instructions (see kgenome_diag_code_run), and
-	 * the scanner frees the walk when the next object begins. A walk this scan
-	 * made for itself has no other reader - nobody can hand it to the sweep - so
-	 * its trace goes now, as it always did: a tool that keeps a scan alive to
-	 * show it must not keep an object's worth of decode with it. */
-	if (wk == s->own_walk)
-		kgenome_diag_wrapper_walk_drop_trace(wk);
+	/* (the trace of a walk this scan made for itself goes when the scan's stages and settling are done: kgenome_diag_scan_with_inputs. It went here too,
+	 * and the function table the settling asks then made the walk a second time once the wrapper analysis stopped asking it: E12) */
 	free(c.open);
 	{
 		uint32_t k;
@@ -507,6 +385,13 @@ out:
 	}
 	free(c.pend);
 	free(c.var);
+	kgenome_diag_wrapper_pb_free(&c);
+	if (c.tseen) {
+		uint32_t k;
+
+		for (k = 0; k < wk->n_tgt; k++)
+			free(c.tseen[k].over);  /* (charged to c.charged as they grew, given back with it below) */
+	}
 	free(c.tseen);
 	free(c.quiet);
 	free(c.fret);
@@ -515,5 +400,6 @@ out:
 	free(c.wi);
 	free(c.made);
 	free(c.glob);
+	free(c.gpend);
 	kgenome_ledger_release(&s->led, c.charged);
 }

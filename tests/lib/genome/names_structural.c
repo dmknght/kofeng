@@ -28,6 +28,8 @@
 
 #include "hk.h"
 #include "../../info_itab.h"
+#include "../../reltab_hold.h"
+#include "../../tabs_hold.h"
 
 static struct hk_elf E;
 static struct kgenome_elf_info info;
@@ -175,7 +177,9 @@ static struct hits scan(unsigned run)
 {
 	struct hits h;
 	struct kgenome_obj o = parse_E();
-	struct kgenome_diag_scan *s = kgenome_diag_scan_with(&o, E.b, E.n, run);
+	/* the ELF's one CODE relocation table, as the engine hands it (PIPE-6) */
+	struct kgenome_diag_scan *s = kgenome_diag_scan_with_inputs(&o, E.b, E.n, run,
+								  &(const struct kgenome_diag_inputs){ .relocs = reltab_hold(&o, E.b, E.n) });
 	uint32_t i, n;
 
 	memset(&h, 0, sizeof h);
@@ -299,7 +303,8 @@ static uint32_t spans_of(struct kgenome_true_all *t)
 	struct kgenome_obj o = parse_E();
 
 	memset(t, 0, sizeof *t);
-	kgenome_true_find_object(kof_buf_make(E.b, E.n), (const struct kgenome_elf_info *)o.file_header, t);
+	kgenome_true_find_object(kof_buf_make(E.b, E.n), (const struct kgenome_elf_info *)o.file_header,
+				 tabs_hold((const struct kgenome_elf_info *)o.file_header, E.b, E.n), t);
 	return t->n;
 }
 

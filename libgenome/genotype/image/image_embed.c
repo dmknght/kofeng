@@ -272,15 +272,18 @@ void kgenome_image_embed_starts(const struct kgenome_embed_req *rq, struct kgeno
 		}
 	}
 	if ((rq->flags & KGENOME_EMBED_SYMBOLS) && rq->obj->format == KGENOME_FMT_ELF) {
-		struct kgenome_elf_symtab t;
+		/* the object's symbol records, parsed once (kgenome_obj.tables, PIPE-5): read here, not parsed again; none handed is said */
+		const struct kgenome_elf_symrecs *rs = kgenome_elf_tables_of(rq->obj->tables, KGENOME_ELF_SYMTAB_BEST);
 
-		if (kgenome_elf_symtab_of(rq->file, kgenome_obj_elf(rq->obj), KGENOME_ELF_SYMTAB_BEST, &t)) {
-			for (w = 0; w < t.n; w++) {
-				struct kgenome_elf_symbol s;
+		if (!rq->obj->tables) {
+			res->status = KGENOME_BAD_INPUT;
+		} else if (rs) {
+			if (kgenome_elf_symrecs_cut(rs))
+				res->status = KGENOME_TRUNCATED;       /* the .dynsym cap (elf_image.h), or the records refused: the OBJECT symbols after it are not candidates, said */
+			for (w = 0; w < rs->nv; w++) {
+				const struct kgenome_elf_symbol s = rs->v[w];
 				uint64_t off;
 
-				if (!kgenome_elf_symbol_at(rq->file, &t, w, &s))
-					continue;
 				/* a sized OBJECT that is defined: STT_OBJECT is 1 */
 				if ((s.info & 15u) != 1u || !s.size || !s.shndx)
 					continue;

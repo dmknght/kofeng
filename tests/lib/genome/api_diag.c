@@ -15,6 +15,7 @@
 #include "hk.h"
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
 
 static struct hk_elf E;
 static struct hk_pe  P;
@@ -337,7 +338,13 @@ static void t_apihash(void)
 	CK(kgenome_diag_apihash(s, &eo) == NULL);
 	kgenome_diag_scan_free(s);
 	/* a PE: the run happens once, the set belongs to the scan and the answer is stable */
-	s = kgenome_diag_scan_with(&po, P.b, P.n, KGENOME_DIAG_RUN_ALL);
+	{
+		struct kgenome_diag_inputs in;
+
+		memset(&in, 0, sizeof in);
+		in.imports = imptab_hold(&po, P.b, P.n);       /* the PE's one import table, as the engine hands it (PIPE-2) */
+		s = kgenome_diag_scan_with_inputs(&po, P.b, P.n, KGENOME_DIAG_RUN_ALL, &in);
+	}
 	CK(s != NULL);
 	a = kgenome_diag_apihash(s, &po);
 	b = kgenome_diag_apihash(s, &po);

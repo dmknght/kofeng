@@ -41,6 +41,7 @@
 #include "../../libkofeng/analyzers/genome_obj.h"
 #include "asking_db.h"
 #include "view_rel.h"
+#include "../imptab_hold.h"
 
 static int fails;
 
@@ -181,12 +182,16 @@ static struct kgenome_diag_scan *scan(const uint8_t *b, uint64_t n,
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) &&
 		    pl[i].parse && pl[i].parse(buf, view, ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 
-			kof_genome_obj(ctx, &gobj);
+			struct kgenome_diag_inputs in;
+
+			gobj = &(ctx)->obj;
 			held = 1;
 			held_fmt = ctx->format;
-			return kgenome_diag_scan_with(&gobj, b, n, run);
+			memset(&in, 0, sizeof in);
+			in.imports = imptab_hold(gobj, b, n);  /* the PE's one import table, as the engine hands it (PIPE-2) */
+			return kgenome_diag_scan_with_inputs(gobj, b, n, run, &in);
 		}
 	printf("  FAIL %s: the engine did not parse it\n", what);
 	fails++;
@@ -468,12 +473,12 @@ int main(int argc, char **argv)
 		struct kof_obj_ctx cm;
 		struct kgenome_diag_scan *sm = scan(bm, nm, &cm, "misaligned override",
 						KGENOME_DIAG_RUN_APIHASH);
-		struct kgenome_obj gm;
+		const struct kgenome_obj *gm;
 		struct kgenome_diag_apihash_set *am;
 		uint32_t z;
 
-		kof_genome_obj(&cm, &gm);
-		am = kgenome_diag_apihash_run(&gm, bm, nm, NULL, NULL);
+		gm = &(&cm)->obj;
+		am = kgenome_diag_apihash_run(gm, bm, nm, imptab_hold(gm, bm, nm), NULL);
 
 		CK(am && am->n_ldr == 0u && am->n_call == 0u);
 		CK(sm && !find(sm, KGENOME_NUCLEO_SELF_RESOLVE, &z, 0));
@@ -487,7 +492,7 @@ int main(int argc, char **argv)
 	 * ahead of the exports.
 	 */
 	{
-		struct kgenome_obj gobj;
+		const struct kgenome_obj *gobj;
 		struct kgenome_diag_apihash_set *a;
 
 		static uint8_t blk[KOF_SYM_MAX_BYTES];
@@ -495,8 +500,14 @@ int main(int argc, char **argv)
 		uint32_t len, cnt, r, first_def = 0xffffffffu, last_imp = 0;
 		int have_connect = 0, once = 0;
 
-		kof_genome_obj(&ctx, &gobj);
-		a = kgenome_diag_apihash_run(&gobj, b, n, NULL, NULL);
+		gobj = &(&ctx)->obj;
+		/* NO TABLE HANDED OVER where the resolver's gate opens (the loader data is read): the run builds none of its own (PIPE-2,
+		 * 2026-12-06: it built one and resolved) and says the input is missing, BAD_INPUT, with nothing resolved */
+		a = kgenome_diag_apihash_run(gobj, b, n, NULL, NULL);
+		CK(a && a->n_ldr > 0u && a->n_call == 0u && a->status == KGENOME_BAD_INPUT);
+		kgenome_diag_apihash_free(a);
+		/* the object's one table handed over: the same run resolves */
+		a = kgenome_diag_apihash_run(gobj, b, n, imptab_hold(gobj, b, n), NULL);
 		CK(a != NULL);
 		if (a) {
 			CK(a->n_ldr > 0u && a->n_call > 0u);

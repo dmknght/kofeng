@@ -93,7 +93,7 @@ static uint64_t init_label(const struct shape_node *v)
 }
 
 /* The calls of block `b` that are nodes of the shape: its slice of g->call, read only as far as g->call holds (a graph the caller made by hand is not trusted
- * to keep its slices inside the array; kgenome_cfg_build's always do). */
+ * to keep its slices inside the array; the layout's always do). */
 static uint32_t block_calls(const struct kgenome_cfg *g, const struct kgenome_cfg_block *b)
 {
 	uint32_t k, c = 0;

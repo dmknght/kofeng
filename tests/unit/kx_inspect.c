@@ -565,9 +565,9 @@ static void one_identify(const uint8_t *b, uint32_t n, const char *what, int who
 	ex1_total++;
 	if (ep && !p)
 		ex1_hits++;
-	kof_inspect_free(p, view);
-	kof_inspect_free(p2, view2);
-	kof_inspect_free(ep, ev);
+	kof_inspect_free(p, view, &ctx);
+	kof_inspect_free(p2, view2, &ctx2);
+	kof_inspect_free(ep, ev, NULL);   /* the engine's own identify made no tables */
 }
 
 static void identify_suite(void)
@@ -623,7 +623,7 @@ static void declare_suite(void)
 				continue;
 			}
 			CK(view != NULL && p->format == f && ctx.format != KOF_FMT_UNKNOWN);
-			kof_inspect_free(p, view);
+			kof_inspect_free(p, view, &ctx);
 		}
 	/* a declared process record or AMSI submission has no magic: the declaration is what makes the row parse */
 	{
@@ -631,10 +631,10 @@ static void declare_suite(void)
 
 		p = kof_inspect_declare(kof_buf_make(junk, sizeof junk), KOF_EVT_PROC, &ctx, &view);
 		if (p)
-			kof_inspect_free(p, view);
+			kof_inspect_free(p, view, &ctx);
 		p = kof_inspect_declare(kof_buf_make(junk, sizeof junk), KOF_EVT_AMSI, &ctx, &view);
 		if (p)
-			kof_inspect_free(p, view);
+			kof_inspect_free(p, view, &ctx);
 		p = kof_inspect_declare(kof_buf_make(NULL, 0), KOF_FMT_ELF, &ctx, &view);
 		CK(!p && !view);
 	}
@@ -683,7 +683,7 @@ static void region_suite(void)
 		kof_region_map_free(&m);
 		CK(m.n_reg == 0);
 		kof_region_map_free(&m);               /* twice: a freed map is empty */
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 	}
 	CK(kof_region_map_at(NULL, 5) == 0);
 	{
@@ -1044,7 +1044,7 @@ static void entropy_suite(void)
 			}
 			CK(kof_inspect_region_entropy(&ctx, kof_buf_make(NULL, 0), p->regions[k]) == 0);
 		}
-		kof_inspect_free(p, view);
+		kof_inspect_free(p, view, &ctx);
 	}
 }
 

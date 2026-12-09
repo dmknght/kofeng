@@ -43,6 +43,8 @@
 #include "hk.h"
 #include <phenotype/diag_private.h>
 #include "../../info_itab.h"
+#include "../../reltab_hold.h"
+#include "../../tabs_hold.h"
 
 /* ---- the wrapped calls: link time, no change in the product ------------------------------------ */
 
@@ -264,9 +266,11 @@ static struct kgenome_diag_scan *scan_img(uint64_t n, unsigned run, const struct
 		return NULL;
 	}
 	o->file_header = &ei;
+	o->tables = tabs_hold(&ei, img, n);     /* the ELF's symbol records, as the engine hands them (PIPE-5): the walk of an ET_REL is seeded from them (E17 part C, D12) */
 	memset(&in, 0, sizeof in);
 	in.budget = bud;
 	in.lineage_stages = stages;
+	in.relocs = reltab_hold(o, img, n);     /* the ELF's one CODE relocation table, as the engine hands it (PIPE-6) */
 	return kgenome_diag_scan_with_inputs(o, img, n, run, &in);
 }
 
@@ -720,9 +724,13 @@ static void t_joins(void)
 		unsigned m, y;
 
 		write_links(sc, &m, &y);
-		if (m != 0 || y != 1)
-			printf("  FAIL join table full: PROVEN %u MAY %u, wanted PROVEN 0 MAY 1\n", m, y);
-		CK(m == 0 && y == 1);
+		/* FLIP E14 (2026-12-08): 300 forward branches filled the pending-join table (256) and the link was demoted MAY and TRUNCATED; the
+		 * sweep over the walk's blocks merges at each block's predecessors, with no table: every path holds the socket, the link is PROVEN. The
+		 * status stays TRUNCATED, said now by the use chain (diag_scan.c use_said, M E14: its bound over a block with 300 predecessors), which a
+		 * MAY link did not reach */
+		if (m != 1 || y != 0)
+			printf("  FAIL join table full: PROVEN %u MAY %u, wanted PROVEN 1 MAY 0\n", m, y);
+		CK(m == 1 && y == 0);
 		want_status("join table full", sc, KGENOME_TRUNCATED);
 		kgenome_diag_scan_free(sc);
 	}
@@ -1264,6 +1272,16 @@ int __wrap_kgenome_cell_next(struct kgenome_cell_cur *k, const struct kgenome_ce
 	return __real_kgenome_cell_next(k, sp, out);
 }
 
+/* E25: the sweep reads an instruction with the fetch half and steps it with the other (kgenome_cell_next_fetched: a loop's second round reads nothing),
+ * so a read is either call; kgenome_cell_next does not call the public fetch, so nothing is counted twice */
+int __real_kgenome_cell_fetch(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp, struct kgenome_cell_insn *out);
+int __wrap_kgenome_cell_fetch(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp, struct kgenome_cell_insn *out);
+int __wrap_kgenome_cell_fetch(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp, struct kgenome_cell_insn *out)
+{
+	cell_next_calls++;
+	return __real_kgenome_cell_fetch(k, sp, out);
+}
+
 /* The cursor steps the object's tier-1 walk makes by itself (its main finder reads the start routine through the cursor). FLIP 2026-11-30 (owner: the walk is
  * the pipeline's one decode and always runs, so a scan holds one): the counter below is the sweep's work PLUS these, and the bounds are the sweep's. */
 static unsigned walk_cell_calls(const struct cb *c)
@@ -1512,11 +1530,13 @@ struct rcall {
 	unsigned sym;               /* index in the rsym list */
 };
 
-/* One .text, its relocations (R_X86_64_PLT32) and a symbol table; returns the file length. */
+/* One .text, its relocations (R_X86_64_PLT32) and a symbol table; and, as a kernel module has them, .modinfo and a struct module whose init is the first symbol
+ * (its relocation in .rela.gnu.linkonce.this_module: E18, a relocatable object's walk starts at what its relocations name, never at a symbol's name); returns
+ * the file length. */
 static uint64_t rel_obj(uint8_t *b, const struct cb *c, const struct rsym *sy, unsigned nsy,
 			const struct rcall *rc, unsigned nrc)
 {
-	static const char shs[] = "\0.text\0.rela.text\0.symtab\0.strtab\0.shstrtab\0";
+	static const char shs[] = "\0.text\0.rela.text\0.symtab\0.strtab\0.shstrtab\0.modinfo\0.gnu.linkonce.this_module\0.rela.gnu.linkonce.this_module";
 	char str[512];
 	unsigned strn = 1, i, nm[16];
 	const unsigned text_off = 0x40, rela_off = al8(text_off + c->n), sym_off = al8(rela_off + nrc * 24u),
@@ -1530,13 +1550,21 @@ static uint64_t rel_obj(uint8_t *b, const struct cb *c, const struct rsym *sy, u
 		strn += (unsigned)strlen(sy[i].name) + 1u;
 		memcpy(str + nm[i], sy[i].name, strlen(sy[i].name) + 1u);
 	}
+	unsigned mod_off, this_off, rthis_off;
+
 	shstr_off = str_off + strn;
-	sh_off = al8(shstr_off + (unsigned)sizeof shs);
-	memset(b, 0, sh_off + 6u * 64u);
+	mod_off = al8(shstr_off + (unsigned)sizeof shs);
+	this_off = al8(mod_off + 16u);
+	rthis_off = this_off + 0x40u;
+	sh_off = al8(rthis_off + 24u);
+	memset(b, 0, sh_off + 9u * 64u);
 	memcpy(b, "\177ELF\2\1\1", 7);
 	p16(b, 16, 1); p16(b, 18, 62); p32(b, 20, 1);
 	p64(b, 40, sh_off);
-	p16(b, 52, 64); p16(b, 58, 64); p16(b, 60, 6); p16(b, 62, 5);
+	p16(b, 52, 64); p16(b, 58, 64); p16(b, 60, 9); p16(b, 62, 5);
+	memcpy(b + mod_off, "license=GPL", 12);
+	p64(b + rthis_off, 0, 0x10);                                            /* struct module's init: the first symbol (R_X86_64_64) */
+	p64(b + rthis_off, 8, ((uint64_t)1u << 32) | 1u);
 	memcpy(b + text_off, c->b, c->n);
 	for (i = 0; i < nrc; i++) {
 		p = b + rela_off + i * 24u;
@@ -1567,7 +1595,14 @@ static uint64_t rel_obj(uint8_t *b, const struct cb *c, const struct rsym *sy, u
 	p64(p + 256, 32, strn); p64(p + 256, 48, 1);
 	p32(p + 320, 0, 34); p32(p + 320, 4, 3); p64(p + 320, 24, shstr_off);           /* .shstrtab */
 	p64(p + 320, 32, sizeof shs); p64(p + 320, 48, 1);
-	return sh_off + 6u * 64u;
+	p32(p + 384, 0, 44); p32(p + 384, 4, 1); p64(p + 384, 8, 2);                    /* .modinfo */
+	p64(p + 384, 24, mod_off); p64(p + 384, 32, 16);
+	p32(p + 448, 0, 53); p32(p + 448, 4, 1); p64(p + 448, 8, 3);                    /* .gnu.linkonce.this_module */
+	p64(p + 448, 24, this_off); p64(p + 448, 32, 0x40);
+	p32(p + 512, 0, 79); p32(p + 512, 4, 4); p64(p + 512, 8, 0x40);                 /* .rela.gnu.linkonce.this_module */
+	p64(p + 512, 24, rthis_off); p64(p + 512, 32, 24); p32(p + 512, 40, 3);
+	p32(p + 512, 44, 7); p64(p + 512, 48, 8); p64(p + 512, 56, 24);
+	return sh_off + 9u * 64u;
 }
 
 static uint16_t cap_named(const char *name)
@@ -1705,10 +1740,12 @@ static void t_x2(void)
 	m.c.b[m.fn_len] = 0xc3;
 	km_expect("X2 control, resolved callee only returns", &m, 1, 0);
 
-	/* a ret in the middle of the function: what follows it is reached by a branch the route does not model */
+	/* a ret in the middle of the function and nothing that branches past it. E17 FLIP (part C, D12 default: a .o / .ko is walked from its .symtab FUNC symbols):
+	 * the walk reads what the flow reaches (owner D3: unreached code is not decoded), so the call after the ret is in no function and links to nothing
+	 * (MAY 1 -> 0). It was MAY when the route read the symbol's whole extent as one function (the walk of an ET_REL was empty and the table fell back to it). */
 	km_start(&m);
 	km_call(&m, "prepare_creds"); E(&m.c, 0x48, 0x89, 0xc7); ret(&m.c); km_call(&m, "commit_creds"); ret(&m.c);
-	km_expect("X2 code after a ret", &m, 0, 1);
+	km_expect("X2 code after a ret", &m, 0, 0);
 
 	/*
 	 * SYM-BRANCH-1: give_root's own shape - `call prepare_creds; test rax,rax; jz SKIP; mov
@@ -1971,21 +2008,19 @@ static void t_x3_loops(void)
 		CK(s != NULL);
 		if (!s)
 			continue;
-		/* the work: two passes over the window at most (8 + 4 per loop instructions in it), whatever the loop count */
-		if (cell_next_calls > 2u * (8u + 4u * n) || cell_next_calls < 8u + 4u * n) {
-			printf("  FAIL X3 %u loops: %u instructions decoded, wanted %u..%u\n", n, cell_next_calls, 8u + 4u * n,
-			       2u * (8u + 4u * n));
+		/* the work: ONE read of each instruction (8 + 4 per loop); FLIPPED E25 (was: two passes at most, 2 * (8 + 4n)): a loop's second round steps the
+		 * instructions the first fetched (diag_sweep.c, the loop's instructions in hand), whatever the loop count */
+		if (cell_next_calls != 8u + 4u * n) {
+			printf("  FAIL X3 %u loops: %u instructions decoded, wanted %u\n", n, cell_next_calls, 8u + 4u * n);
 			hk_fails++;
 		}
 		write_links(s, &m, &y);
-		if (!i && (m != n || y != 0u || kgenome_diag_scan_status(s) != KGENOME_OK)) {
+		/* FLIP E14 (2026-12-08): the loop heads past DIAG_BACK_MAX were demoted MAY and TRUNCATED; the sweep over the walk's blocks has no table
+		 * of heads (every back edge is a predecessor), so every loop's link stays PROVEN and nothing is cut, past 32 as below it */
+		(void)i;
+		if (m != n || y != 0u || kgenome_diag_scan_status(s) != KGENOME_OK) {
 			printf("  FAIL X3 %u loops: PROVEN %u MAY %u status %s, wanted all PROVEN and ok\n", n, m, y,
 			       kgenome_status_name(kgenome_diag_scan_status(s)));
-			hk_fails++;
-		}
-		if (i && (m + y != n || y == 0u || kgenome_diag_scan_status(s) != KGENOME_TRUNCATED)) {
-			printf("  FAIL X3 %u loops: PROVEN %u MAY %u status %s, wanted MAY for the loops past the cap and TRUNCATED\n",
-			       n, m, y, kgenome_status_name(kgenome_diag_scan_status(s)));
 			hk_fails++;
 		}
 		kgenome_diag_scan_free(s);
@@ -2035,7 +2070,9 @@ static void t_x3_windows(void)
 	loop = c.n; write_sys(&c); E(&c, 0x31, 0xff); pad(&c, 100);
 	sock(&c); mov_rdi_rax(&c); test_rcx(&c); jnz_back(&c, loop);
 	exit_sys(&c);
-	expect_x("X3 head before the window", &c, SWEEP, 0, 1, 2, KGENOME_TRUNCATED);
+	/* FLIP E14 (2026-12-08): there are no windows: the loop's head is a block of the function and its back edge a predecessor; the claim is still
+	 * taken back (MAY), and nothing is cut */
+	expect_x("X3 head before the window", &c, SWEEP, 0, 1, 2, KGENOME_OK);
 
 	/* the allowance leaves no room for the tables of the sweep: no second pass is possible and the claim is taken
 	 * back all the same - at no allowance does the first pass's PROVEN link come back */
@@ -2123,21 +2160,6 @@ static void t_arm64_stack(void)
  * two pushes. The callee here is read from its first instruction to its `ret`: `mov eax,1; ret 8` (stdcall, two arguments), `ret` (cdecl,
  * the caller's own `add esp` follows) and `ret 3` (not a whole number of words: nothing moves).
  */
-static int id_seg(void *priv, uint64_t off, struct kgenome_image_seg *out)
-{
-	(void)priv; (void)off;
-	out->lo = 0;
-	out->hi = 0x1000u;
-	out->delta = 0;
-	return 1;
-}
-
-static uint64_t id_off(void *priv, uint64_t va)
-{
-	(void)priv;
-	return va < 0x1000u ? va : KGENOME_BROKEN;
-}
-
 static void t_x11b_stdcall_pop(void)
 {
 	static const uint8_t call_to_40[] = { 0xe8, 0x3b, 0, 0, 0 };            /* at 0: call 0x40 */
@@ -2154,31 +2176,57 @@ static void t_x11b_stdcall_pop(void)
 
 	for (i = 0; i < sizeof row / sizeof row[0]; i++) {
 		static uint8_t code[0x80];
+		static struct kgenome_obj o;
 		struct kgenome_diag_orgs w;
 		struct kgenome_diag_callees ce;
-		struct kgenome_cell_space sp;
 		struct kgenome_cell_insn in;
+		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
 
 		memset(code, 0x90, sizeof code);
 		memcpy(code, call_to_40, sizeof call_to_40);
 		memcpy(code + 0x40, row[i].callee, row[i].n);
-		memset(&sp, 0, sizeof sp);
-		sp.base = code;
-		sp.size = sizeof code;
-		sp.arch = row[i].arch;
-		sp.seg_at = id_seg;
-		sp.off_of_va = id_off;
+		/* E15 step 2c: the callee is what the walk stored for its blocks (a payload with no format: the walk from its first byte), not a decode of its own */
+		memset(&o, 0, sizeof o);
+		o.format = KGENOME_FMT_NONE;
+		o.arch = (uint8_t)row[i].arch;
+		o.obj_size = sizeof code;
+		CK(kgenome_diag_walk_want(wk, KGENOME_DIAG_WALK_T_CWR) && kgenome_diag_walk_ensure(wk, &o, code, sizeof code, 1));
 		ring_fresh(&w, 3);
 		CK(kgenome_cell_decode(row[i].arch, 0, code, sizeof call_to_40, 0, &in) == sizeof call_to_40);
 		CK(in.op == KGENOME_CELL_CALL && in.target == 0x40u);
-		kgenome_diag_callees_init(&ce, &sp, row[i].arch, 0, sizeof code);
+		kgenome_diag_callees_init(&ce, wk, row[i].arch);
 		kgenome_diag_org_call(&w, &ce, &in, 0);
 		if (w.n_stk != row[i].after)
 			printf("  %s: ring depth %u, expected %u\n", row[i].what, (unsigned)w.n_stk, row[i].after);
 		CK(w.n_stk == row[i].after);
 		if (row[i].after == 1u)
 			CK(w.stk[0] == 10u);                    /* the slot below the arguments keeps its producer */
+		kgenome_diag_walk_free(wk);
 	}
+}
+
+/*
+ * F2 (E23): ONE merge of two paths' origins. The sweep's graph join and the symbol route's linear merge were two rules for one product: the linear one
+ * dropped a producer only the arriving path held (the register came out NONE), the join kept it MAY. One rule now, the join's. RED on the old
+ * kgenome_diag_org_merge (rows 1 and 3 failed: NONE). Why the old tests missed it: (a) no test called the merge with a producer on one side only.
+ */
+static void t_f2_one_merge(void)
+{
+	struct kgenome_diag_orgs a, b;
+
+	ring_fresh(&a, 0);
+	ring_fresh(&b, 0);
+	kgenome_diag_org_set(&b, KGENOME_CELL_REG_SI, 7u);             /* only the arriving path holds rsi */
+	kgenome_diag_org_set(&a, KGENOME_CELL_REG_DI, 5u);             /* only the walk's own path holds rdi */
+	CK(kgenome_diag_org_merge(&a, &b) == 0);
+	CK(a.reg[KGENOME_CELL_REG_SI].node == 7u && a.reg[KGENOME_CELL_REG_SI].may);    /* kept, MAY (old: NONE) */
+	CK(a.reg[KGENOME_CELL_REG_DI].node == 5u && a.reg[KGENOME_CELL_REG_DI].may);    /* kept, MAY */
+	ring_fresh(&a, 1);                                              /* a slot only the arriving path holds */
+	ring_fresh(&b, 1);
+	a.stk[0] = KGENOME_DIAG_ORG_NONE;
+	CK(kgenome_diag_org_merge(&a, &b) == 0);
+	CK(a.stk[0] == 10u && a.stk_may[0]);                            /* (old: NONE) */
+	CK(kgenome_diag_org_merge(&a, NULL) == 0 && a.stk_may[0]);      /* the path that holds nothing: MAY, kept */
 }
 
 static void t_x5_ring(void)
@@ -2471,6 +2519,94 @@ static void t_x8(void)
 	CK(other == 0);
 }
 
+/* E14: the sweep reads the walk's functions (diag_sweep.c). R2: a constant set in ANOTHER function before its `ret` is not a syscall's number (the linear
+ * sweep read it across the ret: a socket node B never makes). R3: code that FALLS INTO an entry that is also called hands it its constants (the block above
+ * the entry, read for its constants only: a64_le_967e76 0x6000). */
+static unsigned n_cap(const struct kgenome_diag_scan *s, uint16_t cap)
+{
+	uint32_t i, n = 0;
+
+	for (i = 0; s && i < kgenome_diag_scan_count(s); i++)
+		n += kgenome_diag_scan_at(s, i)->cap == cap;
+	return n;
+}
+
+static void t_e14_fn(void)
+{
+	static struct cb c;
+	struct kgenome_diag_scan *s;
+	unsigned ca, cb2, a, b, n;
+
+	/* R2 entry: call A; call B; exit. A: mov eax,41; mov edi,2; mov esi,1; ret. B: syscall; ret */
+	c.n = 0; ca = c.n; E(&c, 0xe8, 0, 0, 0, 0); cb2 = c.n; E(&c, 0xe8, 0, 0, 0, 0); exit_sys(&c);
+	a = c.n; E(&c, 0xb8, 41, 0, 0, 0, 0xbf, 2, 0, 0, 0, 0xbe, 1, 0, 0, 0); ret(&c);
+	b = c.n; E(&c, 0x0f, 0x05); ret(&c);
+	p32(c.b, ca + 1u, (uint32_t)(a - (ca + 5u)));
+	p32(c.b, cb2 + 1u, (uint32_t)(b - (cb2 + 5u)));
+	s = scan_cb(&c, SWEEP);
+	n = n_cap(s, KGENOME_NUCLEO_NET_OPEN);
+	if (n != 0u) {
+		printf("  FAIL R2 a constant of another function read across its ret: %u socket node(s), wanted 0\n", n);
+		hk_fails++;
+	}
+	if (s) {
+		links_valid("R2", s);
+		kgenome_diag_scan_free(s);
+	}
+	/* R3 entry: call B; call A; exit. A: mov eax,41; mov edi,2; mov esi,1 (falls into B). B: syscall; ret */
+	c.n = 0; cb2 = c.n; E(&c, 0xe8, 0, 0, 0, 0); ca = c.n; E(&c, 0xe8, 0, 0, 0, 0); exit_sys(&c);
+	a = c.n; E(&c, 0xb8, 41, 0, 0, 0, 0xbf, 2, 0, 0, 0, 0xbe, 1, 0, 0, 0);
+	b = c.n; E(&c, 0x0f, 0x05); ret(&c);
+	p32(c.b, ca + 1u, (uint32_t)(a - (ca + 5u)));
+	p32(c.b, cb2 + 1u, (uint32_t)(b - (cb2 + 5u)));
+	s = scan_cb(&c, SWEEP);
+	n = n_cap(s, KGENOME_NUCLEO_NET_OPEN);
+	if (n != 1u) {
+		printf("  FAIL R3 the code falling into an entry sets its number: %u socket node(s), wanted 1\n", n);
+		hk_fails++;
+	}
+	if (s) {
+		links_valid("R3", s);
+		kgenome_diag_scan_free(s);
+	}
+}
+
+/* E15: a stack address moved by a constant is still a stack address. musl __stdio_write (019 0x442a0a, 027 0x105f3: 24 links of the 6 sets):
+ * rsi = rbp = rsp at writev, and the loop's back edge comes round with `add rbp,0x10` on one arm; both paths hand writev a stack address, so the
+ * link from the stack is PROVEN. The add cleared the origin and the merge at the loop head made it MAY. */
+static void t_e15_stack_add(void)
+{
+	static struct cb c;
+	struct kgenome_diag_scan *s;
+	unsigned loop, k, proven = 0, may = 0;
+	uint32_t i;
+
+	c.n = 0;
+	E(&c, 0x48, 0x83, 0xec, 0x40, 0x48, 0x89, 0xe5);                 /* sub rsp,0x40; mov rbp,rsp */
+	loop = c.n;
+	E(&c, 0xb8, 1, 0, 0, 0, 0xbf, 1, 0, 0, 0, 0x48, 0x89, 0xee, 0xba, 0x10, 0, 0, 0, 0x0f, 0x05); /* write(1, rbp, 16) */
+	E(&c, 0x48, 0x85, 0xc0, 0x7e, 0x04, 0x48, 0x83, 0xc5, 0x10);     /* test rax,rax; jle +4; add rbp,0x10 */
+	E(&c, 0x48, 0x85, 0xc9);                                            /* test rcx,rcx */
+	jnz_back(&c, loop);
+	exit_sys(&c);
+	s = scan_cb(&c, SWEEP);
+	for (i = 0; s && i < kgenome_diag_scan_count(s); i++) {
+		const struct kgenome_diag_hit *h = kgenome_diag_scan_at(s, i);
+
+		for (k = 0; is_write(h->cap) && k < h->n_in; k++)
+			if (h->in[k].from == KGENOME_DIAG_FROM_STACK) {
+				proven += h->in[k].how != KGENOME_DIAG_LINK_MAY;
+				may += h->in[k].how == KGENOME_DIAG_LINK_MAY;
+			}
+	}
+	if (proven != 1u || may != 0u) {
+		printf("  FAIL E15 stack address + constant at a loop head: PROVEN %u MAY %u, wanted PROVEN 1 MAY 0\n", proven, may);
+		hk_fails++;
+	}
+	if (s)
+		kgenome_diag_scan_free(s);
+}
+
 int main(int argc, char **argv)
 {
 	hk_args(argc, argv);
@@ -2501,8 +2637,11 @@ int main(int argc, char **argv)
 	t_x3_windows();
 	t_x5_ring();
 	t_x11b_stdcall_pop();
+	t_f2_one_merge();
 	t_arm64_stack();
 	t_x8();
+	t_e14_fn();
+	t_e15_stack_add();
 	printf("diag_graph_bin: %d failure(s)\n", hk_fails);
 	return hk_fails != 0;
 }

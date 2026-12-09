@@ -28,10 +28,11 @@
  * NO LINKS HERE, as in diag_pe.c: a node says "this call is `connect`" and nothing about which socket.
  * What flows into it is the lineage stage's (diag_lineage.c).
  *
- * THE CODE IS READ THROUGH THE OBJECT'S WALK (kgenome_diag_walk_ensure + kgenome_diag_code_run), twice:
- * once for the stubs, once for the sites. The decode is the walk's, made once and kept, so the second read
- * is a read of the trace and not a second decode - which is also what lets the lineage stage and the
- * xref sweep read the same instructions again.
+ * THE CODE IS NOT READ HERE (E2, 2026-12-07): the walk's one decode keeps every call and jmp it reads
+ * (kgenome_diag_walk_xfers), and both passes - the stubs, then the sites, which need every stub first - go
+ * over that table in address order. They read every code extent twice through kgenome_diag_code_run
+ * before (PIPE-28b: 2 x 4.2 M instructions on corp300 with the sigs database, M one/e2/s0_hist.txt). The
+ * `endbr` in front of a stub is the instruction the walk reached four bytes before it.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -39,6 +40,7 @@
 #include <string.h>
 
 #include "diag_scan_private.h"
+#include "diag_wrapper_private.h"      /* kgenome_diag_walk_is_start: the endbr before a stub is a start the walk reached */
 #include <kofcmp.h>
 #include <genotype/image/image_addr.h>
 
@@ -113,20 +115,17 @@ static const struct ei_imp *ei_find_slot(const struct ei_ctx *c, uint64_t slot)
 }
 
 /* Pass 1: the stubs, a `jmp [slot]` in a section of stubs whose slot is an import. The `endbr64` before it is part of the
- * stub - a call lands on the endbr64 of an IBT PLT entry. */
-static void ei_pass_stubs(void *user, const struct kgenome_cell_insn *in)
+ * stub - a call lands on the endbr64 of an IBT PLT entry: an instruction the walk reached that ends where the jump begins. */
+static void ei_stub_of(struct ei_ctx *c, const struct kgenome_diag_walk *wk, const struct kgenome_cell_xfer *x)
 {
-	struct ei_ctx *c = user;
 	const struct ei_imp *im;
 	struct kgenome_cell_plt_site site;
+	const int endbr = x->at >= 4u && x->at_va >= 4u && kgenome_diag_walk_is_start(wk, x->at - 4u) && kgenome_cell_plt_endbr_at(&c->plt, x->at - 4u);
 
-	if (!in || c->s->halt) {
-		kgenome_cell_plt_reset(&c->plt);
-		return;
-	}
-	if (kgenome_cell_plt_at(&c->plt, in, &site) == KGENOME_CELL_PLT_STUB && (im = ei_find_slot(c, site.slot)) != NULL) {
+	if (kgenome_cell_plt_xfer(&c->plt, x, endbr, x->at - 4u, x->at_va - 4u, &site) == KGENOME_CELL_PLT_STUB &&
+	    (im = ei_find_slot(c, site.slot)) != NULL) {
 		uint32_t k = (uint32_t)(im - c->imp), a;
-		const uint64_t at[2] = { in->at_va, site.has_endbr ? site.endbr_va : KGENOME_BROKEN };
+		const uint64_t at[2] = { x->at_va, site.has_endbr ? site.endbr_va : KGENOME_BROKEN };
 
 		for (a = 0; a < 2u; a++) {
 			if (at[a] == KGENOME_BROKEN ||
@@ -149,17 +148,17 @@ static const struct ei_stub *ei_find_stub(const struct ei_ctx *c, uint64_t va)
 	return bsearch(&key, c->stub, c->n_stub, sizeof *c->stub, kof_cmp_u64);
 }
 
-static void ei_add_node(struct ei_ctx *c, const struct kgenome_cell_insn *in, const struct ei_imp *im)
+static void ei_add_node(struct ei_ctx *c, const struct kgenome_cell_xfer *x, const struct ei_imp *im)
 {
-	const uint64_t at = in->at;
+	const uint64_t at = x->at;
 	struct kgenome_diag_hit *h;
 
 	if (im->noret) {
-		(void)kgenome_diag_noret_add(c->s, at);     /* in address order: the sites pass reads the code so */
+		(void)kgenome_diag_noret_add(c->s, at);     /* in address order: the table is */
 		return;
 	}
 	h = kgenome_diag_hit_add(c->s, at, im->cap, 0);
-	kgenome_diag_hit_insn(h, in);
+	kgenome_diag_hit_site(h, at, x->op, (x->flags & KGENOME_CELL_F_INDIRECT) != 0, x->len);
 	if (h)
 		h->row = im->row;
 	if (h && im->nameoff) {
@@ -169,31 +168,26 @@ static void ei_add_node(struct ei_ctx *c, const struct kgenome_cell_insn *in, co
 }
 
 /* Pass 2: the sites. */
-static void ei_pass_sites(void *user, const struct kgenome_cell_insn *in)
+static void ei_site_of(struct ei_ctx *c, const struct kgenome_cell_xfer *x)
 {
-	struct ei_ctx *c = user;
 	const struct ei_imp *im = NULL;
 
-	if (!in || c->s->halt)
-		return;
-	if (in->op != KGENOME_CELL_CALL && in->op != KGENOME_CELL_JMP)
-		return;
-	if (in->flags & KGENOME_CELL_F_INDIRECT) {
+	if (x->flags & KGENOME_CELL_F_INDIRECT) {
 		uint64_t slot;
 
-		if (!in->n_op || in->o[0].kind != KGENOME_CELL_O_MEM || ei_find_stub(c, in->at_va))
+		if (x->mem == KGENOME_CELL_XM_NONE || ei_find_stub(c, x->at_va))
 			return;                 /* a register, or the stub's own jump */
-		slot = kgenome_cell_slot_of(in, c->plt.wide, c->plt.gotbase);
+		slot = kgenome_cell_xfer_slot(x, c->plt.wide, c->plt.gotbase);
 		if (slot != KGENOME_BROKEN)
 			im = ei_find_slot(c, slot);
-	} else if (in->target_va != KGENOME_BROKEN) {
-		const struct ei_stub *st = ei_find_stub(c, in->target_va);
+	} else if (x->target_va != KGENOME_BROKEN) {
+		const struct ei_stub *st = ei_find_stub(c, x->target_va);
 
 		if (st)
 			im = &c->imp[st->imp];
 	}
 	if (im)
-		ei_add_node(c, in, im);
+		ei_add_node(c, x, im);
 }
 
 static int ei_cmp_stub(const void *a, const void *b)
@@ -205,33 +199,14 @@ static int ei_cmp_stub(const void *a, const void *b)
 	return x->imp < y->imp ? -1 : x->imp > y->imp;
 }
 
-/* One read of every code extent of the object through the shared reader. */
-static void ei_read_code(struct ei_ctx *c, const struct kgenome_obj *obj, const uint8_t *base,
-			 uint64_t size, struct kgenome_diag_walk *wk, kgenome_cell_insn_fn fn)
-{
-	uint32_t i;
-
-	for (i = 0; i < kgenome_diag_extent_count(obj) && !c->s->halt; i++) {
-		uint64_t at, have = kgenome_diag_extent(obj, i, size, &at), va;
-
-		if (!have)
-			continue;
-		va = kgenome_image_off_to_addr(obj, at);
-		if (va == KGENOME_BROKEN)
-			continue;
-		kgenome_cell_plt_reset(&c->plt);
-		kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
-			.obj = obj, .base = base, .size = size, .off = at, .n = have, .va = va,
-			.fn = fn, .user = c, .wk = wk });
-	}
-}
-
 void kgenome_diag_run_elf_symbol(struct kgenome_diag_scan *s, const struct kgenome_obj *obj,
 				 const uint8_t *base, uint64_t size)
 {
 	const struct kgenome_elf_info *ei = kgenome_obj_elf(obj);
 	struct kgenome_diag_walk *wk;
 	enum kgenome_status st = KGENOME_OK;
+	const struct kgenome_cell_xfer *xf;
+	uint32_t n_xf, i;
 	struct ei_ctx c;
 
 	if (!ei || !ei->valid || kgenome_elf_kind_relocatable(ei->kind) ||
@@ -251,10 +226,14 @@ void kgenome_diag_run_elf_symbol(struct kgenome_diag_scan *s, const struct kgeno
 		kgenome_diag_note(s, KGENOME_NOMEM);    /* the code could not be held: no sites, said */
 		goto out;
 	}
-	ei_read_code(&c, obj, base, size, wk, ei_pass_stubs);
+	xf = kgenome_diag_walk_xfers(wk, &n_xf, &st);
+	kgenome_diag_note(s, st);       /* a table the walk could not make, or made in part: said, not read again */
+	for (i = 0; i < n_xf && !s->halt; i++)
+		ei_stub_of(&c, wk, &xf[i]);
 	if (c.n_stub)
 		qsort(c.stub, c.n_stub, sizeof *c.stub, ei_cmp_stub);
-	ei_read_code(&c, obj, base, size, wk, ei_pass_sites);
+	for (i = 0; i < n_xf && !s->halt; i++)
+		ei_site_of(&c, &xf[i]);
 out:
 	free(c.imp);
 	free(c.stub);

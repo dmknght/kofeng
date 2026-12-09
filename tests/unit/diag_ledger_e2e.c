@@ -134,7 +134,7 @@ static struct kgenome_diag_scan *scan_with_allowance(unsigned k, uint64_t bytes)
 	pl = kof_parser_list(&np);
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) && pl[i].parse && pl[i].parse(buf, view, &ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 			struct kgenome_diag_inputs in;
 			struct kgenome_budget b;
 
@@ -142,8 +142,8 @@ static struct kgenome_diag_scan *scan_with_allowance(unsigned k, uint64_t bytes)
 			memset(&b, 0, sizeof b);
 			b.max_bytes = bytes;
 			in.budget = bytes ? &b : NULL;
-			kof_genome_obj(&ctx, &gobj);
-			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(&gobj, img, len,
+			gobj = &(&ctx)->obj;
+			struct kgenome_diag_scan *r_ = kgenome_diag_scan_with_inputs(gobj, img, len,
 							     KGENOME_DIAG_RUN_SYSCALL, &in);
 			view_rel(&ctx, view);
 			return r_;
@@ -352,16 +352,16 @@ static void walk_ledger(void)
 	pl = kof_parser_list(&np);
 	for (i = 0; i < np; i++)
 		if (pl[i].sniff && pl[i].sniff(buf) && pl[i].parse && pl[i].parse(buf, view, &ctx)) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 			struct kgenome_func_set fs;
 			struct kgenome_ledger lg;
 			struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
 
-			kof_genome_obj(&ctx, &gobj);
+			gobj = &(&ctx)->obj;
 			kgenome_ledger_init(&lg, 1ull << 30);
 			kgenome_diag_walk_hold_ledger(wk, &lg);
 			memset(&fs, 0, sizeof fs);
-			kgenome_diag_funcs_with_walk(&gobj, img, len, wk, &fs);
+			kgenome_diag_funcs_with_walk(gobj, img, len, wk, &fs);
 			w = lg.peak;
 			CKW(fs.n > K, "the fixture's table: %u functions", fs.n);
 			kgenome_funcs_free(&fs);
@@ -391,9 +391,43 @@ static void walk_ledger(void)
 	kscan_free(sc);
 }
 
+/*
+ * E26-LEDGER-OVER (E27; NOT red on the E26 tree - this fixture's wrapper group is small, the red row is tests/lib/genome/sweep_read_once.c
+ * t_shared_allowance; kept as the engine-side range check): THE CEILING IS ONE NUMBER FOR THE WALK AND THE ROUTES MADE WITH IT. Since E22 the static routes run inside the
+ * walk's making (kgenome_diag_walk_routes), on a budget registered before the walk exists, and the walk's ledger had the scanner's whole room as well: two
+ * ledgers each allowed the room, and the scanner's resident count passed its own ceiling (corp300 019: ledger_peak 146.5 MB over ledger_max 134.2 MB).
+ * Every ceiling of a sweep across the tight one: the peak never passes it (what does not fit is refused and said, the row above). Old tests missed it:
+ * (b) the ceiling was checked at the tight value and at a roomy one, never across the range where both ledgers fill.
+ */
+static void ceiling_sweep(unsigned k)
+{
+	uint64_t len, tight, c;
+	unsigned over = 0, runs = 0;
+
+	if (!e2e_eng)
+		return;
+	len = build(k);
+	tight = tightest(len, 256u << 20);
+	for (c = tight / 8u; c <= 2u * tight; c += tight / 16u) {
+		kof_scanner *sc = kscan_new(e2e_eng);
+		struct one o = scan_on(sc, len, c);
+
+		runs++;
+		if (o.peak > c) {
+			if (!over++)
+				printf("    E26-LEDGER-OVER: ceiling %llu, peak %llu\n", (unsigned long long)c, (unsigned long long)o.peak);
+		}
+		kscan_free(sc);
+	}
+	printf("    ceiling sweep: %u ceilings, %u passed\n", runs, over);
+	CK(over == 0);
+}
+
 int main(void)
 {
 	ledger();
+	ceiling_sweep(4000);
+	ceiling_sweep(30000);
 	walk_ledger();
 	status_direct();
 	printf("diag ledger e2e: %u known miss(es) recorded, %s\n", km_known(),

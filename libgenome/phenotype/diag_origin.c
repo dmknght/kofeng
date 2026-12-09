@@ -4,6 +4,7 @@
  * files share.
  */
 #include "diag_scan_private.h"
+#include "diag_wrapper_private.h"
 
 void kgenome_diag_org_clear(struct kgenome_diag_orgs *w, uint8_t r)
 {
@@ -317,6 +318,18 @@ void kgenome_diag_org_step(struct kgenome_diag_orgs *w, const struct kgenome_cel
 	    in->n_op && in->o[0].kind == KGENOME_CELL_O_REG &&
 	    kgenome_diag_org_of(w, in->o[0].reg) == KGENOME_DIAG_ORG_STACK)
 		return;
+	/*
+	 * NOR IS A CONSTANT ADDED TO ONE (E15). musl's __stdio_write steps its iovec with `add rbp,0x10` on the loop's back edge; clearing the
+	 * origin there made writev's buffer MAY at the loop head where every path hands it a stack address (24 links of the 6 sets, 019 0x442a0a).
+	 * `add rd, rn, #imm` takes rn's stack origin, and its weakness, to rd.
+	 */
+	if ((in->op == KGENOME_CELL_ADD || in->op == KGENOME_CELL_SUB) && in->n_op >= 2u && in->n_op <= 3u &&
+	    in->o[0].kind == KGENOME_CELL_O_REG && in->o[0].reg < 16u && in->o[in->n_op - 1u].kind == KGENOME_CELL_O_IMM &&
+	    in->o[in->n_op - 2u].kind == KGENOME_CELL_O_REG &&
+	    kgenome_diag_org_of(w, in->o[in->n_op - 2u].reg) == KGENOME_DIAG_ORG_STACK) {
+		w->reg[in->o[0].reg] = w->reg[in->o[in->n_op - 2u].reg];
+		return;
+	}
 
 	for (r = 0; r < 16u; r++)
 		if (in->wmask & (1ull << r))
@@ -403,105 +416,199 @@ int kgenome_diag_org_kill_stack(struct kgenome_diag_orgs *w)
  */
 enum diag_callee_kind { CALLEE_NONE = 0, CALLEE_UNKNOWN, CALLEE_KNOWN, CALLEE_GETPC };
 
-void kgenome_diag_callees_init(struct kgenome_diag_callees *c, const struct kgenome_cell_space *sp, unsigned arch,
-			       uint64_t off, uint64_t n)
+void kgenome_diag_callees_init(struct kgenome_diag_callees *c, const struct kgenome_diag_walk *wk, unsigned arch)
 {
 	memset(c, 0, sizeof *c);
-	c->sp = sp;
-	c->off = off;
-	c->n = n;
+	c->wk = wk && wk->fnw && wk->g ? wk : NULL;
 	/* the complement of what a call must give back (celllysis keeps the one row, so the constant map and this
 	 * cannot disagree about a register); an architecture without a row loses every register to a callee */
 	c->caller_saved = (uint16_t)~kgenome_cell_call_keeps(arch);
 	c->unit = arch == KGENOME_ARCH_X86 ? 4u : 0u;       /* stdcall exists in 32-bit code; x86-64 has one convention */
 }
 
-/*
- * Is it a call at all: `call next` (the address of the next instruction) or a callee that begins by popping its own
- * return address. One decode, no memo - asked for every direct call, also where no register is carried.
- */
-/* CONSOLIDATION GETPC-2 (2026-10-30, R): DROP -> call_facts (cursor.c). Same test (`call next`, callee first instruction POP) written a second time,
- * plus callee_scan's i == 0 check: three copies in two files. Better logic here that the keeper lacks: none verified (it also bounds the callee to
- * c->off..c->off+c->n, which call_facts does not). Prove with: tests/lib/genome/diag_graph_bin.c getpc rows: both must agree on call $+5 / pop. */
-static int callee_getpc(const struct kgenome_diag_callees *c, const struct kgenome_cell_insn *call)
+/* What each called function writes (and the blocks' builders, if the walk was not finished), given back with the walk. */
+void kgenome_diag_walk_bw_free(struct kgenome_diag_walk *wk)
 {
-	struct kgenome_cell_cur kc;
-	struct kgenome_cell_insn ci;
+	if (wk && wk->g && wk->bw)
+		kgenome_diag_wrapper_walk_release(wk, wk->bw, (size_t)wk->g->n_b * sizeof *wk->bw);
+	if (wk && wk->fnw)
+		kgenome_diag_wrapper_walk_release(wk, wk->fnw, (size_t)wk->n_fnw * sizeof *wk->fnw);
+	if (wk) {
+		wk->bw = NULL;
+		wk->fnw = NULL;
+		wk->n_fnw = 0;
+	}
+}
 
-	if (call->target == call->at + call->len)
-		return 1;
-	if (call->target < c->off || call->target >= c->off + c->n)
-		return 0;
-	memset(&kc, 0, sizeof kc);
-	return kgenome_cell_seek(&kc, call->target, 0) && kgenome_cell_next(&kc, c->sp, &ci) && ci.op == KGENOME_CELL_POP;
+/* WHAT EACH BLOCK WRITES, made as the walk places each instruction in address order (struct kgenome_diag_walk_bw): the builder of what each called function
+ * writes, for the walk's making only (kgenome_diag_walk_fnw_make reads it and gives it back). A register pushed before the block wrote
+ * it is `push` (a callee's `push rbx; ...; pop rbx` gives it back: composed in callee_read); the record holds the instruction whole (trace_arch.c), so only
+ * a push, a pop and a return have their operand unpacked. */
+void kgenome_diag_walk_bw_insn(struct kgenome_diag_wrapper_ctx *c, const uint8_t *rec, uint64_t at, uint64_t delta)
+{
+	struct kgenome_diag_walk *wk = c->wk;
+	const struct kgenome_cfg_obj *g = wk->g;
+	struct kgenome_diag_walk_bw *x;
+	const unsigned op = rec[2];
+	int first = 0;
+
+	if (c->cw.on == 2u) {
+		c->cw.on = 0;
+		if (!g || !g->n_b || !(wk->bw = kgenome_diag_wrapper_walk_alloc(wk, (size_t)g->n_b * sizeof *wk->bw)))
+			return;         /* (refused: the ledger said it; every callee is then unknown) */
+		memset(wk->bw, 0, (size_t)g->n_b * sizeof *wk->bw);
+		c->cw.on = 1;
+		c->cw.blk = KGENOME_CFG_NONE;
+	}
+	if (c->cw.blk == KGENOME_CFG_NONE || at >= c->cw.bend) {
+		while (c->cw.next < g->n_b && g->b[c->cw.next].off < at)
+			c->cw.next++;
+		c->cw.blk = KGENOME_CFG_NONE;
+		if (c->cw.next >= g->n_b || g->b[c->cw.next].off != at)
+			return;
+		c->cw.blk = c->cw.next++;
+		c->cw.bend = at + g->b[c->cw.blk].len;
+		first = 1;
+	}
+	x = &wk->bw[c->cw.blk];
+	x->fl |= KGENOME_DIAG_BW_MADE;
+	if (op == KGENOME_CELL_PUSH || op == KGENOME_CELL_POP || op == KGENOME_CELL_RET) {
+		struct kgenome_diag_wrapper_reader r = { rec, at, delta };
+		struct kgenome_cell_insn ci;
+		uint16_t bit = 0;
+
+		kgenome_diag_wrapper_trace_get_cell(&r, &ci);
+		if (ci.n_op && ci.o[0].kind == KGENOME_CELL_O_REG && ci.o[0].reg < 16u)
+			bit = (uint16_t)(1u << ci.o[0].reg);
+		if (op == KGENOME_CELL_POP && first)
+			x->fl |= KGENOME_DIAG_BW_FIRST_POP;
+		if (op == KGENOME_CELL_PUSH && !(x->wr & bit))
+			x->push |= bit;
+		if (op == KGENOME_CELL_POP)
+			x->pop |= bit;
+		if (op == KGENOME_CELL_RET) {
+			x->fl |= KGENOME_DIAG_BW_RET;
+			if (ci.n_op && ci.o[0].kind == KGENOME_CELL_O_IMM && ci.o[0].imm <= 0xffffu)
+				x->retn = (uint16_t)ci.o[0].imm;        /* `ret N`: the callee pops its own arguments */
+		}
+	} else if (op == KGENOME_CELL_CALL || op == KGENOME_CELL_JMP || op == KGENOME_CELL_JCC || op == KGENOME_CELL_LOOP || op == KGENOME_CELL_IRET) {
+		x->fl |= KGENOME_DIAG_BW_CTL;
+	}
+	x->wr |= kof_ld_le16(rec + 5);
+}
+
+/* The record of the function at the walk's call target `at` (NULL: none, or no records were made). */
+static const struct kgenome_diag_walk_fnw *fnw_of(const struct kgenome_diag_walk *wk, uint64_t at)
+{
+	uint32_t lo = 0, hi = wk && wk->fnw ? wk->n_fnw : 0u;
+
+	while (lo < hi) {
+		const uint32_t mid = lo + (hi - lo) / 2u;
+
+		if (wk->tgt[mid] < at)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
+	return wk && wk->fnw && lo < wk->n_fnw && wk->tgt[lo] == at ? &wk->fnw[lo] : NULL;
 }
 
 /*
- * WHAT A DIRECT CALLEE WRITES, read from its first instruction to the first `ret`. Only a straight line
- * is a statement: a branch or a call inside it makes the other paths unread, and "unknown" is the answer.
- * A register pushed before anything wrote it and popped back is not written (`push rbx; ...; pop rbx`).
- * The bound is KGENOME_DIAG_CALLEE_INSN and the answers are remembered per target (KGENOME_DIAG_CALLEE_MEMO), so a
- * call in a loop costs one reading.
+ * WHAT A CALLED FUNCTION WRITES (E22: one record per call target of the walk, wk->tgt order, for the making only - given back once the routes ran,
+ * kgenome_diag_walk_ensure (E23); E15 step 2c kept one per BLOCK for the walk's
+ * life): its entry block and the blocks after it in address order, while each falls into the next, to the first that returns - one straight line, at most
+ * KGENOME_DIAG_CALLEE_INSN instructions. A branch or a call in it makes the other paths unread, and "unknown" is the answer, as is a target that is no block of
+ * the walk. A register pushed before anything wrote it and popped back is not written. Made once when the walk is made, from the blocks' builders (which
+ * go then); nothing is decoded.
  */
-/* CONSOLIDATION GETPC-3 (2026-10-30, R): KEEP (the callee write mask: read from the first instruction to the first ret, push/pop pairs not counted, `ret
- * N` pop count, memoised; only caller kgenome_diag_org_call). Unique logic: the cursor row gives only the ABI callee-saved set. Its own i == 0 POP test
- * is DROP -> call_facts (GETPC-1). Straight-line callees only: a branch or call inside makes the answer unknown. Prove with: a callee that clobbers rbx
- * and restores it (push/pop): mask must exclude rbx; diag_graph_bin.c t1.s/t8.s rows. */
-static int callee_scan(struct kgenome_diag_callees *c, const struct kgenome_cell_insn *call, uint16_t *writes, uint16_t *pop)
+void kgenome_diag_walk_fnw_make(struct kgenome_diag_walk *wk)
 {
-	struct kgenome_cell_cur kc;
-	struct kgenome_cell_insn ci;
-	uint16_t mask = 0, pushed = 0, restored = 0;
-	unsigned i, slot = (unsigned)((call->target * 0x9e3779b97f4a7c15ull) >> 58);
-	int kind = CALLEE_UNKNOWN;
-	uint16_t ret_pop = 0;
+	const struct kgenome_cfg_obj *g = wk ? wk->g : NULL;
+	uint32_t i;
+
+	if (!g || !wk->bw)
+		return;
+	if (wk->n_tgt && (wk->fnw = kgenome_diag_wrapper_walk_alloc(wk, (size_t)wk->n_tgt * sizeof *wk->fnw)) != NULL) {
+		wk->n_fnw = wk->n_tgt;
+		for (i = 0; i < wk->n_tgt; i++) {
+			struct kgenome_diag_walk_fnw *r = &wk->fnw[i];
+			uint16_t mask = 0, pushed = 0, restored = 0;
+			uint32_t b = kgenome_cfg_obj_block_at(g, wk->tgt[i]), n = 0;
+
+			memset(r, 0, sizeof *r);
+			r->kind = KGENOME_DIAG_FNW_UNKNOWN;
+			if (b == KGENOME_CFG_NONE || g->b[b].off != wk->tgt[i])
+				continue;
+			if (wk->bw[b].fl & KGENOME_DIAG_BW_FIRST_POP) {
+				r->kind = KGENOME_DIAG_FNW_GETPC;       /* it takes its own return address off the stack */
+				continue;
+			}
+			for (;;) {
+				const struct kgenome_diag_walk_bw *x = &wk->bw[b];
+
+				if (!(x->fl & KGENOME_DIAG_BW_MADE))
+					break;
+				n += g->b[b].n_insn;
+				pushed = (uint16_t)(pushed | (x->push & ~mask));
+				restored = (uint16_t)(restored | (x->pop & pushed));
+				mask = (uint16_t)(mask | x->wr);
+				if (x->fl & KGENOME_DIAG_BW_CTL)
+					break;          /* the paths are not all read */
+				if (x->fl & KGENOME_DIAG_BW_RET) {
+					if (n <= KGENOME_DIAG_CALLEE_INSN) {
+						r->kind = KGENOME_DIAG_FNW_KNOWN;
+						r->writes = (uint16_t)(mask & ~(pushed & restored));
+						r->pop = x->retn;
+					}
+					break;
+				}
+				if (n >= KGENOME_DIAG_CALLEE_INSN || b + 1u >= g->n_b || g->b[b + 1u].off != g->b[b].off + g->b[b].len)
+					break;
+				b++;
+			}
+		}
+	} else if (wk->lg && wk->n_tgt) {
+		kgenome_ledger_note(wk->lg, KGENOME_NOMEM);    /* refused: every callee is unknown, said */
+	}
+	kgenome_diag_wrapper_walk_release(wk, wk->bw, (size_t)g->n_b * sizeof *wk->bw);
+	wk->bw = NULL;
+}
+
+/* Whether the instruction at `off` is a pop, from the record of the called function that starts there (the cell space's pops_at, set by
+ * kgenome_diag_walk_hold; E25): 1 / 0 for a call target that begins a block of the walk while the records are kept (the making), -1 otherwise (the cursor
+ * reads it). The record's FIRST_POP is the first instruction the walk placed in that block, the same instruction the cursor would read. */
+int kgenome_diag_walk_pops_at(void *priv, uint64_t off)
+{
+	const struct kgenome_diag_walk *wk = priv;
+	const struct kgenome_diag_walk_fnw *f = fnw_of(wk, off);
+	uint32_t b;
+
+	if (!f || !wk->g || (b = kgenome_cfg_obj_block_at(wk->g, off)) == KGENOME_CFG_NONE || wk->g->b[b].off != off || !wk->g->b[b].n_insn)
+		return -1;
+	return f->kind == KGENOME_DIAG_FNW_GETPC;
+}
+
+int kgenome_diag_walk_getpc(const struct kgenome_diag_walk *wk, uint32_t b)
+{
+	return wk && wk->g && b < wk->g->n_b && kgenome_diag_walk_pops_at((void *)(uintptr_t)wk, wk->g->b[b].off) == 1;
+}
+
+/* What a direct callee writes: its call target's record (kgenome_diag_walk_fnw_make). */
+static int callee_read(const struct kgenome_diag_callees *c, const struct kgenome_cell_insn *call, uint16_t *writes, uint16_t *pop)
+{
+	const struct kgenome_diag_walk_fnw *f;
 
 	*writes = 0;
 	*pop = 0;
 	if (call->target == call->at + call->len)
 		return CALLEE_GETPC;                    /* `call next`: the address of the next instruction */
-	if (c->memo[slot].kind && c->memo[slot].target == call->target) {
-		*writes = c->memo[slot].writes;
-		*pop = c->memo[slot].pop;
-		return c->memo[slot].kind;
-	}
-	if (call->target < c->off || call->target >= c->off + c->n)
+	if (!c->wk || !(f = fnw_of(c->wk, call->target)) || f->kind == KGENOME_DIAG_FNW_UNKNOWN)
 		return CALLEE_UNKNOWN;
-	memset(&kc, 0, sizeof kc);
-	if (!kgenome_cell_seek(&kc, call->target, 0))
-		return CALLEE_UNKNOWN;
-	for (i = 0; i < KGENOME_DIAG_CALLEE_INSN; i++) {
-		if (!(kc.at < c->off + c->n && kgenome_cell_next(&kc, c->sp, &ci)))
-			break;
-		if (i == 0 && ci.op == KGENOME_CELL_POP) {
-			kind = CALLEE_GETPC;            /* it takes its own return address off the stack */
-			break;
-		}
-		if (ci.op == KGENOME_CELL_RET) {
-			mask = (uint16_t)(mask & ~(pushed & restored));
-			if (ci.n_op && ci.o[0].kind == KGENOME_CELL_O_IMM && ci.o[0].imm <= 0xffffu)
-				ret_pop = (uint16_t)ci.o[0].imm;        /* `ret N`: the callee pops its own arguments */
-			kind = CALLEE_KNOWN;
-			break;
-		}
-		if (ci.op == KGENOME_CELL_CALL || ci.op == KGENOME_CELL_JMP || ci.op == KGENOME_CELL_JCC ||
-		    ci.op == KGENOME_CELL_LOOP || ci.op == KGENOME_CELL_IRET)
-			break;                          /* the paths are not all read */
-		if (ci.op == KGENOME_CELL_PUSH && ci.n_op && ci.o[0].kind == KGENOME_CELL_O_REG && ci.o[0].reg < 16u &&
-		    !(mask & (1u << ci.o[0].reg)))
-			pushed = (uint16_t)(pushed | (1u << ci.o[0].reg));
-		if (ci.op == KGENOME_CELL_POP && ci.n_op && ci.o[0].kind == KGENOME_CELL_O_REG && ci.o[0].reg < 16u &&
-		    (pushed & (1u << ci.o[0].reg)))
-			restored = (uint16_t)(restored | (1u << ci.o[0].reg));
-		mask = (uint16_t)(mask | (uint16_t)(ci.wmask & 0xffffu));
-	}
-	*writes = kind == CALLEE_KNOWN ? mask : 0u;
-	*pop = kind == CALLEE_KNOWN ? ret_pop : 0u;
-	c->memo[slot].target = call->target;
-	c->memo[slot].writes = *writes;
-	c->memo[slot].pop = *pop;
-	c->memo[slot].kind = (uint8_t)kind;
-	return kind;
+	if (f->kind == KGENOME_DIAG_FNW_GETPC)
+		return CALLEE_GETPC;
+	*writes = f->writes;
+	*pop = f->pop;
+	return CALLEE_KNOWN;
 }
 
 void kgenome_diag_org_call(struct kgenome_diag_orgs *w, struct kgenome_diag_callees *c,
@@ -516,10 +623,8 @@ void kgenome_diag_org_call(struct kgenome_diag_orgs *w, struct kgenome_diag_call
 	for (r = 0; r < 16u; r++)
 		if ((cs & (1u << r)) && w->reg[r].node != KGENOME_DIAG_ORG_NONE)
 			live = (uint16_t)(live | (1u << r));
-	/* the callee is read when a register is carried that it could take; otherwise only the one question that
-	 * changes the ring: does it fetch the program counter */
 	if (direct)
-		kind = live || c->unit ? callee_scan(c, in, &writes, &pop) : callee_getpc(c, in) ? CALLEE_GETPC : CALLEE_UNKNOWN;
+		kind = callee_read(c, in, &writes, &pop);
 	if (kind == CALLEE_GETPC) {
 		ring_push_none(w, 1u);          /* the return address the pop after it takes back */
 		return;
@@ -606,11 +711,27 @@ static int rec_merge(struct kgenome_diag_org *a, const struct kgenome_diag_org *
 	return lost;
 }
 
+/* THE ONE MERGE (F2, E23: the sweep's graph join and the symbol route's linear merge were two rules for one product): every path that arrives is a path of
+ * the program, none is "the walk's own", so a producer only `from` holds is kept too, MAY (the symbol route kept `to`'s lack until E23). */
 int kgenome_diag_org_merge(struct kgenome_diag_orgs *to, const struct kgenome_diag_orgs *from)
 {
 	uint32_t i;
 	int lost = 0;
 
+	for (i = 0; from && i < 16u; i++)
+		if (to->reg[i].node == KGENOME_DIAG_ORG_NONE && from->reg[i].node != KGENOME_DIAG_ORG_NONE) {
+			to->reg[i] = from->reg[i];
+			to->reg[i].may = 1;
+		}
+	for (i = to->n_lost; from && i < to->n_stk; i++) {
+		const unsigned k = i % KGENOME_DIAG_ORG_STK;
+
+		if (to->stk[k] == KGENOME_DIAG_ORG_NONE && i >= from->n_lost && i < from->n_stk && from->stk[k] != KGENOME_DIAG_ORG_NONE) {
+			to->stk[k] = from->stk[k];
+			memcpy(to->stk_alt_p1[k], from->stk_alt_p1[k], sizeof to->stk_alt_p1[k]);
+			to->stk_may[k] = 1;
+		}
+	}
 	for (i = 0; i < 16u; i++)
 		lost |= rec_merge(&to->reg[i], from ? &from->reg[i] : NULL);
 	/*

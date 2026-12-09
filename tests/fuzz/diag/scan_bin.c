@@ -21,6 +21,8 @@
  */
 #include "diag_seed.h"
 #include "../../info_itab.h"
+#include <phenotype/diag_private.h>
+#include <phenotype/codemap.h>
 
 static struct diag_st S;
 
@@ -250,6 +252,21 @@ void diag_check_graph(struct fz_ctx *c, const struct kgenome_diag_scan *s, unsig
 	(void)kgenome_diag_scan_refused(s);
 }
 
+/* E2: an observer of the walk's one decode counts what it is handed. */
+struct obs_acc {
+	uint64_t n, dup, last;
+};
+
+static void obs_cb(void *user, const struct kgenome_cell_insn *in, int path_start)
+{
+	struct obs_acc *a = user;
+
+	(void)path_start;
+	a->n++;
+	a->dup += in->at == a->last;
+	a->last = in->at;
+}
+
 /* Everything the walk does with one parsed object; scan_code.c calls it too, with an object it wrapped round code bytes. `lite`: the scan only. */
 void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, size_t n, int lite)
 {
@@ -261,9 +278,28 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 	unsigned run, tier = (unsigned)fz_below(c->rng, 3);
 	struct kgenome_func_set fs;
 	struct kgenome_diag_walk *wk;
+	struct obs_acc obs;
 	struct kgenome_ledger wl;
 	int wl_on = 0;
 	uint64_t code = kgenome_diag_code_bytes(obj, n);
+	/* a PE's one import table, made once by its owner from these bytes and handed to every reader below (PIPE-2: the scan, the
+	 * API-hash run and the emulated run build none of their own); the plain entries further down hand none and say so */
+	struct kgenome_pe_imptab imp;
+	const struct kgenome_pe_imptab *imps = NULL;
+	/* an ELF's one CODE relocation table, the same way (PIPE-6: the scan builds none of its own); the plain entries hand none and say so */
+	struct kgenome_elf_relocs rel;
+	const struct kgenome_elf_relocs *rels = NULL;
+
+	memset(&imp, 0, sizeof imp);
+	if (obj->format == KGENOME_FMT_PE && kgenome_obj_pe(obj) && kgenome_obj_pe(obj)->valid) {
+		kgenome_pe_imptab_build_led(kof_buf_make(in, n), kgenome_obj_pe(obj), &imp, NULL);
+		imps = &imp;
+	}
+	memset(&rel, 0, sizeof rel);
+	if (obj->format == KGENOME_FMT_ELF && kgenome_obj_elf(obj) && kgenome_obj_elf(obj)->valid) {
+		(void)kgenome_elf_reloc_table_led(kof_buf_make(in, n), kgenome_obj_elf(obj), KGENOME_ELF_RELOC_CODE, &rel, NULL);
+		rels = &rel;
+	}
 
 	/* F1: the extents are summed, so overlapping segments count a byte once per segment (tests/lib/genome/diag_code_bytes_overlap.c): the
 	 * honest bound is n times the extents an object can name, not n. */
@@ -281,6 +317,8 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 	memset(&inp, 0, sizeof inp);
 	inp.budget = &bud;
 	inp.refused = &refused;
+	inp.imports = imps;
+	inp.relocs = rels;
 	inp.lineage_stages = (unsigned)fz_below(c->rng, 64) & (KGENOME_LINEAGE_S_ALL | KGENOME_LINEAGE_S_EAGER | KGENOME_LINEAGE_S_DEMAND);
 	sc = kgenome_diag_scan_with_inputs(obj, in, n, run, &inp);
 	if (!sc) {
@@ -316,6 +354,8 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 	}
 	if (lite) {                               /* the rows with a costly seed: the scan and its graph, not the products around it */
 		fz_digest(c, kgenome_diag_class_of(obj));
+		kgenome_pe_imptab_free(&imp);
+		kgenome_elf_reloc_table_free(&rel);
 		return;
 	}
 	/* the class of the object, and the plan the table gives it */
@@ -351,7 +391,44 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 			kgenome_diag_walk_hold_ledger(wk, &wl);
 			wl_on = 1;
 		}
+		/* E2: the readers registered before the walk is made get every instruction it decodes, once each (the walk decodes an offset once), and the
+		 * tables it keeps are in address order with one entry per offset; a registration after it is made is refused */
+		obs.n = 0;
+		obs.dup = 0;
+		obs.last = 0;
+		/* E2b: the symbol routes read the calls, the lineage the codemap, nothing else reads a table */
+		FZ_CHECK(c, kgenome_diag_walk_tables_for(KGENOME_DIAG_RUN_SYMBOL) == KGENOME_DIAG_WALK_T_XFER &&
+			    kgenome_diag_walk_tables_for(KGENOME_DIAG_RUN_LINEAGE) == KGENOME_DIAG_WALK_T_CODEMAP &&
+			    kgenome_diag_walk_tables_for(KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_EMULATE | KGENOME_DIAG_RUN_APIHASH |
+							 KGENOME_DIAG_RUN_TEXT) == 0u, "the tables of a scan's routes");
+		(void)kgenome_diag_walk_want(wk, kgenome_diag_walk_tables_for(KGENOME_DIAG_RUN_ALL));
+		FZ_CHECK(c, kgenome_diag_walk_observe(wk, &(const struct kgenome_diag_walk_obs){ obs_cb, NULL, &obs }) == 1, "an observer refused before the walk is made");
+		/* E22 (S4): the routes the walk runs while it is made are registered before it is made, and refused after */
+		FZ_CHECK(c, kgenome_diag_walk_routes(wk, &(const struct kgenome_diag_walk_routes){ .run = KGENOME_DIAG_RUN_SYSCALL }) == 1,
+			 "routes refused before the walk is made");
 		kgenome_diag_funcs_with_walk(obj, in, n, wk, &fs);
+		FZ_CHECK(c, !kgenome_diag_walk_is_of(wk, in, n) ||
+			    kgenome_diag_walk_routes(wk, &(const struct kgenome_diag_walk_routes){ .run = KGENOME_DIAG_RUN_SYSCALL }) == 0,
+			 "routes taken after the walk was made");
+		FZ_CHECK(c, !kgenome_diag_walk_is_of(wk, in, n) || kgenome_diag_walkable(obj), "a walk made of an object that cannot be walked");
+		if (kgenome_diag_walk_is_of(wk, in, n)) {
+			const struct kgenome_cell_xfer *xf;
+			const struct kgenome_codemap_ref *cm;
+			enum kgenome_status xst, cst;
+			uint32_t nx, nc, i;
+
+			FZ_CHECK(c, kgenome_diag_walk_observe(wk, &(const struct kgenome_diag_walk_obs){ obs_cb, NULL, &obs }) == 0, "an observer taken after the walk was made");
+			xf = kgenome_diag_walk_xfers(wk, &nx, &xst);
+			cm = kgenome_diag_walk_cmrefs(wk, &nc, &cst);
+			FZ_CHECK(c, xst != KGENOME_BAD_INPUT && cst != KGENOME_BAD_INPUT, "a table registered before the walk is missing");
+			for (i = 1; xf && i < nx; i++)
+				FZ_CHECK(c, xf[i - 1u].at < xf[i].at, "the call table is not in strict address order");
+			for (i = 1; cm && i < nc; i++)
+				FZ_CHECK(c, cm[i - 1u].at < cm[i].at, "the codemap table is not in strict address order");
+			FZ_CHECK(c, nx <= obs.n && nc <= obs.n, "a table holds more entries than instructions were reported");
+			fz_digest(c, (uint64_t)nx << 32 | nc);
+		}
+		fz_digest(c, obs.n);
 		if (wl_on)
 			FZ_CHECK(c, wl.used <= wl.limit && wl.peak <= wl.limit, "the walk held more than its ledger allows");
 		FZ_CHECK(c, kgenome_diag_walk_runs(wk) <= 2u, "the walk decoded the object more than twice for one reader");
@@ -430,7 +507,7 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 		}
 	}
 	if (obj->format == KGENOME_FMT_PE) {
-		struct kgenome_diag_apihash_set *a = kgenome_diag_apihash_run(obj, in, n, NULL, &bud);
+		struct kgenome_diag_apihash_set *a = kgenome_diag_apihash_run(obj, in, n, imps, &bud);
 
 		if (a) {
 			const char *dll[64], *name[64];
@@ -453,7 +530,7 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 
 			memset(&k, 0, sizeof k);
 			a2 = kgenome_diag_apihash_make(&(const struct kgenome_diag_apihash_req){
-					.obj = obj, .base = in, .size = n, .budget = &bud, .keep = &k });
+					.obj = obj, .base = in, .size = n, .imports = imps, .budget = &bud, .keep = &k });
 			FZ_CHECK(c, !k.em || (a2 && a2->n_ldr), "a machine kept for a program that was not run");
 			if (k.em) {
 				struct kgenome_emu_cfg cf;
@@ -468,7 +545,13 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 			kgenome_diag_apihash_free(a2);
 		}
 		{
-			struct kgenome_diag_scan *sh = kgenome_diag_scan_with(obj, in, n, KGENOME_DIAG_RUN_APIHASH);
+			struct kgenome_diag_inputs hin;
+			struct kgenome_diag_scan *sh;
+
+			memset(&hin, 0, sizeof hin);
+			hin.imports = imps;
+			hin.relocs = rels;
+			sh = kgenome_diag_scan_with_inputs(obj, in, n, KGENOME_DIAG_RUN_APIHASH, &hin);
 
 			if (sh) {
 				const struct kgenome_diag_apihash_set *got = kgenome_diag_apihash(sh, obj);
@@ -478,6 +561,8 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 			}
 		}
 	}
+	kgenome_pe_imptab_free(&imp);
+	kgenome_elf_reloc_table_free(&rel);
 }
 
 void diag_exercise(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, size_t n)
@@ -500,6 +585,6 @@ FZ_ADAPTER(scan_bin, .name = "kgenome/diag_scan_bin",
 		     "kgenome_diag_code_run kgenome_diag_code_range kgenome_diag_apihash_run kgenome_diag_apihash_make kgenome_diag_apihash_free kgenome_diag_apihash_distinct "
 		     "kgenome_emu_adopt kgenome_emu_last_stop "
 		     "kgenome_diag_oblig_count kgenome_diag_oblig_at kgenome_diag_lineage_stats_of kgenome_diag_apihash kgenome_diag_class_of "
-		     "kgenome_diag_lineage_plan",
+		     "kgenome_diag_lineage_plan kgenome_diag_walk_want kgenome_diag_walk_observe kgenome_diag_walkable kgenome_diag_walk_tables_for kgenome_diag_walk_routes",
 	   .flags = FZ_MAY_HIT_CAP, .steps_base = 4000000u, .steps_per_byte = 256,
 	   .shape = FZ_PARSE, .seeds = diag_seeds_bin, .dict = diag_dict_bin, .parse = diag_parse_bin, .walk = diag_walk_bin);

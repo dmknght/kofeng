@@ -91,7 +91,7 @@ static void *parse(struct fz_ctx *c, const uint8_t *in, size_t n)
 		     pl[i].parse(buf, state.view, &state.ctx);
 	if (!ok)
 		return NULL;
-	kof_genome_obj(&state.ctx, &state.gobj);
+	state.gobj = state.ctx.obj;
 	return &state;
 }
 

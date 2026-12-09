@@ -167,118 +167,6 @@ static int trace_find(const struct kgenome_diag_walk *wk, const struct kgenome_d
 }
 
 /*
- * THE TRACE SEGMENT A SCAN READS NEXT: of every segment with a record at or after `from` and before the scan's end, the one whose
- * record comes first. A scan's range is an extent of the object (kgenome_diag_extent: an executable SEGMENT) and the walk keeps one
- * trace segment per run of executable SECTIONS, so one range spans several (.init, then .text, in every gcc static binary).
- * D1B-N1 (fixed 2026-12-01): the scan read the trace segment whose INDEX was the extent's - .init's five records, complete, and then
- * nothing - so with the trace the wrapper pass never saw .text, and without it (the trace evicted or refused) decoded all of it: a
- * cache changed the answer (corp300 017: 2 nodes with the trace, 6 without).
- */
-static int isrc_next_seg(struct kgenome_diag_wrapper_isrc *it, uint64_t from)
-{
-	const struct kgenome_diag_walk *wk = it->c->wk;
-	struct kgenome_diag_wrapper_reader best, r;
-	const struct kgenome_diag_wrapper_seg *bg = NULL;
-	unsigned i;
-
-	memset(&best, 0, sizeof best);
-	for (i = 0; wk->tr && i < KGENOME_DIAG_WALK_SEGS; i++) {
-		const struct kgenome_diag_wrapper_seg *g = &wk->tseg[i];
-
-		if (!g->n || g->hi <= from || g->lo >= it->end || !kgenome_diag_wrapper_trace_lower(wk, g, from, &r) || r.at >= it->end)
-			continue;
-		if (!bg || r.at < best.at) {
-			best = r;
-			bg = g;
-		}
-	}
-	if (!bg)
-		return 0;
-	it->rd = best;
-	it->rend = wk->tr + bg->end;
-	it->whole = bg->complete;
-	return 1;
-}
-
-void kgenome_diag_wrapper_isrc_scan(struct kgenome_diag_wrapper_isrc *it, struct kgenome_diag_wrapper_ctx *c, uint64_t off, uint64_t n)
-{
-	memset(it, 0, sizeof *it);
-	it->c = c;
-	it->at = off;
-	it->end = off + n;
-	it->scan = 1;
-	(void)isrc_next_seg(it, off);
-}
-
-void kgenome_diag_wrapper_isrc_seek(struct kgenome_diag_wrapper_isrc *it, uint64_t off)
-{
-	struct kgenome_diag_wrapper_ctx *c = it->c;
-	unsigned i;
-
-	it->at = off;
-	it->kat = 0;
-	it->rend = NULL;
-	for (i = 0; i < KGENOME_DIAG_WALK_SEGS; i++)
-		if (trace_find(c->wk, &c->wk->tseg[i], off, &it->rd)) {
-			it->rend = c->wk->tr + c->wk->tseg[i].end;
-			return;
-		}
-}
-
-void kgenome_diag_wrapper_isrc_walk(struct kgenome_diag_wrapper_isrc *it, struct kgenome_diag_wrapper_ctx *c, uint64_t off)
-{
-	memset(it, 0, sizeof *it);
-	it->c = c;
-	it->end = UINT64_MAX;
-	kgenome_diag_wrapper_isrc_seek(it, off);
-}
-
-int kgenome_diag_wrapper_isrc_next(struct kgenome_diag_wrapper_isrc *it, struct kgenome_diag_wrapper_insn *w)
-{
-	if (it->rend) {
-		if (it->rd.p < it->rend) {
-			struct kgenome_diag_wrapper_reader t = it->rd;
-
-			kgenome_diag_wrapper_trace_get(&t, w);
-			/* A scan takes the next record wherever it is - the bytes
-			 * before it did not decode. A walk takes it only where it
-			 * is. */
-			if (it->scan || w->at == it->at) {
-				it->rd = t;
-				it->at = w->at + w->len;
-				return 1;
-			}
-		} else if (it->whole) {
-			/* the segment's records are every instruction of it: the scan goes on in the next segment that has one, and the bytes
-			 * between are no code the walk reached (kgenome_diag_walk_not_code says the same to a scan without the trace) */
-			if (it->scan && isrc_next_seg(it, it->at))
-				return kgenome_diag_wrapper_isrc_next(it, w);
-			return 0;
-		} else {
-			it->at = it->rd.at;     /* where the prefix ends */
-		}
-		it->rend = NULL;
-		it->kat = 0;
-	}
-	for (;;) {
-		if (it->at >= it->end)
-			return 0;
-		if (!it->kat) {
-			kgenome_cell_seek(&it->k, it->at, 0);
-			it->kat = 1;
-		}
-		if (kgenome_diag_wrapper_decode(it->c, &it->k, w)) {
-			it->at = it->k.at;
-			return 1;
-		}
-		if (!it->scan)
-			return 0;
-		it->k.at++;                     /* data in the code: step over it */
-		it->at = it->k.at;
-	}
-}
-
-/*
  * ---- THE TRACE AS THE DECODE SOURCE OF A CURSOR -----------------------------------
  *
  * The sweep (diag_sweep.c) reads windows of code through a celllysis cursor and used to
@@ -315,13 +203,13 @@ static uint32_t walk_held(void *priv, uint64_t off, uint64_t va, uint32_t left, 
 		t.at = wk->h_at;
 		t.delta = wk->h_delta;
 	} else {
-		for (i = 0; i < KGENOME_DIAG_WALK_SEGS; i++) {
+		for (i = 0; i < wk->n_tseg; i++) {
 			if (trace_find(wk, &wk->tseg[i], off, &t)) {
 				wk->h_end = wk->tr + wk->tseg[i].end;
 				break;
 			}
 		}
-		if (i == KGENOME_DIAG_WALK_SEGS) {
+		if (i == wk->n_tseg) {
 			wk->h_p = NULL;
 			return kgenome_diag_walk_not_code(wk, off) ? KGENOME_CELL_HELD_NOT_CODE : 0u;
 		}
@@ -359,6 +247,7 @@ int kgenome_diag_walk_hold(struct kgenome_cell_space *sp, struct kgenome_diag_wa
 		return 0;
 	sp->held = walk_held;
 	sp->held_priv = wk;
+	sp->pops_at = kgenome_diag_walk_pops_at;      /* a call's target read from the called function's record, not again from the trace (E25) */
 	return 1;
 }
 

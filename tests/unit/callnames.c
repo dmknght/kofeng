@@ -29,7 +29,7 @@ static uint8_t E[CI_ELF_SIZE];
 static void ctx_of(struct kof_obj_ctx *ctx, const struct kgenome_obj *o)
 {
 	memset(ctx, 0, sizeof *ctx);
-	kof_genome_obj_store(ctx, o);
+	ctx->obj = *o;
 }
 
 static const char *name(const struct kgenome_callnames *t, kof_buf d, enum kof_callname_via via, uint64_t off)

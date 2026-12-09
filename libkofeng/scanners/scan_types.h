@@ -191,6 +191,8 @@ enum kof_obj_latch {
 	KOF_OL_MULTI,           /* the multi-pattern set is bound           */
 	KOF_OL_MUTATION,          /* the similarity set is bound              */
 	KOF_OL_IMPSEARCH,       /* the import set is made                   */
+	KOF_OL_TABLES,          /* the object's tables are gathered (oc_tables) */
+	KOF_OL_LIB,             /* the library spans are worked out (sx_lib_facts) */
 	KOF_OL_COUNT
 };
 
@@ -206,6 +208,10 @@ enum kof_obj_latch {
  * carry (enum kof_child_level, kofentry.h). RECOVER produces nothing, and so has no level:
  * a child it makes is refused (oc_kid_push), as is one a detector makes (no step at all).
  */
+/* KNOWN DEFECT PIPE-21 (2026-12-06, R) [sev L]: DECRYPT maps to level UNPACK for every module of the step, and strxor_tab_00 decrypts a STRING table, which
+ * is normalisation, not packing (owner 2026-12-06: "decrypt string thuộc norm mà"). Trigger: a 111.exe-family PE (strxor_tab_00 opens it). Effect: packed_here and
+ * kof_result.opened_by_packer are true for a string decrypt. Reproducer: tests/unit/strxor_tab.c. TODO(owner-decided): Fix: wire strxor_tab into kuncoat decryptors with a
+ * gate, called from the string/norm path ("cái strxor tab kia phải nối vào trong uncoat và có gate", owner 2026-12-06); the gate's signs are not decided. */
 static inline uint32_t kof_level_of_step(uint32_t step)
 {
 	switch (step) {
@@ -260,10 +266,5 @@ static inline int kof_emu_stance_only(enum kof_emu_stance s)
 	return s == KOF_EMU_STANCE_ONLY || s == KOF_EMU_STANCE_ONLY_ASKED;
 }
 
-/* One import a module reported: both strings owned by the scanner. */
-struct kof_sym_decl {
-	char *dll;
-	char *fn;
-};
 
 #endif

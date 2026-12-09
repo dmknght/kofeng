@@ -40,6 +40,7 @@
 #include <celllysis/cell.h>
 #include <genotype/image/image_addr.h>
 #include "cell_state.h"
+#include "strings.h"
 #include "decode.h"
 #include "../kgenome_status.h"
 
@@ -100,6 +101,11 @@ struct kgenome_cell_space {
 	/* The instruction as the decoder wrote it: 1 skips what the cursor does after the decode (ARM's literal-pool load made the MOV of the constant it loads), 0, the default of every
 	 * existing initialiser, keeps it. The walk that keeps the decode (diag_wrapper_walk.c) asks for the raw one: what it holds is what kgenome_cell_decode writes, `held` above. APPENDED. */
 	int      raw;
+	/* WHETHER THE INSTRUCTION AT `off` IS A POP, when the owner of the decode knows it without reading it again (E25: the walk's record of a called
+	 * function, kgenome_diag_walk_hold): 1 it is, 0 it is not, -1 not known (the cursor reads it). The cursor asks it of a direct call's target
+	 * (call_facts: a callee that takes its own return address off the stack); a reader that asked the trace for the callee's first instruction at every
+	 * call read that offset once per call. NULL, the default of every existing initialiser, means: read it. APPENDED. */
+	int    (*pops_at)(void *priv, uint64_t off);
 };
 
 /* What `held` answers for an offset its owner KNOWS is no instruction (the tier-1 walk of an ELF: an offset no path reached is not code, owner decision D3,
@@ -148,6 +154,15 @@ int kgenome_cell_seek(struct kgenome_cell_cur *k, uint64_t off, int keep);
  */
 int kgenome_cell_next(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp,
 		  struct kgenome_cell_insn *out);
+
+/*
+ * THE SAME IN TWO HALVES, for a reader that holds the instructions it reads more than once (E25: the sweep's rounds over a loop, diag_sweep.c): the
+ * FETCH (the decode, or the owner's held one, at the cursor; the cursor does not move and learns nothing) and the STEP over a fetched instruction
+ * (what kgenome_cell_next does after its fetch: the indirect target from the map, the call's facts, the map, the advance). kgenome_cell_next is the
+ * two in a row; a held instruction stepped again is the same instruction, so a second round reads nothing.
+ */
+int kgenome_cell_fetch(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp, struct kgenome_cell_insn *out);
+void kgenome_cell_next_fetched(struct kgenome_cell_cur *k, const struct kgenome_cell_space *sp, struct kgenome_cell_insn *out);
 
 /*
  * THE SAME WITHOUT THE MAP: decode at the cursor, translate, resolve a direct

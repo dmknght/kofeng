@@ -23,6 +23,16 @@
  *   `b` is `beq(l) r,r`, `bgez $0` is a jump, `bltzal`/`bgezal`/their likely forms are calls that write ra, not
  *   branches - and never touches `bytes`/`be`/`n`/`degraded`, which no row still needs.)
  *   int_syscall     x86: `int 0x80` is the i386 system call.
+ *   align           the bytes an instruction starts on: A32, AArch64, MIPS32/64 and PPC32/64 4, x86 1 (any byte). A place off it is no start of
+ *                   this ISA (kgenome_cfg_isa_place, asked by the block layer for every seed, target and code pointer it enters: F3 ADV-ALIGN,
+ *                   2026-12-07). Measured: on 200 MIPS ELF a data word naming text+1 (0x8fe9) was read first, its instructions claimed the bytes
+ *                   of the real path, which then stopped on the overlap (.dynsym FUNC starts found 2054 -> 1921 of 6473 once F2 gave MIPS loads
+ *                   their operands). The test is on the FILE OFFSET: a loadable segment's offset and address agree modulo the page, so they
+ *                   agree modulo 4; an ET_REL's offsets are its addresses. Thumb (2-byte instructions) has no row: the arch value has no
+ *                   Thumb and the block layer decodes A32 only (NOT HANDLED below); a Thumb row would carry 2.
+ *   interwork       ARM: bit 0 of an address names Thumb code (the interworking bit of bx/blx and of a Thumb symbol's value, AAELF), so an
+ *                   odd place is the OTHER instruction set (KGENOME_CFG_OBJ_W_ISA), not a misaligned A32 one; was the walk's seed rule T1-D4
+ *                   (diag_wrapper_reach.c seed_add), now this row's.
  *
  * THE EXIT RULES, the same for every row (the survey's terminator classes, cfg_decision.md):
  *   local JCC / LOOP              conditional branch: target and fall-through
@@ -34,7 +44,7 @@
  *   JMP out of the extent         exit (a tail call)
  *   CALL, rep, cmov, setcc, int   no rule
  * NOT HANDLED, said here so nobody reads silence as coverage: Thumb (the architecture value has no Thumb, the
- * caller decodes it; the block layer asks kgenome_cfg_isa_interworks to leave an ARM `blx label` unread), noreturn calls in the graph of ONE function
+ * caller decodes it; the block layer asks kgenome_cfg_isa_interworks to leave an ARM `blx label` unread, and kgenome_cfg_isa_place an odd place), noreturn calls in the graph of ONE function
  * (cfg_build.c: a block goes on after `call exit`; the block layer, cfg_obj.c, proves them over the object from what it read, no name list), a switch's indirect jump (an exit: the
  * code reached only through its table is unreachable and is not part of the signature), the FP condition-code
  * NUMBER a COP1 BC branch tests (cc, decode_mips.c: this engine does not track FP flag values to resolve it,
@@ -47,17 +57,17 @@
 #define NA 0xffu
 
 static const struct kgenome_cfg_isa g_isa[] = {
-	{ .arch = KGENOME_ARCH_X86,    .jcc_always_lo = NA, .jcc_always_hi = NA, .int_syscall = 0x80 },
-	{ .arch = KGENOME_ARCH_X86_64, .jcc_always_lo = NA, .jcc_always_hi = NA },
-	{ .arch = KGENOME_ARCH_ARM,    .jcc_always_lo = NA, .jcc_always_hi = NA, .predicated = 1, .always_cond = 14 },
-	{ .arch = KGENOME_ARCH_ARM64,  .jcc_always_lo = 14, .jcc_always_hi = 15 },
+	{ .arch = KGENOME_ARCH_X86,    .jcc_always_lo = NA, .jcc_always_hi = NA, .int_syscall = 0x80, .align = 1 },
+	{ .arch = KGENOME_ARCH_X86_64, .jcc_always_lo = NA, .jcc_always_hi = NA, .align = 1 },
+	{ .arch = KGENOME_ARCH_ARM,    .jcc_always_lo = NA, .jcc_always_hi = NA, .predicated = 1, .always_cond = 14, .align = 4, .interwork = 1 },
+	{ .arch = KGENOME_ARCH_ARM64,  .jcc_always_lo = 14, .jcc_always_hi = 15, .align = 4 },
 	/* PowerPC: no delay slot. `cond` is 0 for a branch whose BO says "always" and 1 for any condition, so a conditional
 	 * blr / bctr (the only conditional indirect exits) is a conditional exit, as a predicated ARM return is. A `bc` that is
 	 * "always" is already classed JMP by the decoder, so jcc_always is unused. */
-	{ .arch = KGENOME_ARCH_PPC,    .jcc_always_lo = NA, .jcc_always_hi = NA, .predicated = 1, .always_cond = 0 },
-	{ .arch = KGENOME_ARCH_PPC64,  .jcc_always_lo = NA, .jcc_always_hi = NA, .predicated = 1, .always_cond = 0 },
-	{ .arch = KGENOME_ARCH_MIPS,   .jcc_always_lo = NA, .jcc_always_hi = NA, .delay_slots = 1 },
-	{ .arch = KGENOME_ARCH_MIPS64, .jcc_always_lo = NA, .jcc_always_hi = NA, .delay_slots = 1 },
+	{ .arch = KGENOME_ARCH_PPC,    .jcc_always_lo = NA, .jcc_always_hi = NA, .predicated = 1, .always_cond = 0, .align = 4 },
+	{ .arch = KGENOME_ARCH_PPC64,  .jcc_always_lo = NA, .jcc_always_hi = NA, .predicated = 1, .always_cond = 0, .align = 4 },
+	{ .arch = KGENOME_ARCH_MIPS,   .jcc_always_lo = NA, .jcc_always_hi = NA, .delay_slots = 1, .align = 4 },
+	{ .arch = KGENOME_ARCH_MIPS64, .jcc_always_lo = NA, .jcc_always_hi = NA, .delay_slots = 1, .align = 4 },
 };
 
 const struct kgenome_cfg_isa *kgenome_cfg_isa_of(unsigned arch)
@@ -68,6 +78,14 @@ const struct kgenome_cfg_isa *kgenome_cfg_isa_of(unsigned arch)
 		if (g_isa[i].arch == arch)
 			return &g_isa[i];
 	return NULL;
+}
+
+/* See cfg_private.h and `align` / `interwork` above. */
+enum kgenome_cfg_obj_why kgenome_cfg_isa_place(const struct kgenome_cfg_isa *isa, uint64_t off)
+{
+	if (isa->interwork && (off & 1u))
+		return KGENOME_CFG_OBJ_W_ISA;
+	return isa->align > 1u && off % isa->align ? KGENOME_CFG_OBJ_W_ALIGN : KGENOME_CFG_OBJ_W_NONE;
 }
 
 /*

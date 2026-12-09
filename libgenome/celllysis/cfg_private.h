@@ -29,9 +29,14 @@ struct kgenome_cfg_isa {
 	uint8_t always_cond;            /* value of `cond` that means "always" for a predicated instruction */
 	uint8_t jcc_always_lo, jcc_always_hi;   /* values of `cond` that make a JCC unconditional (0xff: none) */
 	uint8_t int_syscall;            /* `int N` with N = this is a syscall (x86: 0x80); 0 none */
+	uint8_t align;                  /* an instruction of the row starts on a multiple of this (F3, 2026-12-07): see cfg_isa.c */
+	uint8_t interwork;              /* ARM: bit 0 of a place names the other instruction set (Thumb), see cfg_isa.c */
 };
 
 const struct kgenome_cfg_isa *kgenome_cfg_isa_of(unsigned arch);
+/* Whether an instruction of the row may start at file offset `off`: KGENOME_CFG_OBJ_W_NONE, KGENOME_CFG_OBJ_W_ALIGN (off a multiple of `align`), or
+ * KGENOME_CFG_OBJ_W_ISA (the interworking bit names the other instruction set). The one alignment rule; the block layer asks it for every place it enters. */
+enum kgenome_cfg_obj_why kgenome_cfg_isa_place(const struct kgenome_cfg_isa *isa, uint64_t off);
 
 /* Cheap filter for the build loop: can this op class change the flow at all? */
 static inline int kgenome_cfg_op_is_flow(unsigned op)
@@ -82,7 +87,7 @@ enum kgenome_cfg_sp {
 enum kgenome_cfg_sp kgenome_cfg_isa_sp(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n);
 
 /* Is this a syscall instruction (the SYSCALL class, or `int N` where the row says so)? Asked of every instruction twice by the builder: inline, the
- * common answer is one compare (measured: 29.4 M Ir of 245 M in kgenome_cfg_build as a call, over 1.85 M instructions). */
+ * common answer is one compare (measured: 29.4 M Ir of 245 M in the per-function cutter, deleted E19, as a call, over 1.85 M instructions). */
 static inline int kgenome_cfg_isa_is_syscall(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in)
 {
 	if (in->op == KGENOME_CELL_SYSCALL)
@@ -100,6 +105,10 @@ static inline int kgenome_cfg_shape_call(const struct kgenome_cfg_call *c)
 /* ---- the jump table of an indirect jump (cfg_switch.c): ONE reader for the function's graph (cfg_build.c) and the object's descent (cfg_obj.c) ---- */
 
 /* An address is 8 bytes wide on these architectures (a code pointer, a jump table entry of an absolute table). */
+/* KNOWN DEFECT PTRW-ARCH-1A (2026-12-07, R) [sev L]: kgenome_cfg_wide decides the pointer width from the architecture's NAME, while the object's class
+ * says it (kgenome_obj_ptr_size, obj.h): an x32 or MIPS64 n32 object (64-bit ISA, 4-byte pointers) reads 8-byte table entries. One fact, several carriers (also PTRW-ARCH-1B/1C; seeds_words in diag_wrapper_reach.c reads the class itself).
+ * Trigger: an ELFCLASS32 object of a 64-bit ISA. Effect: jump-table entries and code pointers read at the wrong width. Reproducer: none (read).
+ * Fix: callers pass kgenome_obj_ptr_size(obj) == 8 and this goes. */
 static inline int kgenome_cfg_wide(unsigned arch)
 {
 	return arch == KGENOME_ARCH_X86_64 || arch == KGENOME_ARCH_ARM64 || arch == KGENOME_ARCH_PPC64 || arch == KGENOME_ARCH_MIPS64;

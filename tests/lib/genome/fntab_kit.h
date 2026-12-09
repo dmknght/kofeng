@@ -16,6 +16,7 @@
 #include <genotype/image/elf_image.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>
+#include "../../tabs_hold.h"
 #include "../../info_itab.h"
 
 static int fails;
@@ -44,20 +45,24 @@ struct elf_in {
 	unsigned nsym;
 	int dyn;                        /* the symbols go to .dynsym */
 	int eh_section;                 /* 1: .eh_frame is a section (needs sections) */
+	const uint8_t *got;             /* raw .got words, placed at lay.got_va (needs sections); CN-5's mips_gp_of reads this section by name (as fntab.c's writer) */
+	uint32_t got_n;
 };
 
-struct lay { uint32_t ro_off, eh_off, hdr_off, seg_end; uint64_t eh_va, text_va; };
+struct lay { uint32_t ro_off, got_off, eh_off, hdr_off, seg_end; uint64_t eh_va, got_va, text_va; };
 
 static uint32_t al(uint32_t v, uint32_t a) { return (v + a - 1u) & ~(a - 1u); }
 
 static void layout(const struct elf_in *in, struct lay *l)
 {
 	l->ro_off = al(TEXT_OFF + in->text_n, 4u);
-	l->eh_off = al(l->ro_off + in->rodata_n, 8u);
+	l->got_off = al(l->ro_off + in->rodata_n, 4u);
+	l->eh_off = al(l->got_off + in->got_n, 8u);
 	l->hdr_off = al(l->eh_off + in->eh_n, 4u);
 	l->seg_end = l->hdr_off + (in->eh_hdr ? 16u : 0u);
 	l->eh_va = in->base + l->eh_off;
 	l->text_va = in->base + TEXT_OFF;
+	l->got_va = in->base + l->got_off;
 }
 
 struct wr { uint8_t *b; int be; };
@@ -117,6 +122,8 @@ static uint32_t elf_build(const struct elf_in *in, uint8_t *out)
 		out[l.ro_off + i] = (uint8_t)(0x41u + i % 26u);                 /* strings: not code */
 	if (in->eh_n)
 		memcpy(out + l.eh_off, in->eh, in->eh_n);
+	if (in->got_n)
+		memcpy(out + l.got_off, in->got, in->got_n);
 	n = l.seg_end;
 	if (!in->sections)
 		return n;
@@ -154,13 +161,13 @@ static uint32_t elf_build(const struct elf_in *in, uint8_t *out)
 			}
 		}
 		(void)nm;
-		memcpy(shstr, "\0.text\0.rodata\0.eh_frame\0.symtab\0.strtab\0.shstrtab\0.dynsym\0", 59);
-		shstr_n = 59;
+		memcpy(shstr, "\0.text\0.rodata\0.eh_frame\0.symtab\0.strtab\0.shstrtab\0.dynsym\0.got\0", 64);
+		shstr_n = 64;
 		shstr_off = n;
 		memcpy(out + n, shstr, shstr_n);
 		n += shstr_n;
 		sh = al(n, 8u);
-		/* names: .text 1, .rodata 7, .eh_frame 15, .symtab 25, .strtab 33, .shstrtab 41, .dynsym 51 */
+		/* names: .text 1, .rodata 7, .eh_frame 15, .symtab 25, .strtab 33, .shstrtab 41, .dynsym 51, .got 59 */
 		{
 			uint32_t idx = 0;
 #define SEC(name, type, flags, addr, off, size, link, entsz) do { \
@@ -178,6 +185,8 @@ static uint32_t elf_build(const struct elf_in *in, uint8_t *out)
 				SEC(in->dyn ? 51 : 25, in->dyn ? 11 : 2, in->dyn ? 2 : 0, 0, symtab_off, symtab_n, strx, symsz);
 				SEC(33, 3, 0, 0, strtab_off, strtab_n, 0, 0);
 			}
+			if (in->got_n)
+				SEC(59, 1, 3, l.got_va, l.got_off, in->got_n, 0, 0);   /* PROGBITS, WA - CN-5's mips_gp_of finds it by name */
 			SEC(41, 3, 0, 0, shstr_off, shstr_n, 0, 0);
 			shn = idx;
 			if (c64) { p64(&w, 40, sh); p16(&w, 58, shsz); p16(&w, 60, shn); p16(&w, 62, shn - 1u); }
@@ -196,6 +205,8 @@ static int parse(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei, stru
 	if (!kgenome_elf_image_parse(kof_buf_make(b, n), itab_elf(ei), o))
 		return 0;
 	o->file_header = ei;
+	/* and the contents step after it, as the engine's (oc_tables): the symbol records the walk's seeds read (kgenome_obj.tables) */
+	tabs_hold_obj(o, b, n);
 	return 1;
 }
 

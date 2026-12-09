@@ -14,8 +14,9 @@
  * like a number. That divergence is the clearest argument for re-presenting them
  * at all: one layout out, whatever came in.
  *
- * AND THE READING OF IT IS NOT HERE. kgenome_elf_symtab_of and kgenome_elf_symbol_at
- * in elf_parse.c do that, because by the time the sweep needed function
+ * AND THE READING OF IT IS NOT HERE. The object's records are parsed once, by
+ * kgenome_elf_tables_make (libgenome elf_tables.c, the engine's oc_tables), and handed in; this
+ * reads them. The parse itself (kgenome_elf_symbol_at) moved to the lib because by the time the sweep needed function
  * boundaries and relocation symbols the same twelve-way unpacking had been
  * written out three times. What is left here is the ENCODING - the KSYM
  * record, the flags that say what the fields only imply, the printable-only
@@ -108,10 +109,10 @@ static int one_rec(struct kof_symw *w, kof_buf strtab, const struct kgenome_elf_
  * "there are none" is an answer and a reader should not have to tell it apart
  * from "this was never built".
  */
-uint32_t kof_elf_syms(kof_buf file, const struct kgenome_elf_info *e,
+uint32_t kof_elf_syms(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 		      uint8_t *out, uint32_t cap)
 {
-	struct kgenome_elf_symtab t;
+	const struct kgenome_elf_symrecs *rs;
 	struct kof_symw w;
 	uint32_t i, start = KOF_SYM_NO_START, want;
 	uint64_t count;
@@ -126,33 +127,43 @@ uint32_t kof_elf_syms(kof_buf file, const struct kgenome_elf_info *e,
 	 * makes that choice and reports which it made, so a rule that only
 	 * makes sense against a full table can check rather than assume.
 	 */
-	if (!kgenome_elf_symtab_of(file, e, KGENOME_ELF_SYMTAB_BEST, &t) ||
-	    !t.n_decl || !t.strn || t.str >= file.n) {
+	/* THE OBJECT'S RECORDS, parsed once (PIPE-5): the block is made from them on every pass of the grow loop, the file is not parsed again.
+	 * No product handed: an empty block that says its source was cut (no answer, said), never a parse here. */
+	if (!tabs) {
+		kof_symw_begin(&w, out, cap, 0, 0);
+		out[KOF_SYM_H_ORIGIN] = KOF_SYM_ORIGIN_NONE;
+		i = kof_symw_end(&w);
+		out[KOF_SYM_H_TRUNC] |= KOF_SYM_TRUNC_SOURCE;
+		return i;
+	}
+	rs = kgenome_elf_tables_of(tabs, KGENOME_ELF_SYMTAB_BEST);
+	if (!rs || !rs->loc.n_decl || !rs->loc.strn || rs->loc.str >= file.n) {
 		/* An empty block is an answer: "there are none". */
 		kof_symw_begin(&w, out, cap, 0, 0);
 		out[KOF_SYM_H_ORIGIN] = KOF_SYM_ORIGIN_NONE;
 		return kof_symw_end(&w);
 	}
-	strtab.p = file.p + t.str;
+	strtab.p = file.p + rs->loc.str;
 	/* A string table the file cuts short is read as far as it goes. */
-	strtab.n = t.strn < file.n - t.str ? t.strn : file.n - t.str;
+	strtab.n = rs->loc.strn < file.n - rs->loc.str ? rs->loc.strn : file.n - rs->loc.str;
 
 	/*
 	 * THE COUNT THE FILE DECLARES, because `trunc` is a statement about
 	 * what did not fit in `out` - not about what did not fit in the file,
 	 * which the walk below discovers for itself when a read is refused.
 	 */
-	count = t.n_decl;
+	/* A .dynsym past KGENOME_ELF_DYNSYM_CAP is read to the cap (the temporary bound, elf_image.h) and the block says SOURCE: a larger
+	 * buffer would not hold more, and the engine reports it (objctx_diag: oc_scan_limit). */
+	count = kgenome_elf_symrecs_decl(rs);
 	want = count > 0xffffffffu ? 0xffffffffu : (uint32_t)count;
 	kof_symw_begin(&w, out, cap, want, 0);
 
 	for (i = 0; i < (uint32_t)count; i++) {
-		struct kgenome_elf_symbol sy;
 		uint32_t nlen = 0;
 
-		if (!kgenome_elf_symbol_at(file, &t, i, &sy))
-			break;
-		if (!one_rec(&w, strtab, e, &sy, nm, &nlen))
+		if (i >= rs->nv)
+			break;          /* the file holds fewer than it declares (or the records were refused): the walk stops as a refused read did */
+		if (!one_rec(&w, strtab, e, &rs->v[i], nm, &nlen))
 			break;
 		/*
 		 * `_start`, noticed on the way past.
@@ -173,7 +184,9 @@ uint32_t kof_elf_syms(kof_buf file, const struct kgenome_elf_info *e,
 			start = w.n - 1u;
 	}
 	i = kof_symw_end(&w);
-	out[KOF_SYM_H_ORIGIN] = t.origin;
+	if (count < rs->loc.n_decl || rs->refused)
+		out[KOF_SYM_H_TRUNC] |= KOF_SYM_TRUNC_SOURCE;
+	out[KOF_SYM_H_ORIGIN] = rs->loc.origin;
 	kof_st_le16(out + KOF_SYM_H_START, (uint16_t)start);
 	return i;
 }
@@ -181,13 +194,16 @@ uint32_t kof_elf_syms(kof_buf file, const struct kgenome_elf_info *e,
 
 /* How many records the file's symbol table declares, for a caller that sizes the
  * block by the table it has. 0 when there is none to read. */
-uint32_t kof_elf_syms_declared(kof_buf file, const struct kgenome_elf_info *e)
+uint32_t kof_elf_syms_declared(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs)
 {
-	struct kgenome_elf_symtab t;
+	const struct kgenome_elf_symrecs *rs = kgenome_elf_tables_of(tabs, KGENOME_ELF_SYMTAB_BEST);
 
-	if (!e || !e->valid ||
-	    !kgenome_elf_symtab_of(file, e, KGENOME_ELF_SYMTAB_BEST, &t) ||
-	    !t.n_decl || !t.strn || t.str >= file.n)
+	if (!e || !e->valid || !rs ||
+	    !rs->loc.n_decl || !rs->loc.strn || rs->loc.str >= file.n)
 		return 0;
-	return t.n_decl > 0xffffffffu ? 0xffffffffu : (uint32_t)t.n_decl;
+	{
+		const uint64_t n = kgenome_elf_symrecs_decl(rs);      /* the block is sized to what the walk reads */
+
+		return n > 0xffffffffu ? 0xffffffffu : (uint32_t)n;
+	}
 }

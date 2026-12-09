@@ -45,6 +45,7 @@
 #include <celllysis/trueline.h>
 #include "../../libkofeng/analyzers/parsers/binaries/elf/elf_parse.h"
 #include "view_rel.h"
+#include "../tabs_hold.h"
 
 static unsigned char view[1u << 22];
 static uint8_t img[1u << 23];
@@ -176,7 +177,7 @@ static int block_for(uint64_t len, const char *want, unsigned *trunc, unsigned *
 	last_cut = 0;
 	if (!parse_img(len))
 		return -2;
-	gn = kof_syms_build_grow(KOF_FMT_ELF, img, len, kof_elf(&ctx), NULL, &gblk, &gcap, NULL);
+	gn = kof_syms_build_grow(&(const struct kof_syms_req){ .format = KOF_FMT_ELF, .data = img, .data_n = len, .info = kof_elf(&ctx), .elf_tables = tabs_hold(kof_elf(&ctx), img, len) }, &gblk, &gcap, NULL);
 	*trunc = (unsigned)kof_sym_truncated(gblk, gn);
 	*count = kof_sym_count(gblk, gn);
 	for (i = 0; (r = kof_sym_rec(gblk, gn, i)) != NULL; i++) {
@@ -236,7 +237,7 @@ static void sym_recs(void)
 	/* and a caller that gives the OLD size still gets a block that SAYS it was
 	 * cut: the builder keeps what the cap holds, and sets the byte. */
 	{
-		uint32_t bn = kof_syms_build(KOF_FMT_ELF, img, len, kof_elf(&ctx), blk,
+		uint32_t bn = kof_syms_build(&(const struct kof_syms_req){ .format = KOF_FMT_ELF, .data = img, .data_n = len, .info = kof_elf(&ctx), .elf_tables = tabs_hold(kof_elf(&ctx), img, len) }, blk,
 					     KOF_SYM_MAX_BYTES);
 
 		CK(kof_sym_truncated(blk, bn) == 1 && kof_sym_count(blk, bn) == 4096u);
@@ -406,20 +407,20 @@ static void sym_spans(void)
 
 	CK(parse_img(len));
 	f.p = img; f.n = len;
-	kgenome_true_find_all(f, kof_elf(&ctx), &lib);
+	kgenome_true_find_all(f, kof_elf(&ctx), tabs_hold(kof_elf(&ctx), f.p, f.n), &lib);
 	CK(lib.n >= 90);                        /* the fixture is read as a library */
 	CK(covers(&lib, TEXT_OFF + 99u * 0x80u, 0x20));
 
 	len = lib_object(2040);
 	CK(parse_img(len));
 	f.n = len;
-	kgenome_true_find_all(f, kof_elf(&ctx), &lib);
+	kgenome_true_find_all(f, kof_elf(&ctx), tabs_hold(kof_elf(&ctx), f.p, f.n), &lib);
 	CK(covers(&lib, TEXT_OFF + 2039u * 0x80u, 0x20));       /* inside */
 
 	len = lib_object(2100);
 	CK(parse_img(len));
 	f.n = len;
-	kgenome_true_find_all(f, kof_elf(&ctx), &lib);
+	kgenome_true_find_all(f, kof_elf(&ctx), tabs_hold(kof_elf(&ctx), f.p, f.n), &lib);
 	printf("  symbol tier: 2100 library functions -> %u spans, last covered %d\n",
 	       (unsigned)lib.n, covers(&lib, TEXT_OFF + 2099u * 0x80u, 0x20));
 	KM_CHECK(covers(&lib, TEXT_OFF + 2099u * 0x80u, 0x20),
@@ -508,7 +509,7 @@ static void rebuild_passes(void)
 	fill_table(100, 99, "commit_creds");
 	len = elf_syms(tab, 100, 0x400);
 	(void)block_for(len, "commit_creds", &trunc, &count);
-	gn = kof_syms_build_grow(KOF_FMT_ELF, img, len, kof_elf(&ctx), NULL, &gblk, &gcap, &passes);
+	gn = kof_syms_build_grow(&(const struct kof_syms_req){ .format = KOF_FMT_ELF, .data = img, .data_n = len, .info = kof_elf(&ctx), .elf_tables = tabs_hold(kof_elf(&ctx), img, len) }, &gblk, &gcap, &passes);
 	CK(passes == 1u && !kof_sym_truncated(gblk, gn));
 
 	for (i = 0; i < 3000u; i++) {
@@ -526,7 +527,7 @@ static void rebuild_passes(void)
 	len = elf_syms(tab, 3000, 0x400);
 	CK(parse_img(len));
 	passes = 0;
-	gn = kof_syms_build_grow(KOF_FMT_ELF, img, len, kof_elf(&ctx), NULL, &gblk, &gcap, &passes);
+	gn = kof_syms_build_grow(&(const struct kof_syms_req){ .format = KOF_FMT_ELF, .data = img, .data_n = len, .info = kof_elf(&ctx), .elf_tables = tabs_hold(kof_elf(&ctx), img, len) }, &gblk, &gcap, &passes);
 	CK(passes >= 2u);                               /* the plan was short: it grew */
 	CK(!kof_sym_truncated(gblk, gn) && kof_sym_count(gblk, gn) == 3001u);
 

@@ -320,7 +320,9 @@ static const struct kgenome_pe_imptab *fx_imports(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 
-	return sc && ctx->format == KOF_FMT_PE ? oc_pe_imports(sc, ctx) : NULL;
+	const struct kof_scan_routine *r = sx_routine_of(ctx->format);
+
+	return sc && r && r->import_table ? oc_pe_imports(sc, ctx) : NULL;
 }
 
 /* ONE QUERY OF FILE METADATA FOR THE OBJECT IN HAND: the engine's query (kof_meta_query) over the bytes the matchers read, the scanner's
@@ -739,6 +741,22 @@ static int fx_eval(struct fx *x)
 static int form_applies(const struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kof_diag *d)
 {
 	return oc_diag_used(sc, d) && oc_diag_when_met(ctx, d);
+}
+
+/* COULD A FORM ASK FOR THE ANALYSIS OF THIS OBJECT (oc_diag_gate_defer, with the author's routes): one that is asked of it (form_applies) and whose gate
+ * waits for the analysis. Whether its expression answers yes is not known before the stages that search; this is what the walk's readers are decided
+ * from before the walk is made (oc_diag_run_bound, E2b). */
+int oc_diag_form_may_defer(const struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	uint32_t i;
+
+	for (i = 0; sc && sc->eng && i < sc->eng->n_diag && i < sc->diag.cap; i++) {
+		const struct kof_diag *d = &sc->eng->diag[i];
+
+		if (d->form && oc_diag_gate_waits(d) && form_applies(sc, ctx, d))
+			return 1;
+	}
+	return 0;
 }
 
 int oc_diag_form_hit(const struct kof_scanner *sc, uint32_t i)

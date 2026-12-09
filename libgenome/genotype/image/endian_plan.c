@@ -396,6 +396,10 @@ static int mark_cmp(const void *a, const void *b)
  * Bounded by the symbol table itself and by KGENOME_ENDIAN_MAX_SPANS: a mark past
  * that bound would be a span past it.
  */
+/* KNOWN DEFECT PIPE-39 (2026-12-06, R) [sev L]: arm_marks parses the .symtab records a second time (kgenome_elf_symbol_at) while the object's tables
+ * (kgenome_obj.tables, parsed once at step 2) hold them: the byte-order twin of a big-endian ARM ELF with mapping symbols. Trigger: NORMZ on such an
+ * object (sx_endian_begin -> kgenome_endian_plan_build). Effect: one extra parse per record (cost, same answer). Reproducer: tests/unit/tables_once.c
+ * with a big-endian ARM fixture (not built). Fix: read obj->tables->symtab records (nameoff into str) instead of kgenome_elf_symtab_of. */
 static struct mark *arm_marks(kof_buf f, const struct kgenome_elf_info *e,
 			      uint32_t *out_n, enum kgenome_status *st)
 {

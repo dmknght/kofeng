@@ -21,6 +21,7 @@
 #include "../../libkofeng/analyzers/parsers/binaries/pe/pe_sym.h"
 #include "../../libkofeng/kofcore/kofmod/elf.h"
 #include "../info_itab.h"
+#include "../tabs_hold.h"
 
 static uint8_t blk_a[4096], blk_b[4096], big[KOF_SYM_MAX_BYTES];
 
@@ -153,25 +154,25 @@ static void elf(const char *path)
 	memset(&ctx, 0, sizeof ctx);
 	f = kof_buf_make(b, n);
 	CK(kof_elf_parse(f, &e, &ctx) == 1, "the fixture parses");
-	decl = kof_elf_syms_declared(f, &e);
-	len = kof_elf_syms(f, &e, big, sizeof big);
+	decl = kof_elf_syms_declared(f, &e, tabs_hold(&e, f.p, f.n));
+	len = kof_elf_syms(f, &e, tabs_hold(&e, f.p, f.n), big, sizeof big);
 	cnt = kof_sym_count(big, len);
 	printf("  %s: %u declared, block of %u bytes with %u records\n", path, decl, len, cnt);
 	CK(decl > 4u, "the fixture declares symbols (%u)", decl);
 	CK(len >= KOF_SYM_HDRLEN && !memcmp(big, "KSYM", 4) && cnt > 0u && cnt <= decl, "a block with a header and records, never more than declared");
 	CK(big[KOF_SYM_H_TRUNC] == 0 || decl > KOF_SYM_MAX_RECS, "made with room, it is whole");
-	len2 = kof_elf_syms(f, &e, small, sizeof small);
+	len2 = kof_elf_syms(f, &e, tabs_hold(&e, f.p, f.n), small, sizeof small);
 	CK(len2 >= KOF_SYM_HDRLEN && len2 <= sizeof small && kof_sym_count(small, len2) < cnt && kof_sym_count(small, len2) <= 4u,
 	   "made with room for four records it holds at most four (%u)", kof_sym_count(small, len2));
 	CK(small[KOF_SYM_H_TRUNC] != 0, "and says it was cut: a short table is never presented as the whole");
-	CK(kof_elf_syms(f, &e, small, KOF_SYM_HDRLEN - 1u) == 0, "a buffer under the header's size gets nothing");
+	CK(kof_elf_syms(f, &e, tabs_hold(&e, f.p, f.n), small, KOF_SYM_HDRLEN - 1u) == 0, "a buffer under the header's size gets nothing");
 
 	/* no parse, no symbols */
-	CK(kof_elf_syms_declared(f, NULL) == 0u, "declared: no parse is 0");
+	CK(kof_elf_syms_declared(f, NULL, NULL) == 0u, "declared: no parse is 0");
 	memset(&e, 0, sizeof e); itab_elf(&e);
-	CK(kof_elf_syms_declared(f, &e) == 0u, "declared: a view that is not valid is 0");
-	CK(kof_elf_syms_declared(kof_buf_make(b, 16), &e) == 0u, "declared: nothing to read is 0");
-	len = kof_elf_syms(kof_buf_make(NULL, 0), NULL, small, sizeof small);
+	CK(kof_elf_syms_declared(f, &e, tabs_hold(&e, f.p, f.n)) == 0u, "declared: a view that is not valid is 0");
+	CK(kof_elf_syms_declared(kof_buf_make(b, 16), &e, tabs_hold(&e, b, 16)) == 0u, "declared: nothing to read is 0");
+	len = kof_elf_syms(kof_buf_make(NULL, 0), NULL, NULL, small, sizeof small);
 	CK(len == 0u || (len >= KOF_SYM_HDRLEN && kof_sym_count(small, len) == 0u), "the symbol block of nothing: nothing, or an empty block");
 	free(b);
 }

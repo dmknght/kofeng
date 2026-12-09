@@ -12,18 +12,18 @@
 
 int kof_callnames_applicable(const struct kof_obj_ctx *ctx)
 {
-	struct kgenome_obj g;
+	const struct kgenome_obj *g;
 
-	kof_genome_obj(ctx, &g);
-	return kgenome_callnames_applicable(&g);
+	g = &(ctx)->obj;
+	return kgenome_callnames_applicable(g);
 }
 
 int kof_callnames_build(const struct kof_obj_ctx *ctx, kof_buf data, struct kgenome_ledger *led, struct kgenome_callnames *out)
 {
-	struct kgenome_obj g;
+	const struct kgenome_obj *g;
 
-	kof_genome_obj(ctx, &g);
-	return kgenome_callnames_build(&(const struct kgenome_callnames_req){ .obj = &g, .file = data, .led = led }, out);
+	g = &(ctx)->obj;
+	return kgenome_callnames_build(&(const struct kgenome_callnames_req){ .obj = g, .file = data, .led = led }, out);
 }
 
 /* The ELF name: the bytes at `nameoff` up to a NUL, the end of the object or the room, printable; the object's own bytes are not trusted to end. */

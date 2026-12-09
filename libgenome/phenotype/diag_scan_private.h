@@ -38,8 +38,5 @@ static inline int kgenome_diag_fixed_arch(const struct kgenome_obj *obj)
 int kgenome_diag_arg_regs(const struct kgenome_obj *obj, const uint8_t **out);
 void kgenome_diag_at_syscall(struct kgenome_diag_scan *s, struct kgenome_cell_cur *k,
 		struct kgenome_diag_orgs *w, const struct kgenome_obj *obj, const struct kgenome_cell_insn *in);
-uint64_t kgenome_diag_cand_at(const uint8_t *p, uint64_t from, uint64_t n);
-uint64_t kgenome_diag_cand_fixed(const struct kgenome_obj *obj, const uint8_t *p, uint64_t off,
-		uint64_t from, uint64_t n);
 
 #endif /* KGENOME_DIAG_SCAN_PRIVATE_H */

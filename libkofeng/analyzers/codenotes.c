@@ -17,6 +17,8 @@
 #include <celllysis/nucleo.h>
 #include <genotype/image/elf_image.h>
 #include <phenotype/codemap.h>
+#include <phenotype/diag_scan.h>
+#include <phenotype/diag_walk_sig.h>
 
 #include "callnames.h"
 #include "codenotes.h"
@@ -32,7 +34,9 @@ struct nb {
 	uint64_t pcap;
 	int fail;
 	const struct kgenome_codemap *cm;
-	const struct kgenome_func_set *funcs;
+	const struct kgenome_diag_walk *wk;     /* the object's walk: WHICH offsets are functions (E26) */
+	const struct kgenome_cfg_obj *g;        /* its blocks, NULL when the object has no walk (no function is known then) */
+	const struct kgenome_func_set *funcs;   /* names only (kof_entry_name) */
 	const uint8_t *sym;
 	uint32_t sym_n;
 	kof_buf data;
@@ -89,19 +93,22 @@ static void note_add(struct nb *b, uint64_t at, unsigned kind, const char *fmt, 
 	o->pool_n += (uint32_t)w + 1u;
 }
 
-/* What a place is called: a function of the table by kof_func_name (its symbol, else `block_<offset>`: the ONE spelling, the CFG dialog's too); an entry the
- * code calls that the table lacks by kof_fcn_name; else the jump label `.L-<offset>`, which is not a function and is spelled here. */
+/* Whether a function of the walk starts at `off` (E26: the walk's entry block; the table is not asked). */
+static int is_fn(const struct nb *b, uint64_t off)
+{
+	const uint32_t e = b->g ? kgenome_diag_walk_fn_of(b->wk, off) : KGENOME_CFG_NONE;
+
+	return e != KGENOME_CFG_NONE && b->g->b[e].off == off;
+}
+
+/* What a place is called: a function of the walk, or an entry the code calls, by kof_entry_name (its symbol, else `block_<offset>`: the ONE spelling, the CFG
+ * dialog's too); else the jump label `.L-<offset>`, which is not a function and is spelled here. */
 static void place_name(const struct nb *b, uint64_t off, int entry, char *out, size_t cap)
 {
-	uint32_t i;
-
 	if (b->names && kof_callnames_name(b->names, b->data, KOF_CALLNAME_VIA_TARGET, off, out, cap))
 		return;
-	i = kgenome_funcs_start(b->funcs, off);
-	if (i != KGENOME_FUNCS_NONE)
-		(void)kof_func_name(&b->funcs->v[i], b->sym, b->sym_n, b->data.p, b->data.n, out, cap);
-	else if (entry)
-		kof_fcn_name(off, out, cap);
+	if (entry || is_fn(b, off))
+		(void)kof_entry_name(b->funcs, off, b->sym, b->sym_n, b->data.p, b->data.n, out, cap);
 	else
 		snprintf(out, cap, ".L-%llx", (unsigned long long)off);
 }
@@ -143,10 +150,10 @@ static int reloc_name(const struct kgenome_elf_relocs *t, kof_buf d, const struc
 }
 
 /*
- * The label rows: every function the table names (FUNC), and every other place something branches to (LABEL). A FUNC is what the function table says is one: a call target
- * the table does not hold is not a function here (the table is the one answer to "where are the functions"; it was `entry |= kind == CALL`, which listed an entry the table had
- * merged away inside a body as a second function). Such a place is a LABEL, spelled as the call that reaches it spells it (`block_<offset>`, place_name), so the label and
- * the call site read alike. Labels for jump landings (.L-<offset>) are not function extents and stay a naming of codemap places.
+ * The label rows: every function of the object's walk (FUNC), and every other place something branches to (LABEL). A FUNC is what the WALK says is one (E26, owner: "function
+ * chính là object block rồi ... trên engine không quan tâm nữa"): an entry block of the walk, named through the table where it has a name (kof_entry_name). It was the function
+ * table's entries, read by their extent. A place the walk does not make a function is a LABEL, spelled as the call that reaches it spells it (`block_<offset>`, place_name),
+ * so the label and the call site read alike. Labels for jump landings (.L-<offset>) are not function extents and stay a naming of codemap places.
  */
 static void add_places(struct nb *b)
 {
@@ -154,10 +161,12 @@ static void add_places(struct nb *b)
 	uint32_t i, k;
 	char nm[160], xr[200];
 
-	for (i = 0; i < b->funcs->n; i++) {
-		(void)kof_func_name(&b->funcs->v[i], b->sym, b->sym_n, b->data.p, b->data.n, nm, sizeof nm);     /* its symbol, a script's own name, else `block_<offset>` */
-		xref_text(b, b->funcs->v[i].off, xr, sizeof xr);
-		note_add(b, b->funcs->v[i].off, KOF_NOTE_FUNC, "%s:%s", nm, xr);
+	for (i = 0; b->g && i < b->g->n_b; i++) {
+		if (b->g->b[i].fn != i)
+			continue;
+		place_name(b, b->g->b[i].off, 1, nm, sizeof nm);      /* an import stub the call-name table names (`rand@plt`), its symbol, else `block_<offset>` */
+		xref_text(b, b->g->b[i].off, xr, sizeof xr);
+		note_add(b, b->g->b[i].off, KOF_NOTE_FUNC, "%s:%s", nm, xr);
 	}
 	/* by_to is ordered by (to, at): a place is met once, with all its references together. */
 	for (k = 0; k < m->n_to; k++) {
@@ -168,8 +177,8 @@ static void add_places(struct nb *b)
 
 		if (k && m->v[m->by_to[k - 1u]].to == r->to)
 			continue;
-		if (kgenome_funcs_start(b->funcs, r->to) != KGENOME_FUNCS_NONE)
-			continue;                       /* a function of the table: its FUNC note was written above */
+		if (is_fn(b, r->to))
+			continue;                       /* a function of the walk: its FUNC note was written above */
 		cnt = kgenome_codemap_to(m, r->to, &first);
 		for (j = 0; j < cnt; j++)
 			called |= m->v[m->by_to[first + j]].kind == KGENOME_CM_CALL;
@@ -240,7 +249,7 @@ static void add_branch(struct nb *b, const struct kgenome_codemap_ref *r, const 
 		 kof_callnames_name(b->names, b->data, KOF_CALLNAME_VIA_SITE, r->at, nm, sizeof nm))
 		note_add(b, r->at, KOF_NOTE_COMMENT, "-> %s", nm);
 	else if (r->to != KGENOME_BROKEN) {
-		place_name(b, r->to, r->kind == KGENOME_CM_CALL || kgenome_funcs_start(b->funcs, r->to) != KGENOME_FUNCS_NONE, nm, sizeof nm);
+		place_name(b, r->to, r->kind == KGENOME_CM_CALL, nm, sizeof nm);
 		note_add(b, r->at, KOF_NOTE_COMMENT, "-> %s%s", nm, loop);
 	}
 }
@@ -269,44 +278,64 @@ int kof_codenotes_make(const struct kof_codenotes_req *rq, struct kof_codenotes 
 	const struct kof_obj_ctx *ctx = rq->ctx;
 	const kof_buf data = rq->data;
 	const unsigned bits = rq->bits;
-	struct kgenome_obj gobj;
+	struct kgenome_obj own;         /* the descriptor, with the architecture a raw buffer's caller named: a local variant on purpose */
+	const struct kgenome_obj *gobj;
 	struct kgenome_codemap cm;
 	struct kgenome_elf_relocs rel;
 	const struct kgenome_elf_relocs *rp = rq->relocs;
+	struct kgenome_diag_walk *wk = rq->wk, *own_wk = NULL;
 	struct nb b;
 	uint32_t i;
 	int have_rel = 0;
 
 	memset(out, 0, sizeof *out);
 	memset(&rel, 0, sizeof rel);
-	kof_genome_obj(ctx, &gobj);
-	if (bits && gobj.arch != KGENOME_ARCH_X86 && gobj.arch != KGENOME_ARCH_X86_64 && gobj.format == KGENOME_FMT_NONE)
-		gobj.arch = bits == 32u ? KGENOME_ARCH_X86 : KGENOME_ARCH_X86_64;
-	if (!rp && gobj.format == KGENOME_FMT_ELF && kgenome_obj_elf(&gobj) && kgenome_obj_elf(&gobj)->valid) {
-		(void)kgenome_elf_reloc_table(data, kgenome_obj_elf(&gobj), KGENOME_ELF_RELOC_CODE, &rel);
+	gobj = &ctx->obj;
+	if (bits && gobj->arch != KGENOME_ARCH_X86 && gobj->arch != KGENOME_ARCH_X86_64 && gobj->format == KGENOME_FMT_NONE) {
+		own = ctx->obj;
+		own.arch = bits == 32u ? KGENOME_ARCH_X86 : KGENOME_ARCH_X86_64;
+		gobj = &own;
+	}
+	/* KNOWN DEFECT PIPE-6 (2026-12-06, R) [sev L]: an ELF's CODE relocation table is built here when rq->relocs is NULL, a second table of what the engine's sc_relocs
+	 * holds; the diagnose scan's own build was removed 2026-12-06 (fix_pipe PIPE-6), this one is left: its one caller is kof_codenotes_build (kofexamine, parked, D18b).
+	 * Trigger: the examiner's disasm panel on an ELF with relocations. Effect: the table is built twice for one object. Reproducer: none (read).
+	 * Fix: with D18b, the examiner hands the object's table (rq->relocs) and this build goes, as the scan's did. */
+	if (!rp && gobj->format == KGENOME_FMT_ELF && kgenome_obj_elf(gobj) && kgenome_obj_elf(gobj)->valid) {
+		(void)kgenome_elf_reloc_table(data, kgenome_obj_elf(gobj), KGENOME_ELF_RELOC_CODE, &rel);
 		have_rel = 1;
 		rp = rel.n ? &rel : NULL;
 	}
 	/* The codemap is one linear read of the code: given the object's walk (`wk`) it READS the walk's trace and decodes nothing; with none it decodes (the adapter above). */
+	/* THE WALK (E26): the functions are its entry blocks. A caller that holds none (the examiner) has the object's walk made here, ONCE: the code map is made from
+	 * it in the same making (kgenome_codemap_build on an empty walk registers its table and makes it) and this unit reads its blocks; it is given back at the end. */
+	if (!wk && kgenome_diag_walkable(gobj) && !(wk = own_wk = kgenome_diag_walk_new())) {
+		out->status = KGENOME_NOMEM;
+		if (have_rel)
+			kgenome_elf_reloc_table_free(&rel);
+		return 0;
+	}
 	/* KNOWN DEFECT D18b (2026-10-24, R) [sev L]: through kof_codenotes_build (kofexamine, parked) the codemap and the relocation table are made again, a scan's lineage builds another.
 	 * Trigger: the examiner's disasm panel on an object a scan already analysed. Effect: work done twice, and two tables of one fact; narrowed 2026-11-03: kof_codenotes_make takes the walk.
 	 * Reproducer: none (read, STATUS D12/D18). Fix: the examiner calls kof_codenotes_make with the object's walk and relocations; then delete the adapter. */
-	if (!kgenome_codemap_build(&gobj, data.p, data.n, rp, rq->wk, &cm)) {
+	if (!kgenome_codemap_build(gobj, data.p, data.n, rp, wk, NULL, &cm)) {
 		out->status = cm.status;
 		if (have_rel)
 			kgenome_elf_reloc_table_free(&rel);
+		kgenome_diag_walk_free(own_wk);
 		return 0;
 	}
 	memset(&b, 0, sizeof b);
 	b.out = out;
 	b.cm = &cm;
+	b.wk = wk;
+	b.g = wk && kgenome_diag_walk_is_of(wk, data.p, data.n) ? kgenome_diag_walk_blocks(wk) : NULL;
 	b.funcs = rq->funcs;
 	b.sym = rq->sym;
 	b.sym_n = rq->sym_n;
 	b.data = data;
 	b.names = rq->names;
-	b.arch = gobj.arch;
-	b.format = (int)gobj.format;
+	b.arch = gobj->arch;
+	b.format = (int)gobj->format;
 	add_places(&b);
 	for (i = 0; i < cm.n; i++) {
 		const struct kgenome_codemap_ref *r = &cm.v[i];
@@ -319,6 +348,7 @@ int kof_codenotes_make(const struct kof_codenotes_req *rq, struct kof_codenotes 
 	if (out->n > 1u)
 		qsort(out->v, out->n, sizeof *out->v, note_cmp);
 	kgenome_codemap_free(&cm);
+	kgenome_diag_walk_free(own_wk);
 	if (have_rel)
 		kgenome_elf_reloc_table_free(&rel);
 	if (b.fail) {

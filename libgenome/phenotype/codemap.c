@@ -1,12 +1,17 @@
 /*
  * codemap.c - kgenome_codemap_build. See codemap.h for what the table holds and what a syscall number means here.
  *
- * ONE READ OF THE CODE, and a window for each syscall's number. The read (kgenome_diag_code_run, no register model) finds the branches and so
- * the places that are branched to, and notes where each syscall's straight run begins (the instruction after the last branch, syscall or byte
- * that did not decode). The number register's value needs the register model, which must be dropped at every place branched to - and a place
- * is known only when the whole read is over (a backward jump names an address already passed). So the model is asked afterwards, for the
- * syscalls only, over the window from the run's start to the syscall (cm_number_at): the object is no longer read twice, and a window is
- * read again only because the value in a register is what the record of an instruction does not hold.
+ * ONE READ OF THE CODE, and a window for each syscall's number. THE READ IS THE WALK'S (E2, 2026-12-07; owner: "tại sao lại có thể loại walk code đoc
+ * rồi code map đọc lần nữa"): an object the walk reads (kgenome_diag_walkable) has its references made by the walk's one decode (kgenome_diag_walk_want,
+ * KGENOME_DIAG_WALK_T_CODEMAP; diag_walk_obs.c) and this READS that table; it does not read the code again (it read every extent through
+ * kgenome_diag_code_run: 20.3 M instructions on corp300, sigs database, the walk had decoded, M one/e2/s0_hist.txt). An object no walk reads (a payload
+ * with no header, a PE of another architecture) is read here, once, through kgenome_diag_code_run with no walk - its one decode. Both sources give
+ * the same thing: the references (kgenome_codemap_ref_of, one rule) and the runs of contiguous code (the walk's blocks; the read's own run of
+ * instructions). A syscall's straight run begins after the last reference before it in its run of code (a branch, a return, a syscall, or the
+ * start of the run: bytes that are no code). The number register's value needs the register model, which must be dropped at every place branched
+ * to - and a place is known only when the whole read is over (a backward jump names an address already passed). So the model is asked afterwards,
+ * for the syscalls only, over the window from the run's start to the syscall (cm_number_at). For a walk's table that is done ONCE, while the walk is
+ * made and its trace in hand (kgenome_codemap_walk_numbers, E25): a build from the walk reads nothing.
  */
 
 #include "codemap.h"
@@ -17,6 +22,7 @@
 #include <kofcmp.h>
 
 #include "diag_private.h"
+#include "diag_wrapper_private.h"     /* the walk: its table, its blocks, its relocations (kgenome_codemap_walk_numbers) */
 #include "../celllysis/celllysis.h"
 #include "../celllysis/nucleo.h"
 #include "../celllysis/space.h"
@@ -27,17 +33,19 @@ struct cm_ext {
 	uint64_t at, len;
 };
 
-/* A syscall the read met: where it is, and where its straight run began (the window the register model is asked over). */
-struct cm_sys {
-	uint64_t at, run;
+/* A run of contiguous code: instructions each starting where the one before ends, with no byte that is no code between [lo, hi). */
+struct cm_span {
+	uint64_t lo, hi;
 };
 
 struct cm_build {
 	struct kgenome_codemap *m;
-	struct cm_sys *sys;
+	struct cm_span *span;
 	struct kgenome_diag_walk *wk;
-	uint32_t n_sys, cap_sys;
+	uint32_t n_span, cap_span;
 	uint32_t cap;
+	struct kgenome_ledger *led;     /* the runs' (a working table, given back with the build) */
+	uint64_t span_bytes;
 	const struct kgenome_elf_relocs *relocs;
 	struct kgenome_cell_space sp;
 	const struct kgenome_obj *obj;
@@ -69,15 +77,35 @@ static uint32_t cm_extents(const struct kgenome_obj *obj, uint64_t size, struct 
 	return k;
 }
 
+/* `n` more bytes on the ledger `led` (none: 1), counted in `*held`. 0: refused (the ledger said OVER_BUDGET). */
+static int cm_charge(struct kgenome_ledger *led, uint64_t *held, uint64_t n)
+{
+	if (!led)
+		return 1;
+	if (!kgenome_ledger_charge(led, n))
+		return 0;
+	*held += n;
+	return 1;
+}
+
+static void cm_release(struct kgenome_ledger *led, uint64_t *held)
+{
+	if (led && *held)
+		kgenome_ledger_release(led, *held);
+	*held = 0;
+}
+
 static int cm_push(struct cm_build *b, const struct kgenome_codemap_ref *r)
 {
 	struct kgenome_codemap *m = b->m;
 
 	if (m->n == b->cap) {
 		uint32_t nc = kgenome_grow_cap(b->cap, 1024u);
-		struct kgenome_codemap_ref *nv = nc ? realloc(m->v, (size_t)nc * sizeof *nv) : NULL;
+		struct kgenome_codemap_ref *nv;
 
-		if (!nv)
+		if (!nc || !cm_charge(m->led, &m->charged, (uint64_t)(nc - b->cap) * sizeof *nv))
+			return 0;
+		if (!(nv = realloc(m->v, (size_t)nc * sizeof *nv)))
 			return 0;
 		m->v = nv;
 		b->cap = nc;
@@ -128,110 +156,209 @@ static void cm_sort_to(struct kgenome_codemap *m)
 }
 
 /*
- * THE OBSERVER of the engine's one reader of code (kgenome_diag_code_run): it serves an instruction from the object's trace when the diagnose walk
- * holds one and decodes it otherwise, and says the same either way, so this table is built from the same instructions the scan saw. It hands over
- * the target as an ADDRESS (target_va); the file offset of it is the image's to say.
+ * THE REFERENCE OF ONE INSTRUCTION, the one rule both sources use (the walk's report, diag_walk_obs.c, and the read below): what it is, its target as
+ * a file offset (the instruction hands it over as an ADDRESS, target_va; the image says the offset). A relocation is applied after (cm_reloc): the
+ * walk does not hold the object's relocations.
  */
+int kgenome_codemap_ref_of(const struct kgenome_obj *obj, uint64_t size, int identity, const struct kgenome_cell_insn *in, struct kgenome_codemap_ref *r)
+{
+	const unsigned kind = cm_kind(in);
+
+	if (!kind)
+		return 0;
+	memset(r, 0, sizeof *r);
+	r->at = in->at;
+	r->len = in->len;
+	r->kind = (uint8_t)kind;
+	r->to = KGENOME_BROKEN;
+	if (in->flags & KGENOME_CELL_F_INDIRECT)
+		r->flags |= KGENOME_CMF_INDIRECT;
+	if (kind == KGENOME_CM_SYSCALL && in->op == KGENOME_CELL_INT)
+		r->flags |= KGENOME_CMF_INT80;
+	if (kind == KGENOME_CM_RET && in->n_op && in->o[0].kind == KGENOME_CELL_O_IMM) {
+		r->nr = (uint32_t)in->o[0].imm;
+		r->flags |= KGENOME_CMF_POP;
+	}
+	if (kind != KGENOME_CM_SYSCALL && kind != KGENOME_CM_RET && !(in->flags & KGENOME_CELL_F_INDIRECT) && in->target_va != KGENOME_BROKEN) {
+		r->to = identity ? in->target_va : kgenome_image_addr_to_off(obj, in->target_va);
+		if (r->to >= size)
+			r->to = KGENOME_BROKEN;  /* outside the object: a place the file does not hold */
+		if (r->to != KGENOME_BROKEN && r->to <= r->at)
+			r->flags |= KGENOME_CMF_BACK;
+	}
+	return 1;
+}
+
+/* A branch whose displacement a relocation patches: the file says nothing about where it goes, the relocation's symbol does. */
+static void cm_reloc(const struct kgenome_elf_relocs *relocs, uint64_t size, struct kgenome_codemap_ref *r)
+{
+	const struct kgenome_elf_reloc *rl;
+
+	if (!relocs || r->kind == KGENOME_CM_SYSCALL || r->kind == KGENOME_CM_RET || !(rl = kgenome_elf_reloc_in(relocs, r->at, r->len)))
+		return;
+	r->flags = (uint8_t)((r->flags | KGENOME_CMF_RELOC) & ~KGENOME_CMF_BACK);
+	r->to = KGENOME_BROKEN;
+	/* A DIRECT BRANCH TO A SYMBOL THIS OBJECT DEFINES goes where the relocation says: S + A - P from the end of the instruction
+	 * (a .o's `call f` is `e8 00000000` + R_X86_64_PLT32 f-4, so the target is f). Without it a relocatable object had no call graph:
+	 * no summary reached a callee, every parameter was "no caller" (lgfix1: the ground truth's C9 on every .o). */
+	if (rl->defined && !(r->flags & KGENOME_CMF_INDIRECT) && (r->kind == KGENOME_CM_CALL || r->kind == KGENOME_CM_JMP)) {
+		const uint64_t t = rl->sym + (uint64_t)rl->addend + (r->at + r->len - rl->where);
+
+		if (t < size) {
+			r->to = t;
+			if (r->to <= r->at)
+				r->flags |= KGENOME_CMF_BACK;
+		}
+	}
+}
+
+static int cm_push_span(struct cm_build *b, uint64_t lo, uint64_t hi)
+{
+	if (b->n_span == b->cap_span) {
+		uint32_t nc = kgenome_grow_cap(b->cap_span, 256u);
+		struct cm_span *nv;
+
+		if (!nc || !cm_charge(b->led, &b->span_bytes, (uint64_t)(nc - b->cap_span) * sizeof *nv))
+			return 0;
+		if (!(nv = realloc(b->span, (size_t)nc * sizeof *nv)))
+			return 0;
+		b->span = nv;
+		b->cap_span = nc;
+	}
+	b->span[b->n_span].lo = lo;
+	b->span[b->n_span++].hi = hi;
+	return 1;
+}
+
+/* The read of an object no walk reads: the observer of kgenome_diag_code_run with no walk, its one decode. */
 struct cm_obs {
 	struct cm_build *b;
 	int identity;   /* the object has no load address: the file is its own address space */
 	int fail;
-	int fresh;      /* the next instruction starts a straight run */
-	uint64_t run;   /* where the current straight run began */
+	int open;       /* a run of contiguous code is open: [lo, end) */
+	uint64_t lo, end;
 };
 
-static int cm_push_sys(struct cm_build *b, uint64_t at, uint64_t run)
+static void cm_close(struct cm_obs *o)
 {
-	if (b->n_sys == b->cap_sys) {
-		uint32_t nc = kgenome_grow_cap(b->cap_sys, 64u);
-		struct cm_sys *nv = nc ? realloc(b->sys, (size_t)nc * sizeof *nv) : NULL;
-
-		if (!nv)
-			return 0;
-		b->sys = nv;
-		b->cap_sys = nc;
-	}
-	b->sys[b->n_sys].at = at;
-	b->sys[b->n_sys++].run = run;
-	return 1;
+	if (o->open && !cm_push_span(o->b, o->lo, o->end))
+		o->fail = 1;
+	o->open = 0;
 }
 
 static void cm_observe(void *user, const struct kgenome_cell_insn *in)
 {
 	struct cm_obs *o = user;
 	struct kgenome_codemap_ref r;
-	unsigned kind;
 
 	if (o->fail)
 		return;
 	if (!in) {
-		o->fresh = 1;   /* a byte that did not decode: nothing is known across it */
+		cm_close(o);    /* a byte that did not decode: nothing is known across it */
 		return;
 	}
-	if (o->fresh) {
-		o->run = in->at;
-		o->fresh = 0;
+	if (o->open && in->at != o->end)
+		cm_close(o);
+	if (!o->open) {
+		o->open = 1;
+		o->lo = in->at;
 	}
-	kind = cm_kind(in);
-	if (!kind)
-		return;
-	o->fresh = 1;   /* after a branch, a return or a syscall (which returns in the number register) */
-	if (kind == KGENOME_CM_SYSCALL && !cm_push_sys(o->b, in->at, o->run)) {
-		o->fail = 1;
-		return;
-	}
-	memset(&r, 0, sizeof r);
-	r.at = in->at;
-	r.len = in->len;
-	r.kind = (uint8_t)kind;
-	r.to = KGENOME_BROKEN;
-	if (in->flags & KGENOME_CELL_F_INDIRECT)
-		r.flags |= KGENOME_CMF_INDIRECT;
-	if (kind == KGENOME_CM_SYSCALL && in->op == KGENOME_CELL_INT)
-		r.flags |= KGENOME_CMF_INT80;
-	if (kind == KGENOME_CM_RET && in->n_op && in->o[0].kind == KGENOME_CELL_O_IMM) {
-		r.nr = (uint32_t)in->o[0].imm;
-		r.flags |= KGENOME_CMF_POP;
-	}
-	const struct kgenome_elf_reloc *rl = o->b->relocs && kind != KGENOME_CM_SYSCALL && kind != KGENOME_CM_RET
-					     ? kgenome_elf_reloc_in(o->b->relocs, in->at, in->len) : NULL;
-
-	if (rl) {
-		r.flags |= KGENOME_CMF_RELOC;
-		/* A DIRECT BRANCH TO A SYMBOL THIS OBJECT DEFINES goes where the relocation says: S + A - P from the end of the instruction
-		 * (a .o's `call f` is `e8 00000000` + R_X86_64_PLT32 f-4, so the target is f). Without it a relocatable object had no call graph:
-		 * no summary reached a callee, every parameter was "no caller" (lgfix1: the ground truth's C9 on every .o). */
-		if (rl->defined && !(in->flags & KGENOME_CELL_F_INDIRECT) && (kind == KGENOME_CM_CALL || kind == KGENOME_CM_JMP)) {
-			const uint64_t t = rl->sym + (uint64_t)rl->addend + (in->at + in->len - rl->where);
-
-			if (t < o->b->size) {
-				r.to = t;
-				if (r.to <= r.at)
-					r.flags |= KGENOME_CMF_BACK;
-			}
-		}
-	} else if (kind != KGENOME_CM_SYSCALL && kind != KGENOME_CM_RET && !(in->flags & KGENOME_CELL_F_INDIRECT) &&
-		 in->target_va != KGENOME_BROKEN) {
-		r.to = o->identity ? in->target_va : kgenome_image_addr_to_off(o->b->obj, in->target_va);
-		if (r.to >= o->b->size)
-			r.to = KGENOME_BROKEN;  /* outside the object: a place the file does not hold */
-		if (r.to != KGENOME_BROKEN && r.to <= r.at)
-			r.flags |= KGENOME_CMF_BACK;
-	}
-	if (!cm_push(o->b, &r))
+	o->end = in->at + in->len;
+	if (kgenome_codemap_ref_of(o->b->obj, o->b->size, o->identity, in, &r) && !cm_push(o->b, &r))
 		o->fail = 1;
 }
 
-/* One extent, read once through the shared reader. 0 when memory ran out. */
+/* One extent, read once (the object has no walk). 0 when memory ran out. */
 static int cm_read_extent(struct cm_build *b, const struct cm_ext *e, uint64_t size, const uint8_t *base)
 {
 	uint64_t va = kgenome_image_off_to_addr(b->obj, e->at);
-	struct cm_obs o = { b, va == KGENOME_BROKEN, 0, 1, e->at };
+	struct cm_obs o = { b, va == KGENOME_BROKEN, 0, 0, 0, 0 };
 
 	kgenome_diag_code_run(&(const struct kgenome_diag_code_req){
-		.obj = b->obj, .base = base, .size = size, .off = e->at, .n = e->len, .wk = b->wk,
+		.obj = b->obj, .base = base, .size = size, .off = e->at, .n = e->len,
 		.va = o.identity ? e->at : va, .fn = cm_observe, .user = &o });
+	cm_close(&o);
 	return !o.fail;
+}
+
+/* The runs of contiguous code of a walk: its blocks, a block that begins where the one before ends joined to it. 0 when memory ran out. */
+static int cm_walk_spans(struct cm_build *b, const struct kgenome_cfg_obj *g)
+{
+	uint32_t i;
+
+	for (i = 0; g && i < g->n_b; i++) {
+		const uint64_t lo = g->b[i].off, hi = lo + g->b[i].len;
+
+		if (!g->b[i].len)
+			continue;
+		if (b->n_span && b->span[b->n_span - 1u].hi == lo)
+			b->span[b->n_span - 1u].hi = hi;        /* a block that begins where the one before ends: one run of code */
+		else if (!cm_push_span(b, lo, hi))
+			return 0;
+	}
+	return 1;
+}
+
+/* THE WALK'S TABLE (an object the walk reads): its references, with the numbers the walk's making gave its syscalls (kgenome_codemap_walk_numbers).
+ * `out->status` is what the table says (a cut walk: OVER_BUDGET, what it read); 0 when there is no table to read - the walk could not be made (NOMEM),
+ * the ledger refused the copy (OVER_BUDGET), or it was made without the table registered (BAD_INPUT: a missing product, not read again here). */
+static int cm_from_walk(struct cm_build *b, const uint8_t *base, uint64_t size)
+{
+	struct kgenome_codemap *m = b->m;
+	const struct kgenome_codemap_ref *rf;
+	enum kgenome_status st;
+	uint32_t n;
+
+	if (!kgenome_diag_walk_is_of(b->wk, base, size)) {
+		(void)kgenome_diag_walk_want(b->wk, KGENOME_DIAG_WALK_T_CODEMAP);      /* (a walk made here, for this table) */
+		if (!kgenome_diag_walk_ensure(b->wk, b->obj, base, size, 0)) {
+			m->status = KGENOME_NOMEM;
+			return 0;
+		}
+	}
+	rf = kgenome_diag_walk_cmrefs(b->wk, &n, &st);
+	if (!rf && st == KGENOME_BAD_INPUT) {
+		m->status = KGENOME_BAD_INPUT;
+		return 0;
+	}
+	if (n) {
+		if (!cm_charge(m->led, &m->charged, (uint64_t)n * sizeof *m->v)) {
+			m->status = KGENOME_OVER_BUDGET;
+			return 0;
+		}
+		if (!(m->v = malloc((size_t)n * sizeof *m->v))) {
+			m->status = KGENOME_NOMEM;
+			return 0;
+		}
+		memcpy(m->v, rf, (size_t)n * sizeof *m->v);
+		m->n = b->cap = n;
+	}
+	m->status = st;
+	return 1;
+}
+
+/* Where the straight run of the syscall `m->v[k]` begins: the start of its run of contiguous code, or the end of the last reference before it inside
+ * that run (a branch, a return or a syscall: the model knows nothing across one). */
+static uint64_t cm_run_of(const struct cm_build *b, uint32_t k)
+{
+	const struct kgenome_codemap_ref *v = b->m->v;
+	const uint64_t at = v[k].at;
+	uint32_t lo = 0, hi = b->n_span;
+	uint64_t run = at;
+
+	while (lo < hi) {               /* the last span that begins at or before `at` */
+		const uint32_t mid = lo + (hi - lo) / 2u;
+
+		if (b->span[mid].lo <= at)
+			lo = mid + 1u;
+		else
+			hi = mid;
+	}
+	if (lo && at < b->span[lo - 1u].hi)
+		run = b->span[lo - 1u].lo;
+	if (k && v[k - 1u].at >= run && v[k - 1u].at + v[k - 1u].len <= at)
+		run = v[k - 1u].at + v[k - 1u].len;
+	return run;
 }
 
 /* The register that holds a syscall's number on this object, as the cursor numbers it. -1: none we can read. */
@@ -257,24 +384,24 @@ static uint64_t cm_next_target(const struct kgenome_codemap *m, uint32_t *p, uin
  * The number register at the syscall `sy`, by the register model over its straight run: dropped at every place branched to that the model
  * lands on (nothing is known across a join), read BEFORE the syscall runs. 0 when it holds no constant.
  */
-static int cm_number_at(struct cm_build *b, const struct cm_sys *sy, int sel, uint64_t *nr)
+static int cm_number_at(struct cm_build *b, uint64_t at, uint64_t run, int sel, uint64_t *nr)
 {
 	const struct kgenome_codemap *m = b->m;
 	struct kgenome_cell_cur k;
 	struct kgenome_cell_insn in;
 	uint32_t tp;
 
-	(void)kgenome_codemap_to(m, sy->run, &tp);
+	(void)kgenome_codemap_to(m, run, &tp);
 	memset(&k, 0, sizeof k);
-	if (!kgenome_cell_seek(&k, sy->run, 0))
+	if (!kgenome_cell_seek(&k, run, 0))
 		return 0;
-	while (k.at < sy->at) {
+	while (k.at < at) {
 		if (cm_next_target(m, &tp, k.at) == k.at)
 			(void)kgenome_cell_seek(&k, k.at, 0);
 		if (!kgenome_cell_next(&k, &b->sp, &in))
 			return 0;
 	}
-	if (k.at != sy->at || cm_next_target(m, &tp, k.at) == k.at)
+	if (k.at != at || cm_next_target(m, &tp, k.at) == k.at)
 		return 0;
 	return kgenome_cell_reg(&k, (uint8_t)sel, nr) && *nr <= 0xffffu;
 }
@@ -283,6 +410,8 @@ static int cm_index(struct kgenome_codemap *m)
 {
 	uint32_t i;
 
+	if (!cm_charge(m->led, &m->charged, ((uint64_t)m->n + 1u) * sizeof *m->by_to))
+		return 0;
 	m->by_to = malloc(((size_t)m->n + 1u) * sizeof *m->by_to);
 	if (!m->by_to)
 		return 0;
@@ -300,18 +429,96 @@ static int cm_cmp_at(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
+/* The number register of every syscall of `b->m`, from the model over its straight run (cm_number_at), read through `b->sp`. */
+static void cm_numbers(struct cm_build *b, int sel)
+{
+	struct kgenome_codemap *m = b->m;
+	uint32_t i;
+
+	for (i = 0; i < m->n; i++) {
+		uint64_t nr;
+
+		if (m->v[i].kind == KGENOME_CM_SYSCALL && cm_number_at(b, m->v[i].at, cm_run_of(b, i), sel, &nr)) {
+			m->v[i].nr = (uint32_t)nr;
+			m->v[i].flags |= KGENOME_CMF_NR;
+		}
+	}
+}
+
+/*
+ * THE SYSCALL NUMBERS ARE MADE WITH THE WALK (E25; owner: "chỉ đi 1 lần, decode 1 lần và phân tích 1 lần. Lưu vào engine rồi tái sử dụng"): called by
+ * kgenome_diag_walk_ensure once a walk that keeps the codemap's table (KGENOME_DIAG_WALK_T_CODEMAP) is built, while its trace is in hand. Each syscall's
+ * window (its straight run, cm_run_of) is read once through the trace, with the model dropped at every place a reference goes to - the references
+ * relocated by the table registered with the walk (kgenome_diag_walk_routes: the engine's sc_relocs, the one the lineage hands kgenome_codemap_build) -
+ * and the number is written on the walk's reference, which every kgenome_codemap_build from this walk copies. (They were read by every build, after the
+ * making, from a trace kept for it.) LIMIT: a caller that hands kgenome_codemap_build relocations the walk was not registered with gets numbers made
+ * without them (a relocatable object's call holes as branch targets: one more place the model is dropped at). The working tables are the walk's
+ * ledger's while they live.
+ */
+void kgenome_codemap_walk_numbers(struct kgenome_diag_walk *wk, const struct kgenome_obj *obj)
+{
+	struct kgenome_codemap tm;
+	struct cm_build b;
+	const int sel = obj ? cm_sel(obj) : -1;
+	uint32_t i, n_sys = 0;
+
+	if (!wk || !wk->built || !wk->cm || !wk->n_cm || sel < 0)
+		return;
+	for (i = 0; i < wk->n_cm; i++)
+		n_sys += wk->cm[i].kind == KGENOME_CM_SYSCALL;
+	if (!n_sys)
+		return;
+	memset(&tm, 0, sizeof tm);
+	memset(&b, 0, sizeof b);
+	tm.led = wk->lg;
+	b.led = wk->lg;
+	b.m = &tm;
+	b.obj = obj;
+	b.size = wk->size;
+	b.wk = wk;
+	if (!cm_charge(tm.led, &tm.charged, (uint64_t)wk->n_cm * sizeof *tm.v) || !(tm.v = malloc((size_t)wk->n_cm * sizeof *tm.v)))
+		goto refused;
+	memcpy(tm.v, wk->cm, (size_t)wk->n_cm * sizeof *tm.v);
+	tm.n = b.cap = wk->n_cm;
+	for (i = 0; wk->rt.relocs && i < tm.n; i++)
+		cm_reloc(wk->rt.relocs, wk->size, &tm.v[i]);
+	if (!cm_index(&tm) || !cm_walk_spans(&b, wk->g))
+		goto refused;
+	kgenome_cell_space_init(&b.sp, obj, wk->base, wk->size);
+	(void)kgenome_diag_walk_hold(&b.sp, wk);
+	cm_numbers(&b, sel);
+	for (i = 0; i < tm.n; i++) {
+		if (tm.v[i].flags & KGENOME_CMF_NR) {
+			wk->cm[i].nr = tm.v[i].nr;
+			wk->cm[i].flags |= KGENOME_CMF_NR;
+		}
+	}
+	goto out;
+refused:
+	/* the walk's syscalls carry no number: the table says so to every build that reads it (its state, kgenome_diag_walk_cmrefs) - never a silent "none" */
+	wk->t_status = kgenome_status_merge(wk->t_status, wk->lg && wk->lg->status == KGENOME_OVER_BUDGET ? KGENOME_OVER_BUDGET : KGENOME_NOMEM);
+out:
+	free(b.span);
+	cm_release(b.led, &b.span_bytes);
+	kgenome_codemap_free(&tm);
+}
+
 /* CONSOLIDATION DEC-2 (2026-10-30, M): KEEP (will be the single table of branches, calls, returns and syscalls with the ordered by_to index; 2 callers:
- * diag_lineage.c, codenotes.c). One read through kgenome_diag_code_run; the register model is asked only over each syscall's straight run. It takes
- * the scan's walk when it has one (the trace serves the read and the windows), else the read decodes the object once. Prove with: deccnt rows "codemap_build alone" and "P4". */
+ * diag_lineage.c, codenotes.c). The references are the walk's (E2; their numbers made with it, E25) or, for an object no walk reads, one read through
+ * kgenome_diag_code_run. */
 int kgenome_codemap_build(const struct kgenome_obj *obj, const uint8_t *base, uint64_t size,
-			  const struct kgenome_elf_relocs *relocs, struct kgenome_diag_walk *wk, struct kgenome_codemap *out)
+			  const struct kgenome_elf_relocs *relocs, struct kgenome_diag_walk *wk, struct kgenome_ledger *led,
+			  struct kgenome_codemap *out)
 {
 	struct cm_build b;
-	struct cm_ext *ext;
+	struct cm_ext *ext = NULL;
+	struct kgenome_diag_walk *own_wk = NULL;
 	uint32_t n, i;
 	int sel = cm_sel(obj), ok = 1;
+	enum kgenome_status st = KGENOME_OK;
 
 	memset(out, 0, sizeof *out);
+	out->led = led;
 	if (!obj || !base || !size || sel < 0)
 		return 0;
 	memset(&b, 0, sizeof b);
@@ -319,47 +526,68 @@ int kgenome_codemap_build(const struct kgenome_obj *obj, const uint8_t *base, ui
 	b.relocs = relocs;
 	b.obj = obj;
 	b.size = size;
-	b.wk = wk;
-	kgenome_cell_space_init(&b.sp, obj, base, size);
-	(void)kgenome_diag_walk_hold(&b.sp, wk);   /* the model's windows read the trace too */
-	n = cm_extents(obj, size, &ext);
-	if (!n) {
-		free(ext);
-		out->status = KGENOME_NOMEM;
-		return 0;
+	b.led = led;
+	b.wk = kgenome_diag_walkable(obj) ? wk : NULL;
+	/* F12 (E23, E25): an object a walk reads is read through a walk, never by the linear read below (a second path, rule 10): a caller that hands none
+	 * (the CFG dialog) has one made here for this table, its one decode. The linear read is for an object no walk reads (!kgenome_diag_walkable) alone. */
+	if (!b.wk && kgenome_diag_walkable(obj)) {
+		if (!(own_wk = kgenome_diag_walk_new())) {
+			out->status = KGENOME_NOMEM;
+			return 0;
+		}
+		b.wk = own_wk;
 	}
-	for (i = 0; ok && i < n; i++)
-		ok = cm_read_extent(&b, &ext[i], size, base);
-	/* The extents are read in the object's order, which is not the order of `at` (segments may come
-	 * in descending file order, or overlap): order the refs and keep one per `at`, so that
-	 * kgenome_codemap_at's binary search finds every ref there is. */
-	if (ok && n > 1u && out->n > 1u) {
-		uint32_t w = 1;
+	if (b.wk) {
+		if (!cm_from_walk(&b, base, size)) {
+			st = out->status;
+			kgenome_codemap_free(out);
+			kgenome_diag_walk_free(own_wk);
+			out->status = st;
+			return 0;
+		}
+		st = out->status;
+	} else {
+		kgenome_cell_space_init(&b.sp, obj, base, size);
+		n = cm_extents(obj, size, &ext);
+		if (!n) {
+			free(ext);
+			out->status = KGENOME_NOMEM;
+			return 0;
+		}
+		for (i = 0; ok && i < n; i++)
+			ok = cm_read_extent(&b, &ext[i], size, base);
+		/* The extents are read in the object's order, which is not the order of `at` (segments may come
+		 * in descending file order, or overlap): order the refs and keep one per `at`, so that
+		 * kgenome_codemap_at's binary search finds every ref there is; the runs the same way. */
+		if (ok && n > 1u && out->n > 1u) {
+			uint32_t w = 1;
 
-		qsort(out->v, out->n, sizeof *out->v, cm_cmp_at);
-		for (i = 1; i < out->n; i++)
-			if (out->v[i].at != out->v[w - 1u].at)
-				out->v[w++] = out->v[i];
-		out->n = w;
+			qsort(out->v, out->n, sizeof *out->v, cm_cmp_at);
+			for (i = 1; i < out->n; i++)
+				if (out->v[i].at != out->v[w - 1u].at)
+					out->v[w++] = out->v[i];
+			out->n = w;
+		}
+		if (ok && n > 1u && b.n_span > 1u)
+			qsort(b.span, b.n_span, sizeof *b.span, kof_cmp_u64);
 	}
+	for (i = 0; ok && relocs && i < out->n; i++)
+		cm_reloc(relocs, size, &out->v[i]);
 	if (ok)
 		ok = cm_index(out);
-	for (i = 0; ok && i < b.n_sys; i++) {
-		uint64_t nr;
-		uint32_t at = kof_lower_bound_u64(out->v, out->n, sizeof *out->v, offsetof(struct kgenome_codemap_ref, at), b.sys[i].at);
-
-		if (at < out->n && out->v[at].at == b.sys[i].at && cm_number_at(&b, &b.sys[i], sel, &nr)) {
-			out->v[at].nr = (uint32_t)nr;
-			out->v[at].flags |= KGENOME_CMF_NR;
-		}
-	}
-	free(b.sys);
+	if (ok && !b.wk)
+		cm_numbers(&b, sel);    /* (an object no walk reads: its windows, decoded; a walk's numbers came with its making) */
+	free(b.span);
+	cm_release(b.led, &b.span_bytes);
 	free(ext);
+	kgenome_diag_walk_free(own_wk);
 	if (!ok) {
+		st = led && led->status == KGENOME_OVER_BUDGET ? KGENOME_OVER_BUDGET : KGENOME_NOMEM;
 		kgenome_codemap_free(out);
-		out->status = KGENOME_NOMEM;
+		out->status = st;
 		return 0;
 	}
+	out->status = st;
 	return 1;
 }
 
@@ -369,6 +597,7 @@ void kgenome_codemap_free(struct kgenome_codemap *m)
 		return;
 	free(m->v);
 	free(m->by_to);
+	cm_release(m->led, &m->charged);
 	memset(m, 0, sizeof *m);
 }
 

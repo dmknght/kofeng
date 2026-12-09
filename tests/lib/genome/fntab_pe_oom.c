@@ -17,7 +17,6 @@
 #include <genotype/image/pe_image.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>
-#include <phenotype/frame.h>
 #include "fntab_pe_kit.h"
 
 void *__real_malloc(size_t n);

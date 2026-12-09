@@ -29,8 +29,8 @@
 #include <genotype/image/pe_image.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_private.h>
+#include <phenotype/diag_wrapper_private.h>
 #ifndef FNTAB_PE_OLD_API_ONLY
-#include <phenotype/frame.h>
 #endif
 
 #include "fntab_pe_kit.h"
@@ -67,6 +67,7 @@ static __attribute__((unused)) uint32_t n_trust(const struct kgenome_func_set *s
 }
 #include "pe32_switch_fixture.h"
 #include "../../info_itab.h"
+#include "../../imptab_hold.h"
 
 /* ---- fixtures: x86 code ------------------------------------------------------------------------------------------ */
 
@@ -397,7 +398,13 @@ static void t_lineage_sections_out_of_order(void)
 			memset(&pi, 0, sizeof pi); itab_pe(&pi);
 			CK(kgenome_pe_image_parse(kof_buf_make(p.b, p.n), itab_pe(&pi), &o));
 			o.file_header = &pi;
-			sc = kgenome_diag_scan_with(&o, p.b, p.n, KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE);
+			{
+				struct kgenome_diag_inputs in;
+
+				memset(&in, 0, sizeof in);
+				in.imports = imptab_hold(&o, p.b, p.n);         /* the PE's one import table, as the engine hands it (PIPE-2) */
+				sc = kgenome_diag_scan_with_inputs(&o, p.b, p.n, KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_LINEAGE, &in);
+			}
 			CK(sc != NULL);
 			for (i = 0; sc && i < kgenome_diag_scan_count(sc); i++) {
 				const struct kgenome_diag_hit *h = kgenome_diag_scan_at(sc, i);
@@ -2221,20 +2228,27 @@ static void t_seh_handler_gap_fnr3(void)
 }
 #endif
 
-/* The mark in the frame: the facts of a PE function that ends in `call; int3` say its control does not run on (RUNS_OUT is the next function's code), so the lineage reads it as a function that
+/* The mark in the facts (the frame's until E17; the walk's now): the facts of a PE function that ends in `call; int3` say its control does not run on (RUNS_OUT is the next function's code), so the lineage reads it as a function that
  * never returns; the same bytes in a function that goes on through the int3 (the byte is the first of a following block that a branch reaches) do not. RED on base: RUNS_OUT was set. */
 #ifndef FNTAB_PE_OLD_API_ONLY
+/* (E17) does the walk function at entry block `e` come back: the walk's facts over its blocks (kgenome_diag_walk_fn_graph's list) */
+static int ret_of(struct kgenome_diag_walk *wk, uint32_t e)
+{
+	uint32_t n = 0;
+	const uint32_t *fb = wk && e != KGENOME_CFG_NONE ? kgenome_diag_walk_fn_graph(wk, e, &n) : NULL;
+
+	return kgenome_diag_walk_fn_returns(wk, fb, n);
+}
+
 static void t_trap_exit_frame_one(uint8_t mark)
 {
 	struct pb p;
 	struct tab t;
 	uint8_t code[0x100];
 	uint32_t t0, fi;
-	struct kgenome_frame_src s;
-	struct kgenome_frame fr;
-	const uint16_t *bits;
-	uint32_t q;
-	int runs_out = 0, ret = 0;
+	struct kgenome_diag_walk *wk;
+	struct kgenome_func_set wfs;
+	uint32_t e;
 
 	memset(code, 0xcc, sizeof code);
 	memcpy(code, "\x55\xe8\0\0\0\0\xcc", 7); rel32(code, 1, 5, 0x60);                  /* push ebp; call g; int3: a function that never returns */
@@ -2242,18 +2256,17 @@ static void t_trap_exit_frame_one(uint8_t mark)
 	memcpy(code + 0x60, "\x55\xc3", 2);
 	t0 = code_image(&p, 0, code, sizeof code);
 	build(p.b, p.n, &t);
-	CK(t.ok);                       /* (the table's own end for it was the REACH step's, DISABLED 2026-11-16: the frame below is made over the extent the row names) */
-	memset(&s, 0, sizeof s);
-	s.obj = &t.obj; s.base = p.b; s.size = p.n; s.fs = &t.fs;
-	CK(kgenome_frame_make(&s, t0, 7, 0u, &fr) == KGENOME_FRAME_OK);
-	bits = kgenome_frame_facts_of(&fr, &s);
-	CK(bits != NULL);
-	for (q = 0; bits && q < fr.cfg.n_all; q++) {
-		runs_out |= (bits[q] & KGENOME_FRAME_B_RUNS_OUT) != 0;
-		ret |= (bits[q] & KGENOME_FRAME_B_RET) != 0;
-	}
-	CK(!runs_out && !ret);                                               /* no exit by running out, none by ret: it does not return */
-	kgenome_frame_release(&fr, NULL);
+	CK(t.ok);
+	/* (E17) the facts are the object walk's, made as it placed the instructions (the frame is gone): the walk is made here with them wanted */
+	wk = kgenome_diag_walk_new();
+	memset(&wfs, 0, sizeof wfs);
+	kgenome_diag_funcs_with_walk(&t.obj, p.b, p.n, wk, &wfs);
+	CK(kgenome_diag_walk_ensure(wk, &t.obj, p.b, p.n, 1));
+	e = kgenome_diag_walk_fn_of(wk, t0);
+	CK(e != KGENOME_CFG_NONE);
+	CK(ret_of(wk, e) == 0);                       /* no exit by running out, none by ret: it does not return */
+	kgenome_funcs_free(&wfs);
+	kgenome_diag_walk_free(wk);
 	(void)fi;
 	tab_free(&t);
 	free(p.b);

@@ -42,6 +42,7 @@
 #include "hk.h"
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
+#include "../../tabs_hold.h"
 
 static struct hk_gb G;
 static volatile uint64_t *shared_seed;
@@ -687,9 +688,9 @@ static void walk_spans(const uint8_t *p, size_t n, const struct kgenome_elf_info
 		if (which == 0)
 			kgenome_true_find(f, e, &res);
 		else if (which == 1)
-			kgenome_true_find_all(f, e, &all);
+			kgenome_true_find_all(f, e, tabs_hold(e, f.p, f.n), &all);
 		else
-			kgenome_true_find_object(f, e, &all);
+			kgenome_true_find_object(f, e, tabs_hold(e, f.p, f.n), &all);
 		if (which == 0) {
 			for (i = 0; i < res.n && i < KGENOME_TRUE_MAX_SPANS; i++) {
 				if (res.span[i].off > n || res.span[i].len > n - res.span[i].off)

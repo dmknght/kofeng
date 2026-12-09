@@ -96,11 +96,13 @@ static void t_image_addr(void)
 	CK(kgenome_image_seg_at(&po, P.text_off, &g) == 1 &&
 	   g.lo == P.text_off && g.hi == P.text_off + 0x200);
 
-	/* an object that is neither, or has no parsed view, answers "nowhere" */
+	/* FLIP E15 (2026-12-08): a payload with no format is code from its first byte and its addresses are its offsets (the walk of a raw payload
+	 * resolved no branch target while this answered "nowhere": code_notes t_request); no object at all still answers "nowhere" */
 	memset(&none, 0, sizeof none);
-	CK(kgenome_image_seg_at(&none, 0, &g) == 0);
-	CK(kgenome_image_off_to_addr(&none, 0) == KGENOME_BROKEN);
-	CK(kgenome_image_addr_to_off(&none, 0x1000) == KGENOME_BROKEN);
+	CK(none.format == KGENOME_FMT_NONE);
+	CK(kgenome_image_seg_at(&none, 0, &g) == 1 && g.lo == 0 && g.delta == 0);
+	CK(kgenome_image_off_to_addr(&none, 0x40) == 0x40);
+	CK(kgenome_image_addr_to_off(&none, 0x1000) == 0x1000);
 	CK(kgenome_image_seg_at(NULL, 0, &g) == 0);
 	CK(kgenome_image_off_to_addr(NULL, 0) == KGENOME_BROKEN);
 	CK(kgenome_image_addr_to_off(NULL, 0) == KGENOME_BROKEN);

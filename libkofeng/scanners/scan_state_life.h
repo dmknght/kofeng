@@ -22,7 +22,6 @@
 struct kof_scan_obj_sym {
 	/* A decrypt step added names to sym - see sym_declared. Per object. */
 	int served;
-	uint32_t n_decl;
 	uint32_t n;
 	/* The functions the same symbols name, built once beside the block - see
 	 * oc_funcs. */
@@ -56,8 +55,12 @@ struct kof_scan_obj_diag {
 	 * gate reads them for KOF_DIAG_DECLARE_SYMBOL and the diag routes read the same table
 	 * through kgenome_diag_scan_with_inputs; both used to walk the relocation
 	 * sections themselves. Built on first need, freed with the object.
+	 * `relocs` points at `relocs_tab` once made (NULL: not made); the header is the object's own member, so making the table
+	 * allocates only its records (fix_pipe P5, owner 2026-12-06 alloc/free rule: no calloc/free of a header per object). Freed by
+	 * kgenome_elf_reloc_table_free in sx_obj_begin and kof_scan_free, before the memset of sc->obj.
 	 */
 	struct kgenome_elf_relocs *relocs;
+	struct kgenome_elf_relocs relocs_tab;
 	/*
 	 * WHAT THE PE RESOLVES FOR ITSELF - see struct kgenome_diag_apihash_set. An analysis
 	 * result and not a diag-route detail: the graph reads it and so does the
@@ -101,9 +104,12 @@ struct kof_scan_obj_diag {
 	enum kgenome_status status;
 	uint32_t refused;          /* names the scan refused (kgenome_diag_scan_refused) */
 	uint32_t gr_n;
-	/* The code-use sweep stopped at its byte budget with code unswept - see
-	 * kof_data_xref. Per object, cleared in obj_begin. */
+	/* The data-address map saw less than all the code: the walk that feeds it was cut, or not made - see
+	 * kof_data_xref. Per object, cleared in obj_begin. `use_arch`: the architecture the map was begun for
+	 * (begun again when the walk is made again, scan_routine_elf.c use_reset). */
 	uint8_t use_cut;
+	uint8_t use_arch;
+	uint8_t use_ask;        /* a module asked for the map before the walk was made: its observer is registered (scan_routine_elf.c elf_use_map) */
 	/*
 	 * DID ANYTHING ASK FOR THE DIAGNOSE ANALYSIS on this object - see
 	 * oc_diag_demand. Per object and recomputed, like emu_stance: an
@@ -136,15 +142,10 @@ struct kof_scan_obj_diag {
 	 * while a diagnose scan that may build it runs: `walk_in_scan`). */
 	struct kgenome_ledger walk_led;
 	uint8_t walk_in_scan;
-	/* THE FRAMES OF THE OBJECT'S FUNCTIONS (libgenome/phenotype/frame.h): the graph and the facts of each function's decoded code, made on the first ask by whoever
-	 * asks (the signing of a function, the lineage) and read by both; charged to the scanner's ledger, freed with the object. NULL until asked (oc_frames). */
-	struct kgenome_frame_cache *frames;
 	/*
-	 * WHAT THE CODE DOES WITH EACH DATA ADDRESS, swept once for the same
-	 * reason the symbol block is built once: the sweep costs a decode per
-	 * instruction, and every module that asks would otherwise pay for it
-	 * again. `use_done` separates "swept, and it named nothing" from "not
-	 * swept yet", exactly as sym_done does.
+	 * WHAT THE CODE DOES WITH EACH DATA ADDRESS, made once, by an observer of
+	 * the walk's one decode (E2, scan_routine_elf.c): registered when the walk
+	 * is made, read by every module that asks (c_data_xref keeps the latch).
 	 */
 	struct kgenome_xref *use;
 	/* THE ENTROPY OF EACH OF THE OBJECT'S SECTIONS AND SEGMENTS, made the first time a metadata query asks for one and read by every
@@ -273,31 +274,57 @@ struct kof_scan_obj_text {
 };
 
 /*
- * sc->obj.npatch
+ * sc->store
  *
- * what a module said the object's bytes hold once a cipher is undone (the `norm_patch` slot): the input of the
- * DECRYPT step of the normalised view, which writes each range 1:1 before the view's own passes run
- * (scan_norm.c, norm_decode). Ranges in increasing order of offset, none overlapping; `pool` holds every range's
- * plaintext back to back (`at` into it, `n` bytes, the rest of the range zero). `carried` is set when a view
- * was made from them: an object that declared ranges and made no view reports it (sx_norm_patch_end).
- * Per object; freed by sx_obj_begin and kof_scan_free (sx_norm_patch_drop), and what it holds is charged to
- * this scanner's ceiling (`charged`) while it is held.
+ * THE OBJECT'S STORE (owner, "Theo hướng A": "engine tạo data và cơ chế để module báo xem cái gì được collect, từ đó engine thu thập vào
+ * một chỗ"): what a module or a stage submitted about the object, through ONE entry (oc_store_submit), one table per kind and every value
+ * in one pool. A row is a place in the object (`off`, `len`; 0 for a kind with none) and its value (`n` bytes at `at` in `pool`).
  *
- * Owner: scan_norm_patch.c. Files that touch it: scan_norm.c (reads), scan.c (drops), scan_pipeline.c (ends).
+ *   KOF_STORE_PATCH   the `norm_patch` slot: a range's plaintext once a cipher is undone - the input of the DECRYPT step of the
+ *                     normalised view (scan_norm.c, norm_decode); increasing order, none overlapping; the rest of a range is zero
+ *   KOF_STORE_IMPORT  the `sym_import` slot: an import a module reported, the value "dll\0fn\0"; merged into the symbol block
+ *                     (objctx_diag.c, sym_declared); one (dll, fn) is kept once
+ *
+ * `patch_carried` is set when a view was made from the PATCH rows: an object that declared ranges and made no view reports it
+ * (sx_norm_patch_end).
+ *
+ * LIFETIME (owner 2026-12-06: "không free trong loop mà free tổng thể"; one owner, one free site, reset and free never mixed):
+ *   the ROWS are the object's, the CAPACITY is the scanner's. So the store is a member of the scanner (sc->store), not of sc->obj,
+ *   whose memset would lose the buffers.
+ *   - allocated  only by oc_store_submit (store_grow: doubling from 64), charged to the engine's count as a kept buffer
+ *                (oc_kept_grew, the syms.buf pattern) after the same room question as before (oc_scan_room), so what is refused is
+ *                unchanged; `charged` is the sum of the capacities, the one number given back.
+ *   - reset      only by oc_store_reset, at the one per-object reset site (sx_obj_begin): counts to 0, capacity and charge kept.
+ *   - freed      only by oc_store_free, from kof_scan_free and kof_scan_trim (KOF_TRIM_CACHES): buffers freed, `charged` given back.
+ *   - pointers   a row is found by index and a value by its offset `at` in the pool, never by a stored pointer. A pointer handed out by
+ *                oc_store_row or oc_store_value is valid until the next oc_store_submit, oc_store_reset or oc_store_free (a submit may
+ *                realloc either buffer), so no caller holds one across a submit (tests/unit/obj_store.c, t_grow_read).
+ *
+ * Owner: objctx_store.c. Readers: scan_norm_patch.c and scan_norm.c (PATCH), objctx_diag.c (IMPORT); scan.c resets and frees.
  */
-struct kof_norm_patch {
-	uint64_t off, len;      /* the object's range */
-	uint64_t at;            /* where its plaintext starts in `pool` */
-	uint32_t n;             /* plaintext bytes; len - n zeros follow */
+enum kof_store_kind {
+	KOF_STORE_PATCH,
+	KOF_STORE_IMPORT,
+	KOF_STORE_KINDS
 };
 
-struct kof_scan_obj_npatch {
-	struct kof_norm_patch *p;
+struct kof_store_row {
+	uint64_t off, len;      /* the object's range (0, 0 for a kind with no place) */
+	uint64_t at;            /* where its value starts in `pool` */
+	uint64_t n;             /* value bytes (64-bit: the row is 32 bytes either way, and no length a module hands in is refused for its width) */
+};
+
+struct kof_store_tab {
+	struct kof_store_row *r;
 	uint32_t n, cap;
+};
+
+struct kof_scan_store {
+	struct kof_store_tab tab[KOF_STORE_KINDS];
 	uint8_t *pool;
 	uint64_t pool_n, pool_cap;
-	uint64_t charged;
-	uint8_t  carried;
+	uint64_t charged;       /* bytes of capacity charged to the engine (oc_kept_grew); given back only by oc_store_free */
+	uint8_t  patch_carried;
 };
 
 /*
@@ -393,6 +420,12 @@ struct kof_scan_obj_open {
 	 * the packer was hiding.
 	 *
 	 * Cleared per object in unpack_object, read by heur_object after it.
+	 *
+	 * THE ONE "PACKED" CARRIER (owner 2026-12-06): packed is decided by the packer - "pack được xác định bằng packer" - and a
+	 * DECRYPT-step module that decrypts a payload is one - "à decrypt bước này thì tương đương với pack rồi" - so a child at level
+	 * UNPACK (the UNPACK and the DECRYPT step, kof_level_of_step) sets it. No header rule, entropy rule (sx_dense_code_unread says
+	 * UNSUPPORTED, not packed) or emulator gate (it decides whether to emulate) is a second carrier. String decryption is not
+	 * packing ("decrypt string thuộc norm mà"): the one module that does it is defect PIPE-21, at kof_level_of_step.
 	 */
 	int packed_here;
 	/*
@@ -442,13 +475,16 @@ struct kof_scan_obj {
 	struct kof_scan_obj_text text;
 	struct kof_scan_obj_emu emu;
 	struct kof_scan_obj_open open;
-	struct kof_scan_obj_npatch npatch;
 	struct kof_scan_obj_obf obf;
-	/* THE IMPORT SET (genotype/image/impsearch.h), made in the FACTS stage right after the header and the import table are parsed - before any decode
+	/* THE IMPORT SET (genotype/image/impsearch.h), made at the contents step after OPEN (oc_contents, the CONTENTS row; it was FACTS, before any decode
 	 * (owner 2026-12-01: "bước tính này theo tôi là phải trước đoạn routine decode các thứ"); its bytes charged to the scanner's ceiling while it lives.
 	 * A view adopts its parent's (oc_impsearch, the product): `impsearch` then points into the product and is not freed here (sc->cur.prod_borrowed).
 	 * NULL until made. */
 	struct kgenome_impsearch *impsearch;
+	/* THE OBJECT'S TABLES (fix_pipe package 8, PIPE-5): an ELF's symbol records parsed once (kgenome_elf_tables), gathered by oc_tables at
+	 * step 2 after OPEN (oc_contents, the CONTENTS row) and handed to every reader on the object's descriptor (ctx->obj.tables). Charged to the scanner's ledger; freed with the
+	 * object (oc_tables_drop). Made for every object, a view included (a view's tables are located through its own description). */
+	struct kgenome_elf_tables *tables;
 };
 
 /*

@@ -62,7 +62,6 @@ static int script_pass_open(const struct kof_obj_ctx *ctx,
 			    struct kof_scanner **psc, kof_buf *b)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
-	const struct kof_script_info *si;
 
 	if (!sc || !sc->cur.src || !ctx->file_header)
 		return 0;
@@ -81,9 +80,8 @@ static int script_pass_open(const struct kof_obj_ctx *ctx,
 		KOF_TRACE("[script] gate closed: a form of a form is the form, this is already one\n");
 		return 0;
 	}
-	si = (const struct kof_script_info *)ctx->file_header;
-	if (!kof_script_textual_lang(si->kind)) {
-		KOF_TRACE("[script] gate closed: no lexer for kind=%d, nothing is guessed\n", (int)si->kind);
+	if (!kof_script_textual_lang(ctx->subtype)) {      /* the kind's one carrier (PIPE-36b) */
+		KOF_TRACE("[script] gate closed: no lexer for kind=%d, nothing is guessed\n", (int)ctx->subtype);
 		return 0;       /* no lexer for the kind: nothing is guessed */
 	}
 
@@ -193,7 +191,7 @@ static void script_island_declare(const struct kof_obj_ctx *ctx, struct kof_scan
 		struct kof_script_info *isl_info = calloc(1, sizeof *isl_info);
 
 		if (isl_info) {
-			isl_info->kind = ctx->subtype;
+			/* the island's kind travels in the description (`subtype` below) and nowhere else (PIPE-36b) */
 			oc_rebuild_desc(ctx, KOF_FMT_SCRIPT, ctx->arch, ctx->subtype, 0u, (void **)&isl_info, (uint32_t)sizeof *isl_info);
 			free(isl_info);         /* NULL when the child took it */
 		} else {
@@ -325,7 +323,7 @@ static int dec_kid_other(const struct kof_obj_ctx *ctx, kof_buf d)
 		memset(&si, 0, sizeof si);
 		memset(&c, 0, sizeof c);
 		(void)kof_script_parse_keep(d, &si, &c, keep);
-		return si.kind != ctx->subtype;
+		return c.subtype != ctx->subtype;
 	}
 	return kof_parser_embedded(d, &fmt, &ext, &work);
 }

@@ -439,6 +439,11 @@ static int open_pass(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
  * shows most readily. Nothing chains from a recovery either - it produces no
  * child, so there is nothing for a later step to be spared.
  */
+/* KNOWN DEFECT PIPE-30 (2026-12-06, R) [sev L]: sx_recover puts a normalised view in unpack mode with no view gate (open_gate refuses one), so a RECOVER
+ * module would run the emulator on the view's moved bytes, beside the parent's adopted analysis. Trigger: a pack carrying a RECOVER module (today only
+ * docs/disabled/unp/apihash_pe_00.c, so no pack does) and a PE that gets a view. Effect: a second analysis of the same program, over bytes that are not the
+ * program's. Reproducer: none yet (no RECOVER module ships; read from scan_pipeline.c pipeline[] and scan_unpack.c). Fix: return here when
+ * kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE, as open_gate does, with a test row that loads a RECOVER fixture. */
 void sx_recover(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		const struct kof_scan_option *opt, struct kof_result *res)
 {
@@ -623,8 +628,8 @@ uint32_t sx_open_end(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	 * statement about bytes nobody could read and a false impression about
 	 * the program.
 	 */
-	if (!sc->obj.open.broken && !sc->child.n && ctx->format == KOF_FMT_PE)
-		sx_dense_code_unread(sc, ctx);
+	if (!sc->obj.open.broken && !sc->child.n && sx_routine_of(ctx->format) && sx_routine_of(ctx->format)->open_end)
+		sx_routine_of(ctx->format)->open_end(sc, ctx);
 
 	/*
 	 * "Not fully examined" means both halves: something wanted to open this

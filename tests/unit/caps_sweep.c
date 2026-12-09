@@ -169,11 +169,9 @@ static void lead(void)
 	CK(lead_matches(300, &st) == 1 && st == KGENOME_OK);
 	CK(lead_matches(2000, &st) == 1 && st == KGENOME_OK);
 	CK(lead_matches(3900, NULL) == 1);      /* set-up ~3915 bytes back: inside 4096 */
-	/* PAST THE NEW ONE: still unread, still a miss - and said. */
-	KM_CHECK(lead_matches(5000, &st) == 1,
-		 "PROT_EXEC set 5000 bytes before the mmap syscall is read",
-		 "DIAG_LEAD_WIDE (4096)");
-	CK(st == KGENOME_TRUNCATED);
+	/* FLIP E14 (2026-12-08): PAST THE OLD 4096 (DIAG_LEAD_WIDE) - the known miss "PROT_EXEC set 5000 bytes before the mmap syscall" - is read: the
+	 * sweep reads the syscall's function from its first block, with no lead, and nothing is cut. */
+	CK(lead_matches(5000, &st) == 1 && st == KGENOME_OK);
 }
 
 /*

@@ -144,6 +144,8 @@ static struct kgenome_diag_wrapper_val emit_call_node(struct kgenome_diag_wrappe
 		if (role != KGENOME_DIAG_ROLE_NONE && av[i].t == KGENOME_DIAG_WRAPPER_V_NODE)
 			(void)kgenome_diag_note_in_how(c->s, h, av[i].node, role,
 						       KGENOME_DIAG_KIND_PRODUCED, KGENOME_DIAG_LINK_MAY);
+		else if (role != KGENOME_DIAG_ROLE_NONE && av[i].t == KGENOME_DIAG_WRAPPER_V_GLOB)
+			kgenome_diag_wrapper_gpend_add(c, (uint32_t)(h - s->hit), role, (uint64_t)av[i].v);    /* linked when a node is stored there */
 	}
 	if (bits == 64 && nm && kgenome_nucleo_sys_zero_on_success(nm))
 		h->bits |= KGENOME_DIAG_H_ZERO_OK;
@@ -255,8 +257,6 @@ static void supersede_param_sites(struct kgenome_diag_wrapper_ctx *c)
 
 	for (i = 0; i < c->n_ws; i++) {
 		const struct kgenome_diag_wrapper_summary *w = &c->ws[i];
-		struct kgenome_diag_wrapper_isrc it;
-		struct kgenome_diag_wrapper_insn in;
 		int own = 0;
 
 		if (w->flow != KGENOME_DIAG_WRAPPER_FLOW_NONE || w->nr.t != KGENOME_DIAG_WRAPPER_V_PARAM)
@@ -265,9 +265,8 @@ static void supersede_param_sites(struct kgenome_diag_wrapper_ctx *c)
 			own = c->ws[k].site == w->site && c->ws[k].nr.t == KGENOME_DIAG_WRAPPER_V_CONST;
 		if (own)
 			continue;
-		kgenome_diag_wrapper_isrc_walk(&it, c, w->site);
-		if (!kgenome_diag_wrapper_isrc_next(&it, &in) || in.at != w->site || !kgenome_diag_wrapper_is_kernel_entry(c, &in))
-			continue;               /* a call of an inner wrapper: its node, if any, is a caller's statement */
+		if (!has_u64(c->wk->site, c->wk->n_site, w->site))
+			continue;               /* not one of the walk's kernel entries: a call of an inner wrapper, whose node, if any, is a caller's statement */
 		if (!kgenome_diag_wrapper_push_u64(&s->param_site, &s->n_param_site, &s->cap_param_site, w->site)) {
 			kgenome_diag_note(s, KGENOME_NOMEM);
 			return;
@@ -350,154 +349,247 @@ int kgenome_diag_wrapper_tgt_index(const struct kgenome_diag_wrapper_ctx *c, uin
 	return lo < c->wk->n_tgt && c->wk->tgt[lo] == at ? (int)lo : -1;
 }
 
-/*
- * THE PIECE OF THE FUNCTION TABLE AN INSTRUCTION IS IN: the function that holds it (kgenome_funcs_at, the one lookup in the table), the
- * part of that function it is in, and where the piece ends - at the end of that part, or where the next entry or part of the table begins,
- * whichever is first. Code no entry holds (padding between bodies) is a piece of its own, up to the next start. Asked when the walk enters
- * a piece, so a function costs one lookup and not one per instruction. `in_fn` is a function the table vouches for: a unit of trust NONE is
- * code no metadata or descent partitioned (fntab_build.c) and is not one.
- */
-struct wrapper_piece {
-	uint64_t hi;            /* the first offset past the piece */
-	int in_fn;
-	int cur;                /* the call target the function starts at (its index in the walk's targets), or -1 */
-};
-
-/* Is the function holding `at` a wrapper itself (it has a summary: its tail call passes its own parameters on)? Its callers have the nodes then,
- * as for any wrapper, and its own tail call makes none (one node per call the program makes). */
-static int tail_is_wrapper(struct kgenome_diag_wrapper_ctx *c, const struct kgenome_func_set *fs, uint64_t at)
+/* Is the function `fn` (an entry block) a wrapper itself (it has a summary: its tail call passes its own parameters on) that this object calls? Its callers
+ * have the nodes then, as for any wrapper, and its own tail call makes none (one node per call the program makes). A wrapper no direct call or jump
+ * of the object reaches (an exported interceptor that other objects call: libtsan's ___interceptor_mmap, `jmp internal_mmap`) has no caller here
+ * to make the node, and its tail call keeps it (E11, M: e11/d_v2 libtsan 0x8bf2b, 0x8c37b - the node was lost once the summary reached the jmp). */
+static int tail_is_wrapper(struct kgenome_diag_wrapper_ctx *c, uint32_t fn)
 {
-	const uint32_t f = kgenome_funcs_at(fs, at);
+	const struct kgenome_cfg_obj *g = c->wk->g;
 
-	return f != KGENOME_FUNCS_NONE && kgenome_diag_wrapper_summary_of(c, fs->v[f].off) != NULL;
+	return fn < g->n_b && kgenome_diag_wrapper_summary_of(c, g->b[fn].off) &&
+	       (g->b[fn].flags & (KGENOME_CFG_OBJ_B_CALLED | KGENOME_CFG_OBJ_B_BRANCHED)) != 0;
 }
 
-static void piece_of(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_func_set *fs, uint64_t at,
-		     struct wrapper_piece *p)
+/* ---- the first round's record (kgenome_diag_wrapper_ctx.pb) ---------------------------------------------------------------------------- */
+
+static int pb_grow(struct kgenome_diag_wrapper_ctx *c, void **v, uint32_t *cap, uint32_t n, size_t each)
 {
-	const uint32_t f = kgenome_funcs_at(fs, at);
-	uint64_t hi = UINT64_MAX;
-	uint32_t i, k, nr;
+	uint32_t nc;
+	void *nv;
 
-	p->in_fn = 0;
-	p->cur = -1;
-	if (fs && fs->n) {
-		i = kof_lower_bound_u64(fs->v, fs->n, sizeof *fs->v, offsetof(struct kgenome_func, off), at + 1u);
-		if (i < fs->n)
-			hi = fs->v[i].off;
+	if (n < *cap)
+		return 1;
+	nc = *cap ? *cap * 2u : 64u;
+	if (nc <= *cap || !kgenome_diag_wrapper_charge(c, (uint64_t)(nc - *cap) * each)) {
+		kgenome_diag_note(c->s, KGENOME_OVER_BUDGET);  /* said (E3B-D1: the walk this pass reads is pinned, so the ledger refuses rather than evict it) */
+		c->pb_lost = 1;
+		return 0;
 	}
-	if (fs && fs->n_rng) {
-		i = kof_lower_bound_u64(fs->rng, fs->n_rng, sizeof *fs->rng, offsetof(struct kgenome_func_range, off), at + 1u);
-		if (i < fs->n_rng && fs->rng[i].off < hi)
-			hi = fs->rng[i].off;
+	nv = realloc(*v, (size_t)nc * each);
+	if (!nv) {
+		kgenome_ledger_release(&c->s->led, (uint64_t)(nc - *cap) * each);
+		c->charged -= (uint64_t)(nc - *cap) * each;
+		kgenome_diag_note(c->s, KGENOME_NOMEM);
+		c->pb_lost = 1;
+		return 0;
 	}
-	if (f != KGENOME_FUNCS_NONE) {
-		nr = kgenome_funcs_n_ranges(fs, f);
-		for (k = 0; k < nr; k++) {
-			const struct kgenome_func_range r = kgenome_funcs_range(fs, f, k);
+	*v = nv;
+	*cap = nc;
+	return 1;
+}
 
-			if (r.off <= at && at - r.off < r.len) {
-				if (r.off + r.len < hi)
-					hi = r.off + r.len;
-				break;
-			}
-		}
-		p->in_fn = fs->v[f].trust != KGENOME_FN_TRUST_NONE;
-		if (p->in_fn)
-			p->cur = kgenome_diag_wrapper_tgt_index(c, fs->v[f].off);
+/* A piece begins: unit `key`, its blocks fb[i0, i0 + n). */
+static void pb_open(struct kgenome_diag_wrapper_ctx *c, uint32_t key, uint32_t i0, uint32_t n)
+{
+	if (!c->pb_on || c->pb_lost)
+		return;
+	if (!pb_grow(c, (void **)&c->pb, &c->cap_pb, c->n_pb, sizeof *c->pb))
+		return;
+	c->pb[c->n_pb].key = key;
+	c->pb[c->n_pb].i0 = i0;
+	c->pb[c->n_pb].n = n;
+	c->pb[c->n_pb].io0 = c->n_pbio;
+	c->pb[c->n_pb].n_io = 0;
+	c->n_pb++;
+}
+
+void kgenome_diag_wrapper_pb_note(struct kgenome_diag_wrapper_ctx *c, unsigned kind, uint64_t key, struct kgenome_diag_wrapper_val v)
+{
+	struct kgenome_diag_wrapper_pbrec *r;
+	uint32_t i;
+
+	if (c->pb_lost || !c->n_pb)
+		return;
+	r = &c->pb[c->n_pb - 1u];
+	/* a value taken counts once, and not after the piece wrote the key itself: what it takes then is its own doing */
+	if (kind == KGENOME_DIAG_WRAPPER_PB_RGLOB || kind == KGENOME_DIAG_WRAPPER_PB_RFRET) {
+		const unsigned w = kind == KGENOME_DIAG_WRAPPER_PB_RGLOB ? KGENOME_DIAG_WRAPPER_PB_WGLOB : KGENOME_DIAG_WRAPPER_PB_WFRET;
+
+		for (i = r->io0; i < r->io0 + r->n_io; i++)
+			if (c->pbio[i].key == key && (c->pbio[i].kind == kind || c->pbio[i].kind == w))
+				return;
 	}
-	p->hi = hi > at ? hi : at + 1u;
+	if (!pb_grow(c, (void **)&c->pbio, &c->cap_pbio, c->n_pbio, sizeof *c->pbio))
+		return;
+	c->pbio[c->n_pbio].key = key;
+	c->pbio[c->n_pbio].v = v;
+	c->pbio[c->n_pbio].kind = (uint8_t)kind;
+	c->n_pbio++;
+	r->n_io++;
+}
+
+void kgenome_diag_wrapper_pb_free(struct kgenome_diag_wrapper_ctx *c)
+{
+	const uint64_t back = (uint64_t)c->cap_pb * sizeof *c->pb + (uint64_t)c->cap_pbio * sizeof *c->pbio;
+
+	if (back) {
+		kgenome_ledger_release(&c->s->led, back);
+		c->charged -= back;
+	}
+	free(c->pb);
+	free(c->pbio);
+	c->pb = NULL;
+	c->pbio = NULL;
+	c->n_pb = c->cap_pb = c->n_pbio = c->cap_pbio = 0;
+}
+
+/* What a helper hands back, as a value: its node, or nothing yet. */
+static struct kgenome_diag_wrapper_val fret_val(const struct kgenome_diag_wrapper_ctx *c, uint32_t ti)
+{
+	struct kgenome_diag_wrapper_val v = kgenome_diag_wrapper_unk;
+
+	if (c->fret[ti]) {
+		v.t = KGENOME_DIAG_WRAPPER_V_NODE;
+		v.node = (uint16_t)(c->fret[ti] - 1u);
+	}
+	return v;
+}
+
+/* The same value for a piece: a node is the same node when it stands at the same site with the same capability (merge_sites folds the second
+ * round's node into the first's), anything else is the same kind and number. */
+static int pb_same(const struct kgenome_diag_wrapper_ctx *c, const struct kgenome_diag_wrapper_val *a, const struct kgenome_diag_wrapper_val *b)
+{
+	const struct kgenome_diag_scan *s = c->s;
+
+	if (a->t != b->t)
+		return 0;
+	if (a->t != KGENOME_DIAG_WRAPPER_V_NODE)
+		return a->v == b->v && a->node == b->node;
+	if (a->node == b->node)
+		return 1;
+	return a->node < s->n_hit && b->node < s->n_hit && s->hit[a->node].at == s->hit[b->node].at &&
+	       s->hit[a->node].cap == s->hit[b->node].cap;
 }
 
 /*
- * PASS B: every call of a wrapper in the extent, in address order, with the caller's state carried from one instruction to the next.
+ * PASS B: every call of a wrapper in the group in hand, unit by unit in address order, with the caller's state carried from one block to the next.
  *
- * THE STATE IS ONE FUNCTION'S, AND THE FUNCTIONS ARE THE OBJECT'S TABLE (kgenome_diag_funcs: one partition, built once, read by everyone).
- * The registers and slots are reset where the walk enters a piece of the table - an entry, a further part of a function, code between bodies -
- * so nothing the code laid out before a function left in a register reaches it. (LE-D1: they were reset at direct-CALL targets only, a partition
- * of the walk's own, and a function entered by a tail jump inherited the registers of the function before it - a FALSE PROVEN link from an open
- * the write never sees: tests/lib/genome/lineage_sites.c t_truth_tail_jump_carry, lin_truth gcc -O2 -m32 -static.)
+ * THE STATE IS ONE FUNCTION'S, AND THE FUNCTIONS ARE THE WALK'S BLOCKS (E12; owner: "function chính là object block rồi ... block chỉ cắt 1 lần qua
+ * walk"): a block's owner is kgenome_cfg_obj_block.fn, and the registers and slots are reset where the blocks in address order change owner - an
+ * entry, a further part of a function, code no entry reaches - so nothing the code laid out before a function left in a register reaches it. (LE-D1:
+ * they were reset at direct-CALL targets only, and a function entered by a tail jump inherited the registers of the function before it - a FALSE
+ * PROVEN link: tests/lib/genome/lineage_sites.c t_truth_tail_jump_carry.) The instructions are the group's in hand (E22, diag_wrapper_unit.c), each
+ * applied by the one rule (kgenome_diag_wrapper_frame_step); nothing is read again.
  *
- * A UNIT OF TRUST NONE IS NOT A FUNCTION: its calls of wrappers are nodes, but no value is carried between them there (no input, no result) -
- * the same rule the lineage stage keeps (kgenome_lineage_fn_get). TODO(owner): default applied 2026-11-17 = no links in a NONE unit; the
- * alternative is resetting at the walk's call targets inside it (the old rule, a second partition, with LE-D1's false links back there).
+ * CODE NO ENTRY OWNS IS NOT A FUNCTION: its calls of wrappers are nodes, but no value is carried between them there (no input, no result) - the
+ * rule the lineage stage keeps (kgenome_lineage_fn_get). TODO(owner): default applied 2026-11-17 = no links outside a function.
  */
-void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, uint64_t off, uint64_t n)
+/* KNOWN DEFECT E22-ROUND2-XGROUP (2026-12-08, M) [sev L]: (narrowed E24) the second round of pass B is the group's (S3): a global read by a group BEFORE a
+ * later group (no call orders them) stores a node there is the global's placeholder, and a CALL that takes it is linked when the node is stored (E24,
+ * gpend); any other use of it (handed back by the reader, stored in another global) is lost, counted here and said TRUNCATED. Trigger: such a use across
+ * two groups. Reproducer: none pinned (t_round and t_globals, wrapper_read_once.c, are the call uses, now linked). Fix: carry the placeholder into fret and
+ * into a global's value, resolved the same way, and measure what remains. */
+void kgenome_diag_wrapper_round2_lost(struct kgenome_diag_wrapper_ctx *c)
 {
-	const struct kgenome_func_set *fs = kgenome_diag_funcs(c->s, c->obj);
-	struct kgenome_diag_wrapper_isrc it;
-	struct kgenome_diag_wrapper_insn in;
+	c->round2_lost++;
+	kgenome_diag_note(c->s, KGENOME_TRUNCATED);
+}
+
+/* What helper `cur` hands back is set after a caller asked for it: the second round of the asker's group, which is this one's (need_round2) or one whose
+ * instructions are gone (lost: S3). */
+static void fret_late(struct kgenome_diag_wrapper_ctx *c, uint32_t cur)
+{
+	if (c->fmiss[cur] == c->ugrp)
+		c->need_round2 = 1;
+	else
+		kgenome_diag_wrapper_round2_lost(c);
+}
+
+/* One piece: the blocks fb[0, n) of unit `key` (address-adjacent walk blocks), from a fresh state, an instruction at a time from the group in hand. */
+static void pb_piece(struct kgenome_diag_wrapper_ctx *c, uint32_t key, const uint32_t *fb, uint32_t n)
+{
+	const struct kgenome_cfg_obj *g = c->wk->g;
 	struct kgenome_diag_wrapper_frame f;
-	struct wrapper_piece pc;
+	const uint32_t fn = g->b[key].fn == key ? key : KGENOME_CFG_NONE;
+	const int in_fn = fn != KGENOME_CFG_NONE;
+	const int cur = in_fn ? kgenome_diag_wrapper_tgt_index(c, g->b[fn].off) : -1;
+	uint32_t k, j;
 
-	pc.hi = 0;                      /* (no piece yet: the first instruction asks) */
-	pc.in_fn = 0;
-	pc.cur = -1;
 	kgenome_diag_wrapper_frame_init(&f);
-	kgenome_diag_wrapper_isrc_scan(&it, c, off, n);
-	while (!c->s->halt && kgenome_diag_wrapper_isrc_next(&it, &in)) {
-		struct kgenome_diag_wrapper_summary *ws;
+	kgenome_diag_wrapper_frame_reset(&f);
+	c->gwho = key + 1u;             /* the globals this piece stores are its unit's (E24) */
+	for (k = 0; k < n && !c->s->halt; k++) {
+		const uint32_t b = fb[k];
+		const struct kgenome_diag_wrapper_insn *ip;
+		struct kgenome_diag_wrapper_insn ibuf;
 
-		if (in.at >= pc.hi || !pc.hi) {
-			piece_of(c, fs, in.at, &pc);
-			kgenome_diag_wrapper_frame_reset(&f);
-		}
-		/*
-		 * A FUNCTION THAT HANDS BACK WHAT IT MADE. Mirai builds its raw sockets
-		 * in a helper - socket, IP_HDRINCL, O_NONBLOCK, `return fd` - and sends
-		 * on the result in the attack routine, so the descriptor the send names
-		 * is produced in another function. The helper's return value is the
-		 * node; the callers, in the second walk, take it from there.
-		 */
-		if (in.op == KGENOME_CELL_RET && pc.cur >= 0 && c->fret &&
-		    f.reg[KGENOME_CELL_REG_AX].t == KGENOME_DIAG_WRAPPER_V_NODE) {
-			if (!c->fret[pc.cur] && c->fmiss && c->fmiss[pc.cur])
-				c->need_round2 = 1;     /* a caller above asked too early */
-			c->fret[pc.cur] = (uint32_t)f.reg[KGENOME_CELL_REG_AX].node + 1u;
-		}
-		/*
-		 * A TAIL CALL OF A WRAPPER IS A CALL OF IT (LGC-7b, lgfix1): `jmp connect` at the end of a function - every tail call gcc -O2 makes
-		 * of a static libc's wrapper - made no node, so the ground truth's static build lost the second connect of C2, the connects of C5 and
-		 * C6, the write of C9. A direct jump to a wrapper's entry in ANOTHER function: the node, the arguments as the caller holds them, and
-		 * the wrapper's result is what this function hands back. Nothing of this function follows the jump.
-		 */
-		if (in.op == KGENOME_CELL_JMP && !(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN && fs &&
-		    kgenome_funcs_at(fs, in.at) != kgenome_funcs_at(fs, in.target) &&
-		    !tail_is_wrapper(c, fs, in.at) &&
-		    (ws = kgenome_diag_wrapper_summary_of(c, in.target)) != NULL) {
-			uint32_t v, base = kgenome_diag_wrapper_summary_pos(c, in.target);
-			struct kgenome_diag_wrapper_val ret = kgenome_diag_wrapper_unk;
+		for (j = 0; (ip = kgenome_diag_wrapper_unit_at(c, b, j, &ibuf)) != NULL; j++) {
+			struct kgenome_diag_wrapper_summary *ws;
+			const struct kgenome_diag_wrapper_insn in = *ip;
+			uint32_t tb;
 
-			for (v = base; v < c->n_ws && kgenome_diag_wrapper_summary_at(c, v)->entry == in.target; v++) {
-				struct kgenome_diag_wrapper_val r = emit_call_node(c, &f, kgenome_diag_wrapper_summary_at(c, v), &in, pc.in_fn);
-
-				if (r.t != KGENOME_DIAG_WRAPPER_V_UNK && ret.t == KGENOME_DIAG_WRAPPER_V_UNK)
-					ret = r;
+			if (kgenome_diag_wrapper_ev_of(c, ip) == KGENOME_DIAG_WRAPPER_EV_END) {
+				kgenome_diag_wrapper_frame_step(c, &f, ip);
+				continue;
 			}
-			if (ret.t == KGENOME_DIAG_WRAPPER_V_NODE && pc.cur >= 0 && c->fret) {
-				if (!c->fret[pc.cur] && c->fmiss && c->fmiss[pc.cur])
-					c->need_round2 = 1;
-				c->fret[pc.cur] = (uint32_t)ret.node + 1u;
+			/*
+			 * A FUNCTION THAT HANDS BACK WHAT IT MADE. Mirai builds its raw sockets
+			 * in a helper - socket, IP_HDRINCL, O_NONBLOCK, `return fd` - and sends
+			 * on the result in the attack routine, so the descriptor the send names
+			 * is produced in another function. The helper's return value is the
+			 * node; the callers, in the second walk, take it from there.
+			 */
+			if (in.op == KGENOME_CELL_RET) {
+				if (cur >= 0 && c->fret && f.reg[KGENOME_CELL_REG_AX].t == KGENOME_DIAG_WRAPPER_V_NODE) {
+					if (!c->fret[cur] && c->fmiss && c->fmiss[cur])
+						fret_late(c, (uint32_t)cur);     /* a caller above asked too early */
+					c->fret[cur] = (uint32_t)f.reg[KGENOME_CELL_REG_AX].node + 1u;
+					if (c->pb_on)
+						kgenome_diag_wrapper_pb_note(c, KGENOME_DIAG_WRAPPER_PB_WFRET, (uint64_t)cur, fret_val(c, (uint32_t)cur));
+				}
+				kgenome_diag_wrapper_frame_reset(&f);
+				continue;
 			}
-			kgenome_diag_wrapper_frame_reset(&f);
-			continue;
-		}
-		if (in.op == KGENOME_CELL_CALL) {
-			ws = (!(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN)
-			     ? kgenome_diag_wrapper_summary_of(c, in.target) : NULL;
-			{
-				/* The arguments are read BEFORE the callee's clobbers are
-				 * applied, and the result is put in AFTER them. A wrapper
-				 * with several paths makes the node of each; they merge. */
+			/*
+			 * A TAIL CALL OF A WRAPPER IS A CALL OF IT (LGC-7b, lgfix1): `jmp connect` at the end of a function - every tail call gcc -O2 makes
+			 * of a static libc's wrapper - made no node, so the ground truth's static build lost the second connect of C2, the connects of C5 and
+			 * C6, the write of C9. A direct jump to a wrapper's entry in ANOTHER function: the node, the arguments as the caller holds them, and
+			 * the wrapper's result is what this function hands back. Nothing of this function follows the jump.
+			 */
+			if (in.op == KGENOME_CELL_JMP && !(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN &&
+			    ((tb = kgenome_diag_wrapper_blk_start(c, in.target)) == KGENOME_CFG_NONE || g->b[tb].fn != fn) &&
+			    !tail_is_wrapper(c, fn) && (ws = kgenome_diag_wrapper_summary_of(c, in.target)) != NULL) {
+				uint32_t v, base = kgenome_diag_wrapper_summary_pos(c, in.target);
 				struct kgenome_diag_wrapper_val ret = kgenome_diag_wrapper_unk;
 
+				for (v = base; v < c->n_ws && kgenome_diag_wrapper_summary_at(c, v)->entry == in.target; v++) {
+					struct kgenome_diag_wrapper_val r = emit_call_node(c, &f, kgenome_diag_wrapper_summary_at(c, v), &in, in_fn);
+
+					if (r.t != KGENOME_DIAG_WRAPPER_V_UNK && ret.t == KGENOME_DIAG_WRAPPER_V_UNK)
+						ret = r;
+				}
+				if (ret.t == KGENOME_DIAG_WRAPPER_V_NODE && cur >= 0 && c->fret) {
+					if (!c->fret[cur] && c->fmiss && c->fmiss[cur])
+						fret_late(c, (uint32_t)cur);
+					c->fret[cur] = (uint32_t)ret.node + 1u;
+					if (c->pb_on)
+						kgenome_diag_wrapper_pb_note(c, KGENOME_DIAG_WRAPPER_PB_WFRET, (uint64_t)cur, fret_val(c, (uint32_t)cur));
+				}
+				kgenome_diag_wrapper_frame_reset(&f);
+				continue;
+			}
+			if (in.op == KGENOME_CELL_CALL) {
+				/* The arguments are read BEFORE the callee's clobbers are applied, and the result is put in AFTER them. A wrapper with several
+				 * paths makes the node of each; they merge. */
+				struct kgenome_diag_wrapper_val ret = kgenome_diag_wrapper_unk;
+
+				ws = (!(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN) ? kgenome_diag_wrapper_summary_of(c, in.target) : NULL;
 				if (ws) {
 					uint32_t v, base = kgenome_diag_wrapper_summary_pos(c, in.target);
 
-					for (v = base; v < c->n_ws &&
-						       kgenome_diag_wrapper_summary_at(c, v)->entry == in.target; v++) {
-						struct kgenome_diag_wrapper_val r = emit_call_node(c, &f,
-							kgenome_diag_wrapper_summary_at(c, v), &in, pc.in_fn);
+					for (v = base; v < c->n_ws && kgenome_diag_wrapper_summary_at(c, v)->entry == in.target; v++) {
+						struct kgenome_diag_wrapper_val r = emit_call_node(c, &f, kgenome_diag_wrapper_summary_at(c, v), &in, in_fn);
 
 						if (r.t != KGENOME_DIAG_WRAPPER_V_UNK && ret.t == KGENOME_DIAG_WRAPPER_V_UNK)
 							ret = r;
@@ -505,31 +597,107 @@ void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, uint64_t of
 				}
 				kgenome_diag_wrapper_frame_call_unknown(c, &f);
 				/*
-				 * The helper's OWN node wins over the one a summary makes at
-				 * the call: the summary stops at the first wrapper the helper
-				 * calls (the socket) and knows nothing of the option calls
-				 * after it, so the node it makes at the call has none of the
-				 * helper's later links, and a send on it could never reach the
-				 * IP_HDRINCL that made the socket raw-with-header.
+				 * The helper's OWN node wins over the one a summary makes at the call: the summary stops at the first wrapper the helper calls
+				 * (the socket) and knows nothing of the option calls after it, so the node it makes at the call has none of the helper's later
+				 * links, and a send on it could never reach the IP_HDRINCL that made the socket raw-with-header.
 				 */
-				if (pc.in_fn && c->fret && !(in.flags & KGENOME_CELL_F_INDIRECT) &&
-				    in.target != KGENOME_BROKEN) {
+				if (in_fn && c->fret && !(in.flags & KGENOME_CELL_F_INDIRECT) && in.target != KGENOME_BROKEN) {
 					int ti = kgenome_diag_wrapper_tgt_index(c, in.target);
 
+					if (ti >= 0 && c->pb_on)
+						kgenome_diag_wrapper_pb_note(c, KGENOME_DIAG_WRAPPER_PB_RFRET, (uint64_t)ti, fret_val(c, (uint32_t)ti));
 					if (ti >= 0 && c->fret[ti]) {
 						ret.t = KGENOME_DIAG_WRAPPER_V_NODE;
 						ret.node = (uint16_t)(c->fret[ti] - 1u);
 					} else if (ti >= 0 && c->fmiss) {
-						c->fmiss[ti] = 1;
+						c->fmiss[ti] = c->ugrp;
 					}
 				}
 				f.reg[KGENOME_CELL_REG_AX] = ret;
+				continue;
 			}
-			continue;
+			/* a kernel entry, a loop, a jump or a branch: what it writes, by the one rule */
+			kgenome_diag_wrapper_frame_step(c, &f, ip);
 		}
-		kgenome_diag_wrapper_frame_step(c, &f, &in);
 	}
 	kgenome_diag_wrapper_frame_free(&f);
+	c->gwho = 0;
+}
+
+/*
+ * PASS B OVER THE UNITS OF THE GROUP IN HAND (E22): each unit's blocks in address order; a piece is a run of address-adjacent walk blocks of one unit
+ * (the old rule's: a block whose owner differs from the block before it in address order began a piece), started from a fresh state.
+ */
+void kgenome_diag_wrapper_pass_b(struct kgenome_diag_wrapper_ctx *c, const uint32_t *keys, uint32_t nk)
+{
+	const struct kgenome_cfg_obj *g = c->wk->g;
+	uint32_t k, i, j, one, m;
+
+	for (k = 0; k < nk && !c->s->halt; k++) {
+		const uint32_t key = keys[k];
+		const uint32_t *fb;
+
+		if (g->b[key].fn == key) {
+			fb = kgenome_diag_walk_fn_blocks(c->wk, key, &m);
+		} else {
+			one = key;
+			fb = &one;
+			m = 1;
+		}
+		for (i = 0; i < m; i = j) {
+			for (j = i + 1u; j < m && fb[j] == fb[j - 1u] + 1u; j++)
+				;
+			pb_open(c, key, i, j - i);
+			pb_piece(c, key, fb + i, j - i);
+		}
+	}
+}
+
+/*
+ * THE SECOND ROUND, FROM THE FIRST ROUND'S RECORD (see kgenome_diag_wrapper_ctx.pb): a piece none of whose shared inputs changed would make the
+ * nodes it made in the first round (the fold keeps one of each) and write what it wrote - its writes are put back, in order, and its
+ * instructions are not read; a piece that takes a different value is read again, with the same state a fresh piece starts with.
+ */
+void kgenome_diag_wrapper_pass_b_again(struct kgenome_diag_wrapper_ctx *c)
+{
+	uint32_t p, i;
+
+	for (p = 0; p < c->n_pb && !c->s->halt; p++) {
+		const struct kgenome_diag_wrapper_pbrec *r = &c->pb[p];
+		int same = 1;
+
+		for (i = r->io0; i < r->io0 + r->n_io && same; i++) {
+			const struct kgenome_diag_wrapper_pbio *io = &c->pbio[i];
+			struct kgenome_diag_wrapper_val now;
+
+			if (io->kind == KGENOME_DIAG_WRAPPER_PB_RGLOB)
+				now = kgenome_diag_wrapper_glob_get(c, io->key);
+			else if (io->kind == KGENOME_DIAG_WRAPPER_PB_RFRET)
+				now = fret_val(c, (uint32_t)io->key);
+			else
+				continue;
+			same = pb_same(c, &now, &io->v);
+		}
+		if (!same) {
+			const struct kgenome_cfg_obj *g = c->wk->g;
+			uint32_t m, one = r->key;
+			const uint32_t *fb = g->b[r->key].fn == r->key ? kgenome_diag_walk_fn_blocks(c->wk, r->key, &m) : &one;
+
+			if (fb && r->i0 + r->n <= (g->b[r->key].fn == r->key ? m : 1u))
+				pb_piece(c, r->key, fb + r->i0, r->n);  /* (its instructions are in hand: the group's) */
+			continue;
+		}
+		c->gwho = r->key + 1u;          /* (the piece's writes put back are its unit's) */
+		for (i = r->io0; i < r->io0 + r->n_io; i++) {
+			const struct kgenome_diag_wrapper_pbio *io = &c->pbio[i];
+
+			if (io->kind == KGENOME_DIAG_WRAPPER_PB_WGLOB)
+				kgenome_diag_wrapper_glob_put(c, io->key, io->v);
+			else if (io->kind == KGENOME_DIAG_WRAPPER_PB_WFRET)
+				c->fret[io->key] = (uint32_t)io->v.node + 1u;
+		}
+		c->gwho = 0;
+	}
 }
 
 /* ---- the entry point ----------------------------------------------------- */

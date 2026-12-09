@@ -1157,6 +1157,9 @@ static const struct t_info g_info[KGENOME_THUMB_I_COUNT] = {
 
 /* ---- entry --------------------------------------------------------------- */
 
+/* KNOWN DEFECT PIPE-14 (2026-12-06, M) [sev L]: kgenome_cell_decode_thumb has no caller: the walk reads one ISA per space (A32) and cfg_isa.c does not handle Thumb.
+ * Trigger: an ARM ELF with Thumb code. Effect: its Thumb functions are not read. Reproducer: grep -rn kgenome_cell_decode_thumb.
+ * Fix: the walk switches ISA on interworking branches (later phase, owner). */
 uint32_t kgenome_cell_decode_thumb(const uint8_t *p, uint32_t n, uint64_t va,
 			   int be, struct kgenome_cell_insn *out)
 {

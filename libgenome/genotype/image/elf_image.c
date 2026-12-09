@@ -639,6 +639,7 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	obj->entry_off = KGENOME_NA;
 	obj->arch = KGENOME_ARCH_ANY;
 	obj->file_header = 0;
+	obj->tables = NULL;     /* a new description has no tables yet: they are read from the contents after it (kgenome_obj.tables) */
 	/* The engine's adapter (kof_elf_parse) clears the region resolver on the
 	 * way in: a failed identification must not leave a resolver from a
 	 * previous file on a reused context. KOF_SCAN_ALL still works without
@@ -705,6 +706,8 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	 * architecture outside the mask already gets. Two objects in a 7221 file
 	 * collection carry one.
 	 */
+	/* ONE CARRIER (PIPE-36, fixed 2026-12-06): `obj` is the head of the engine's context (kof_obj_ctx, kofctx.h), written here in place, so the
+	 * prefilter's subtype is stored once; e_type above stays the header field the lib itself reads (kind, wrappers), the subtype is its clamp. */
 	obj->subtype = info->e_type < 32u ? (uint8_t)info->e_type : 0xffu;
 	kof_rd_u16(file, 18, be, &info->e_machine);
 	kof_rd_u32(file, 20, be, &info->e_version);

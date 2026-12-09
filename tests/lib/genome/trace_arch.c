@@ -392,7 +392,8 @@ static void t_walk_edges(void)
 	CK(obj_open(&x, img, sizeof img, mips));
 	other = x.o;
 	other.format = 0;                                          /* a payload with no header */
-	CK(!kgenome_diag_walk_ensure(wk, &other, x.b, x.n, 1));
+	/* FLIP E14 (2026-12-08): a payload with no format is walked (one extent, from its first byte; owner: "walk luôn chạy"), it was refused */
+	CK(kgenome_diag_walk_ensure(wk, &other, x.b, x.n, 1));
 	memset(&pi, 0, sizeof pi); itab_pe(&pi);
 	pi.valid = 1;
 	other = x.o;

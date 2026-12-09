@@ -98,7 +98,7 @@ void kex_print_elf(const void *view, const struct kof_obj_ctx *ctx,
 	} else {
 		static uint8_t blk[KOF_SYM_MAX_BYTES];
 
-		print_syms(blk, kof_elf_syms(buf, e, blk, sizeof blk));
+		print_syms(blk, kof_elf_syms(buf, e, ctx->obj.tables, blk, sizeof blk));
 	}
 }
 

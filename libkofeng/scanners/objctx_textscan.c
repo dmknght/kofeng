@@ -170,8 +170,18 @@ uint32_t oc_syms_build(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, co
 	if (lang && b.p && b.n && b.n <= 0xffffffffu &&
 	    (same_text(&sc->obj.text, lang, b) || text_make(sc, lang, b, consts_expected(sc, lang, b))) && !sc->obj.text.names_lost)
 		n = kof_syms_build_grow_script(feed_names, sc, &sc->syms.buf, &sc->syms.cap, passes);
+	/*
+	 * THE SYMBOL BLOCK IS THE ONE READER OF THE TABLES THAT RUNS BEFORE STEP 2 (fix_pipe package 8): DETECT reads it (the prefilter's SYM halves,
+	 * the matcher's SYM search, a diagnose gate) and EXAMINE, before OPEN. Measured (fix_pipe/one/c2run, scratch counters): block reads in DETECT
+	 * 476 and EXAMINE 118 on corp300 with the test signatures, 0 with the release database. So it asks the latched builder (oc_tables) itself,
+	 * and the tables are then made at its first ask instead of at step 2: the same one build.
+	 * TODO(owner): the owner's model is "step 1 (header) -> unpack -> step 2 (contents)"; a rule that searches symbols before OPEN is the case
+	 * where step 1 is not enough. Default kept: the block is built when DETECT asks. Alternative: SYM rules move after step 2 (output may move).
+	 */
 	else    /* no scan (not a script the route reads, nothing to read, memory refused): the block from a scan of its own, as it always was */
-		n = kof_syms_build_grow(ctx->format, b.p, b.n, ctx->file_header, imp, &sc->syms.buf, &sc->syms.cap, passes);
+		n = kof_syms_build_grow(&(const struct kof_syms_req){ .format = ctx->format, .subtype = ctx->subtype, .data = b.p, .data_n = b.n,
+							 .info = ctx->file_header, .imports = imp, .elf_tables = oc_tables(sc, ctx) },
+					 &sc->syms.buf, &sc->syms.cap, passes);
 	oc_kept_grew(sc, was, sc->syms.cap);    /* the block grew in the scanner's kept buffer: charged (RP-L1) */
 	return n;
 }

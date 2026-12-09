@@ -13,7 +13,7 @@
 
 /* The block for `b`, in `out` (`cap` bytes): the names the script calls that its language's table has, as imports. Returns the
  * block's length, 0 when `out` is too small for a header. A language with no table gives a block with no records. */
-uint32_t kof_script_syms(kof_buf b, const struct kof_script_info *info, uint8_t *out, uint32_t cap);
+uint32_t kof_script_syms(kof_buf b, uint8_t lang, uint8_t *out, uint32_t cap);   /* `lang`: the object's subtype (enum kof_script_type) */
 
 /*
  * The same block from a SOURCE of names: `feed` calls `put` once for each name (the table's spelling and its length) - a scan of the text that the caller has made for

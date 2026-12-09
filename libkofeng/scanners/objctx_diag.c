@@ -169,9 +169,10 @@ const uint8_t *oc_graph(const struct kof_obj_ctx *ctx, uint32_t *nbytes)
 static void sym_declared(struct kof_scanner *sc, uint32_t from)
 {
 	const char **dll, **name;
-	uint32_t i, n = sc->obj.sym.n_decl - from, before = sc->obj.sym.n;
+	const uint32_t n_decl = oc_store_n(sc, KOF_STORE_IMPORT);
+	uint32_t i, n = n_decl - from, before = sc->obj.sym.n;
 
-	if (sc->obj.sym.n_decl <= from)
+	if (n_decl <= from)
 		return;
 	dll = malloc((size_t)n * sizeof *dll);
 	name = malloc((size_t)n * sizeof *name);
@@ -182,9 +183,10 @@ static void sym_declared(struct kof_scanner *sc, uint32_t from)
 		OC_LIMIT(sc, "reported imports not merged into the symbol block");
 		return;
 	}
+	/* an IMPORT row's value is "dll\0fn\0" (oc_sym_import) */
 	for (i = 0; i < n; i++) {
-		dll[i] = sc->syms.decl[from + i].dll;
-		name[i] = sc->syms.decl[from + i].fn;
+		dll[i] = (const char *)oc_store_value(sc, oc_store_row(sc, KOF_STORE_IMPORT, from + i));
+		name[i] = dll[i] + strlen(dll[i]) + 1u;
 	}
 	if (sc->obj.sym.n < KOF_SYM_HDRLEN)         /* no directory records at all */
 		sc->obj.sym.n = kof_pe_syms((kof_buf){ NULL, 0 }, NULL, sc->syms.buf,
@@ -269,36 +271,19 @@ uint32_t oc_sym_import(const struct kof_obj_ctx *ctx, const char *dll,
 		       const char *fn)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
-	struct kof_sym_decl *d;
-	uint32_t i;
+	uint32_t before;
 
-	if (!sc || !dll || !fn || !dll[0] || !fn[0] || ctx->format != KOF_FMT_PE)
+	if (!sc || !dll || !fn || !dll[0] || !fn[0] || !sx_routine_of(ctx->format) ||
+	    !sx_routine_of(ctx->format)->completes_syms)
 		return 0;
-	for (i = 0; i < sc->obj.sym.n_decl; i++)
-		if (!strcmp(sc->syms.decl[i].dll, dll) &&
-		    !strcmp(sc->syms.decl[i].fn, fn))
-			return 1;               /* kept once */
-	if (sc->obj.sym.n_decl == sc->syms.cap_decl) {
-		uint32_t nc = sc->syms.cap_decl ? sc->syms.cap_decl * 2u : 32u;
-		struct kof_sym_decl *nv = realloc(sc->syms.decl, (size_t)nc * sizeof *nv);
-
-		if (!nv) {
-			OC_LIMIT(sc, "import declaration table not grown");
-			return 0;
-		}
-		sc->syms.decl = nv;
-		sc->syms.cap_decl = nc;
-	}
-	d = &sc->syms.decl[sc->obj.sym.n_decl];
-	d->dll = strdup(dll);
-	d->fn = strdup(fn);
-	if (!d->dll || !d->fn) {
-		free(d->dll);
-		free(d->fn);
-		OC_LIMIT(sc, "import declaration name not allocated");
+	/* ONE ROW OF THE OBJECT'S STORE, its value "dll\0fn\0": the same pair again is kept once (the store's IMPORT rule), and what
+	 * it holds is charged - a ceiling with no room refuses it and says so (objctx_store.c). */
+	before = oc_store_n(sc, KOF_STORE_IMPORT);
+	if (!oc_store_submit(ctx, &(const struct kof_store_rec){ .kind = KOF_STORE_IMPORT, .value = dll, .n = strlen(dll) + 1u,
+								 .tail = fn, .n_tail = strlen(fn) + 1u }))
 		return 0;
-	}
-	sc->obj.sym.n_decl++;
+	if (oc_store_n(sc, KOF_STORE_IMPORT) == before)
+		return 1;               /* kept once */
 	/*
 	 * A block not built yet takes the report when it is. One that was is
 	 * completed IN PLACE by the same merge: rebuilding it from the file for
@@ -308,7 +293,7 @@ uint32_t oc_sym_import(const struct kof_obj_ctx *ctx, const char *dll,
 	 * followed by one merge of all of them does.
 	 */
 	if (sc->obj.latch[KOF_OL_SYM] && sc->syms.buf && ctx->file_header)
-		sym_declared(sc, sc->obj.sym.n_decl - 1u);
+		sym_declared(sc, oc_store_n(sc, KOF_STORE_IMPORT) - 1u);
 	else
 		sc->obj.latch[KOF_OL_SYM] = 0;
 	/* What was derived from the block as it stood is stale either way. */
@@ -331,13 +316,47 @@ const uint8_t *kof_scan_served_syms(const struct kof_obj_ctx *ctx, uint32_t *n)
 
 	if (n)
 		*n = 0;
-	if (!sc || ctx->format != KOF_FMT_PE)
+	if (!sc || !sx_routine_of(ctx->format) || !sx_routine_of(ctx->format)->completes_syms)
 		return NULL;
+	/* KNOWN DEFECT SERVE-BUILD (2026-12-06, M) [sev L]: kof_scan_served_syms, asked by st_serve for every PE, builds the symbol block (oc_syms) only to learn
+	 * `served`, which only a reported import (a KOF_STORE_IMPORT row) can make true. Trigger: any PE. Effect: a block built that nothing may read; pe corpus
+	 * (fix_kind/corpus/pe): 817 PE builds over 849 roots, how many only this forced not measured. Reproducer: fix_pipe work/psym run_cnt (SYMCNT build).
+	 * Fix: owner decision (the build also counts kof_prod_ran and may say a limit): test the IMPORT rows (oc_store_n) before building. */
 	(void)oc_syms(ctx, &nb);
 	if (!sc->obj.sym.served || !nb)
 		return NULL;
 	if (n)
 		*n = nb;
+	return sc->syms.buf;
+}
+
+/*
+ * THE SYMBOLS THE RESULT CARRIES, READ WHERE THEY ARE (fix_pipe P4-SYMBOL, 2026-12-06; owner: "KHông copy lại gì nữa").
+ *
+ * What a producer declared on the object (a rendering: kof_src_declare_syms) or, for an object whose block the engine completed
+ * (`served`, a reported import), the scanner's own block. That block was copied into the object's source at SERVE, charged to no
+ * ledger (UNCHARGED-TABLES), and every reader after SERVE read the copy, so an import merged later was in one carrier and not the
+ * other (SYMS-DIVERGE). It is read in place now: the result is handed to the host by tree_report straight after the object's
+ * pipeline and before the next object begins (sx_obj_begin), and nothing grows the block in between, so the pointer is valid for
+ * the callback (BORROWED FOR THE CALL, kof_result.syms). Guard clauses, no state.
+ */
+const uint8_t *kof_scan_result_syms(const struct kof_scanner *sc, const struct kof_objsrc *src, uint32_t *n)
+{
+	uint32_t dn = 0;
+	const uint8_t *d = kof_src_syms_of(src, &dn);
+
+	if (n)
+		*n = 0;
+	if (d && dn) {
+		if (n)
+			*n = dn;
+		return d;
+	}
+	if (!sc || !sc->obj.sym.served || !kof_sym_count(sc->syms.buf, sc->obj.sym.n))
+		return NULL;
+	KOF_TRACE("[syms] result reads the completed block in place, %u byte(s)\n", (unsigned)sc->obj.sym.n);
+	if (n)
+		*n = sc->obj.sym.n;
 	return sc->syms.buf;
 }
 
@@ -357,8 +376,9 @@ const uint8_t *kof_scan_served_syms(const struct kof_obj_ctx *ctx, uint32_t *n)
  */
 static void sym_build(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 {
+	const struct kof_scan_routine *r = sx_routine_of(ctx->format);
 	const struct kgenome_pe_imptab *imp =
-		ctx->format == KOF_FMT_PE ? oc_pe_imports(sc, ctx) : NULL;
+		r && r->import_table ? oc_pe_imports(sc, ctx) : NULL;
 
 	uint32_t passes = 0;
 
@@ -412,8 +432,7 @@ const uint8_t *oc_syms(const struct kof_obj_ctx *ctx, uint32_t *nbytes)
 		 * the parent's block held was declared above, and an empty one is
 		 * the answer - see objprod.h. */
 		if (!sc->cur.prod && ctx->file_header &&
-		    (ctx->format == KOF_FMT_ELF ||
-		     ctx->format == KOF_FMT_PE || oc_text_served(ctx))) {
+		    (sx_routine_of(ctx->format) || oc_text_served(ctx))) {
 			sym_build(sc, ctx);
 			if (sc->syms.buf)
 				sym_declared(sc, 0);
@@ -467,10 +486,17 @@ static void walk_allow(struct kof_scanner *sc, uint64_t room)
 	sc->obj.diag.walk_led.limit = oc_lib_allow(sc->obj.diag.walk_led.used + room);
 }
 
+static const struct kgenome_elf_relocs *sc_relocs(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
+
 /* The object's walk, empty until the first reader fills it, held on the object's walk ledger; each ask gives it the room the scanner has left (not while a
  * diagnose scan runs: that one gave it its share before it began). */
-static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc)
+static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 {
+	/* STEP 3 READS STEP 2: the walk's seeds are the object's .dynsym records (kgenome_obj.tables). A diagnose asked in DETECT runs the walk before
+	 * step 2 (the CONTENTS row, scan_pipeline.c), so the walk asks the whole step first (oc_contents, latched): the same one build, made at this ask,
+	 * and the import set before the disasm (owner 2026-12-01; fix_pipe 8b: this asked the tables only, tests/unit/step_order.c).
+	 * TODO(owner): the case where the step order (header -> unpack -> contents -> walk) is not kept: a rule in DETECT that needs the walk. */
+	oc_contents(sc, ctx);
 	if (!sc->obj.diag.walk) {
 		sc->obj.diag.walk = kgenome_diag_walk_new();
 		kgenome_ledger_init(&sc->obj.diag.walk_led, 1u);
@@ -483,6 +509,14 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc)
 		 * allowance and not of what is left: what is left is the ledger's to
 		 * answer, softly, on every growth. */
 		kgenome_diag_walk_set_cap(sc->obj.diag.walk, sc->ledger.resident_max / 4u);
+		/* E2 (owner: "báo với engine và dùng lại kết quả"): who reads the walk's one decode, registered before anything makes it - the lib's tables (the codemap's references, every call and jmp)
+		 * and the format's observers. E2b: a table is made only when a reader of it can run on this object - the routes a diagnose scan of it could run
+		 * (oc_diag_run_bound: the gates rest on steps 1 and 2, which oc_contents has made); "the database holds diagnoses" made them for every walk of the
+		 * release corpora, where none is read (M, E2 A/B: +2.8..7.7 % scan time, +6..23 MB a stage). */
+		(void)kgenome_diag_walk_want(sc->obj.diag.walk, kgenome_diag_walk_tables_for(oc_diag_run_bound(sc, ctx)));
+		oc_walk_routes(sc, ctx, sc_relocs(sc, ctx));     /* E22 (S4): the routes that run while the walk is made (objctx_diag_route.c) */
+		if (sx_routine_of(ctx->format) && sx_routine_of(ctx->format)->walk_observe)
+			sx_routine_of(ctx->format)->walk_observe(sc, ctx);
 	}
 	if (!sc->obj.diag.walk_in_scan)
 		walk_allow(sc, oc_scan_room(sc));
@@ -490,6 +524,8 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc)
 }
 
 /* The table is the first reader of the walk and asks for its trace, so no later reader (the signing of a function, the wrapper resolution) decodes again. */
+/* KNOWN DEFECT PIPE-11 (2026-12-06, R) [sev L]: funcs_of builds the walk for whichever reader asks first (NORMZ, the similarity feed, ANALYSE), so stage timing charges it there and
+ * "the walk always runs" (comment below) is untrue. Trigger: any PE/ELF. Reproducer: none (read). Fix: keep it on demand (owner 2026-12-06) and correct the comment. */
 static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -514,9 +550,9 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 			kof_prod_ran(sc, KOF_PROD_FUNCS);
 			oc_script_parts(sc, ctx);
 		} else if (!sc->cur.prod && ctx->file_header) {
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 
-			kof_genome_obj(ctx, &gobj);
+			gobj = &(ctx)->obj;
 			kof_prod_ran(sc, KOF_PROD_FUNCS);
 			/* PERFORMANCE (2026-11-30): the table is the tier-1 walk's blocks (ELF and x86 / x64 PE), so building it runs the walk, the
 			 * pipeline's one decode of the object (owner: the walk always runs; a decoded byte is not walked again). Its consumers are the
@@ -528,8 +564,8 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 			 * -> 22.35 ms, median 5.16 -> 7.62 ms, with half the decodes (114.5 M -> 52.7 M calls). One file's profile: decode 23%, the
 			 * descent's own logic ~20%, packing and storing the trace ~10%, the return proof ~8%, the derivation 5%. The work is to make the
 			 * walk cheaper with the same output (function table, blocks, decode count): exp_t1perf. */
-			kgenome_diag_funcs_with_walk(&gobj, sc->match.m.data.p, sc->match.m.data.n,
-						 oc_walk(sc),
+			kgenome_diag_funcs_with_walk(gobj, sc->match.m.data.p, sc->match.m.data.n,
+						 oc_walk(sc, ctx),
 						 &sc->obj.sym.funcs);
 			kof_prod_sync_walk(sc);
 			/* a table the walk's allowance (the scanner's ceiling) or the table's own bound cut is a cut object: said, as any other limit */
@@ -582,11 +618,8 @@ static const struct kgenome_func_set *funcs_cb(void *ctx)
  * UNDEFINED SYMBOLS ONLY. A defined one is a name the author chose and can
  * change or strip; an undefined one is resolved by the loader against the
  * kernel's export table by exact name, so it is there or the object does
- * not work.
+ * not work. The test is oc_diag_gate_open (below; objctx_int.h).
  */
-static int diag_gate_open(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
-			  uint32_t i);
-
 /*
  * DOES ANYTHING READ THIS DIAGNOSE - the one relation that decides whether it
  * runs, and it has two ways to be true:
@@ -738,7 +771,7 @@ int kof_scan_diag_sign_asks(const struct kof_obj_ctx *ctx)
 		 */
 		if (!diag_has_reader(d))
 			continue;
-		if (diag_gate_open(sc, ctx, i))
+		if (oc_diag_gate_open(sc, ctx, i))
 			return 1;
 	}
 	return 0;
@@ -760,7 +793,7 @@ int kof_scan_diag_feeds_verdict(const struct kof_obj_ctx *ctx)
 	if (!sc || !sc->eng)
 		return 0;
 	for (i = 0; i < sc->eng->n_diag; i++)
-		if ((sc->eng->diag[i].disease || sc->eng->diag[i].family_id) && diag_gate_open(sc, ctx, i))
+		if ((sc->eng->diag[i].disease || sc->eng->diag[i].family_id) && oc_diag_gate_open(sc, ctx, i))
 			return 1;
 	return 0;
 }
@@ -824,19 +857,11 @@ static const struct kgenome_diag_apihash_set *sc_apihash(struct kof_scanner *sc,
 	if (!sc->obj.latch[KOF_OL_APIHASH]) {
 		kof_buf b = oc_mc(ctx)->data;
 
-		sc->obj.latch[KOF_OL_APIHASH] = 1;
-		if (ctx->format == KOF_FMT_PE && b.p && b.n) {
-			kof_prod_ran(sc, KOF_PROD_APIHASH);
-			struct kgenome_obj gobj;
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
 
-			kof_genome_obj(ctx, &gobj);
-			sc->obj.diag.apihash = oc_emu_apihash(sc, &gobj, b, oc_pe_imports(sc, ctx));
-			/* NULL for a valid PE, or NOMEM, is memory refused and is said; the run's
-			 * other cuts (budget, stall) are read where the product is used. */
-			if ((!sc->obj.diag.apihash && kof_pe(ctx) && kof_pe(ctx)->valid) ||
-			    (sc->obj.diag.apihash && sc->obj.diag.apihash->status == KGENOME_NOMEM))
-				OC_LIMIT(sc, "API-resolution product not made or built with memory refused");
-		}
+		sc->obj.latch[KOF_OL_APIHASH] = 1;
+		if (r && r->apihash && b.p && b.n)
+			r->apihash(sc, ctx, b);
 	}
 	return sc->obj.diag.apihash;
 }
@@ -852,24 +877,23 @@ const struct kgenome_pe_imptab *oc_pe_imports(struct kof_scanner *sc,
 	if (!sc->obj.latch[KOF_OL_PE_IMPORTS]) {
 		kof_buf b = oc_mc(ctx)->data;
 
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
+
 		sc->obj.latch[KOF_OL_PE_IMPORTS] = 1;
-		if (ctx->format == KOF_FMT_PE && ctx->file_header && b.p) {
-			kof_prod_ran(sc, KOF_PROD_PE_IMPORTS);
-			kgenome_pe_imptab_build_led(b, kof_pe(ctx), &sc->obj.diag.pe_imp, oc_obj_led(sc));     /* charged as it grows (RP-L1) */
-			/* A thunk budget or memory that stopped the walk leaves the table -
-			 * and the symbol block and the graph built from it - short: say so. */
-			oc_status_said(sc, sc->obj.diag.pe_imp.status);
-		}
+		if (r && r->import_table && ctx->file_header && b.p)
+			r->import_table(sc, ctx);
 	}
 	return &sc->obj.diag.pe_imp;
 }
 
 /*
- * THE IMPORT SET OF THE OBJECT (genotype/image/impsearch.h), made once, in the FACTS stage (scan_pipeline.c st_facts: right after the header is parsed,
+ * THE IMPORT SET OF THE OBJECT (genotype/image/impsearch.h), made once, at the contents step after OPEN (oc_contents, the CONTENTS row of scan_pipeline.c, fix_pipe package 8; it was FACTS: right after the header is parsed,
  * before any decode - owner 2026-12-01), from the import table the engine keeps: a PE's is walked here for it (oc_pe_imports, the one walk, which moved
  * to this point from its first reader), an ELF's is its .dynsym. A view adopts its parent's (objprod.c), so it is made for the root object only. Its
  * bytes are charged to the scanner's ceiling (refused: state OVER_BUDGET, said as a limit). NULL for an object with no image header.
  */
+/* KNOWN DEFECT PIPE-3 (2026-12-06, M) [sev L]: oc_impsearch makes and charges the import set at the contents step for every PE/ELF and nothing reads it (grep: only make, drop, product
+ * move). Trigger: any PE/ELF. Reproducer: grep -rn impsearch libkofeng libgenome. Fix: make it the one import carrier with its first reader (owner 2026-12-01 keeps it), or remove it. */
 const struct kgenome_impsearch *oc_impsearch(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 {
 	if (!sc->obj.latch[KOF_OL_IMPSEARCH]) {
@@ -878,8 +902,10 @@ const struct kgenome_impsearch *oc_impsearch(struct kof_scanner *sc, const struc
 		struct kgenome_ledger lg;
 		struct kgenome_impsearch *s;
 
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
+
 		sc->obj.latch[KOF_OL_IMPSEARCH] = 1;
-		if (!ctx->file_header || !b.p || (ctx->format != KOF_FMT_PE && ctx->format != KOF_FMT_ELF))
+		if (!ctx->file_header || !b.p || !r)
 			return NULL;
 		if (!(s = calloc(1, sizeof *s))) {
 			OC_LIMIT(sc, "import set: no memory");
@@ -887,17 +913,12 @@ const struct kgenome_impsearch *oc_impsearch(struct kof_scanner *sc, const struc
 		}
 		memset(&rq, 0, sizeof rq);
 		rq.file = b;
-		if (ctx->format == KOF_FMT_PE) {
-			rq.pe = kof_pe(ctx);
-			rq.imp = oc_pe_imports(sc, ctx);
-		} else {
-			rq.elf = kof_elf(ctx);
-		}
+		r->impsearch_req(sc, ctx, &rq);
 		kgenome_ledger_init(&lg, oc_scan_room(sc) ? oc_scan_room(sc) : 1u);
 		rq.lg = &lg;
 		kof_prod_ran(sc, KOF_PROD_IMPSEARCH);
 		if (kgenome_impsearch_make(&rq, s) != KGENOME_OK)
-			OC_LIMIT(sc, "import set: refused by the ceiling or memory");
+			OC_LIMIT(sc, "import set: cut at its cap, or refused by the ceiling or memory");
 		scan_charge(sc, kgenome_impsearch_bytes(s));
 		sc->obj.impsearch = s;
 	}
@@ -923,22 +944,12 @@ static const struct kgenome_elf_relocs *sc_relocs(struct kof_scanner *sc,
 					      const struct kof_obj_ctx *ctx)
 {
 	if (!sc->obj.latch[KOF_OL_RELOCS]) {
-		const struct kgenome_elf_info *ei = ctx->format == KOF_FMT_ELF
-						? kof_elf(ctx) : NULL;
+		const struct kof_scan_routine *r = sx_routine_of(ctx->format);
 		kof_buf b = oc_mc(ctx)->data;
 
 		sc->obj.latch[KOF_OL_RELOCS] = 1;
-		if (ei && ei->valid && b.p) {
-			kof_prod_ran(sc, KOF_PROD_RELOCS);
-			sc->obj.diag.relocs = calloc(1, sizeof *sc->obj.diag.relocs);
-			if (!sc->obj.diag.relocs) {
-				OC_LIMIT(sc, "relocation table header not allocated");
-			} else {
-				(void)kgenome_elf_reloc_table_led(b, ei, KGENOME_ELF_RELOC_CODE, sc->obj.diag.relocs, oc_obj_led(sc));   /* charged (RP-L1) */
-				if (sc->obj.diag.relocs->status != KGENOME_OK)
-					OC_LIMIT(sc, "relocation table not allocated or refused by the ceiling");
-			}
-		}
+		if (r && r->relocs)
+			r->relocs(sc, ctx, b);
 	}
 	return sc->obj.diag.relocs;
 }
@@ -1142,8 +1153,7 @@ static void diag_gates(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 }
 
 /* Does diagnose `i` pass this object's gate. */
-static int diag_gate_open(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
-			  uint32_t i)
+int oc_diag_gate_open(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t i)
 {
 	diag_gates(sc, ctx);
 	return i < sc->diag.cap &&
@@ -1197,7 +1207,7 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 		seqv = sc->diag.seq;
 
 		for (i = 0; i < sc->eng->n_diag; i++) {
-			if (!diag_gate_open(sc, ctx, i))      /* a diagnose whose signs are absent asks for no route - see diag_gates */
+			if (!oc_diag_gate_open(sc, ctx, i))      /* a diagnose whose signs are absent asks for no route - see diag_gates */
 				continue;
 			/* A head built from two calls is built for the diagnose that declared it, and for it alone. */
 			if (sc->eng->diag[i].seq_first && n_seq < sc->diag.cap) {
@@ -1206,23 +1216,15 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 				seqv[n_seq].then = sc->eng->diag[i].seq_then;
 				n_seq++;
 			}
-			/* what it declared, where the file can serve it */
-			run |= oc_diag_routes(&sc->eng->diag[i], ctx);
-			if (sc->eng->diag[i].analysis & KOF_DIAG_USES_EMU)
-				run |= KGENOME_DIAG_RUN_EMULATE;
 		}
-		/* An explain caller is authoring a diagnose, not matching one: it needs every route the FORMAT serves,
-		 * gate or no gate (oc_diag_servable, the other half of oc_diag_routes above - still nothing for a format
-		 * with nothing, closed_gate.c); EMULATE is added for a binary, not a script. Only widens `run`. A signature's
-		 * nucleo gate asks about a capability picked from that author's list, so it asks for the same routes
-		 * (sc->obj.diag.author, objctx_diag_gate.c). */
-		if (sc->diag.explain || sc->obj.diag.author)
-			run |= oc_diag_author_routes(ctx);
+		/* What the open diagnoses declared, where the file can serve it (oc_diag_run_of). An explain caller is authoring a diagnose, not matching one: it
+		 * needs every route the FORMAT serves, gate or no gate (oc_diag_servable, the other half of oc_diag_routes - still nothing for a format with
+		 * nothing, closed_gate.c); EMULATE is added for a binary, not a script. Only widens `run`. A signature's nucleo gate asks about a capability
+		 * picked from that author's list, so it asks for the same routes (sc->obj.diag.author, objctx_diag_gate.c). THE LINEAGE STAGES follow the
+		 * routes that make nodes: which of them run is the class table's. */
+		run = oc_diag_run_of(sc, ctx, sc->obj.diag.author);
 		if (!run)
 			return;
-		/* THE LINEAGE STAGES follow the routes that make nodes: which of them run is the class table's. */
-		if (run & (KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_APIHASH))
-			run |= KGENOME_DIAG_RUN_LINEAGE;
 		/*
 		 * NOTHING NARROWS WHICH CAPABILITIES ARE RECORDED: a verdict reads nodes no diagnose names, so no set can be
 		 * derived (see kgenome_diag_scan_with).
@@ -1235,7 +1237,7 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 		} else {
 			struct kgenome_diag_inputs in;
 			uint64_t walk_share = 0;
-			struct kgenome_obj gobj;
+			const struct kgenome_obj *gobj;
 			struct oc_emu_diag emu_acct;
 			uint16_t *keep;
 			/* ZEROED: the struct has fields this function does not set (lineage_stages, frames, funcs_fn, funcs_user) and an unset one is the stack's garbage - `lineage_stages`
@@ -1253,17 +1255,15 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 				in.funcs_fn = funcs_cb;
 				in.funcs_user = (void *)(uintptr_t)ctx;
 			}
-			/* The frames the lineage reads: the same cache the signing of a function reads. */
-			in.frames = (run & KGENOME_DIAG_RUN_LINEAGE) ? oc_frames(ctx) : NULL;
 			/* The same walk finds the entries and, for the syscall route, the
 			 * kernel-entry sites: one decode of the code. */
-			in.walk = oc_walk(sc);
-			/* a walk not yet made may be made by this scan (the lineage's table, funcs_cb): it gets half of the room and the scan the rest, so the two
-			 * never pass the ceiling between them (the walk's ledger charges the scanner as it grows: oc_ledger_account) */
-			if (!kgenome_diag_walk_runs(in.walk)) {
-				walk_share = oc_scan_room(sc) / 2u;
-				walk_allow(sc, walk_share);
-			}
+			in.walk = oc_walk(sc, ctx);
+			/* ONE ROOM: the walk gets half of what is left and the scan the rest, so the two never pass the ceiling between them (the walk's ledger
+			 * charges the scanner as it grows: oc_ledger_account). A walk not yet made may be made by this scan (the lineage's table, funcs_cb); a made
+			 * one still grows while the scan reads it (the function index, a trace asked late), and oc_walk had just allowed it the whole room
+			 * (E28: with the routes' product adopted, walk and scan were each allowed the room). */
+			walk_share = oc_scan_room(sc) / 2u;
+			walk_allow(sc, walk_share);
 			in.seq = seqv;
 			in.n_seq = n_seq;
 			/* The analysis result, from the latch: the normaliser may have
@@ -1271,27 +1271,25 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 			 * computed here when the database wants the route. */
 			in.apihash = (run & KGENOME_DIAG_RUN_APIHASH)
 				     ? sc_apihash(sc, ctx) : NULL;
-			/* The import directory is walked once: the symbol block is
-			 * built from the same table. */
-			in.imports = ((run & KGENOME_DIAG_RUN_SYMBOL) &&
-				      ctx->format == KOF_FMT_PE && ctx->file_header)
+			/* The import directory is walked once, by the engine, for every route: the
+			 * symbol block, the PE route, the lineage and the API-hash run read the same
+			 * table (PIPE-2: a route without SYMBOL had the scan build a second one). */
+			in.imports = (sx_routine_of(ctx->format) && sx_routine_of(ctx->format)->import_table && ctx->file_header)
 				     ? oc_pe_imports(sc, ctx) : NULL;
-			kof_genome_obj(ctx, &gobj);
+			KOF_TRACE("[routine] diag scan: import table %s (fmt %s, run %#x)\n", in.imports ? "handed" : "not handed",
+				  kof_format_name(ctx->format), run);
+			gobj = &(ctx)->obj;
 			/*
 			 * WHAT THE SCAN MAY COST, from this scanner's own ceiling: the
 			 * lib scales every limit with the object (kgenome_budget_default) and
 			 * is told the one number it cannot know - how much of the scan's
 			 * resident allowance is left - which is the bound on a hostile object.
 			 */
-			kgenome_budget_default(&kb, b.n, kgenome_diag_code_bytes(&gobj, b.n));
+			kgenome_budget_default(&kb, b.n, kgenome_diag_code_bytes(gobj, b.n));
 			kb.max_bytes = oc_lib_allow(oc_scan_room(sc) - walk_share);
 			kb.led_account = oc_ledger_account;          /* what the scan holds is the scanner's, as it is taken (one carrier: the scan's ledger) */
 			kb.led_account_user = sc;
-			/* The frames the lineage reads are the OBJECT'S cache, charged to the scanner's ledger while the scan runs, where the scan's own bytes are the lib's ledger and reach the
-			 * scanner's only when it ends: the cache may keep at most a quarter of the room (oc_frames), so the scan is given the rest, and the two together never pass the
-			 * ceiling (diag_ledger_e2e pins that the peak does not). */
-			if (in.frames && kb.max_bytes > 1u)
-				kb.max_bytes -= kb.max_bytes / 4u;
+			/* (the frames the lineage makes are the scan's, charged to its ledger for one solve: there is no cache of the object's beside it any more, BLOCK step 2) */
 			oc_emu_diag_begin(sc, &emu_acct, &kb, &run);
 			if (!run)
 				return;
@@ -1301,7 +1299,7 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 			kof_prod_ran(sc, KOF_PROD_DIAG);
 			sc->obj.diag.walk_in_scan = 1;
 			OC_MEM(sc, "diagnose scan begin run %#x size %llu allowance %llu", run, (unsigned long long)b.n, (unsigned long long)kb.max_bytes);
-			ds = kgenome_diag_scan_with_inputs(&gobj, b.p, b.n, run, &in);
+			ds = kgenome_diag_scan_with_inputs(gobj, b.p, b.n, run, &in);
 			OC_MEM(sc, "diagnose scan end held %llu", (unsigned long long)(ds ? kgenome_diag_scan_bytes(ds, NULL) : 0u));
 			sc->obj.diag.walk_in_scan = 0;
 			free(keep);
@@ -1318,12 +1316,8 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 		{
 			const unsigned own = kgenome_diag_scan_own(ds);
 
-			if (own & KGENOME_DIAG_OWN_RELOCS)
-				kof_prod_ran(sc, KOF_PROD_RELOCS);
 			if (own & KGENOME_DIAG_OWN_FUNCS)
 				kof_prod_ran(sc, KOF_PROD_FUNCS);
-			if (own & KGENOME_DIAG_OWN_IMPORTS)
-				kof_prod_ran(sc, KOF_PROD_PE_IMPORTS);
 			if (own & KGENOME_DIAG_OWN_APIHASH)
 				kof_prod_ran(sc, KOF_PROD_APIHASH);
 			if (own & KGENOME_DIAG_OWN_WALK)
@@ -1377,7 +1371,7 @@ void oc_diag_ready(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 					   ? (uint8_t)KOF_DB_MAX_DIAG_NODE : nb;
 			break;
 		case -1:
-			if (diag_gate_open(sc, ctx, i))
+			if (oc_diag_gate_open(sc, ctx, i))
 				sc->diag.unk[i >> 3] |= (uint8_t)(1u << (i & 7u));
 			break;
 		default:
@@ -1472,7 +1466,7 @@ int kof_scan_diag_report(const struct kof_obj_ctx *ctx, uint32_t i,
 		out->state = KOF_DIAG_ST_SHAPE;
 	} else if (!oc_diag_routes(d, ctx)) {
 		out->state = KOF_DIAG_ST_NO_ROUTE;
-	} else if (!diag_gate_open(sc, ctx, i)) {
+	} else if (!oc_diag_gate_open(sc, ctx, i)) {
 		out->state = KOF_DIAG_ST_SIGNS;
 	} else if (!((sc->diag.hit[i >> 3] >> (i & 7u)) & 1u) ||
 		   !sc->obj.diag.graph) {

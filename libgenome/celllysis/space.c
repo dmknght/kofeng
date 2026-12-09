@@ -73,6 +73,8 @@ static int obj_seg_at(void *priv, uint64_t off, struct kgenome_image_seg *out)
 {
 	const struct kgenome_obj *obj = priv;
 
+	if (obj->format == KGENOME_FMT_NONE)
+		return kgenome_image_seg_at(obj, off, out);     /* a payload: its addresses are its offsets (E15) */
 	if (!obj->file_header)
 		return 0;
 	if (obj->format == KGENOME_FMT_PE)

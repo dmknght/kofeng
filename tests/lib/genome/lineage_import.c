@@ -42,6 +42,7 @@ static void t_generated(void)
 				sc.obj.file_header = &sc.ei;
 			}
 			memset(&in, 0, sizeof in);
+			in.imports = imptab_hold(&sc.obj, g.b, g.n);    /* the PE's one import table, as the engine hands it (PIPE-2) */
 			sc.s = kgenome_diag_scan_with_inputs(&sc.obj, g.b, g.n, KGENOME_DIAG_RUN_SYMBOL, &in);
 			CK(sc.s != NULL);
 			if (!sc.s)
@@ -129,7 +130,7 @@ static void t_static(void)
 	static struct lg_prog p;
 	struct lg_rng r = { 99u };
 	struct lg_scan sc;
-	struct kgenome_elf_info ei;
+	struct kgenome_elf_info ei = { 0 };     /* itab_elf reads tab_tag: an uninitialised one was read here (PIPE-31) */
 	itab_elf(&ei);
 	struct kgenome_obj o;
 	uint32_t i;

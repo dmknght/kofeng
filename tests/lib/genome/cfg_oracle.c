@@ -9,10 +9,11 @@
  *               split where objdump's listing starts a symbol; a function whose instruction lengths objdump and the
  *               decoder disagree on is counted and left out (that is the decoder's own test, cov_x86_objdump)
  *
- * THE LEADER DEFINITION is the lib's (cfg_isa.c): block starts are the entry, a local branch target and the
- * instruction after ret / iret / ud2 / jmp / a local conditional branch; a conditional branch out of the function
- * is no block end; an indirect jump is an exit. Compared: block count, reachable count, edge count, and for every
- * block its start address and the start addresses of its successors.
+ * THE LEADER DEFINITION is the WALK's (E19, 2026-12-08: the graph is the walk's blocks, cfg_kit.h ck_walk_cfg; kgenome_cfg_build is
+ * deleted): only instructions a path from the entry reaches are read (owner D3); block starts are the entry, a reached branch's or a
+ * reached call's local target and the instruction after ret / iret / ud2 / hlt / int3 / jmp / any conditional branch (one out of the
+ * function is a conditional exit, the fall-through its one edge); an indirect jump is an exit. Compared: block count, reachable count,
+ * edge count, and for every block its start address and the start addresses of its successors.
  *
  * Skipped, visibly, when objdump is not installed.
  */
@@ -60,7 +61,7 @@ static void split_text(const char *text, char *m, size_t mcap, char *opd, size_t
 	snprintf(opd, ocap, "%s", p);
 }
 
-enum { C_NONE, C_EXIT, C_JUMP, C_COND };
+enum { C_NONE, C_EXIT, C_JUMP, C_COND, C_CALL };
 
 static int class_of_mnemonic(const char *m, const char *opd)
 {
@@ -70,6 +71,10 @@ static int class_of_mnemonic(const char *m, const char *opd)
 
 	if (!strncmp(m, "ret", 3) || !strncmp(m, "lret", 4) || !strncmp(m, "iret", 4) || !strcmp(m, "ud2") || !strcmp(m, "ud1") || !strcmp(m, "ud0"))
 		return C_EXIT;
+	if (!strcmp(m, "hlt") || !strcmp(m, "int3"))
+		return C_EXIT;          /* the walk ends a path at a trap (cfg_obj.c run(); defect E19-TRAP-MID: mid-body too) */
+	if (!strncmp(m, "call", 4))
+		return direct ? C_CALL : C_NONE;
 	if (!strcmp(m, "jmp"))
 		return direct ? C_JUMP : C_EXIT;
 	if (!strcmp(m, "ljmp") || !strcmp(m, "jmpf"))
@@ -93,33 +98,46 @@ static int find_addr(const struct oi *v, uint32_t n, uint64_t a)
 	return lo < n && v[lo].addr == a ? (int)lo : -1;
 }
 
-/* The oracle graph from the listing. */
+/* The oracle graph from the listing, by the walk's rule (the header). */
 static void oracle(const struct oi *v, uint32_t n, struct oc *o)
 {
-	uint8_t *lead = calloc(n + 1u, 1);
+	uint8_t *lead = calloc(n + 1u, 1), *seen = calloc(n + 1u, 1);
 	int *tj = malloc((size_t)(n + 1u) * sizeof *tj);
 	uint8_t *cls = calloc(n + 1u, 1);
-	uint32_t i, *blk = malloc((size_t)(n + 1u) * sizeof *blk), b, stk[4096], sp = 0;
+	uint32_t i, *blk = malloc((size_t)(n + 1u) * sizeof *blk), b, *stk = malloc((size_t)(n + 1u) * sizeof *stk), sp = 0;
 
 	memset(o, 0, sizeof *o);
 	for (i = 0; i < n; i++) {
 		tj[i] = -1;
 		cls[i] = (uint8_t)class_of_mnemonic(v[i].m, v[i].opd);
-		if (cls[i] == C_JUMP || cls[i] == C_COND) {
+		if (cls[i] == C_JUMP || cls[i] == C_COND || cls[i] == C_CALL) {
 			tj[i] = find_addr(v, n, strtoull(v[i].opd, NULL, 16));
-			if (tj[i] < 0)
-				cls[i] = cls[i] == C_JUMP ? C_EXIT : C_NONE;
+			if (tj[i] < 0 && cls[i] == C_JUMP)
+				cls[i] = C_EXIT;
+		}
+	}
+	/* what a path from the entry reaches: a call's local target is entered too (a callee is cut as the walk cuts it) */
+	stk[sp++] = 0;
+	while (sp) {
+		for (i = stk[--sp]; i < n && !seen[i]; i++) {
+			seen[i] = 1;
+			if (tj[i] >= 0 && !seen[tj[i]])
+				stk[sp++] = (uint32_t)tj[i];
+			if (cls[i] == C_EXIT || cls[i] == C_JUMP)
+				break;
 		}
 	}
 	lead[0] = 1;
 	for (i = 0; i < n; i++) {
-		if (cls[i] != C_NONE && i + 1u < n)
+		if (!seen[i])
+			continue;
+		if ((cls[i] == C_EXIT || cls[i] == C_JUMP || cls[i] == C_COND) && i + 1u < n)
 			lead[i + 1u] = 1;
-		if (tj[i] >= 0 && (cls[i] == C_JUMP || cls[i] == C_COND))
+		if (tj[i] >= 0)
 			lead[tj[i]] = 1;
 	}
 	for (i = 0; i < n; i++) {
-		if (lead[i]) {
+		if (seen[i] && lead[i]) {
 			if (o->nb >= 4096) { o->nb = 4097; break; }
 			o->start[o->nb++] = v[i].addr;
 		}
@@ -128,15 +146,21 @@ static void oracle(const struct oi *v, uint32_t n, struct oc *o)
 	if (o->nb > 4096)
 		goto out;
 	for (b = 0; b < o->nb; b++) {
-		const uint32_t first = (uint32_t)find_addr(v, n, o->start[b]);
-		const uint32_t end = b + 1u < o->nb ? (uint32_t)find_addr(v, n, o->start[b + 1u]) : n;
-		const uint32_t t = end - 1u;
-		const uint64_t next = b + 1u < o->nb ? o->start[b + 1u] : 0;
+		uint32_t t = (uint32_t)find_addr(v, n, o->start[b]);
+		uint64_t next;
 
-		(void)first;
+		while (t + 1u < n && seen[t + 1u] && !lead[t + 1u])
+			t++;
+		next = t + 1u < n && seen[t + 1u] ? v[t + 1u].addr : 0;
 		o->term[b] = KGENOME_CFG_T_FALL;
 		switch (cls[t]) {
-		case C_COND: o->term[b] = KGENOME_CFG_T_COND; o->succ[b][0] = o->start[blk[tj[t]]]; o->succ[b][1] = next; break;
+		case C_COND:
+			if (tj[t] < 0) {
+				o->succ[b][0] = next;   /* a conditional exit: the fall-through is the one edge */
+				break;
+			}
+			o->term[b] = KGENOME_CFG_T_COND; o->succ[b][0] = o->start[blk[tj[t]]]; o->succ[b][1] = next;
+			break;
 		case C_JUMP: o->term[b] = KGENOME_CFG_T_JUMP; o->succ[b][0] = o->start[blk[tj[t]]]; break;
 		case C_EXIT: o->term[b] = KGENOME_CFG_T_EXIT; break;
 		default: o->succ[b][0] = next; break;
@@ -165,7 +189,7 @@ static void oracle(const struct oi *v, uint32_t n, struct oc *o)
 	for (b = 0; b < o->nb; b++)
 		o->n_blk += o->reach[b];
 out:
-	free(lead); free(tj); free(cls); free(blk);
+	free(lead); free(seen); free(tj); free(cls); free(blk); free(stk);
 }
 
 /* Compare the lib's graph of `in` (the lib's own decode) with the oracle's. Returns 1 when equal. */
@@ -219,25 +243,35 @@ static int lib_decode(const struct oi *v, uint32_t n, unsigned arch, struct kgen
 static int compare_function(const struct oi *v, uint32_t n, unsigned arch, char *why, size_t cap)
 {
 	struct kgenome_cell_insn *in = malloc((size_t)n * sizeof *in);
-	struct kgenome_cfg_req rq;
+	uint8_t *buf;
+	struct ck_walk w;
 	struct kgenome_cfg g;
 	struct oc *o = malloc(sizeof *o);
+	uint32_t i, len = 0;
 	int rc;
 
 	if (!lib_decode(v, n, arch, in)) {
 		free(in); free(o);
 		return -1;      /* the decoder and objdump disagree about where an instruction ends: not this test's finding */
 	}
-	memset(&rq, 0, sizeof rq);
-	rq.in = in; rq.n_in = n; rq.arch = arch; rq.va_lo = v[0].addr; rq.va_hi = v[n - 1u].addr + v[n - 1u].n;
-	if (kgenome_cfg_build(&rq, &g) != KGENOME_OK) {
+	for (i = 0; i < n; i++)
+		len += v[i].n;
+	buf = malloc(len ? len : 1u);
+	for (i = 0, len = 0; i < n; i++) {
+		memcpy(buf + len, v[i].b, v[i].n);
+		len += v[i].n;
+	}
+	/* the function's bytes walked from its first instruction (E19: was kgenome_cfg_build over the decoded listing) */
+	if (ck_walk_cfg(arch, 0, buf, len, v[0].addr, 0, &w, &g) != KGENOME_OK) {
 		snprintf(why, cap, "build failed");
 		rc = 0;
 	} else {
 		oracle(v, n, o);
-		rc = o->nb <= 4096 ? same(&g, in, o, why, cap) : -1;
+		rc = o->nb <= 4096 ? same(&g, w.in, o, why, cap) : -1;
 	}
 	kgenome_cfg_free(&g, NULL);
+	ck_walk_free(&w);
+	free(buf);
 	free(in);
 	free(o);
 	return rc;
@@ -265,6 +299,7 @@ static void generated(void)
 			uint32_t n = 0;
 
 			prog_random(&ISAS[K[k].isa], &rg, 6u + crng_below(&rg, 50), &p);
+			prog_calls_out(&ISAS[K[k].isa], &p);    /* (E19) a callee is another function: whether it returns is the walk's proof, not this oracle's */
 			if (!blob_make(&ISAS[K[k].isa], &p, 0x400000u, &x)) { prog_free(&p); continue; }
 			fd = memfd_create("kofeng-cfg", 0);
 			if (fd < 0 || write(fd, x.b, x.len) != (ssize_t)x.len) {

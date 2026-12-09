@@ -40,7 +40,10 @@ struct kgenome_fntab_derived {
 	struct kgenome_ledger *lg;      /* the ledger of the walk the blocks are (NULL: none): the derivation's working arrays are charged to it while they live */
 };
 
-/* The functions of the walk's blocks (fntab_derive.c). Nothing is decoded. */
+/* The owner of every block of the walk (kgenome_cfg_obj_block.fn, fn_made / fn_status / fn_over; fntab_derive.c), made once by the walk. Nothing is decoded; the
+ * working arrays are charged to `lg` (NULL: none) while they live. */
+void kgenome_fntab_blocks_own(struct kgenome_cfg_obj *g, struct kgenome_ledger *lg);
+/* The functions of the walk's blocks (fntab_derive.c), read from the owners kgenome_fntab_blocks_own wrote. Nothing is decoded. */
 void kgenome_fntab_blocks_derive(const struct kgenome_cfg_obj *g, struct kgenome_fntab_derived *d);
 
 /* THE TABLE OF THE WALK (fntab_build_walk.c): the tier-1 walk's blocks; every ELF and every x86 / x64 PE, one row each (owner 2026-11-30). */

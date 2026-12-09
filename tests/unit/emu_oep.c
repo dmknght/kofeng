@@ -176,12 +176,15 @@ static enum kgenome_emu_stop run(unsigned long dst, enum how how, unsigned plen,
 	}
 	{
 		struct kgenome_budget bud = { .max_insn = BUDGET };
+		struct kgenome_pe_imptab imp;
 
+		/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+		kgenome_pe_imptab_build_led(kof_buf_make(f, len), info, &imp, NULL);
 		e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 				.file = f,
 				.n = len,
 				.info = info,
-				.imports = NULL,
+				.imports = &imp,
 				.bud = &bud,
 				.idle = 0,
 				.hand_back = 0,
@@ -191,6 +194,7 @@ static enum kgenome_emu_stop run(unsigned long dst, enum how how, unsigned plen,
 				.decl = NULL,
 				.rep = &rep,
 			});
+		kgenome_pe_imptab_free(&imp);
 	}
 	if (!e) {
 		ck(0, rep.refused ? kgenome_emu_unp_refused_name(rep.refused) : "no image");
@@ -229,12 +233,15 @@ static void resolves(void)
 	    info->valid)
 	{
 		struct kgenome_budget bud = { .max_insn = 1000 };
+		struct kgenome_pe_imptab imp;
 
+		/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
+		kgenome_pe_imptab_build_led(kof_buf_make(f, len), info, &imp, NULL);
 		e = kgenome_emu_unp_run_pe(&(const struct kgenome_emu_unp_pe_req){
 				.file = f,
 				.n = len,
 				.info = info,
-				.imports = NULL,
+				.imports = &imp,
 				.bud = &bud,
 				.idle = 0,
 				.hand_back = 0,
@@ -244,6 +251,7 @@ static void resolves(void)
 				.decl = NULL,
 				.rep = &rep,
 			});
+		kgenome_pe_imptab_free(&imp);
 	}
 	if (!e) {
 		ck(0, "no machine to resolve against");

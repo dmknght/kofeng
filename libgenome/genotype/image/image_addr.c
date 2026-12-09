@@ -33,6 +33,14 @@ uint64_t kgenome_image_off_to_addr(const struct kgenome_obj *obj, uint64_t off)
 int kgenome_image_seg_at(const struct kgenome_obj *obj, uint64_t off,
 			 struct kgenome_image_seg *out)
 {
+	/* A PAYLOAD WITH NO FORMAT is code from its first byte, and its addresses are its offsets (E15): the walk of a raw payload (E14) asked this and
+	 * the next function, had KGENOME_BROKEN for every target and descended no branch (code_notes t_request: jnz, call unresolved). */
+	if (obj && obj->format == KGENOME_FMT_NONE) {
+		out->lo = 0;
+		out->hi = (uint64_t)-1;
+		out->delta = 0;
+		return 1;
+	}
 	if (!obj || !obj->file_header)
 		return 0;
 	if (obj->format == KGENOME_FMT_PE) {
@@ -64,6 +72,8 @@ int kgenome_image_seg_at(const struct kgenome_obj *obj, uint64_t off,
 
 uint64_t kgenome_image_addr_to_off(const struct kgenome_obj *obj, uint64_t addr)
 {
+	if (obj && obj->format == KGENOME_FMT_NONE)
+		return addr;            /* (see kgenome_image_seg_at) */
 	if (!obj || !obj->file_header)
 		return KGENOME_BROKEN;
 	if (obj->format == KGENOME_FMT_PE) {

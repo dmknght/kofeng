@@ -215,6 +215,9 @@ static int is_b64(unsigned c)
  * characters of an alphabet and none begins with a backslash and an `x` - so a text kind skips
  * the plain check and the key. Anything else is EK_PLAIN, and the caller goes on to the chain and the key.
  */
+/* KNOWN DEFECT PIPE-10 (2026-12-06, R) [sev L]: embed_gate recognises escape/hex/base64 text and decode_text decodes it, beside the normaliser's layered decode
+ * (kof_exe_decode_ex): two gates over the same kuncoat codings. Trigger: encoded text in a PE/ELF data section. Effect: two decisions for one text.
+ * Reproducer: none (read). Fix: one decode step, asked by both. */
 static void embed_gate(kof_buf v, struct embed_gate *g)
 {
 	unsigned i, hex = 1, b64 = 1;
@@ -469,7 +472,7 @@ uint32_t kof_objtree_embedded(const struct kof_obj_ctx *ctx, const struct kof_sc
 	struct kgenome_embed_span *spans = NULL;
 	struct kgenome_embed_req rq;
 	struct kgenome_embed_res rs;
-	struct kgenome_obj obj;
+	const struct kgenome_obj *obj;
 	struct embedder em;
 	struct accepted *av;
 	uint64_t bytes, covered = 0, spans_charged = 0, i, r;
@@ -479,11 +482,11 @@ uint32_t kof_objtree_embedded(const struct kof_obj_ctx *ctx, const struct kof_sc
 
 	if (!sc || !kof_objtree_may_open(opt) || !oc_can_produce(sc))
 		return 0;
-	if (ctx->format != KOF_FMT_ELF && ctx->format != KOF_FMT_PE)
+	if (!sx_routine_of(ctx->format))
 		return 0;
 	if (!ctx->file_header)
 		return 0;
-	if (ctx->format == KOF_FMT_ELF ? !kof_elf(ctx)->valid : !kof_pe(ctx)->valid)
+	if (!sx_routine_of(ctx->format)->valid(ctx))
 		return 0;
 	/* A view is not opened, only matched: what it holds was found in the object it came from. */
 	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE)
@@ -496,8 +499,8 @@ uint32_t kof_objtree_embedded(const struct kof_obj_ctx *ctx, const struct kof_sc
 	em.file = file;
 	em.acc = (struct tab){ sc, NULL, 0, 0, 0, sizeof(struct accepted) };
 	em.scr.t = (struct tab){ sc, NULL, 0, 0, 0, 1 };
-	kof_genome_obj(ctx, &obj);
-	nspan = data_spans(sc, &obj, file, &spans, &bytes, &spans_charged);
+	obj = &(ctx)->obj;
+	nspan = data_spans(sc, obj, file, &spans, &bytes, &spans_charged);
 	if (!nspan || !bytes) {
 		KOF_TRACE("[tree] embed: no data span to search, nothing to offer\n");
 		goto out;
@@ -510,7 +513,7 @@ uint32_t kof_objtree_embedded(const struct kof_obj_ctx *ctx, const struct kof_sc
 	KOF_TRACE("[tree] embed: %u data span(s), %llu byte(s), work allowance=%llu\n", (unsigned)nspan,
 		  (unsigned long long)bytes, (unsigned long long)em.work);
 	memset(&rq, 0, sizeof rq);
-	rq.obj = &obj;
+	rq.obj = obj;
 	rq.file = file;
 	rq.data = spans;
 	rq.n_data = nspan;

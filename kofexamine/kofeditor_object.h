@@ -216,6 +216,8 @@ struct object {
 	 */
 	struct kgenome_func_set     funcs;
 	uint8_t                 funcs_done;
+	/* The walk the functions were made with (mtn_funcs, once, on request): THE HOLDER of a hashed piece (kof_unit_name). NULL for a script and a view. */
+	struct kgenome_diag_walk   *walk;
 	/* What Analysis > Analyze disassembly found: labels and comments by file offset, from the engine (kof_codenotes_build). Empty until asked. */
 	struct kof_codenotes        notes;
 	uint8_t                 notes_done;

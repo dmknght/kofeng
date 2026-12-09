@@ -730,6 +730,8 @@ static int walk_imports(const struct meta_src *s, meta_fn fn, void *user)
 	return cut;
 }
 
+/* KNOWN DEFECT PIPE-4 (2026-12-06, R) [sev L]: meta_walk walks the PE exports again through kgenome_pe_exports; do_exports (pe_sym.c) already walked them into the symbol block.
+ * Trigger: a metadata leaf on exports. Effect: two walks of one table. Reproducer: none (read). Fix: read the object's one export carrier. */
 static int meta_walk(const struct meta_src *s, unsigned group, const char *sel, int all, int entries, meta_fn fn, void *user)
 {
 	const struct kgenome_elf_info *ei = s->ei;
