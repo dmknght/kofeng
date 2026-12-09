@@ -235,6 +235,12 @@ uint32_t sx_norm_syms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint8_t *
 int sx_prefilter(const struct kof_module *m, const struct kof_obj_ctx *ctx,
 		      uint32_t present, struct kof_stats *st,      struct kof_result *out);
 void sx_need_multi(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
+/* A string identified and decoded is declared: minhash (when long enough) then the pattern search; not kept (scan_feed.c). */
+void sx_string_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n);
+/* Who reads a declared string (scan_feed.c): a STRING similarity block, a STRING pattern table; 0 when none. */
+#define SX_STRING_BLOCKS   1u
+#define SX_STRING_PATTERNS 2u
+unsigned sx_string_readers(const struct kof_scanner *sc);
 void sx_need_mutation(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
 int sx_script_forms(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		    const struct kof_scan_option *opt, uint32_t pdepth);

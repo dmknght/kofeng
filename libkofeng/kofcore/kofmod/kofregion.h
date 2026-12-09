@@ -142,6 +142,14 @@
  */
 #define KOF_SCAN_EMBEDDED (1u << 29)
 
+/*
+ * A STRING THE CODE NAMES, declared to the engine once it is identified and decoded (sx_string_declare, scan_feed.c), and not kept:
+ * an overlay like the symbol halves (its bytes are a value the engine made, not a region of the file), searched by the pattern tables
+ * and the similarity blocks that name it at the moment it is declared. Bit 28: owner 2026-12-06 (Q25) "mặc định 28 ... tạm thời như
+ * vậy" - chosen for now, to be optimised later from real use. No pack names it yet.
+ */
+#define KOF_SCAN_STRING (1u << 28)
+
 /* KNOWN DEFECT PIPE-15A (2026-12-06, M) [sev L]: the comment above KOF_SCAN_SYM_IMP says the highest format region bit is 9 (PDF); LNK uses bit 16 (lnk.h).
  * Trigger: reading it to pick a bit. Effect: a wrong free range. Reproducer: grep -n '1u << 16' libkofeng/analyzers/parsers. Fix: say 16, or the rule to find it. */
 #define KOF_SCAN_SYM_IMP (1u << 30)

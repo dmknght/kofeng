@@ -154,6 +154,7 @@ UNIT_LIBS_imptab_one_owner := -Wl,--wrap=kgenome_pe_imptab_build -Wl,--wrap=kgen
 UNIT_LIBS_tables_once := -Wl,--wrap=kgenome_elf_symbol_at
 # step_order plays a step-2 reader at the first row of the unpack call (sx_open_step) and orders the import set against the walk (fix_pipe 8b)
 UNIT_LIBS_step_order := -Wl,--wrap=sx_open_step -Wl,--wrap=kgenome_impsearch_make -Wl,--wrap=kgenome_diag_walk_new
+UNIT_LIBS_string_declare := -Wl,--wrap=sx_string_declare
 # walk_tables_demand makes the walk at DETECT, before the forms are answered (oc_diag_forms) and a diagnose is asked (E2b)
 UNIT_LIBS_walk_tables_demand := -Wl,--wrap=oc_diag_forms
 # reltab_one_owner counts every build of an ELF relocation table by wrapping the two builders (PIPE-6: the diagnose scan builds no CODE table of its own)

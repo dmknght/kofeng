@@ -10,6 +10,7 @@
 
 #include "scan_types.h"
 #include "../detectors/linkage/kofmeta.h"
+#include <celllysis/strings.h>
 
 /*
  * sc->obj.sym
@@ -148,6 +149,13 @@ struct kof_scan_obj_diag {
 	 * is made, read by every module that asks (c_data_xref keeps the latch).
 	 */
 	struct kgenome_xref *use;
+	/*
+	 * THE STRINGS THE CODE NAMES, read by an observer of the walk's one decode (oc_walk registers it; celllysis/strings.h): its state and its
+	 * callbacks, whose user is the object's context. A string it identifies is declared at once (sx_string_declare) and not kept: what lives
+	 * here is the observer's own fixed state (one stack run's window), never a list of strings. Per object, wiped with it.
+	 */
+	struct kgenome_strings strs;
+	struct kgenome_strings_cb strs_cb;
 	/* THE ENTROPY OF EACH OF THE OBJECT'S SECTIONS AND SEGMENTS, made the first time a metadata query asks for one and read by every
 	 * query after (kof_meta_query, objctx_diag_form.c's meta_ask): once per object, wiped with it. */
 	struct kof_meta_cache meta;

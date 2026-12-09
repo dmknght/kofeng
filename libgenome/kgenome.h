@@ -88,6 +88,7 @@
 #include "celllysis/celllysis.h"
 #include "celllysis/nucleo.h"
 #include "celllysis/xref.h"
+#include "celllysis/strings.h"
 #include "celllysis/range_facts.h"
 #include "celllysis/trueline.h"
 #include "celllysis/mutation.h"

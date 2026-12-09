@@ -812,6 +812,14 @@ static void open_finish(struct kof_pipeline *p)
  * is a carve: the host is still the subject (see KOF_ANALYZE_CARVE). */
 static void st_embed(struct kof_pipeline *p)
 {
+	/* THE WALK FIRST (owner 2026-12-09: "pipeline đang là walk rồi lấy được data/string call -> phần này đưa vào các phân tích như shellcode,
+	 * sniff, norm"): when something reads a declared string (sx_string_readers), the walk of a described binary is made here, before the sniff
+	 * (this row) and the norm (NORMZ); asking for the function table is what makes it (oc_funcs, latched: a walk made earlier is not made again).
+	 * When nothing reads one, the walk stays on demand (owner 2026-12-06; tests/unit/diag_gate.c view_functions: the shipped pack makes no walk
+	 * nothing reads). The strings its observer identified were declared as they were read; the run it still holds is declared now. */
+	if (sx_routine_of(p->ctx.format) && sx_string_readers(p->sc))
+		(void)oc_funcs(&p->ctx);
+	oc_strings_end(p->sc);
 	(void)kof_objtree_embedded(&p->ctx, p->opt);   /* counted where each is pushed, by its level */
 }
 
@@ -1038,6 +1046,8 @@ void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 	p.inherit_predict = inherit_predict;
 	p.as_fmt = as_fmt;
 	sx_pipeline_run(&p);
+	/* A walk made on an object whose chain stopped before EMBED (a diagnose of DETECT made it) still ends here: its last string is declared. */
+	oc_strings_end(sc);
 	/* The walk's trace is a decode cache whose last reader is this object's pipeline (REPORT included): given back here, before the
 	 * product moves (RP-O1, fixed 2026-12-01: it was dropped in NORMZ, before the walk existed on an object whose first walk reader is the
 	 * analysis, so it stayed to the next object; and a reader after that trim walked the object again, RP-O2). */

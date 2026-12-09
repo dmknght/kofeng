@@ -517,6 +517,7 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct ko
 		oc_walk_routes(sc, ctx, sc_relocs(sc, ctx));     /* E22 (S4): the routes that run while the walk is made (objctx_diag_route.c) */
 		if (sx_routine_of(ctx->format) && sx_routine_of(ctx->format)->walk_observe)
 			sx_routine_of(ctx->format)->walk_observe(sc, ctx);
+		oc_strings_register(sc, ctx);
 	}
 	if (!sc->obj.diag.walk_in_scan)
 		walk_allow(sc, oc_scan_room(sc));

@@ -637,6 +637,35 @@ void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t
 #endif /* DISABLED by the owner 2026-11-15 (CFG) */
 }
 
+/* What the matcher's state may take is what the object's ledger has left on top of what it already holds for this object (the feed, a declared string). */
+static void mutation_room(struct kof_scanner *sc)
+{
+	kof_mutation_limit(&sc->mutation, kof_mutation_held(&sc->mutation) + oc_scan_room(sc));
+}
+
+/* The state a feed or a declared string grew is the object's: charged to the ledger the way a produced
+ * buffer is, and given back when the next object begins (scan_pipeline.c). */
+static void mutation_charge(struct kof_scanner *sc)
+{
+	uint64_t held = kof_mutation_held(&sc->mutation);
+
+	if (held > sc->mutation.ledgered) {
+		scan_charge(sc, held - sc->mutation.ledgered);
+		sc->mutation.ledgered = held;
+	}
+}
+
+/* What the table of found markers grew to is the object's, like any produced buffer (the region sweeps, a declared string's sweep). */
+static void pix_charge(struct kof_scanner *sc)
+{
+	uint64_t held = kofpix_ctx_held(&sc->match.pix);
+
+	if (held > sc->match.pix_ledgered) {
+		scan_charge(sc, held - sc->match.pix_ledgered);
+		sc->match.pix_ledgered = held;
+	}
+}
+
 void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 			   uint32_t present)
 {
@@ -667,7 +696,7 @@ void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		  (unsigned)kof_src_level_of(sc->cur.src), (unsigned long long)b.n);
 	/* What the matcher's state may take is what the object's ledger has left on top of
 	 * what it already holds for this object; it is charged below, once the feed has run. */
-	kof_mutation_limit(&sc->mutation, kof_mutation_held(&sc->mutation) + oc_scan_room(sc));
+	mutation_room(sc);
 	sx_feed_cut(sc, ctx, present, &cut);
 	sc->st.work_feeds++;
 	KOF_TRACE("[work] similarity feed #%llu of this scanner (objects so far %llu): the object's windows are hashed now\n",
@@ -679,8 +708,6 @@ void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 	{
 		struct kof_mutation_stat ms;
 
-		uint64_t held = kof_mutation_held(&sc->mutation);
-
 		kof_mutation_stat(&sc->mutation, &ms);
 		KOF_TRACE("[feed] matcher state: status %x, %u chunk(s), %u touched, %llu visit(s), %llu probe(s), %llu byte(s) held\n",
 			  (unsigned)ms.status, (unsigned)ms.n_chunks, (unsigned)ms.touched, (unsigned long long)ms.visits,
@@ -691,12 +718,7 @@ void sx_mutation_feed(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		sc->st.mutation_unsigned_objects = ms.life_unsigned_objects;
 		sc->st.mutation_dropped_objects = ms.life_dropped_objects;
 		sc->st.mutation_io_bytes = ms.life_io_bytes + ms.io_bytes;
-		/* The state the feed grew is the object's: charged to the ledger the way a produced
-		 * buffer is, and given back when the next object begins (scan_pipeline.c). */
-		if (held > sc->mutation.ledgered) {
-			scan_charge(sc, held - sc->mutation.ledgered);
-			sc->mutation.ledgered = held;
-		}
+		mutation_charge(sc);
 	}
 }
 
@@ -827,15 +849,7 @@ counted:;
 		}
 		swept |= bit;
 	}
-	/* What the table of found markers grew to is the object's, like any produced buffer. */
-	{
-		uint64_t held = kofpix_ctx_held(&sc->match.pix);
-
-		if (held > sc->match.pix_ledgered) {
-			scan_charge(sc, held - sc->match.pix_ledgered);
-			sc->match.pix_ledgered = held;
-		}
-	}
+	pix_charge(sc);
 
 	/*
 	 * Now the masks, from what the sweeps found.
@@ -898,4 +912,62 @@ void sx_need_mutation(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 		  (unsigned)sc->cur.present);
 	sc->obj.latch[KOF_OL_MUTATION] = 1;
 	sx_mutation_feed(sc, ctx, sc->cur.present);
+}
+
+/*
+ * A STRING IS DECLARED TO THE ENGINE: the one API (owner 2026-12-09, "Với việc xác định string và decode/norm xong thì gọi api engine khai báo
+ * string. String này sẽ có 2 việc ... tính xong không giữ string"; the order, owner's correction the same day: "1. nếu size đủ ngưỡng thì tính
+ * minhash và so trước 2. sau đó thì pattern matching"). `p`/`n` is the string as identified and decoded; it is the caller's and is read only
+ * during this call: nothing here copies it or points at it after the return (what stays is what the matchers already keep per object - the
+ * blocks' counts and the found markers' bits - charged to the object's ledger).
+ *
+ *   1. the minhash, when the string is long enough to be scored: a sketch of fewer than KGENOME_MUTATION_MIN_HASH windows of
+ *      KGENOME_MUTATION_NG bytes is below the floor a block is scored at (mutation_window.h); credited to the blocks of the STRING overlay
+ *      (kof_mutation_unit), and only when a block of it is loaded (kof_mutation_set_asks: nothing to compare with otherwise).
+ *   2. the pattern search, every string: the pattern tables of the STRING overlay swept over it (kofpix_sweep). The object's own sweep is
+ *      made first (sx_need_multi): it begins the table of found markers, which would otherwise forget what a string found before it.
+ */
+/* WHO READS A DECLARED STRING: SX_STRING_BLOCKS when a similarity block of the STRING overlay is loaded, SX_STRING_PATTERNS when a pattern table
+ * of it is; 0 when nothing would read one (then the walk is not made for the strings' sake: owner 2026-12-06, the walk on demand). */
+unsigned sx_string_readers(const struct kof_scanner *sc)
+{
+	unsigned r = 0;
+
+	if (sx_mutation_loaded(sc) && kof_mutation_set_asks(sc->mutation.set, KOF_SCAN_STRING))
+		r |= SX_STRING_BLOCKS;
+	if ((sc->eng->pix_regions & KOF_SCAN_STRING) && sc->match.live && sc->match.pix_ready)
+		r |= SX_STRING_PATTERNS;
+	return r;
+}
+
+void sx_string_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
+{
+	const struct kof_engine *e = sc->eng;
+	const unsigned rd = sx_string_readers(sc);
+
+	if (!p || !n)
+		return;
+	/* MISSING(E40-M3): the side (author or static library) a string is credited to; the owner has not said. USER is passed. */
+	if (n + 1u >= (uint64_t)KGENOME_MUTATION_NG + KGENOME_MUTATION_MIN_HASH && (rd & SX_STRING_BLOCKS)) {
+		mutation_room(sc);
+		kof_mutation_unit(&sc->mutation, KOF_SCAN_STRING, KGENOME_MUTATION_SIDE_USER, p, n);
+		mutation_charge(sc);
+		/* MISSING(E40-M9): owner 2026-12-09 "nếu như mà minhash mà match rồi thì có thể không chạy pattern search nữa". kof_mutation_unit
+		 * answers nothing for one unit: its survivors wait in the matcher and are probed in batches (mtn_flush, mtn_settle, kofmutation.c), so
+		 * whether THIS string matched is not known here, and "matched" (a block credited at all, or a rule's percentage reached) is not said.
+		 * The pattern search is not skipped. */
+	}
+	if (rd & SX_STRING_PATTERNS) {
+		const struct kof_range ext = { 0, n };
+		struct kof_match_ctx ms;
+
+		sx_need_multi(sc, ctx);
+		memset(&ms, 0, sizeof ms);
+		ms.data = kof_buf_make(p, n);
+		sc->st.multi_bytes += kofpix_sweep(e->pix_set, &sc->match.pix, (uint32_t)__builtin_ctz(KOF_SCAN_STRING), &ms, &ext, 1u);
+		sc->st.multi_passes++;
+		if (sc->match.pix.last)
+			sc->st.multi_degraded++;
+		pix_charge(sc);
+	}
 }

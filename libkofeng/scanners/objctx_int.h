@@ -194,6 +194,9 @@ void oc_walk_routes(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const
 const uint8_t *oc_syms(const struct kof_obj_ctx *ctx, uint32_t *nbytes);
 /* The functions of the object, built once - see funcs.h. Never NULL. */
 const struct kgenome_func_set *oc_funcs(const struct kof_obj_ctx *ctx);
+/* The strings observer of the walk (objctx_strings.c): registered by oc_walk before the walk is made; at the walk's end it says the run it still holds. */
+void oc_strings_register(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
+void oc_strings_end(struct kof_scanner *sc);
 /* A script's islands (celllysis/script_islands.h), made with its function table on the first ask (objctx_diag.c); NULL for any other
  * object, or one whose islands the ledger could not hold. oc_script_islands_drop gives them back at the end of the object. */
 struct kgenome_script_islands;
