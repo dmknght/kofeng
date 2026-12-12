@@ -9,6 +9,7 @@
 #include <kofmod/elf.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_walk_sig.h>
+#include <genotype/image/funcs.h>
 
 #include "objctx_int.h"
 
@@ -121,8 +122,17 @@ unsigned oc_diag_run_of(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, i
 	}
 	if (sc->diag.explain || author)
 		run |= oc_diag_author_routes(ctx);
-	if (run & (KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_APIHASH))
-		run |= KGENOME_DIAG_RUN_LINEAGE;
+	/*
+	 * THE LINEAGE ROUTE IS NOT ASKED (owner, 2026-12-10: "the pipeline that uses lineage will be redesigned later"; switched off to measure the rest of
+	 * the pipeline). This is the ONE place the bit is added: oc_diag_run_bound, oc_walk_routes, the walk's table choice (kgenome_diag_walk_tables_for:
+	 * KGENOME_DIAG_WALK_T_CODEMAP follows the bit) and the scan's `funcs_cb` all read `run`, so nothing else has to change and no second switch exists.
+	 * What stays: the nodes (syscall and symbol routes), the walk, the diagnose gates. What goes with it: the links lineage proves between nodes
+	 * (kof_result.lineage keeps its nodes and has no inputs), so a diagnose whose tree needs a link between two nodes cannot bind. The library (the
+	 * stages, `kgenome_diag_run_lineage`, its tests under tests/lib/genome and tests/lineage_truth) is untouched. To restore, uncomment:
+	 *
+	 *	if (run & (KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL | KGENOME_DIAG_RUN_APIHASH))
+	 *		run |= KGENOME_DIAG_RUN_LINEAGE;
+	 */
 	return run;
 }
 
@@ -165,4 +175,59 @@ void oc_walk_routes(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const
 	r.budget.led_account_user = sc;
 	(void)kgenome_diag_walk_routes(sc->obj.diag.walk, &r);
 	free(keep);         /* (the walk keeps its own copy) */
+}
+
+/* THE HOST'S COLLECTOR (kof_scan_option.on_insn): the walk's one decode, forwarded as it is made. Nothing is kept here: the engine has no table of its own for it
+ * (the data-address map this replaced was read by a module slot no module calls, PIPE-17), and the host makes the one it wants. */
+static void host_insn_fwd(void *user, const struct kgenome_cell_insn *in, int path_start)
+{
+	struct kof_scanner *sc = user;
+
+	if (sc->obj.diag.host_insn)
+		sc->obj.diag.host_insn(in, path_start, sc->obj.diag.host_arch, sc->obj.diag.host_user);
+}
+
+/* The walk is made again: what the host collected for this object is of the walk that went. */
+static void host_insn_reset(void *user)
+{
+	struct kof_scanner *sc = user;
+
+	if (sc->obj.diag.host_reset)
+		sc->obj.diag.host_reset(sc->obj.diag.host_user);
+}
+
+void oc_walk_host(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	if (!sc->obj.diag.host_insn)
+		return;
+	sc->obj.diag.host_arch = (uint8_t)ctx->arch;
+	(void)kgenome_diag_walk_observe(sc->obj.diag.walk, &(const struct kgenome_diag_walk_obs){ host_insn_fwd, host_insn_reset, sc });
+}
+
+/* The condition is the one the engine's own map was read under (use_cut): the walk was not made over these bytes, or its function table did not come out whole.
+ * It does not make a walk: with none, the host is told "cut" and has been given nothing. */
+void oc_walk_host_done(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	int cut = 1;
+
+	if (!sc->obj.diag.host_done)
+		return;
+	if (sc->obj.diag.walk && kgenome_diag_walk_is_of(sc->obj.diag.walk, sc->match.m.data.p, sc->match.m.data.n)) {
+		const struct kgenome_func_set *fs = oc_funcs(ctx);
+
+		cut = !fs || fs->status == KGENOME_NOMEM || (fs->partial & KGENOME_FNTAB_P_DERIVE_CAP);
+	}
+	sc->obj.diag.host_done(cut, sc->obj.diag.host_user);
+}
+
+/*
+ * THE WALK'S CODEMAP AND TRANSFER TABLES, GIVEN BACK when the object's pipeline ends (owner 2026-12-10). Their readers are the diagnose scan's routes (the symbol and import
+ * routes read the transfers, the lineage the codemap) and the report, all inside this pipeline; the trace is trimmed after the function pass, these are not, because the
+ * analysis that follows it still reads them. A view adopts the parent's ANSWERS (objprod.c), not its tables. What the lib no longer holds is given back to the
+ * scanner's ceiling by the walk's ledger (its `account`).
+ */
+void oc_diag_tables_drop(struct kof_scanner *sc)
+{
+	if (sc->obj.diag.walk)
+		kgenome_diag_walk_tables_free(sc->obj.diag.walk);
 }

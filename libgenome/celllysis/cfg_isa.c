@@ -244,12 +244,18 @@ static int64_t sp_imm(const struct kgenome_cell_operand *dst, const struct kgeno
 }
 
 /* See cfg_private.h. */
+int kgenome_cfg_isa_sp_all(const struct kgenome_cfg_isa *isa)
+{
+	return isa->arch != KGENOME_ARCH_X86 && isa->arch != KGENOME_ARCH_X86_64;
+}
+
+/* See cfg_private.h. */
 enum kgenome_cfg_sp kgenome_cfg_isa_sp(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n)
 {
 	const struct kgenome_cell_operand *d = &in->o[0], *s = &in->o[1];
 	const int to_sp = in->n_op >= 1u && d->kind == KGENOME_CELL_O_REG && d->reg == KGENOME_CELL_REG_SP;
 
-	if (isa->arch != KGENOME_ARCH_X86 && isa->arch != KGENOME_ARCH_X86_64)
+	if (kgenome_cfg_isa_sp_all(isa))
 		return KGENOME_CFG_SP_UNKNOWN;
 	switch (in->op) {
 	case KGENOME_CELL_CALL:

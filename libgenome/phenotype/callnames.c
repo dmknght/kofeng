@@ -17,6 +17,7 @@
 #include "../genotype/image/elf_image.h"
 #include "../genotype/image/image_addr.h"
 #include "../genotype/image/pe_image.h"
+#include <kofdebug.h>
 
 struct cn_imp {
 	uint64_t slot;          /* the sort key: kof_cmp_u64 reads it from the start */
@@ -188,8 +189,10 @@ int kgenome_callnames_build(const struct kgenome_callnames_req *rq, struct kgeno
 		kgenome_cell_plt_ready(&c.plt, ei);
 	}
 	if (c.fail) {
-		if (out->status == KGENOME_OK || out->status == KGENOME_TRUNCATED)
+		if (out->status == KGENOME_OK || out->status == KGENOME_TRUNCATED) {
+			KOF_TRACE("[cut] %s:%d call names: a table was refused (ledger or memory): the names are partial\n", __FILE__, __LINE__);
 			out->status = KGENOME_OVER_BUDGET;
+		}
 		goto done;
 	}
 	if (c.n_imp) {

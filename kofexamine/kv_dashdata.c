@@ -525,9 +525,37 @@ static enum dash_tone obf_cell(const struct kof_obf_score *r, uint32_t alg, char
 }
 
 /*
+ * WHAT THE VIEWER KEEPS OF THE ENGINE'S RESULT for one object, value by value (struct obj_say), and the engine's obfuscation records,
+ * copied: both are lent for the callback and drawn long after. The ONE place it is done - the collector (kv_collect.c, on_object) and the
+ * test that lays objects out as the collector does call this, so there is no second list of what is kept. A copy of the records the
+ * allocator refused leaves o->obf NULL with say.obf_n kept, which the Overview says (dash_islands).
+ */
+void obj_keep_result(struct object *o, const struct kof_result *res)
+{
+	free(o->obf);
+	o->obf = NULL;
+	memset(&o->say, 0, sizeof o->say);
+	if (!res)
+		return;
+	o->say.stands_for_parent = res->stands_for_parent;
+	o->say.has_verdict = res->has_verdict;
+	o->say.opened_by_packer = res->opened_by_packer;
+	o->say.anomalies = res->anomalies;
+	if (res->has_verdict)
+		snprintf(o->say.verdict, sizeof o->say.verdict, "%s", res->verdict.name);
+	o->say.obf_n = res->obf.n;
+	o->say.obf_status = res->obf.status;
+	if (res->obf.v && res->obf.n) {
+		o->obf = malloc(res->obf.n * sizeof *o->obf);
+		if (o->obf)
+			memcpy(o->obf, res->obf.v, res->obf.n * sizeof *o->obf);
+	}
+}
+
+/*
  * THE ISLAND CHILDREN OF `ob`: the objects right under it in the walk-ordered list whose own record the engine marked KOF_OBF_ISLAND (an island
  * its evaluator carved, scored in its own pipeline: kof_result.obf). Nothing is derived here: the list's order is the tree's, the kind is the
- * engine's. Calls `fn` for each (and counts them); `lost` counts the children whose records the copy could not keep (heur.obf.n with no copy).
+ * engine's. Calls `fn` for each (and counts them); `lost` counts the children whose records the copy could not keep (say.obf_n with no copy).
  */
 static uint32_t isl_children(const struct view *v, const struct object *ob, uint32_t want, const struct object **hit, uint32_t *lost)
 {
@@ -540,14 +568,14 @@ static uint32_t isl_children(const struct view *v, const struct object *ob, uint
 	for (i = (uint32_t)(ob - v->obj) + 1u; i < v->n_obj && v->obj[i].depth > ob->depth; i++) {
 		const struct object *c = &v->obj[i];
 
-		if (c->depth != ob->depth + 1u || !c->heur.obf.n)
+		if (c->depth != ob->depth + 1u || !c->say.obf_n)
 			continue;
-		if (!c->heur.obf.v) {
+		if (!c->obf) {
 			if (lost)
 				(*lost)++;
 			continue;
 		}
-		if (c->heur.obf.v[0].kind != KOF_OBF_ISLAND)
+		if (c->obf[0].kind != KOF_OBF_ISLAND)
 			continue;
 		if (hit && n == want) {
 			*hit = c;
@@ -563,13 +591,13 @@ static const struct kof_obf_score *obf_row(const struct view *v, const struct ob
 {
 	const struct object *c = NULL;
 
-	if (ob->heur.obf.v && row < ob->heur.obf.n)
-		return &ob->heur.obf.v[row];
-	if (!ob->heur.obf.v && ob->heur.obf.n)
+	if (ob->obf && row < ob->say.obf_n)
+		return &ob->obf[row];
+	if (!ob->obf && ob->say.obf_n)
 		return NULL;
-	row -= ob->heur.obf.n;
+	row -= ob->say.obf_n;
 	(void)isl_children(v, ob, row, &c, NULL);
-	return c ? &c->heur.obf.v[0] : NULL;
+	return c ? &c->obf[0] : NULL;
 }
 
 void dash_islands(const struct view *v, const struct object *ob, struct dash_block *b)
@@ -579,12 +607,12 @@ void dash_islands(const struct view *v, const struct object *ob, struct dash_blo
 	block_begin(b, "Obfuscation score");
 	b->head_alone = 1;              /* the scores are the table under the heading (dash_islands_table), the file's row first */
 	(void)isl_children(v, ob, 0, NULL, &lost);
-	if (!ob->heur.obf.n)
+	if (!ob->say.obf_n)
 		span(row_new(b, "", DT_NONE), DT_DIM, "the engine reported no score for this object");
-	else if (!ob->heur.obf.v || lost)
+	else if (!ob->obf || lost)
 		span(row_new(b, "", DT_NONE), DT_BAD, "not enough memory");
-	else if (ob->heur.obf.status != KGENOME_OK)
-		span(row_new(b, "", DT_NONE), DT_WARN, "%s", kgenome_status_name((enum kgenome_status)ob->heur.obf.status));
+	else if (ob->say.obf_status != KGENOME_OK)
+		span(row_new(b, "", DT_NONE), DT_WARN, "%s", kgenome_status_name((enum kgenome_status)ob->say.obf_status));
 }
 
 void dash_islands_table(const struct view *v, const struct object *ob, struct dash_table *t)
@@ -595,7 +623,7 @@ void dash_islands_table(const struct view *v, const struct object *ob, struct da
 	uint32_t k;
 
 	memset(t, 0, sizeof *t);
-	if (!ob->heur.obf.v || !ob->heur.obf.n)
+	if (!ob->obf || !ob->say.obf_n)
 		return;                 /* no record: dash_islands' row says so */
 	t->n_col = DASH_ISL_COLS;
 	for (k = 0; k < DASH_ISL_COLS; k++) {
@@ -604,7 +632,7 @@ void dash_islands_table(const struct view *v, const struct object *ob, struct da
 	}
 	t->lead = 1;
 	/* the object's records, then one row per island child: every row is a record the engine made */
-	t->n_row = t->declared = ob->heur.obf.n + isl_children(v, ob, 0, NULL, NULL);
+	t->n_row = t->declared = ob->say.obf_n + isl_children(v, ob, 0, NULL, NULL);
 }
 
 void dash_islands_cell(const struct view *v, const struct object *ob, uint32_t row, char c[][DASH_CELL], enum dash_tone tone[DASH_ISL_COLS])
@@ -714,7 +742,7 @@ int dash_nucleo_status(const struct kof_result *r, char *out, size_t cap)
 /* KNOWN DEFECT SG-D1 (2026-11-17, R) [sev M]: dash_anomalies lists the viewer's own parse of the object's bytes (ob->fmt->anomalies(ob->info)), not the engine's word.
  * Trigger: a normalised view (run1's //0:norm). Effect: it shows SHOFF_PAST_EOF SEG_PAST_EOF SECTAB_MISSING, which the engine's view (the parent's description) does not hold.
  * Reproducer: tests/tui/golden/run1_norm_dash_overview.txt beside kof_result.anomalies of the view (tests/unit/diag_form_generate.c gate_draft).
- * Fix: list the bits of the kept result's word (ob->heur.anomalies, anomaly_fmt), as the gate's offer does (draft_gate_offer). */
+ * Fix: list the bits of the kept result's word (ob->say.anomalies, anomaly_fmt), as the gate's offer does (draft_gate_offer). */
 void dash_anomalies(const struct object *ob, struct dash_block *b)
 {
 	struct dash_row *r;
@@ -1408,6 +1436,7 @@ void dash_shell_load(const struct object *ob, struct dash_shell *S)
 	genome_of(ob, &g);
 	in.obj = &g;
 	in.file = ob->buf;
+	in.xmap = ob->xmap;
 	in.payload_va = ob->payload_at;
 	in.payload_len = ob->payload_len;
 	in.payload_bits = ob->payload_bits;

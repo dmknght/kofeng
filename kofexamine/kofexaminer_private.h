@@ -152,6 +152,10 @@ extern int kex_g_blocks;
 extern int kex_g_hashes;
 extern int kex_g_scfind;
 extern int kex_g_decl_level;
+/* The reference map of the object being examined, collected from the engine's walk while it was scanned (kofscfind_xmap): set by on_unpacked around the examine of an
+ * object the engine reported, NULL otherwise (the file itself is examined before the engine scans it, and without --db there is no engine: "not analysed"). */
+struct kofscfind_xmap;
+extern struct kofscfind_xmap *kex_g_xmap;
 extern const char *kex_g_root_path;
 
 #endif /* KOF_KOFEXAMINER_PRIVATE_H */

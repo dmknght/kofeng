@@ -5,7 +5,7 @@
  * A stage is a function over the object's kof_pipeline and a row in `pipeline` below;
  * the order of the rows is the order things happen to an object, and it is
  * stated here once and nowhere else. The chain rows (the opening steps and the
- * host's own NORMZ) are subject to the chain's stops - a child that came out, a
+ * host's own EMBED) are subject to the chain's stops - a child that came out, a
  * cancel - and the rows around them are not. Nothing a module says is a stop: the
  * verdict is read off every disease the object has.
  */
@@ -32,9 +32,9 @@
  * WHY A TABLE AND NOT THE THREE CALLS IT REPLACES.
  *
  * The rule "stop at the first step that yields" was already here, written out
- * by hand: the open stage, then a kids0 comparison, then sx_norm_emit under an if.
+ * by hand: the open stage, then a kids0 comparison, then the host's own step under an if.
  * Written that way it holds for exactly the two things that were wired up, and
- * the next step added has to re-derive it - which is how sx_norm_emit came to be
+ * the next step added has to re-derive it - which is how the normalised view (a step since removed, owner 2026-12-09) came to be
  * called BEFORE unpacking in its first version, and gave a UPX stub a view of
  * its own compressed payload. Here the rule is the loop, once, and a new step
  * is a row.
@@ -47,7 +47,8 @@
  * pass run before the first row's modules; its end (declared files, the
  * ciphertext check) runs once, wherever the stage stops.
  *
- * The last row is the host's own and has no modules: NORMZ is sx_norm_emit.
+ * The rows with no modules are the host's own (CONTENTS, EMBED, SIMILAR...). There is no whole-object normalised view any more (owner 2026-12-09): the strings and the data are
+ * normalised by their encoding where they are read (objctx_strings.c), and nothing copies the object.
  */
 
 /* FACTS, step 1: the per-object reset - nothing of the last object is visible - and what the caller said about the scan. */
@@ -72,6 +73,10 @@ static void facts_reset(struct kof_pipeline *p)
 	 */
 	sc->obj.diag.all = sc->diag.explain != 0;
 	sc->obj.reader = opt && opt->reader != 0;
+	sc->obj.diag.host_insn = opt ? opt->on_insn : NULL;
+	sc->obj.diag.host_reset = opt ? opt->on_insn_reset : NULL;
+	sc->obj.diag.host_done = opt ? opt->on_insn_done : NULL;
+	sc->obj.diag.host_user = opt ? opt->insn_user : NULL;
 
 	/*
 	 * How big the object is, before anything tries to sx_identify it.
@@ -175,8 +180,8 @@ static void facts_lang(struct kof_pipeline *p)
 /*
  * CONTENTS, STEP 2 OF A DESCRIBED BINARY (fix_pipe packages 8 and 8b; owner 2026-12-06, decided: "1. các info parse từ header -> ... đây là metadata
  * chung. Đây là bước 1 2. content lấy được từ section, segment nếu có. Ví dụ như bảng symbol và các cái liên quan 3. routine walk nếu bước 1 đủ căn
- * cứ để unpack thì đặt nó rồi gọi module unpack"). A row of its own, after the header (FACTS) and the unpack call (UNWRAP..CARVE), before EMBED,
- * NORMZ and everything that walks: the object's tables are gathered ONCE here and the readers made from them (oc_contents: the tables, the import
+ * cứ để unpack thì đặt nó rồi gọi module unpack"). A row of its own, after the header (FACTS) and the unpack call (UNWRAP..CARVE), before EMBED
+ * and everything that walks: the object's tables are gathered ONCE here and the readers made from them (oc_contents: the tables, the import
  * set, the library spans; each the routine's, by format). Not a chain row: an opened object gets it too (the library spans' cut is a limit the
  * object reports). Measured before the move (fix_pipe/one/c2run, scratch counters): no stage before EMBED read the import set or the library
  * spans. What reads step 2's products earlier asks the same latches and is marked TODO(owner) where it reads: the symbol block (oc_syms_build),
@@ -606,8 +611,6 @@ static int obj_encrypted(const struct kof_scanner *sc)
 static void st_verdict(struct kof_pipeline *p)
 {
 	sx_verdict_make(p->sc, &p->ctx, p->out);
-	/* Decrypted ranges a module declared and no view carried are evidence lost: said before the limit is read. */
-	sx_norm_patch_end(p->sc);
 	/* A bound cut this object's evidence (oc_scan_limit): the result says so, over
 	 * no earlier reason - and a clean answer is not given for it. */
 	/* what the diagnose scan's node table refused or dropped, by class (kgenome_diag_nodes_keep): on the result, never silent */
@@ -756,6 +759,7 @@ static void st_report(struct kof_pipeline *p)
 	struct kof_scanner *sc = p->sc;
 	uint32_t n, i, k = 0;
 
+	oc_walk_host_done(sc, &p->ctx);
 	if (!sc->diag.explain)
 		return;
 	n = kof_scan_diag_count(&p->ctx);
@@ -814,18 +818,27 @@ static void st_embed(struct kof_pipeline *p)
 {
 	/* THE WALK FIRST (owner 2026-12-09: "pipeline đang là walk rồi lấy được data/string call -> phần này đưa vào các phân tích như shellcode,
 	 * sniff, norm"): when something reads a declared string (sx_string_readers), the walk of a described binary is made here, before the sniff
-	 * (this row) and the norm (NORMZ); asking for the function table is what makes it (oc_funcs, latched: a walk made earlier is not made again).
+	 * (this row); asking for the function table is what makes it (oc_funcs, latched: a walk made earlier is not made again).
 	 * When nothing reads one, the walk stays on demand (owner 2026-12-06; tests/unit/diag_gate.c view_functions: the shipped pack makes no walk
 	 * nothing reads). The strings its observer identified were declared as they were read; the run it still holds is declared now. */
-	if (sx_routine_of(p->ctx.format) && sx_string_readers(p->sc))
+	if (sx_routine_of(p->ctx.format) && sx_string_readers(p->sc)) {
 		(void)oc_funcs(&p->ctx);
+		/* THE ONE PASS OVER THE FUNCTIONS (owner 2026-12-10): the similarity feed signs each function (CFG) and, after each, declares the strings its instructions named first
+		 * (oc_strings_function); what no function named is declared by oc_strings_end below. Asked here, and not at the first module that asks for a count, so that the
+		 * pattern results a module reads are complete. Without a similarity set there is no function pass to ride: the strings are declared together below. */
+		if (sx_mutation_loaded(p->sc))
+			sx_need_mutation(p->sc, &p->ctx);
+	}
+	oc_strings_patches(p->sc, &p->ctx);
+	/* KNOWN DEFECT PIPE-NO-FUNCTION-PASS (2026-12-10, R) [sev L]: with no similarity set (sx_mutation_loaded is false) there is no feed to ride, so every datum is read here together and not function by function.
+	 * Trigger: a database whose only string reader is a pattern table. Effect: the string buffer is reused as before, but the places table (72 bytes a place) lives until here.
+	 * Reproducer: none (read). Fix: a function loop of the engine's own, shared with the feed, when the feed is not loaded. Checklist row PIPE-17c. */
 	oc_strings_end(p->sc);
+	/* THE DISASM IS NOT KEPT AFTER THE FUNCTION PASS (owner 2026-12-10): every function has been signed and its strings declared; the trace is given back here (kgenome_diag_walk_trim, the lib's one call), not later.
+	 * TEMPORARY, to be designed again with the lineage: the lineage (a diagnose scan) still reads instructions, and with no trace it reads them through a cursor of its own,
+	 * which decodes them again (kgenome_diag_walk_ensure: a made walk is not made again). That second decode is allowed for the lineage only; a module of SIMILAR that asks for the code takes it the same way. */
+	oc_diag_trim(p->sc);
 	(void)kof_objtree_embedded(&p->ctx, p->opt);   /* counted where each is pushed, by its level */
-}
-
-static void st_normz(struct kof_pipeline *p)
-{
-	sx_norm_emit(p->sc, &p->ctx, p->buf);
 }
 
 /*
@@ -871,8 +884,7 @@ static const struct stage_row {
 	/* step 2: the contents - after the unpack call, before anything that walks */
 	{ KOF_STAGE_CONTENTS,  KOF_ANALYZE_UNWRAP,  0,                              st_contents },
 	/* step 3: the walk, built on the first ask (oc_walk), and what reads steps 2 and 3 */
-	{ KOF_STAGE_EMBED,     KOF_ANALYZE_CARVE,   ROW_CHAIN,                      st_embed },
-	{ KOF_STAGE_NORMZ,     KOF_ANALYZE_NORMZ,   ROW_CHAIN | ROW_GROUP_END,      st_normz },
+	{ KOF_STAGE_EMBED,     KOF_ANALYZE_CARVE,   ROW_CHAIN | ROW_GROUP_END,      st_embed },
 	{ KOF_STAGE_SIMILAR,   KOF_ANALYZE_UNWRAP,  ROW_CHAIN | ROW_GROUP_END,      st_similar },
 	{ KOF_STAGE_SCRIPT,    KOF_ANALYZE_UNWRAP,  0,                              st_script },
 	{ KOF_STAGE_SERVE,     KOF_ANALYZE_UNWRAP,  0,                              st_serve },
@@ -895,7 +907,6 @@ static int stage_slot(enum kof_stage s)
 	case KOF_STAGE_FACTS:   return (int)KOF_T_PARSE;
 	case KOF_STAGE_RECOVER: return (int)KOF_T_RECOVER;
 	case KOF_STAGE_DETECT:  return (int)KOF_T_MATCH;
-	case KOF_STAGE_NORMZ:   return (int)KOF_T_NORMZ;
 	case KOF_STAGE_SIMILAR: return (int)KOF_T_SIMILAR;
 	case KOF_STAGE_SCRIPT:  return (int)KOF_T_SCRIPT;
 	default:                return -1;
@@ -907,7 +918,7 @@ static int stage_slot(enum kof_stage s)
 static const char *__attribute__((unused)) stage_word(enum kof_stage s)
 {
 	static const char *const w[KOF_STAGE_COUNT] = {
-		"FACTS", "SCORE", "RECOVER", "DETECT", "EXAMINE", "UNWRAP", "UNPACK", "DECRYPT", "CARVE", "CONTENTS", "EMBED", "NORMZ", "SIMILAR", "SCRIPT",
+		"FACTS", "SCORE", "RECOVER", "DETECT", "EXAMINE", "UNWRAP", "UNPACK", "DECRYPT", "CARVE", "CONTENTS", "EMBED", "SIMILAR", "SCRIPT",
 		"SERVE", "ANALYSE", "PUBLISH", "VERDICT", "REPORT"
 	};
 
@@ -957,7 +968,7 @@ static void sx_pipeline_run(struct kof_pipeline *p)
 			chain_begun = 1;
 		}
 		/* The OPEN stage ends where the host's own step begins. */
-		if (r->stage == KOF_STAGE_NORMZ)
+		if (r->stage == KOF_STAGE_SIMILAR)
 			open_finish(p);
 		run_row(p, r);
 		/* The unpack run has had its chance to carry on the PE machine the API-resolution run
@@ -1002,7 +1013,7 @@ static void sx_pipeline_run(struct kof_pipeline *p)
 		 * step's, so subtracting the total carved from the total kids
 		 * and comparing against a per-step mark mixes two scopes. An
 		 * earlier step's carve then reads as a shortfall in this one -
-		 * harmless only because NORMZ happens to be last, which is the
+		 * harmless only because EMBED happens to end the group, which is the
 		 * kind of accident that stops being true when a step is added.
 		 */
 		if (r->flags & ROW_GROUP_END) {
@@ -1026,7 +1037,7 @@ static void sx_pipeline_run(struct kof_pipeline *p)
 		}
 	}
 	/* A chain that ran to its end without a stop has finished the OPEN stage
-	 * already, before NORMZ; this is for one that never reached it. */
+	 * already, before SIMILAR; this is for one that never reached it. */
 	open_finish(p);
 }
 
@@ -1049,9 +1060,10 @@ void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 	/* A walk made on an object whose chain stopped before EMBED (a diagnose of DETECT made it) still ends here: its last string is declared. */
 	oc_strings_end(sc);
 	/* The walk's trace is a decode cache whose last reader is this object's pipeline (REPORT included): given back here, before the
-	 * product moves (RP-O1, fixed 2026-12-01: it was dropped in NORMZ, before the walk existed on an object whose first walk reader is the
+	 * product moves (RP-O1, fixed 2026-12-01: it was dropped in a stage before the walk existed on an object whose first walk reader is the
 	 * analysis, so it stayed to the next object; and a reader after that trim walked the object again, RP-O2). */
 	oc_diag_trim(sc);
+	oc_diag_tables_drop(sc);        /* (the tables' last readers ran in this pipeline: the routes and the report) */
 	OC_MEM(sc, "object end depth %u size %llu (trace trimmed; products held to the next object)", (unsigned)pdepth, (unsigned long long)buf.n);
 	/* What this object learned is shared with the renderings of it it made. */
 	kof_prod_publish(sc);

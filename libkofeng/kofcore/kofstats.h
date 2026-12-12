@@ -135,11 +135,9 @@ struct kof_stats {
 	 * follows the caller's allowance (a quarter of max_resident_bytes, at most
 	 * 32 MiB) or by the ledger. The trace is a cache; the code is decoded again and
 	 * the answer is the same, so this is a cost report and never an incompleteness.
-	 * `peak_norm`: the most the normaliser's working buffers held at once.
 	 * `scan_trims`: calls of kscan_trim that found something to give back.
 	 */
 	uint64_t trace_capped;
-	uint64_t peak_norm;
 	uint64_t scan_trims;
 	/*
 	 * A produced object that could not be spilled to a file, said by reason. Each counts an

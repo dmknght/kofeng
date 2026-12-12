@@ -73,6 +73,8 @@ void dash_anomalies(const struct object *ob, struct dash_block *b);
 int dash_is_script(const struct object *ob);
 struct view;
 struct object *dash_scored(struct view *v, struct object *ob);
+/* What the viewer keeps of the engine's result for an object (struct obj_say and the obfuscation records); the one place it is done. */
+void obj_keep_result(struct object *o, const struct kof_result *res);
 void dash_islands(const struct view *v, const struct object *ob, struct dash_block *b);
 /* A PRESS ON AN ALGORITHM'S NAME (the score table's heads): the algorithm whose name, somewhere in the recorded `line`,
  * covers byte `at`; -1 for none. Its name, and the rows of its small dialog (kv_obfdlg.c): the full name, "Works well against", "Weak against",

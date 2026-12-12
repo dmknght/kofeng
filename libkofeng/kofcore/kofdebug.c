@@ -23,7 +23,7 @@
 static const char *const slot_name[KOF_T_COUNT] = {
 	"db load", "parse", "unpack", "emulate", "match",
 	"diag syscall", "diag symbol", "diag emulate", "diag apihash",
-	"diag text", "diag lineage", "diag match", "recover", "normalise",
+	"diag text", "diag lineage", "diag match", "recover",
 	"similarity", "script form"
 };
 

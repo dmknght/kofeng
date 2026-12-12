@@ -2085,7 +2085,9 @@ static void dump_one(unsigned isa_i, uint64_t seed)
  * ret`, read one after the other: each branch edge is answered before the next function is read, so the edge table holds 4001 and not 8000. The pinned
  * peak is the build's (COUNTING_MEM) with the table at 4096 entries; holding every edge took 8192 (49152 bytes more). A change of any other table of the
  * build moves the number: re-pin it from the probe, mem/probe/edge_probe.c of fix_t1fix. Red before: peak 2115637. Re-pinned 2026-12-01 (ADV-F3: the byte map
- * is made a page at a time): +152 bytes, the map's directory (a table of one block, a block of 9 page pointers, each page a pointer to its bytes). */
+ * is made a page at a time): +152 bytes, the map's directory (a table of one block, a block of 9 page pointers, each page a pointer to its bytes).
+ * Re-pinned 2026-12-11 (a record is a RUN and holds its terminal's place too: 24 -> 32 bytes; every instruction here is a flow or a call, so none is
+ * collapsed): peak 2066637 -> 2082765, +0.8% on the object that has no plain instruction. */
 static void r_edge_reuse(void)
 {
 	const uint32_t K = 4000u, G0 = 5u * K + 1u, n = G0 + 4u * K;
@@ -2111,7 +2113,7 @@ static void r_edge_reuse(void)
 	memset(&cn, 0, sizeof cn);
 	CKS(hbuild(b, n, &e, 1, s0, 1, NULL, &mem, &g) == KGENOME_OK && g.n_insn == 4u * K + 1u, "edge reuse: status %d insn %llu", g.status,
 	    (unsigned long long)g.n_insn);
-	CKS(cn.peak <= 2066637u, "edge reuse: peak %llu (the edge table holds only the edges that wait)", (unsigned long long)cn.peak);
+	CKS(cn.peak <= 2082765u, "edge reuse: peak %llu (the edge table holds only the edges that wait)", (unsigned long long)cn.peak);
 	kgenome_cfg_obj_free(&g, &mem);
 	CKS(cn.live == 0, "edge reuse: leaks %lld", (long long)cn.live);
 	free(b);

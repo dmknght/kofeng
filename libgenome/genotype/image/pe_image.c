@@ -1296,6 +1296,7 @@ static int imptab_charge(struct kgenome_pe_imptab *t, uint64_t n)
 	if (!t->led)
 		return 1;
 	if (!kgenome_ledger_charge(t->led, n)) {
+		KOF_TRACE("[cut] %s:%d pe tables: %llu bytes refused by the ledger\n", __FILE__, __LINE__, (unsigned long long)n);
 		t->status = KGENOME_OVER_BUDGET;
 		return 0;
 	}

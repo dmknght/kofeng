@@ -379,8 +379,8 @@ static void t_probe_unpack(kof_engine *e)
 	NOTE("Probe.npatch.past", 0); NOTE("Probe.npatch.wrap", 0); NOTE("Probe.npatch.max", 0);
 	NOTE("Probe.npatch.empty", 0); NOTE("Probe.npatch.long", 0); NOTE("Probe.npatch.null", 0);
 	NOTE("Probe.npatch.b", 1);
-	CK(n == 1 && out.obj[0].broken == KOF_BROKEN_LIMIT, "mode 13: nothing produced, and the ranges no view carried are reported (%u objects, broken %u)",
-	   n, out.n_obj ? out.obj[0].broken : 99u);
+	/* 2026-12-10: the whole-object view is gone and a patch is read by the string stage, so no LIMIT is said here. */
+	CK(n == 1, "mode 13: nothing produced (%u objects)", n);
 
 	/* norm_patch: the object's bound on ranges (65536, KOF_NORM_PATCH_MAX in scan_norm_patch.c) refuses the next one and
 	 * reports it; a bigger object than the others, one byte a range */

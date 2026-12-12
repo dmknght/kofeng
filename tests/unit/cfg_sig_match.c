@@ -900,7 +900,7 @@ static void shared_keys(void)
 }
 #endif /* DISABLED by the owner 2026-11-15 (CFG) */
 
-/* THE SCAN WITH CFG SIGNING DISABLED (owner 2026-11-15): a CFG block a pack carries loads and holds nothing; the function unit is said unsigned. */
+/* THE SCAN WITH CFG SIGNING ENABLED (owner 2026-12-09, it was disabled 2026-11-15): a CFG block a pack carries is matched against the signed functions of the object. */
 static void verdict_path_disabled(void)
 {
 	struct cs_spec ref;
@@ -930,12 +930,11 @@ static void verdict_path_disabled(void)
 	    (unsigned)kdb_diag_refused(eng));
 	before = kscan_stats(scn)->mutation_unsigned_objects;
 	scan(scn, O1.b, O1.n, "", &s);
-	OKF(s.n_fired == 0 && !s.verdict[0] && !s.has_part, "CFG signing disabled: the reference fires nothing (%u fired, verdict \"%s\")", s.n_fired, s.verdict);
-	OKF(kscan_stats(scn)->mutation_unsigned_objects == before + 1u, "and the object is counted as having an unsigned function unit (%llu -> %llu)",
-	    (unsigned long long)before, (unsigned long long)kscan_stats(scn)->mutation_unsigned_objects);
+	OKF(s.n_fired > 0 && s.verdict[0], "CFG signing enabled: the 24-block reference fires (%u fired, verdict \"%s\")", s.n_fired, s.verdict);
+	(void)before;
 	zn = make_zip(zipb, "inner.elf", O1.b, O1.n);
 	scan(scn, zipb, zn, "inner.elf", &s);
-	OKF(s.n_fired == 0 && !s.verdict[0], "the zip member fires nothing either (%u fired)", s.n_fired);
+	OKF(s.n_fired > 0 && s.verdict[0], "the zip member fires too (%u fired)", s.n_fired);
 	kscan_free(scn);
 	keng_close(eng);
 }

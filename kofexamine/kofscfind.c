@@ -495,40 +495,102 @@ enum kgenome_status kofscfind_run(const struct kofscfind_in *in,
 }
 
 /*
- * ---- THE SWEEP: how the code refers to a data address ----------------------
- *
- * One linear decode of every executable section, fed to the genome's xref map.
- * The startup code (the entry, .init_array, every executable section that is not
- * .text) is named to the map first, as the map asks, so what only the compiler's
- * own code mentions is not mistaken for the author's.
+ * The reference map of the object's code is the engine's walk, fed here (kofscfind_xmap in the header): nothing in this file decodes code.
+ * The collector does what the engine's own observer did when the engine kept a map for itself: the table is begun for the architecture, a path
+ * start forgets the registers (feed of NULL, as at a byte that is no code) and each instruction is fed.
  */
-struct sweep {
-	struct kgenome_xref *map;
-	int cut;
-	/* The sweep is made on the first question, not before the search: nearly
-	 * every object is turned away by the shape of its section table, and an
-	 * examiner that decoded all the code of every ELF it opens to answer
-	 * nothing would pay for the whole object on each open. */
-	const struct kgenome_obj *obj;
-	const uint8_t *data;
-	uint64_t n;
-	int built;
-};
-
-static uint32_t sweep_ask(void *user, uint64_t va, uint64_t size)
+void kofscfind_xcol_insn(const struct kgenome_cell_insn *in, int path_start, unsigned arch, void *user)
 {
-	struct sweep *w = user;
+	struct kofscfind_xcol *c = user;
+
+	if (arch != KGENOME_ARCH_X86 && arch != KGENOME_ARCH_X86_64)
+		return;                 /* the table tracks x86 registers: for another architecture there is no map, and that is "not analysed" */
+	if (!c->x.map) {
+		c->x.map = kgenome_xref_new();
+		if (!c->x.map)
+			return;
+		kgenome_xref_begin(c->x.map, arch);
+	}
+	if (path_start)
+		kgenome_xref_feed(c->x.map, NULL);
+	kgenome_xref_feed(c->x.map, in);
+}
+
+/* The walk is made again: what was collected is of the walk that went. */
+void kofscfind_xcol_reset(void *user)
+{
+	struct kofscfind_xcol *c = user;
+
+	kgenome_xref_free(c->x.map);
+	c->x.map = NULL;
+}
+
+void kofscfind_xcol_done(int cut, void *user)
+{
+	struct kofscfind_xcol *c = user;
+
+	c->x.cut = cut != 0;
+}
+
+struct kofscfind_xmap kofscfind_xcol_take(struct kofscfind_xcol *c)
+{
+	struct kofscfind_xmap x = c->x;
+
+	memset(&c->x, 0, sizeof c->x);
+	return x;
+}
+
+void kofscfind_xcol_drop(struct kofscfind_xcol *c)
+{
+	kofscfind_xmap_free(&c->x);
+}
+
+void kofscfind_xmap_free(struct kofscfind_xmap *x)
+{
+	kgenome_xref_free(x->map);
+	memset(x, 0, sizeof *x);
+}
+
+struct kofscfind_xmap *kofscfind_xmap_keep(const struct kofscfind_xmap *x)
+{
+	struct kofscfind_xmap *k;
+
+	if (!x->map)
+		return NULL;
+	k = malloc(sizeof *k);
+	if (!k)
+		return NULL;
+	*k = *x;
+	return k;
+}
+
+void kofscfind_xmap_drop(struct kofscfind_xmap **xp)
+{
+	if (!*xp)
+		return;
+	kofscfind_xmap_free(*xp);
+	free(*xp);
+	*xp = NULL;
+}
+
+/* The object's start points are named to the map at the first question: the parsed object is here and was not where the map was collected. */
+static void xmap_start(struct kofscfind_xmap *x, const struct kgenome_obj *obj, kof_buf file)
+{
+	if (!x || !x->map || x->started)
+		return;
+	x->started = 1;
+	kgenome_xref_startups(obj, file, x->map);
+}
+
+static uint32_t xmap_ask(void *user, uint64_t va, uint64_t size)
+{
+	const struct kofscfind_xmap *x = user;
 	uint32_t f, part;
 
-	if (!w->built) {
-		w->built = 1;
-		/* The reference map of the object's own code is the library's (kgenome_range_xref_build); the examiner only asks it. */
-		w->cut = kgenome_range_xref_build(w->obj, kof_buf_make(w->data, w->n), NULL, &w->map) != KGENOME_OK;
-	}
-	if (!w->map)
+	if (!x->map)
 		return KGENOME_XREF_PARTIAL;
-	f = kgenome_xref_in(w->map, va, size);
-	part = (kgenome_xref_full(w->map) || w->cut) ? KGENOME_XREF_PARTIAL : 0u;
+	f = kgenome_xref_in(x->map, va, size);
+	part = (kgenome_xref_full(x->map) || x->cut) ? KGENOME_XREF_PARTIAL : 0u;
 
 	return f ? f | part : part;
 }
@@ -541,10 +603,10 @@ static uint32_t unswept_ask(void *user, uint64_t va, uint64_t size)
 
 enum kgenome_status kofscfind_find(const struct kgenome_obj *obj,
 				   const uint8_t *data, uint64_t n,
+				   struct kofscfind_xmap *xm,
 				   struct kofscfind *out)
 {
 	struct kofscfind_in in;
-	struct sweep w;
 	enum kgenome_status st;
 
 	if (!out)
@@ -554,21 +616,18 @@ enum kgenome_status kofscfind_find(const struct kgenome_obj *obj,
 		return KGENOME_BAD_INPUT;
 	if (obj->format != KGENOME_FMT_ELF || !obj->file_header)
 		return KGENOME_UNSUPPORTED;
-	memset(&w, 0, sizeof w);
 	in.obj = obj;
 	in.data = data;
 	in.n = n;
-	in.xref_user = &w;
-	if (obj->arch == KGENOME_ARCH_X86 || obj->arch == KGENOME_ARCH_X86_64) {
-		w.obj = obj;
-		w.data = data;
-		w.n = n;
-		in.xref = sweep_ask;
+	if (xm) {
+		xmap_start(xm, obj, kof_buf_make(data, n));
+		in.xref = xmap_ask;
+		in.xref_user = xm;
 	} else {
 		in.xref = unswept_ask;
+		in.xref_user = NULL;
 	}
 	st = kofscfind_run(&in, out);
-	kgenome_xref_free(w.map);
 	return st;
 }
 
@@ -801,17 +860,19 @@ static int lst_cmp(const void *pa, const void *pb)
 static void lst_context(struct lst *l)
 {
 	const struct kofscfind_list_in *in = l->in;
-	struct kgenome_budget bud;
 	struct kgenome_xref *map = NULL;
-	enum kgenome_status xs;
+	enum kgenome_status xs = KGENOME_UNSUPPORTED;
 	uint32_t i;
 	uint64_t base = 0;
 
 	if (!in->out || !in->obj || !in->obj->file_header)
 		return;
-	memset(&bud, 0, sizeof bud);
-	bud.max_steps = KOFSCFIND_LIST_CODE_MAX;
-	xs = kgenome_range_xref_build(in->obj, in->file, &bud, &map);
+	/* the object's collected map; no map is "not analysed" (UNSUPPORTED: the facts say refs are unknown), a cut one is TRUNCATED */
+	if (in->xmap && in->xmap->map) {
+		xmap_start(in->xmap, in->obj, in->file);
+		map = in->xmap->map;
+		xs = in->xmap->cut ? KGENOME_TRUNCATED : KGENOME_OK;
+	}
 	if (in->obj->format == KGENOME_FMT_PE)
 		base = kgenome_obj_pe(in->obj)->image_base;
 	for (i = 0; i < l->res->n; i++) {
@@ -835,7 +896,6 @@ static void lst_context(struct lst *l)
 			r->flagged = 1;
 		}
 	}
-	kgenome_xref_free(map);
 	qsort(in->out, l->res->n, sizeof *in->out, lst_cmp);
 }
 

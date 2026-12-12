@@ -7,6 +7,7 @@
 
 #include "cfg_private.h"
 #include "gview.h"
+#include <kofdebug.h>
 
 enum kgenome_status kgenome_gv_alloc(struct kgenome_gv *gv, const struct kgenome_gv_size *sz, const struct kgenome_budget *budget,
 				     const struct kgenome_cfg_mem *mem)
@@ -21,7 +22,7 @@ enum kgenome_status kgenome_gv_alloc(struct kgenome_gv *gv, const struct kgenome
 	memset(gv, 0, sizeof *gv);
 	gv->id_prefix = 'N';
 	if (kgenome_cfg_over(budget, tot))
-		return KGENOME_OVER_BUDGET;
+		return (KOF_TRACE("[cut] %s:%d graph view: %llu bytes are over the graph's budget\n", __FILE__, __LINE__, (unsigned long long)tot), KGENOME_OVER_BUDGET);
 	if (!tot)
 		return KGENOME_OK;              /* nothing to hold, nothing allocated: the free has nothing to give back */
 	p = kgenome_cfg_alloc(mem, tot);

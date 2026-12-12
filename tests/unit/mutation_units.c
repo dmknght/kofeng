@@ -503,8 +503,8 @@ static int sig_take(void *user, uint64_t off, uint64_t len, uint32_t side, const
 	n = kgenome_mutation_unit_minhash(first, g->p + off, len, out);
 	if (first) {
 		g->n_fn++;
-		check(kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_NONE, "a function unit has no signature (" KGENOME_MUTATION_SIG_NONE_WHY ")");
-		check(n == 0u, "a function unit is not sketched");
+		check(kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_CFG, "a function unit is signed by the shape of its CFG");
+		check(n == 0u, "a function unit has no window sketch");
 		for (k = 0; k < KGENOME_MUTATION_MINHASH_K; k++)
 			g->fn_hashes += out[k] != 0xdeadbeefu;
 		/* the bytes WOULD have a sketch: it is the switch that withholds it, not the content */

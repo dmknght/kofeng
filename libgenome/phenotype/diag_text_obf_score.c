@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "diag_text_obf_private.h"
+#include <kofdebug.h>
 
 /* ---- MaLeWo: the fixed transform, then the distance ---- */
 
@@ -112,7 +113,7 @@ enum kgenome_status kgenome_diag_text_obf_hist_make(const struct kgenome_diag_te
 	m = n - 2u;
 	need = 3ull * m * sizeof(uint32_t);
 	if (!kgenome_ledger_charge(x->led, need))
-		return KGENOME_OVER_BUDGET;
+		return (KOF_TRACE("[cut] %s:%d obfuscation score: %llu bytes of histograms are refused by the ledger\n", __FILE__, __LINE__, (unsigned long long)need), KGENOME_OVER_BUDGET);
 	h->bin = malloc((size_t)m * sizeof *h->bin);
 	h->cnt = malloc((size_t)m * sizeof *h->cnt);
 	h->base = malloc((size_t)m * sizeof *h->base);

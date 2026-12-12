@@ -10,6 +10,7 @@
 #include <genotype/image/elf_image.h>
 #include <genotype/image/pe_image.h>
 #include <genotype/image/image_addr.h>
+#include <kofdebug.h>
 
 #define ELF_PT_NOTE         4u
 #define ELF_SHT_INIT_ARRAY  14u
@@ -377,6 +378,7 @@ enum kgenome_status kgenome_infect_regions(const struct kgenome_infect_req *rq, 
 	c.size = rq->obj ? rq->obj->obj_size : 0;
 	c.n_inf = rq->inf ? rq->n_inf : 0;
 	if (c.n_inf > KGENOME_INFECT_RANGE_MAX) {
+		KOF_TRACE("[cap] %s:%d infection ranges: %u ranges asked, cut at KGENOME_INFECT_RANGE_MAX\n", __FILE__, __LINE__, (unsigned)c.n_inf);
 		c.n_inf = KGENOME_INFECT_RANGE_MAX;
 		st = KGENOME_TRUNCATED;
 	}
@@ -417,7 +419,9 @@ enum kgenome_status kgenome_infect_regions(const struct kgenome_infect_req *rq, 
 		rs->n_flagged++;
 		rs->n_reported++;
 	}
-	if (c.cut && st == KGENOME_OK)
+	if (c.cut && st == KGENOME_OK) {
+		KOF_TRACE("[cut] %s:%d infection ranges: a bound of the scan fired, the ranges are partial\n", __FILE__, __LINE__);
 		st = KGENOME_TRUNCATED;
+	}
 	return st;
 }

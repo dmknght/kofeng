@@ -432,6 +432,9 @@ static void ov_window(const char *row, uint32_t hoff, uint32_t n, char *out, siz
 void kv_cfgbody_make(struct kv_cfg_body *u, const struct kof_cfgview_req *rq)
 {
 	memset(u, 0, sizeof *u);
+	/* KNOWN DEFECT VIEWER-CFGVIEW (2026-12-10, R) [sev L]: the CFG dialog asks the engine's unit (kof_cfgview_build) with the viewer's own context and walk: the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+	 * Trigger: opening the CFG of a function. Effect: the graph is built on request from state the viewer holds, not from the scan's.
+	 * Reproducer: none (read). Fix: an on-request engine product keyed by the scan's object (as kscan_explain is); the viewer draws the graph it returns. */
 	(void)kof_cfgview_build(rq, &u->cf);
 	lay_out(u);
 	overview_make(u);

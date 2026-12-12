@@ -8,7 +8,6 @@
 
 #include "scan_int.h"
 #include "objctx_int.h"
-#include "scan_norm_endian.h"
 #include "../analyzers/parsers/binaries/elf/elf_parse.h"
 #include "../analyzers/parsers/binaries/sym_pool.h"
 #include "../analyzers/genome_obj.h"
@@ -317,147 +316,10 @@ static int elf_use_map(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 	return 1;
 }
 
-/* ---- the normaliser ---- */
-
-static void elf_keep_exec(uint8_t *keep, uint64_t n, const struct kof_obj_ctx *ctx, const struct kof_src_region *r, uint32_t nr)
-{
-	sx_norm_keep_exec(keep, n, kof_elf(ctx), r, nr);
-}
-
-static void elf_offsets(const struct kof_obj_ctx *ctx, kgenome_off_fn fn, void *user)
-{
-	kgenome_elf_info_offsets((struct kgenome_elf_info *)(void *)(uintptr_t)ctx->file_header, fn, user);
-}
-
-/* The view's description (see pe_norm_img's note in scan_routine_pe.c): the parent's tables copied, remapped, told the byte order, packed. */
-static void *elf_norm_img(const struct kof_obj_ctx *ctx, const struct sx_endian *en, const struct kgenome_offmap *m, uint32_t *len)
-{
-	const struct kgenome_elf_info *src = ctx->file_header;
-	struct kgenome_elf_info t;
-	/* the copy's tables: a block at the bound, on the stack (as image_embed.c), so a view costs no allocation of its own scratch
-	 * (fix_pipe P5, the owner's alloc/free rule: it was a malloc and a free per view) */
-	/* KNOWN DEFECT REV-NORMIMG-STACK (2026-12-08, Inference) [sev L]: the copy's tables live on the stack at the bound, about 32 KiB
-	 * (KGENOME_ELF_TABS_MAX_BYTES: 256 segments + 256 sections). Trigger: a host scanning on a thread with a small stack (musl's default is 128 KiB).
-	 * Effect: stack overflow in deep call chains. Reproducer: not measured. Fix: size the block to src->seg_count/sec_count from the scanner's
-	 * reusable scratch (charged once per scanner), not the bound on the stack. */
-	uint64_t tab[KGENOME_ELF_TABS_MAX_BYTES / sizeof(uint64_t) + 1u];
-	void *out = NULL;
-	uint64_t n;
-
-	*len = 0;
-	memset(&t, 0, sizeof t);
-	kgenome_elf_info_bind(&t, tab, src->seg_count, src->sec_count);
-	kgenome_elf_info_copy(&t, src);
-	kgenome_elf_info_remap(&t, m);
-	sx_endian_describe(en, &t);
-	n = kgenome_elf_info_packed(&t);
-	out = malloc((size_t)n);
-	if (out)
-		*len = (uint32_t)kgenome_elf_info_pack(&t, out, n);
-	KOF_TRACE("[routine] elf norm_img: %u segments, %u sections, packed %llu bytes%s\n", src->seg_count, src->sec_count,
-		  (unsigned long long)n, out ? "" : " (not allocated)");
-	return out;
-}
-
-/* The view's symbols without the toolchain's: see sx_norm_syms (scan_norm_syms.c) for why. */
-/* TODO(owner-decided, 2026-12-06, fix_pipe P4-SYMBOL C2): this writes a second block for the view (SYMS-COPIES), and the KSYM layout
- * REQUIRES it: the view's block is different content (fewer records, `_start` re-indexed, the pool re-packed) and the module ABI
- * (kof_syms), the matcher (kof_sym_extents) and kof_result.syms read one contiguous block. Measured (work/psym run_cnt): s164 91 views
- * 34.8 MB (largest 3.1 MB), so 433 views 12.2 MB (12,218,041 of 12,218,261 bytes kept: a full copy in practice), corp300 77 views
- * 4.3 MB. Ways out, to the owner: (B) filter IN PLACE in sc->syms.buf at the parent's end (kof_prod_publish; an overlap-safe writer)
- * and move the buffer to the view's source; or a layout/reader change (records into the parent's pool, a keep-mask), owner territory. */
-static uint32_t elf_norm_syms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint8_t *out, uint32_t cap)
-{
-	const struct kgenome_elf_info *e;
-	const uint8_t *in;
-	uint32_t n_in = 0, total, i, kept = 0, nb;
-	struct kof_symw w;
-	uint32_t start_at, start_new = KOF_SYM_NO_START;
-
-	if (!sc->cur.lib_ok)
-		return 0;
-	e = kof_elf(ctx);
-	in = ctx->content->syms(ctx, &n_in);
-	total = kof_sym_count(in, n_in);
-	if (!total || cap < KOF_SYM_HDRLEN)
-		return 0;
-
-	/* Where the parent said `_start` was, so the copy can say where it
-	 * ended up - see the note below on why it is not simply cleared. */
-	start_at = (uint32_t)in[KOF_SYM_H_START] |
-		   ((uint32_t)in[KOF_SYM_H_START + 1] << 8);
-	/* The pool is carried whole, so the room for it is the parent's: the block
-	 * is rebuilt in order and a record the cut drops takes its name with it. */
-	kof_symw_begin(&w, out, cap, total, n_in - (uint32_t)kof_sym_pool_at(in, n_in));
-	for (i = 0; i < total; i++) {
-		const uint8_t *r = kof_sym_rec(in, n_in, i);
-		uint64_t va, sz;
-
-		if (!r)
-			continue;
-		va = kof_sym_u64(r, KOF_SYM_R_VALUE);
-		sz = kof_sym_u64(r, KOF_SYM_R_SIZE);
-		if (kgenome_true_has_addr(e, &sc->cur.lib, va, sz))
-			continue;
-		/*
-		 * AND NOTHING ELSE DECIDES THIS.
-		 *
-		 * A name test was here, dropping every `__CTOR_LIST__` and
-		 * `__EH_FRAME_BEGIN__` the toolchain plants, because a symbol
-		 * with no size covers no bytes and no span can reach it. It
-		 * was wrong for a reason worth writing down: the block
-		 * describes THE VIEW, and the view still contains those bytes.
-		 * A record dropped here that the cut did not drop says the
-		 * library was taken out where it was not - the symbol half and
-		 * the byte half would be describing two different files.
-		 *
-		 * So the only question asked of a record is the one the bytes
-		 * were asked: is what it covers inside what was cut. A symbol
-		 * covering nothing was cut from nothing, and stays.
-		 */
-		/* After the room test, not before it: a record the cap stopped
-		 * short of is not at an index, so the header must not name one
-		 * for it. */
-		if (!kof_symw_put_from(&w, in, n_in, r)) {
-			KOF_TRACE("[norm] syms: cut short, the output cap holds %u of %u record(s)\n", w.n, total);
-			break;
-		}
-		if (i == start_at)
-			start_new = w.n - 1u;
-	}
-	kept = w.n;
-	if (!kept) {
-		KOF_TRACE("[norm] syms: no records survived the library cut, out of %u\n", total);
-		return 0;
-	}
-	nb = kof_symw_end(&w);
-	KOF_TRACE("[norm] syms: ELF view kept %u of %u record(s), %u dropped as the toolchain's\n",
-		  kept, total, total - kept);
-	/* The origin is the parent's, and so is a cut: the copy holds what the
-	 * parent held, less what the library cut dropped. */
-	out[KOF_SYM_H_ORIGIN] = in[KOF_SYM_H_ORIGIN];
-	out[KOF_SYM_H_TRUNC] |= in[KOF_SYM_H_TRUNC];
-	/*
-	 * AND WHERE `_start` ENDED UP, WHICH IS ALSO NOT A NEW FACT.
-	 *
-	 * The header carries the index of the `_start` record so a reader can
-	 * begin there. Filtering moves every index after the first drop, so
-	 * copying the parent's number would point at whichever record now sits
-	 * at it - a false statement rather than a missing one. This writes the
-	 * index the SAME record landed at, or NO_START when the cut took it;
-	 * both come out of what the loop above did, and nothing here decides
-	 * which records those are.
-	 */
-	out[KOF_SYM_H_START + 0] = (uint8_t)(start_new & 0xffu);
-	out[KOF_SYM_H_START + 1] = (uint8_t)((start_new >> 8) & 0xffu);
-	return nb;
-}
-
 const struct kof_scan_routine sx_routine_elf = {
 	.format = KOF_FMT_ELF,
 	.nucleo_table = KGENOME_NUCLEO_T_ELF,
 	.completes_syms = 0,
-	.byte_order_twin = 1,
 	.inherit = elf_inherit,
 	.fact_view = elf_fact_view,
 	.valid = elf_valid,
@@ -472,9 +334,5 @@ const struct kof_scan_routine sx_routine_elf = {
 	.servable = elf_servable,
 	.walk_observe = elf_walk_observe,
 	.use_map = elf_use_map,
-	.keep_exec = elf_keep_exec,
-	.offsets = elf_offsets,
-	.norm_img = elf_norm_img,
-	.norm_syms = elf_norm_syms,
 	.open_end = NULL,
 };

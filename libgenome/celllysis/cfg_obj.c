@@ -64,18 +64,26 @@
 
 #define NIL 0xffffffffu
 
-/* 24 bytes (2026-11-30, memory: it was 32 with the offset a u64; the offset is the extent's plus the place in the map, rec_off). The records are kept in
- * chunks of REC_CHUNK (REC): past the first chunk (which grows as a table does, so a small object pays for what it reads) a chunk never moves, so growing the
- * table copies nothing and never holds an old and a new array at once (the doubling held 1.5 times the table at its last growth, and a walk stopped at
- * exactly 2^20 instructions under the 128 MiB allowance: exp_t1perf, 10 of 11 such dyn C++ files now complete). */
+/* A RECORD IS A RUN, NOT AN INSTRUCTION (2026-12-10, memory; measured on aarch64 gdb: 1,447,876 instructions, of which 206,548 end a block and 118,954 are calls, and the
+ * record was 24 bytes each, 34.7 of the walk's 51.4 MB peak). A run is the instructions one path read in a row up to and including the first that has a fact of its own
+ * (a flow instruction, a call, a trap, one that moves the stack pointer, one the space's `held` answered); the ones before it are PLAIN: decoded here, no flow, no call,
+ * no trap, no stack move. Every place of a run has the same R (a plain instruction runs into the next, so R at one is R at the terminal), so the proof, the edges that wait
+ * on a place and the hand-back of R work on the run: `mp` is where it starts, `tp` where its LAST instruction (the terminal: the only one with facts) starts, `len` is that
+ * instruction's. What the plain places need in blocks() is implicit: PLAIN_FLAGS, and their length from the map (the bytes after the start are M_BODY).
+ * THE ONE FORCED R: the proof ASSUMES a callee returns (assume), setting R at the callee's entry without it following from the next instruction, so a place that a waiting
+ * call names is made a run of its own (presplit) before the proof: the entry alone, then the rest. Nothing else sets R at a place that is not a terminal.
+ * An ISA with delay slots (MIPS, SPARC) has a record per instruction (every instruction is a terminal: `collapse` 0), as before. */
+/* KNOWN DEFECT AUD-REC-TARGET (2026-12-10, R) [sev L]: `target` is 8 bytes of every record and only a direct branch, a call or a switch has one (else KGENOME_BROKEN).
+ * Trigger: any walk. Effect: three runs in four hold a constant. Reproducer: engram2 + sym2.sh (scratch). Fix: targets in a side table keyed by the record, or a 32-bit offset (the extents keep the map under 4 GiB, as `mp` does). */
 struct rec {
-	uint64_t target;        /* a direct branch's or call's target (file offset); for T_SWITCH the index of its table (ctx.swj); else KGENOME_BROKEN */
-	uint32_t mp;            /* where it starts in the byte map */
-	uint32_t in;            /* the first edge (struct ie) that names this instruction: a branch to it, a call waiting on it; NIL */
-	uint8_t  len;
-	uint8_t  flags;         /* R_* */
+	uint64_t target;        /* a direct branch's or call's target (file offset); for T_SWITCH the index of its table (ctx.swj); else KGENOME_BROKEN (of the terminal) */
+	uint32_t mp;            /* where the run starts in the byte map */
+	uint32_t tp;            /* where its terminal instruction starts in the byte map (= mp for a run of one) */
+	uint32_t in;            /* the first edge (struct ie) that names a place of the run: a branch to it, a call waiting on it; NIL */
+	uint8_t  len;           /* the terminal's length */
+	uint8_t  flags;         /* R_* (the terminal's) */
 	uint8_t  term;          /* enum kgenome_cfg_obj_term, for R_FLOW */
-	uint8_t  stop;          /* enum kgenome_cfg_obj_why: the path stopped right after this instruction */
+	uint8_t  stop;          /* enum kgenome_cfg_obj_why: the path stopped right after the terminal */
 	uint8_t  fx;            /* X_* (on the HEAD of a delay slot: the branch or the call) */
 	uint8_t  back;          /* a delay slot: how many records back its branch or call is (0: not a slot) */
 	uint16_t ext;           /* the extent that holds it (2026-11-17: looked up once, at its read; measured, the lookup per hand-back and per block was 0.35 G Ir on
@@ -140,6 +148,13 @@ struct ctx {
 	uint8_t spare_m;
 	uint32_t spare_ix;
 	uint64_t map_n;
+	/* THE INDEX HAS ONE WORD PER PLACE AN INSTRUCTION CAN START ON (the ISA's alignment: 4 on ARM, AArch64, PPC and MIPS, 1 on x86): `ix_sh` is its log2, `ix_mask`
+	 * the low bits of a place that is none. extents() makes every extent's map base agree with its file offset modulo the alignment, so a place is aligned in the map
+	 * exactly when its offset is (kgenome_cfg_isa_place refuses the others before they are entered). 0 / 0 = a word for every place. */
+	unsigned ix_sh;
+	uint32_t ix_mask;
+	int collapse;           /* a run of plain instructions is one record (no delay slots: the ISA's row); 0: every instruction is a record */
+	int sp_all;             /* the ISA's stack-pointer class is UNKNOWN for every instruction (cfg_isa_sp: all but x86): both R_SP* bits, so no instruction is notable for it */
 	struct rec **rc;        /* the records, REC_CHUNK a chunk, in the order read (REC); the first chunk holds cap_r0 (it grows up to REC_CHUNK) */
 	uint32_t n_r, n_rc, cap_rc, cap_r0;
 	struct wl *wl;
@@ -183,9 +198,21 @@ static inline struct rec *REC(const struct ctx *c, uint32_t i)
 	return &c->rc[i >> REC_SHIFT][i & (REC_CHUNK - 1u)];
 }
 
+/* Where the run starts, and where its terminal instruction does (the one with facts: its branch, its call, its end). */
 static inline uint64_t rec_off(const struct ctx *c, const struct rec *r)
 {
 	return c->ext[r->ext].off + (r->mp - c->ext[r->ext].map);
+}
+
+static inline uint64_t rec_toff(const struct ctx *c, const struct rec *r)
+{
+	return c->ext[r->ext].off + (r->tp - c->ext[r->ext].map);
+}
+
+/* What a plain instruction of a run has in `flags`: decoded here, and (all but x86) the stack-pointer class UNKNOWN, which is both bits. */
+static inline uint8_t plain_flags(const struct ctx *c)
+{
+	return (uint8_t)(R_FRESH | (c->sp_all ? (R_SPUP | R_SPDOWN) : 0u));
 }
 
 static uint32_t held_counted(void *priv, uint64_t off, uint64_t va, uint32_t left, struct kgenome_cell_insn *out)
@@ -287,15 +314,29 @@ struct pg {
 	uint32_t x[];           /* the index words */
 };
 
+/* The index words of page `p` (one per place an instruction can start on) and the bytes its allocation holds: the header, the words, then the map bytes. */
+static uint32_t pg_ix_n(const struct ctx *c, uint64_t p)
+{
+	return (pg_places(c, p) + c->ix_mask) >> c->ix_sh;
+}
+
+static uint64_t pg_bytes(const struct ctx *c, uint64_t p)
+{
+	return sizeof(struct pg) + (uint64_t)pg_ix_n(c, p) * sizeof(uint32_t) + pg_places(c, p);
+}
+
 /* The page of map place `mo`, made on the first ask and charged to the allowance; NULL when refused (`over`) or not made (`nomem`). A reader that asks a
  * place makes its page like a writer does: through `self`, the context kgenome_cfg_obj owns. The slow path of map_at / ix_at, out of line: a place on
  * a page already made is the inline lookup (measured: the page lookup in a call per place cost 7-12% of a whole scan, corp300 / capped). */
+/* KNOWN DEFECT AUD-IX-SPARSE (2026-12-10, M) [sev M]: on an ISA that starts instructions on any byte (x86, x86-64: align 1) a page still holds a 4-byte index word for EVERY place and only one place in four or five starts an instruction. Fixed 2026-12-10 for the fixed-width ISAs (word per aligned place: ix_sh).
+ * Trigger: any x86 / x86-64 walk. Effect: about 3 of the 5 bytes a place costs are words nobody reads (aarch64 gdb: the same layout held 34.7 MB in pages, 21 MB of it words; the fix took the walk's heap peak from 106.8 to 84.0 MB there, x86 unchanged; the run-collapse of 2026-12-11 does not touch the pages: they are 13.2 MB of the 27.13 MB walk peak on gdb).
+ * Reproducer: ~/kfn kofscanner --no-cache under heaptrack (scratch). Fix: a hash or a rank on the `starts` bitmap for align 1, measured for the time it costs on the hot path (page lookup 7-12% when it was a call). */
 static __attribute__((noinline)) struct pg *page_of(const struct ctx *cc, uint64_t mo)
 {
 	struct ctx *c = cc->self;
 	const uint64_t p = mo >> PG_BITS;
 	const uint32_t n = pg_places(c, p);
-	const uint64_t bytes = sizeof(struct pg) + (uint64_t)n * (sizeof(uint32_t) + 1u), more = kgenome_cfg_pdir_cost(&c->dir, p);
+	const uint64_t bytes = pg_bytes(c, p), more = kgenome_cfg_pdir_cost(&c->dir, p);
 	struct pg *g = kgenome_cfg_pdir_get(&c->dir, p);
 	void **slot;
 
@@ -312,9 +353,9 @@ static __attribute__((noinline)) struct pg *page_of(const struct ctx *cc, uint64
 		return NULL;
 	}
 	c->held += bytes + more;
-	g->m = (uint8_t *)(g->x + n);
+	g->m = (uint8_t *)(g->x + pg_ix_n(c, p));
 	memset(g->m, 0, n);
-	memset(g->x, 0xff, (size_t)n * sizeof(uint32_t));
+	memset(g->x, 0xff, (size_t)pg_ix_n(c, p) * sizeof(uint32_t));
 	*slot = g;
 	return g;
 }
@@ -339,8 +380,9 @@ static inline uint32_t *ix_at(const struct ctx *c, int k, uint64_t off)
 	const uint64_t mo = c->ext[k].map + (off - c->ext[k].off);
 	struct pg *e = kgenome_cfg_pdir_get(&c->dir, mo >> PG_BITS);
 
-	if (__builtin_expect(e != NULL, 1) || (e = page_of(c, mo)) != NULL)
-		return e->x + (mo & (PG_N - 1u));
+	/* a place no instruction starts on has no word (push() refuses it, run() stops on it): it answers the spare, as a place the allowance refused does */
+	if (__builtin_expect((mo & c->ix_mask) == 0, 1) && (__builtin_expect(e != NULL, 1) || (e = page_of(c, mo)) != NULL))
+		return e->x + ((mo & (PG_N - 1u)) >> c->ix_sh);
 	c->self->spare_ix = NIL;
 	return &c->self->spare_ix;
 }
@@ -358,7 +400,7 @@ static uint32_t slot_end(const struct ctx *c, uint32_t i, uint64_t *x)
 
 	while (j + 1u < c->n_r && REC(c, j + 1u)->back == j + 1u - i)
 		j++;
-	*x = rec_off(c, REC(c, j)) + REC(c, j)->len;
+	*x = rec_toff(c, REC(c, j)) + REC(c, j)->len;
 	return j;
 }
 
@@ -567,13 +609,23 @@ static uint32_t rec_at(const struct ctx *c, int k, uint64_t off)
 }
 
 /* Record `i` is a direct branch to `x`: R reaches it from there. A target this descent cannot read (outside, overlap, a delay slot) may return. */
-/* KNOWN DEFECT E19-SLOT-TGT (2026-12-08, M) [sev L]: branch_to() makes a branch's own delay slot a leader when the branch names it, so the branch and its slot are cut apart.
- * Trigger: MIPS `bne $1,$0,0` (target = its slot). Effect: [nop; bne] COND, [slot] FALL, ...: one block more than the shape (the deleted per-function cutter dropped the edge).
- * Reproducer: tests/lib/genome/cfg_isa.c mips_slot "E19-SLOT-TGT". Fix: a target inside a delay slot of the branch that names it is no leader (drop the edge, as an unaligned target). */
+/* A BRANCH THAT NAMES ITS OWN DELAY SLOT HAS NO TARGET (E19-SLOT-TGT, fixed 2026-12-10: the slot was made a leader, so the branch and its slot were cut apart: [nop; bne] COND, [slot] FALL).
+ * The slots follow the branch in the bytes (the record is made before they are read), `delay_slots` of them, each as long as the branch. Execution that lands on a slot runs it and
+ * goes on after it, as the fall-through does, so the edge is dropped as an unaligned target is (said as a LOOSE row, W_OVERLAP: the place is inside the branch's own instructions,
+ * target BROKEN so blocks() gives succ[0] none), and the branch may return. */
 static void branch_to(struct ctx *c, uint32_t i, uint64_t x)
 {
-	const int k = push(c, x, rec_off(c, REC(c, i)), M_BRANCHED);
+	const uint64_t at = rec_toff(c, REC(c, i));
+	int k;
 	uint32_t j;
+
+	if (c->isa->delay_slots && x > at && x < at + (uint64_t)REC(c, i)->len * (1u + c->isa->delay_slots)) {
+		loose(c, at, x, KGENOME_CFG_OBJ_W_OVERLAP);
+		REC(c, i)->target = KGENOME_BROKEN;
+		set_ret(c, i);
+		return;
+	}
+	k = push(c, x, at, M_BRANCHED);
 
 	if (k < 0) {
 		set_ret(c, i);
@@ -696,7 +748,7 @@ static uint32_t ends_at(const struct ctx *c, int k, uint64_t x)
 		if (s == M_START) {
 			const uint32_t j = *ix_at(c, k, y);
 
-			return j != NIL && rec_off(c, REC(c, j)) + REC(c, j)->len == x ? j : NIL;
+			return j != NIL && rec_toff(c, REC(c, j)) + REC(c, j)->len == x ? j : NIL;
 		}
 		if (s != M_BODY)
 			return NIL;
@@ -715,7 +767,7 @@ static void drain(struct ctx *c)
 
 		/* the record that runs into this one: most often the one read just before it (2026-11-30, perf idea 5: the map read back byte by byte was 2.7% of a
 		 * walk). Records do not share bytes, so a record that ends where this one starts is THE one, and ends_at is asked only when it is not i - 1. */
-		if (k >= 0 && ((i && REC(c, i - 1u)->ext == REC(c, i)->ext && rec_off(c, REC(c, i - 1u)) + REC(c, i - 1u)->len == rec_off(c, REC(c, i))) ? (p = i - 1u, 1)
+		if (k >= 0 && ((i && REC(c, i - 1u)->ext == REC(c, i)->ext && rec_toff(c, REC(c, i - 1u)) + REC(c, i - 1u)->len == rec_off(c, REC(c, i))) ? (p = i - 1u, 1)
 											      : (p = ends_at(c, k, rec_off(c, REC(c, i)))) != NIL)) {
 			const uint32_t last = slot_end(c, head_of(c, p), &y);
 
@@ -775,66 +827,199 @@ static uint8_t room_for(const struct ctx *c, int k, const struct kgenome_cell_in
 	return KGENOME_CFG_OBJ_W_NONE;
 }
 
-/* A new record for `in` at `at` (extent `k`): the map, the index, the edges that waited for the place. NIL when the table could not grow. */
-static uint32_t rec_new(struct ctx *c, int k, const struct kgenome_cell_insn *in, uint64_t served0)
+/* A free record slot, its index in *out. 0 when the table could not grow (`over` / `nomem` say which). */
+static int rec_slot(struct ctx *c, uint32_t *out)
 {
-	uint8_t *m = map_at(c, k, in->at);
-	uint32_t *x = ix_at(c, k, in->at);
-	struct rec *r;
-	uint32_t i, j;
-
 	if (c->n_r == UINT32_MAX) {
 		c->over = 1;
-		return NIL;
+		return 0;
 	}
 	if (c->n_r < REC_CHUNK) {
 		/* the first chunk grows as a table does (64 records first): a small object does not pay for a whole chunk (a 64 KiB scan allowance holds
 		 * the walk of a 12-instruction object, diag_graph_bin t_small_allowance); it stops growing at REC_CHUNK, a power of two from 64 */
 		if (!c->n_rc) {
 			if (!grow(c, (void **)&c->rc, &c->cap_rc, 1u, sizeof *c->rc))
-				return NIL;
+				return 0;
 			c->rc[0] = NULL;
 			c->n_rc = 1;
 		}
 		if (!grow(c, (void **)&c->rc[0], &c->cap_r0, c->n_r + 1u, sizeof **c->rc))
-			return NIL;
+			return 0;
 	} else if (c->n_r == c->n_rc << REC_SHIFT) {    /* a new chunk: nothing is copied */
 		struct rec *ch;
 
 		if (!grow(c, (void **)&c->rc, &c->cap_rc, c->n_rc + 1u, sizeof *c->rc))
-			return NIL;
+			return 0;
 		if (kgenome_cfg_over(c->rq->budget, c->held + (uint64_t)REC_CHUNK * sizeof *ch)) {
 			c->over = 1;
-			return NIL;
+			return 0;
 		}
 		if (!(ch = kgenome_cfg_alloc(&c->rq->mem, (size_t)REC_CHUNK * sizeof *ch))) {
 			c->nomem = 1;
-			return NIL;
+			return 0;
 		}
 		c->held += (uint64_t)REC_CHUNK * sizeof *ch;
 		c->rc[c->n_rc++] = ch;
 	}
-	i = c->n_r++;
-	c->out->n_insn++;
+	*out = c->n_r++;
+	return 1;
+}
+
+/* The map for the instruction `in` just read at `m` (its place): it starts there, and its other bytes are inside it. */
+static void place_mark(struct ctx *c, int k, const struct kgenome_cell_insn *in, uint8_t *m)
+{
+	uint32_t j;
+
 	*m = (uint8_t)((*m & ~M_STATE) | M_START);
 	if (((c->ext[k].map + (in->at - c->ext[k].off)) & (PG_N - 1u)) + in->len <= PG_N)
 		memset(m + 1, M_BODY, in->len - 1u);    /* on one page: its bytes are consecutive */
 	else
 		for (j = 1; j < in->len; j++)    /* across a page: a place at a time */
 			*map_at(c, k, in->at + j) = M_BODY;
+}
+
+/* The facts of the instruction just read that every instruction has: decoded here or answered by `held` (and the stack-pointer class where it is the same for all). */
+static uint8_t read_flags(struct ctx *c, uint64_t served0)
+{
+	uint8_t f = c->sp_all ? (uint8_t)(R_SPUP | R_SPDOWN) : 0u;
+
+	if (c->served == served0) {
+		f |= R_FRESH;
+		c->out->n_fresh++;
+	}
+	return f;
+}
+
+/* A new record (a new run) for `in` at `at` (extent `k`): the map, the index, the edges that waited for the place. NIL when the table could not grow. */
+static uint32_t rec_new(struct ctx *c, int k, const struct kgenome_cell_insn *in, uint64_t served0)
+{
+	uint8_t *m = map_at(c, k, in->at);
+	uint32_t *x = ix_at(c, k, in->at);
+	struct rec *r;
+	uint32_t i;
+
+	if (!rec_slot(c, &i))
+		return NIL;
+	c->out->n_insn++;
+	place_mark(c, k, in, m);
 	r = REC(c, i);
 	memset(r, 0, sizeof *r);
-	r->mp = (uint32_t)(c->ext[k].map + (in->at - c->ext[k].off));     /* (extents() keeps the map under 4 GiB) */
+	r->mp = r->tp = (uint32_t)(c->ext[k].map + (in->at - c->ext[k].off));     /* (extents() keeps the map under 4 GiB) */
 	r->ext = (uint16_t)k;
 	r->len = in->len;
 	r->target = KGENOME_BROKEN;
 	r->in = *x;                     /* the branches and calls that named the place before it was read */
 	*x = i;
-	if (c->served == served0) {
-		r->flags |= R_FRESH;
-		c->out->n_fresh++;
-	}
+	r->flags = read_flags(c, served0);
 	return i;
+}
+
+/* The edges at list `l` wait for a place that now belongs to a run: they join the run's list, answered when the run has R (the same moment, a plain instruction runs into the next). */
+static void in_merge(struct ctx *c, uint32_t *dst, uint32_t l)
+{
+	uint32_t e = l;
+
+	if (l == NIL)
+		return;
+	while (c->ie[e].next != NIL)
+		e = c->ie[e].next;
+	c->ie[e].next = *dst;
+	*dst = l;
+}
+
+/* The next instruction of run `i`: `in` at its place becomes the run's terminal (what the run knew of the one before is not kept: a plain instruction has nothing). */
+static void rec_more(struct ctx *c, int k, const struct kgenome_cell_insn *in, uint32_t i, uint64_t served0)
+{
+	uint8_t *m = map_at(c, k, in->at);
+	uint32_t *x = ix_at(c, k, in->at);
+	struct rec *r;
+
+	c->out->n_insn++;
+	place_mark(c, k, in, m);
+	r = REC(c, i);
+	in_merge(c, &r->in, *x);
+	*x = i;
+	r->tp = (uint32_t)(c->ext[k].map + (in->at - c->ext[k].off));
+	r->len = in->len;
+	r->flags = read_flags(c, served0);
+}
+
+/* Cut run `j` at the instruction that starts at map place `mp` (after its start, at or before its terminal): the part before it is a NEW record (its index is returned), `j` keeps
+ * `mp` on and its terminal, so the `src` of every edge that names j as its branch or call stays right. Called only with nothing queued to hand back (resolve: the descent was
+ * drained), so R is settled: the new part has R when j has it. The edges waiting on places before `mp` go with the new part (the target is read from their `src`).
+ * NIL when the table could not grow. */
+static uint32_t split_front(struct ctx *c, uint32_t j, uint32_t mp)
+{
+	uint32_t n, y, e, nx, keep = NIL, move = NIL, *kt = &keep, *mt = &move, pos;
+	struct rec *r, *f;
+	int k;
+	uint64_t cut;
+
+	if (!rec_slot(c, &n))
+		return NIL;
+	r = REC(c, j);
+	f = REC(c, n);
+	k = (int)r->ext;
+	memset(f, 0, sizeof *f);
+	f->ext = r->ext;
+	f->mp = r->mp;
+	for (y = mp - 1u; y > r->mp && (*map_mo(c, y) & M_STATE) == M_BODY; y--)
+		;
+	f->tp = y;
+	f->len = (uint8_t)(mp - y);
+	f->flags = plain_flags(c);
+	f->target = KGENOME_BROKEN;
+	f->fx = r->fx & X_RET;
+	cut = c->ext[k].off + (mp - c->ext[k].map);
+	for (e = r->in; e != NIL; e = nx) {
+		nx = c->ie[e].next;
+		if (REC(c, c->ie[e].src)->target < cut) {
+			*mt = e;
+			mt = &c->ie[e].next;
+		} else {
+			*kt = e;
+			kt = &c->ie[e].next;
+		}
+	}
+	*kt = NIL;
+	*mt = NIL;
+	r->in = keep;
+	f->in = move;
+	for (pos = f->mp; pos < mp; pos++)
+		if ((*map_mo(c, pos) & M_STATE) == M_START)
+			*ix_at(c, k, c->ext[k].off + (pos - c->ext[k].map)) = n;
+	r->mp = mp;
+	return n;
+}
+
+/* THE FORCED R (struct rec): the proof ASSUMES a callee returns, which sets R at its entry whatever follows it. So before a round of the proof every place a waiting call names is
+ * a run of its own (the entry alone, then the rest), and the places around it keep the R they had. Nothing is queued to hand back here (descend drains after every path). */
+static void presplit(struct ctx *c)
+{
+	uint32_t i;
+
+	if (!c->collapse)
+		return;
+	for (i = 0; i < c->n_r && !c->nomem && !c->over; i++) {
+		uint64_t t;
+		uint32_t j, mp, ln;
+		int k;
+
+		if (!(REC(c, i)->fx & X_WAIT))
+			continue;
+		t = REC(c, i)->target;
+		if ((k = ext_of(c, t)) < 0 || (j = rec_at(c, k, t)) == NIL)
+			continue;
+		mp = (uint32_t)(c->ext[k].map + (t - c->ext[k].off));
+		if (REC(c, j)->mp != mp && split_front(c, j, mp) == NIL)
+			return;
+		if (REC(c, j)->tp != mp) {
+			for (ln = 1; (*map_mo(c, (uint64_t)mp + ln) & M_STATE) == M_BODY; ln++)
+				;
+			if (split_front(c, j, mp + ln) == NIL)
+				return;
+		}
+	}
 }
 
 /* The jump table of the indirect jump just read (the last of the path's instructions, record `i`): the one reader (cfg_switch.c) over the path, the entries
@@ -854,7 +1039,7 @@ static int switch_at(struct ctx *c, uint32_t i)
 	if (!grow(c, (void **)&c->swj, &c->cap_swj, c->n_swj + 1u, sizeof *c->swj))
 		return 0;
 	w = &c->swj[c->n_swj];
-	w->at = rec_off(c, REC(c, i));
+	w->at = rec_toff(c, REC(c, i));
 	w->first = c->n_swt;
 	w->n = 0;
 	for (k = 0; k < n; k++) {
@@ -874,7 +1059,7 @@ static int switch_at(struct ctx *c, uint32_t i)
 		c->swt[c->n_swt++] = t;
 		w = &c->swj[c->n_swj];
 		w->n++;
-		(void)push(c, t, rec_off(c, REC(c, i)), M_SWITCHED);
+		(void)push(c, t, rec_toff(c, REC(c, i)), M_SWITCHED);
 	}
 	w = &c->swj[c->n_swj];
 	if (!w->n)
@@ -901,7 +1086,7 @@ static void run(struct ctx *c, const struct wl *w)
 	uint64_t at = w->off;
 	const int sw = (c->rq->want & KGENOME_CFG_OBJ_Q_SWITCH) != 0;
 	int k = ext_of(c, at), falls_on = 1, branched = 0;
-	uint32_t first = c->n_r, head = NIL, slots = 0, p1 = NIL, prev_pin = NIL;
+	uint32_t first = c->n_r, head = NIL, slots = 0, p1 = NIL, prev_pin = NIL, open = NIL, nread = 0;
 	unsigned flip = 0;
 	uint8_t why;
 
@@ -916,13 +1101,18 @@ static void run(struct ctx *c, const struct wl *w)
 		c->p1[p1].n = c->p1[p1].calls = 0;
 	}
 	for (;;) {
-		uint8_t *m, t;
+		uint8_t *m, t, t0 = KGENOME_CFG_OBJ_T_FALL;
 		uint64_t served0;
 		uint32_t i;
-		int call, linked, in_pin;
+		int call, linked, in_pin, trap, plain;
+		enum kgenome_cfg_sp spc;
 
 		if (at - c->ext[k].off >= c->ext[k].len) {
 			why = KGENOME_CFG_OBJ_W_OUTSIDE;
+			goto stop;
+		}
+		if (__builtin_expect(((c->ext[k].map + (at - c->ext[k].off)) & c->ix_mask) != 0, 0)) {
+			why = KGENOME_CFG_OBJ_W_ALIGN;  /* an instruction ran on to a place the ISA starts none on: it has no index word, so it is not read */
 			goto stop;
 		}
 		m = map_at(c, k, at);
@@ -965,8 +1155,25 @@ static void run(struct ctx *c, const struct wl *w)
 			}
 			goto stop;
 		}
-		if ((i = rec_new(c, k, in, served0)) == NIL)
-			return;
+		/* THE FACTS OF THE INSTRUCTION, decided before it has a record: a PLAIN one (decoded here, no flow, no call, no trap, no stack move) has none of its own and
+		 * joins the run in hand (struct rec); the first instruction of a path starts a run, and so does the one after a terminal. */
+		trap = kgenome_cfg_isa_trap(c->isa, in, c->sp.base, c->sp.size);
+		spc = kgenome_cfg_isa_sp(c->isa, in, c->sp.base, c->sp.size);
+		linked = 0;
+		call = kgenome_cfg_isa_call(c->isa, in) || (linked = kgenome_cfg_isa_linked(c->isa, prev_pin != NIL ? &c->pin[prev_pin] : prev_tb, in));
+		if (!slots && !call)
+			t0 = term_of(c, in);
+		plain = c->collapse && !slots && !call && t0 == KGENOME_CFG_OBJ_T_FALL && !trap && (c->sp_all || spc == KGENOME_CFG_SP_NONE) && c->served == served0;
+		if (open == NIL) {
+			if ((i = rec_new(c, k, in, served0)) == NIL)
+				return;
+			open = i;
+		} else {
+			i = open;
+			rec_more(c, k, in, i, served0);
+		}
+		if (!plain)
+			open = NIL;     /* the terminal: what follows starts a run */
 		if (in_pin) {
 			c->n_pin++;             /* (it had room: the growth the list asks for here is none) */
 		} else if (sw && grow(c, (void **)&c->pin, &c->cap_pin, c->n_pin + 1u, sizeof *c->pin)) {
@@ -975,7 +1182,7 @@ static void run(struct ctx *c, const struct wl *w)
 			in_pin = 1;
 		}
 		if (c->rq->on_insn) {
-			const uint64_t x = c->rq->on_insn(c->rq->on_insn_user, in, i == first);
+			const uint64_t x = c->rq->on_insn(c->rq->on_insn_user, in, nread++ == 0);
 
 			if (x != KGENOME_BROKEN) {              /* a call target the caller resolved (a MIPS `jalr $t9` through the GOT): entered, assumed to return */
 				if (c->phase1)
@@ -984,18 +1191,18 @@ static void run(struct ctx *c, const struct wl *w)
 					(void)push(c, x, at, M_CALLED);
 			}
 		}
-		if (kgenome_cfg_isa_trap(c->isa, in, c->sp.base, c->sp.size))
+		if (trap)
 			REC(c, i)->flags |= R_TRAP;
-		switch (kgenome_cfg_isa_sp(c->isa, in, c->sp.base, c->sp.size)) {
-		case KGENOME_CFG_SP_RAISE:   REC(c, i)->flags |= R_SPUP; break;
-		case KGENOME_CFG_SP_LOWER:   REC(c, i)->flags |= R_SPDOWN; break;
-		case KGENOME_CFG_SP_UNKNOWN: REC(c, i)->flags |= R_SPUP | R_SPDOWN; break;
-		default: break;
+		if (!c->sp_all) {       /* (all but x86: both bits, set when it was read) */
+			switch (spc) {
+			case KGENOME_CFG_SP_RAISE:   REC(c, i)->flags |= R_SPUP; break;
+			case KGENOME_CFG_SP_LOWER:   REC(c, i)->flags |= R_SPDOWN; break;
+			case KGENOME_CFG_SP_UNKNOWN: REC(c, i)->flags |= R_SPUP | R_SPDOWN; break;
+			default: break;
+			}
 		}
 		/* a call: the decoder's CALL or a branch that links (MIPS `bal`: kgenome_cfg_isa_call, T1T-5 fixed 2026-11-30 - it was neither a call nor a branch here, its
-		 * target not read), or the ARM linked pair */
-		linked = 0;
-		call = kgenome_cfg_isa_call(c->isa, in) || (linked = kgenome_cfg_isa_linked(c->isa, prev_pin != NIL ? &c->pin[prev_pin] : prev_tb, in));
+		 * target not read), or the ARM linked pair (`call` and `linked`, above) */
 		if (p1 != NIL) {
 			c->p1[p1].n++;
 			c->p1[p1].calls += call ? 1u : 0u;
@@ -1034,10 +1241,10 @@ static void run(struct ctx *c, const struct wl *w)
 			/* KNOWN DEFECT ADV-POOL (2026-12-01, M) [sev M]: run() reads the bytes after every call as code (owner Q1) and a pc-relative load does not mark its target as data first, so a literal pool behind `bl abort` is decoded.
 			 * Trigger: ldr r0,[pc,#n] / AArch64 ldr literal / MIPS bal over a word, the pool behind a noreturn call. Effect: the pool word is read as an instruction and the branch it looks like makes a function.
 			 * Reproducer: tests/lib/genome/adv_codedata.c rows ADV-C2a..c. Fix: record the target of a pc-relative load (and of `bal` over a word) as data in the map before the walk passes it. */
-			t = call ? KGENOME_CFG_OBJ_T_FALL : term_of(c, in);
+			t = t0;
 			/* KNOWN DEFECT E19-TRAP-MID (2026-12-08, M) [sev M]: run() ends a path at EVERY one-byte int3/hlt, also mid-body (instrumented or obfuscated code), so the code behind it is not read.
 			 * Trigger: `nop; int3; nop; ret`. Effect: one block of 2 instructions, the rest no block (FNR-1, 2026-11-04, fixed this in the deleted per-function cutter: a trap ends a path only right after a call).
-			 * Reproducer: tests/lib/genome/cfg_build.c fnr1_trap_exits, cfg_isa.c x86_no_split "E19-TRAP-MID". Fix: R_TRAP ends the path only when the record before it is a call (keep_term's case). */
+			 * Reproducer: tests/lib/genome/cfg_build.c fnr1_trap_exits, cfg_isa.c x86_no_split "E19-TRAP-MID". Fix: NOT 'a trap ends a path only right after a call' - tried and measured 2026-12-10 (191 objects): all 8 mid-body traps were an `hlt` that does not fall through (6 `hlt; jmp .-3`, 2 `syscall; hlt` before another block), the rule would give those blocks a false fall-through edge. Next: read through, but end the BLOCK when the next instruction is a leader. */
 			if (t == KGENOME_CFG_OBJ_T_FALL && !call && (REC(c, i)->flags & R_TRAP))
 				t = KGENOME_CFG_OBJ_T_EXIT;     /* a trap (hlt, int3, ...: kgenome_cfg_isa_trap) runs on into nothing: the path ends there */
 			if (t != KGENOME_CFG_OBJ_T_FALL) {
@@ -1304,6 +1511,7 @@ static void resolve(struct ctx *c)
 	uint32_t i, before = c->n_wait;
 
 	c->out->n_round++;
+	presplit(c);    /* the places the waiting calls name are runs of their own: the answer may force R there (struct rec) */
 	/* a refused allocation may have lost an R hand-back: then nothing is proved (a call that does not return is assumed to, code kept) */
 	if (c->out->n_round > KGENOME_CFG_OBJ_PROOF_ROUNDS)
 		c->no_wait = 1;         /* from here every call goes on at once: the rest of the descent is one pass, as it was before calls waited */
@@ -1420,26 +1628,34 @@ static void blocks(struct ctx *c)
 		const struct rec *r;
 		const int k = (int)e;
 		const struct pg *g = kgenome_cfg_pdir_get(&c->dir, mo >> PG_BITS);
-		uint8_t m;
+		uint8_t m, tfl;
 		uint64_t roff;
 		struct kgenome_cfg_obj_block *b;
-		int keep_term = 0;
+		int keep_term = 0, term_here;
+		uint32_t tlen;
 
 		if (!g) {               /* a page no path asked: no instruction starts on it */
 			mo |= PG_N - 1u;
 			continue;
 		}
 		m = g->m[mo & (PG_N - 1u)];
-		if ((m & M_STATE) != M_START || (i = g->x[mo & (PG_N - 1u)]) >= c->n_r)
+		if ((m & M_STATE) != M_START || (i = g->x[(mo & (PG_N - 1u)) >> c->ix_sh]) >= c->n_r)
 			continue;
 		r = REC(c, i);
 		roff = c->ext[e].off + (mo - c->ext[e].map);
+		/* A RUN HAS FACTS AT ITS TERMINAL ONLY (struct rec): a plain place before it has what every plain instruction has, and its length is its bytes in the map */
+		term_here = (uint32_t)mo == r->tp;
+		tfl = term_here ? r->flags : plain_flags(c);
+		tlen = r->len;
+		if (!term_here)
+			for (tlen = 1; (*map_mo(c, mo + tlen) & M_STATE) == M_BODY; tlen++)
+				;
 		while (li < c->n_late && c->late[li] < roff)
 			li++;
 		if (li < c->n_late && c->late[li] == roff && !r->back)
 			m |= M_LEAD | M_CALLED;         /* a call's target beyond the anchor that another path read: it starts a block (not a delay slot) */
 
-		if (cut && trap_ok && (r->flags & R_TRAP) && !(m & M_LEAD) && cur != KGENOME_CFG_NONE && o->b[cur].off + o->b[cur].len == roff) {
+		if (cut && trap_ok && (tfl & R_TRAP) && !(m & M_LEAD) && cur != KGENOME_CFG_NONE && o->b[cur].off + o->b[cur].len == roff) {
 			keep_term = 1;          /* `call abort; ud2`: the trap is the call's, its block still ends T_NORET */
 			trap_ok = 0;
 		} else if (cut) {
@@ -1464,34 +1680,34 @@ static void blocks(struct ctx *c)
 			b->call_first = o->n_call;
 			b->flags = (uint8_t)(((m & M_SEED) ? KGENOME_CFG_OBJ_B_SEED : 0u) | ((m & M_CALLED) ? KGENOME_CFG_OBJ_B_CALLED : 0u) |
 					     ((m & M_BRANCHED) ? KGENOME_CFG_OBJ_B_BRANCHED : 0u) | ((REC(c, i - r->back)->fx & X_RET) ? 0u : KGENOME_CFG_OBJ_B_NORET) |
-					     ((r->fx & X_ASSUMED) ? KGENOME_CFG_OBJ_B_ASSUMED : 0u) | ((m & M_POINTED) ? KGENOME_CFG_OBJ_B_POINTED : 0u) |
+					     (((uint32_t)mo == r->mp && (r->fx & X_ASSUMED)) ? KGENOME_CFG_OBJ_B_ASSUMED : 0u) | ((m & M_POINTED) ? KGENOME_CFG_OBJ_B_POINTED : 0u) |
 					     ((m & M_SWITCHED) ? KGENOME_CFG_OBJ_B_SWITCHED : 0u));
 			sp_open = 1;
 		}
 		b = &o->b[cur];
-		b->len += r->len;
+		b->len += tlen;
 		b->n_insn++;
-		if (r->flags & R_FRESH)
+		if (tfl & R_FRESH)
 			b->flags |= KGENOME_CFG_OBJ_B_FRESH;
-		if (sp_open && (r->flags & (R_SPUP | R_SPDOWN))) {
-			if ((r->flags & (R_SPUP | R_SPDOWN)) == R_SPUP)
+		if (sp_open && (tfl & (R_SPUP | R_SPDOWN))) {
+			if ((tfl & (R_SPUP | R_SPDOWN)) == R_SPUP)
 				b->bits |= KGENOME_CFG_OBJ_K_FREES;
 			sp_open = 0;
 		}
-		if ((r->flags & R_FLOW) && !keep_term) {
+		if ((tfl & R_FLOW) && !keep_term) {
 			b->term = r->term;
 			c->bt[cur] = r->target;
 		}
 		/* the path stopped right after it: a block that would fall on stops (T_STOP); a conditional branch or exit keeps its term and its taken edge, and
 		 * its fall-through is NONE (T1T-4, fixed 2026-11-30: a COND last in an extent became T_STOP and lost succ[0]) */
-		if (r->stop && !keep_term) {
+		if (term_here && r->stop && !keep_term) {
 			if (b->term != KGENOME_CFG_OBJ_T_COND && b->term != KGENOME_CFG_OBJ_T_COND_EXIT)
 				b->term = KGENOME_CFG_OBJ_T_STOP;
 			b->stop = r->stop;
 		}
-		if ((REC(c, i - r->back)->fx & X_DEAD) && !(i + 1u < c->n_r && REC(c, i + 1u)->back == r->back + 1u))
+		if (term_here && (REC(c, i - r->back)->fx & X_DEAD) && !(i + 1u < c->n_r && REC(c, i + 1u)->back == r->back + 1u))
 			cut = trap_ok = 1;      /* the last delay slot of a call that does not return (or the call itself) */
-		if (r->flags & R_CALL) {
+		if (tfl & R_CALL) {
 			struct kgenome_cfg_obj_call *k2;
 
 			if (!grow(c, (void **)&o->call, &o->cap_call_, o->n_call + 1u, sizeof *o->call))
@@ -1670,7 +1886,7 @@ void kgenome_cfg_obj_free(struct kgenome_cfg_obj *g, const struct kgenome_cfg_me
 /* The extents, sorted, clipped to the object, and their place in the map; the map and its index. 0: refused (`over` / `nomem`). */
 static int extents(struct ctx *c, const struct kgenome_cfg_obj_req *req)
 {
-	uint64_t total = 0;
+	uint64_t total = 0, sum = 0;
 	uint32_t i;
 
 	if (!grow(c, (void **)&c->ext, &c->cap_ext, req->n_ext + 1u, sizeof *c->ext))
@@ -1704,11 +1920,18 @@ static int extents(struct ctx *c, const struct kgenome_cfg_obj_req *req)
 		}
 		c->n_ext = n;
 	}
-	for (i = 0; i < c->n_ext; i++) {
-		c->ext[i].map = total;
-		total += c->ext[i].len;
+	/* The index's stride is the ISA's alignment (a power of two: 1, 2 or 4). A map base that agrees with the offset modulo it makes "aligned in the map" the same
+	 * as "aligned in the file"; the padding it costs is under the stride a extent. */
+	if (c->isa->align > 1u && (c->isa->align & (c->isa->align - 1u)) == 0) {
+		c->ix_mask = c->isa->align - 1u;
+		c->ix_sh = (unsigned)__builtin_ctz(c->isa->align);
 	}
-	c->max_insn = req->max_insn ? req->max_insn : total;
+	for (i = 0; i < c->n_ext; i++) {
+		c->ext[i].map = ((total + c->ix_mask) & ~(uint64_t)c->ix_mask) + (c->ext[i].off & c->ix_mask);
+		total = c->ext[i].map + c->ext[i].len;
+		sum += c->ext[i].len;
+	}
+	c->max_insn = req->max_insn ? req->max_insn : sum;
 	if (total > UINT32_MAX || c->n_ext > EXT_MAX) {
 		c->over = 1;            /* (a record holds its place in the map in 32 bits and its extent in 16: a larger request is refused, said) */
 		return 0;
@@ -1826,6 +2049,8 @@ enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req,
 	c.code_be = req->sp->be && !req->sp->code_le;
 	c.wide = kgenome_cfg_wide(req->sp->arch);
 	c.limit = UINT64_MAX;
+	c.collapse = c.isa->delay_slots == 0;
+	c.sp_all = kgenome_cfg_isa_sp_all(c.isa);
 	out->anchor = KGENOME_BROKEN;
 	if (req->sp->held) {
 		c.sp.held = held_counted;
@@ -1856,6 +2081,9 @@ enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req,
 			*map_at(&c, k, sd[i].off) |= M_SEED;
 		(void)push(&c, sd[i].off, KGENOME_BROKEN, 0);
 	}
+	/* KNOWN DEFECT AUD-WALK-WHOLE (2026-12-10, M) [sev M]: the descent holds the byte map, the index pages, the records (one per RUN since 2026-12-11) and the block array of EVERY function it reaches until blocks() has run (records are in read order, blocks() walks address order, so none can be given back on the way).
+	 * Trigger: any object whose pack asks for the function table (gdb aarch64: 1.45 M instructions, 261578 blocks; walk peak 51.35 -> 27.13 MB and heap peak 84.0 -> 59.87 MB with a record a run, pages 13.2 MB now the largest part; python3.14 54.1 -> 41.14 MB). Effect: the walk peak follows the code of the object, not its largest function; the blocks it leaves are the product wk->g that origin, sweep, codemap and lineage read.
+	 * Reproducer: heaptrack of kofscanner --no-cache on /usr/bin/gdb (see MEM-WALK-PEAK). Fix: not a function at a time (those readers want the whole graph, and cutting the seeds loses 96% of the units, see the seeds note in diag_wrapper_seed.c): the pages (map byte + index word per place), or one read order that is address order. */
 	descend(&c);
 	/* THE DESCENT'S QUEUES GO BACK BEFORE THE BLOCKS ARE BUILT: nothing after it reads them, and a descent the ledger cut has used the room
 	 * the blocks of what it read now need - held to the end, they were the reason a cut walk came back with its instructions and 0 blocks
@@ -1872,6 +2100,21 @@ enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req,
 		c.q = NULL;
 		c.n_q = c.cap_q = 0;
 	}
+	/* The edges (8 bytes each: gdb, 1.45 M instructions, holds 4.2 MB of them) and the switch path's instruction list (a cell per instruction of the longest path) are the
+	 * descent's too: the record's `in` that names the first edge is read only by it (run, drain, set_ret), and blocks() and entries() read neither. Measured with
+	 * the queues above: they were held through the blocks, at the walk's peak (heaptrack, aarch64 gdb: ie 4.19 MB of the 93 MB the walk holds there). */
+	if (c.ie) {
+		kgenome_cfg_release(&req->mem, c.ie, (size_t)c.cap_ie * sizeof *c.ie);
+		c.held -= (uint64_t)c.cap_ie * sizeof *c.ie;
+		c.ie = NULL;
+		c.n_ie = c.cap_ie = 0;
+	}
+	if (c.pin) {
+		kgenome_cfg_release(&req->mem, c.pin, (size_t)c.cap_pin * sizeof *c.pin);
+		c.held -= (uint64_t)c.cap_pin * sizeof *c.pin;
+		c.pin = NULL;
+		c.n_pin = c.cap_pin = 0;
+	}
 	/* (3) the blocks, the calls, the successors, the entries */
 	if (!c.nomem)
 		blocks(&c);
@@ -1885,7 +2128,7 @@ done:
 
 		for (p = kgenome_cfg_pdir_next(&c.dir, 0); p < c.dir.n_pages; p = kgenome_cfg_pdir_next(&c.dir, p + 1u))
 			kgenome_cfg_release(&req->mem, kgenome_cfg_pdir_get(&c.dir, p),
-					    sizeof(struct pg) + (size_t)pg_places(&c, p) * (sizeof(uint32_t) + 1u));
+					    (size_t)pg_bytes(&c, p));
 		kgenome_cfg_pdir_free(&c.dir, &req->mem);
 	}
 	for (i = 0; i < c.n_rc; i++)

@@ -12,7 +12,7 @@ static uint32_t row_broken(const struct view *v, const struct object *ob)
 	const struct object *up[MAX_OBJ];
 	uint32_t n;
 
-	if (ob->broken || !ob->heur.stands_for_parent)
+	if (ob->broken || !ob->say.stands_for_parent)
 		return ob->broken;
 	n = obj_ancestors(v, ob, up, MAX_OBJ);
 	return n ? up[n - 1u]->broken : 0u;
@@ -85,7 +85,7 @@ void draw_marker_line(struct out *o, struct view *v)
 		 * and colouring this name by it painted a zip's "Deflate" red
 		 * because the zip had come out of UPX.
 		 */
-		const char *pcol = ob->heur.opened_by_packer ? A_BAD : A_WARN;
+		const char *pcol = ob->say.opened_by_packer ? A_BAD : A_WARN;
 
 		/* The engine's text for its two values (kof_packer_label). */
 		char pk[96];
@@ -117,8 +117,8 @@ void draw_marker_line(struct out *o, struct view *v)
 		 */
 		const char *fv = file_verdict_of(v, ob);
 
-		if (ob->heur.has_verdict)
-			out_fmt(o, A_BAD "%s" A_OFF, ob->heur.verdict.name);
+		if (ob->say.has_verdict)
+			out_fmt(o, A_BAD "%s" A_OFF, ob->say.verdict);
 		else if (fv)
 			out_fmt(o, A_BAD "%s" A_OFF, fv);
 		else

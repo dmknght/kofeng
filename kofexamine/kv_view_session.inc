@@ -40,6 +40,9 @@
 	char        pathbuf[KOF_DUMP_PATH_ROOM];
 
 	struct object obj[MAX_OBJ];
+	/* The collector of the engine's walk (kofscfind_xcol): the scans that report objects (objects_collect, emu_here) register it, and on_object takes the map of
+	 * each object as it is reported. Empty between scans. */
+	struct kofscfind_xcol xcol;
 	uint32_t      n_obj;
 
 

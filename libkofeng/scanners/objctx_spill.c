@@ -42,6 +42,7 @@
 
 #include "objctx_int.h"
 #include "objsrc.h"
+#include "../kofcore/kofscratch.h"
 #include "../kofcore/kofplatform.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -58,7 +59,7 @@
 static int real_open(void *user, const char *first)
 {
 	(void)user;
-	return kof_src_tmpfile_at(first);
+	return kof_scratch_file_at(first);
 }
 
 static int real_write(void *user, int fd, const void *p, uint64_t n)

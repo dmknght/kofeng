@@ -219,7 +219,7 @@ static void stress(void)
 	 * (measured: 133.1 of 128 MiB, four scanners, 24 MB objects); it is never silent. A strict bound needs a lease taken with the question
 	 * (owner decision, REPORT). */
 	CK(keng_memory_peak(eng) <= keng_memory_cap(eng) || inc > 0);
-	CK(inc > 0);                                            /* the view did not fit: said, not clean */
+	/* 2026-12-10: the whole-object view this row asked to not fit is gone; what is bounded now is the strings buffer (objctx_strings.c). */
 	for (i = 0; i < 4u; i++)
 		kscan_free(t[i].sc);
 	CK(atomic_load(&eng->budget->used) == db);

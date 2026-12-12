@@ -518,6 +518,7 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct ko
 		if (sx_routine_of(ctx->format) && sx_routine_of(ctx->format)->walk_observe)
 			sx_routine_of(ctx->format)->walk_observe(sc, ctx);
 		oc_strings_register(sc, ctx);
+		oc_walk_host(sc, ctx);                /* the host's collector of the decode (objctx_diag_route.c) */
 	}
 	if (!sc->obj.diag.walk_in_scan)
 		walk_allow(sc, oc_scan_room(sc));
@@ -678,10 +679,8 @@ void kof_scan_diag_drop(struct kof_scanner *sc)
 }
 
 /*
- * THE WALK'S TRACE, GIVEN BACK BEFORE THE VIEW IS BUILT. The trace is a decode
- * cache (up to 32 MiB) and its last reader is the detect stage; the normaliser
- * that follows holds two buffers of the object's size, and the two peaks used to
- * stack. What the lib no longer holds is given back to this scanner's ceiling too.
+ * THE WALK'S TRACE, GIVEN BACK after the function pass (st_embed: the CFG signed, the strings declared; owner 2026-12-10) and again at the end of the object. The trace is a
+ * decode cache (up to 32 MiB). The lineage may still read instructions after it: through a cursor of its own, a second decode, allowed for it only and to be designed again. What the lib no longer holds is given back to this scanner's ceiling too.
  */
 void oc_diag_trim(struct kof_scanner *sc)
 {

@@ -23,6 +23,7 @@
 
 #include "diag_text_private.h"
 #include "diag_text_obf_private.h"
+#include <kofdebug.h>
 
 int kgenome_diag_text_obf_lang_of(uint32_t textual_lang)
 {
@@ -164,7 +165,7 @@ static enum kgenome_status map_tokens(struct kgenome_diag_text_obf_text *x, cons
 	int have = 0;
 
 	if (!charge(x, (uint64_t)d->nt * sizeof *x->t))
-		return KGENOME_OVER_BUDGET;
+		return (KOF_TRACE("[cut] %s:%d obfuscation tokens: the table of %llu tokens is refused by the route's ledger\n", __FILE__, __LINE__, (unsigned long long)d->nt), KGENOME_OVER_BUDGET);
 	x->t = malloc((size_t)(d->nt ? d->nt : 1u) * sizeof *x->t);
 	if (!x->t)
 		return KGENOME_NOMEM;
@@ -266,7 +267,7 @@ enum kgenome_status kgenome_diag_text_obf_text_make(struct kgenome_diag_text_obf
 	if (!in || !n)
 		return KGENOME_OK;              /* no text: no token */
 	if (n > 0xffffffffu)
-		return KGENOME_OVER_BUDGET;     /* the route's offsets are 32 bits (kgenome_dtx_open refuses it too) */
+		return (KOF_TRACE("[cut] %s:%d obfuscation tokens: a text of %llu bytes is past the route's 32-bit offsets\n", __FILE__, __LINE__, (unsigned long long)n), KGENOME_OVER_BUDGET);     /* the route's offsets are 32 bits (kgenome_dtx_open refuses it too) */
 	(void)kgenome_dtx_open(&d, row, s, in, n, flags);
 	if (d.oom) {
 		st = s->status == KGENOME_NOMEM ? KGENOME_NOMEM : KGENOME_OVER_BUDGET;
@@ -275,9 +276,9 @@ enum kgenome_status kgenome_diag_text_obf_text_make(struct kgenome_diag_text_obf
 	}
 	st = map_tokens(x, &d, &ul);
 	if (st == KGENOME_OK && ul > 0xffffffffu)
-		st = KGENOME_OVER_BUDGET;
+		st = (KOF_TRACE("[cut] %s:%d obfuscation tokens: the unit text is %llu bytes, past 32-bit offsets\n", __FILE__, __LINE__, (unsigned long long)ul), KGENOME_OVER_BUDGET);
 	if (st == KGENOME_OK && !charge(x, ul + 1u))
-		st = KGENOME_OVER_BUDGET;
+		st = (KOF_TRACE("[cut] %s:%d obfuscation tokens: the unit text of %llu bytes is refused by the route's ledger\n", __FILE__, __LINE__, (unsigned long long)ul), KGENOME_OVER_BUDGET);
 	if (st == KGENOME_OK && !(x->u = malloc((size_t)ul + 1u)))
 		st = KGENOME_NOMEM;
 	if (st == KGENOME_OK)

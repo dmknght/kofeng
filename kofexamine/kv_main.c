@@ -345,6 +345,7 @@ static void file_close(struct view *v)
 		kgenome_diag_walk_free(o->walk);
 		kof_codenotes_free(&o->notes);
 		kgenome_callnames_free(&o->calls, NULL);
+		kofscfind_xmap_drop(&o->xmap);
 		kof_inspect_free(o->fmt, o->info, &o->ctx);
 		free(o->img);
 		free(o->sym);

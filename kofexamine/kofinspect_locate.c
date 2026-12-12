@@ -28,6 +28,9 @@ int kof_region_map_build(struct kof_region_map *map,
 		{
 			struct kof_ext_buf eb = kof_ext_fixed(e, KOF_SCAN_MAX_EXTENTS);
 
+			/* KNOWN DEFECT VIEWER-RANGE-LOCATE (2026-12-10, R) [sev L]: kof_inspect_locate builds a map of every region's extents (one malloc of KOF_SCAN_MAX_EXTENTS ranges each) with kof_scan_resolve_range: the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+			 * Trigger: locating a string or a marker in an object. Effect: up to 32 extent tables of the maximum size allocated per call whatever the object holds.
+			 * Reproducer: none (read). Fix: the engine answers the place of a hit (region and offset) with the hit; no map is built here. Sized to the extents, not to the maximum. */
 			n = kof_scan_resolve_range(ctx, fmt->regions[k], &eb);
 		}
 		if (!n) {

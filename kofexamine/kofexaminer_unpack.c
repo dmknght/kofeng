@@ -59,6 +59,7 @@ struct unp_run {
 	const kof_engine *eng;
 	uint32_t    produced;
 	uint32_t    partial;
+	struct kofscfind_xcol xcol;   /* the engine's walk, collected for --scfind (kofscfind_xmap) */
 	uint32_t    verdicts;     /* objects that came back with a verdict: kex_unpack_pass explains them (print_why) */
 	/*
 	 * Whether the FILE ITSELF was finished, which is a different fact from
@@ -145,10 +146,9 @@ static void print_verdict(struct unp_run *u, const struct kof_result *res)
 		       (unsigned)(f->disease_total - f->n_disease));
 }
 
-static int on_unpacked(const char *name, const void *bytes, uint64_t len,
-		       const struct kof_result *res, void *user)
+static int unpacked_one(const char *name, const void *bytes, uint64_t len,
+			const struct kof_result *res, struct unp_run *u)
 {
-	struct unp_run *u = user;
 	const char *tail = strstr(name, KOF_OBJ_SEP);
 	char tag[128], sub[KOF_DUMP_PATH_ROOM];
 
@@ -344,6 +344,21 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 	return 0;
 }
 
+/* THE MAP OF THE OBJECT, around its examine: the engine reports an object after its walk and before the next one's, so what the collector holds is this object's. */
+static int on_unpacked(const char *name, const void *bytes, uint64_t len,
+		       const struct kof_result *res, void *user)
+{
+	struct unp_run *u = user;
+	struct kofscfind_xmap xm = kofscfind_xcol_take(&u->xcol);
+	int rc;
+
+	kex_g_xmap = &xm;
+	rc = unpacked_one(name, bytes, len, res, u);
+	kex_g_xmap = NULL;
+	kofscfind_xmap_free(&xm);
+	return rc;
+}
+
 /*
  * WHY EACH DIAGNOSE OF A VERDICT MATCHED, from the pull API: the file is scanned once more with the report on (kscan_explain) and, for
  * every object that has a verdict, each matched diagnose is listed with what decided it, in the engine's words (kdet_matcher_text).
@@ -444,6 +459,12 @@ int kex_unpack_pass(kof_engine *eng, const char *path, const char *dump_dir,
 	opt.reader = kex_g_blocks || kex_g_scfind;
 	u.dump_dir = dump_dir;
 	u.eng = eng;
+	if (kex_g_scfind) {
+		opt.on_insn = kofscfind_xcol_insn;
+		opt.on_insn_reset = kofscfind_xcol_reset;
+		opt.on_insn_done = kofscfind_xcol_done;
+		opt.insn_user = &u.xcol;
+	}
 	g_debug = verbose;
 	kex_g_root_path = path;
 

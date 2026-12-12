@@ -15,6 +15,7 @@
 #include <genotype/image/image_addr.h>
 #include <phenotype/diag_scan.h>
 #include <phenotype/diag_walk_sig.h>
+#include <kofdebug.h>
 
 #include "cfgsign.h"
 #include "genome_obj.h"
@@ -147,10 +148,15 @@ static enum kof_cfgsign_state sign_one(const struct kof_cfgsign_req *rq, struct 
 	gobj = &(rq->ctx)->obj;
 	out->be = kgenome_obj_big_endian(gobj) && !kgenome_obj_code_little_endian(gobj);
 	wk = rq->wk;
+	/* KNOWN DEFECT AUD-SIGN-OWNWALK (2026-12-10, M) [sev M]: on the scan path the object's walk is NOT always there: an object the walk does not read by its format (an ARM64 PE: kgenome_diag_walkable false, so oc_funcs makes no walk) reaches
+	 * here with an empty walk, and EVERY function unit makes its own, from its own entry, with no ledger (lg NULL), reads the object again and frees it. Trigger: a PE not x86/x64 with a similarity set loaded (measured, debug engram2: System32_combase.dll
+	 * 4 walks, ledger used 0 each, one of 443803 insn, rss 65 MB; kernel32 4, user32 3; an x86 PE or an ELF: 1 walk, charged). Effect: memory outside the cap and the object decoded again per unit. Reproducer: bt2.sh (scratchpad), break sign_one.
+	 * Fix: the scan makes ONE payload walk for such an object (oc_walk, held by the ledger) and passes it, or sign_one takes the ledger from the caller; the comment below ("nothing on the scan path comes here") is false for this case. */
 	if (!wk || !kgenome_diag_walk_is_of(wk, rq->data.p, rq->data.n)) {
 		/* A TOOL ON REQUEST with no walk of the object (the CFG dialog, kofexaminer): the walk is THE cut of the object's code, so it is made here, once for this
 		 * call (nothing on the scan path comes here: the scan passes the object's walk) */
 		*own_wk_out = wk = kgenome_diag_walk_new();
+		KOF_TRACE("[walk] sign_one: own walk %p for off=%llu (no scan walk: rq->wk=%p, no ledger), object %llu bytes\n", (void *)wk, (unsigned long long)rq->off, (const void *)rq->wk, (unsigned long long)rq->data.n);
 		if (!wk) {
 			out->status = KGENOME_NOMEM;
 			return finish(out, KOF_CFGSIGN_NOMEM);

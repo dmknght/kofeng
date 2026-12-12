@@ -450,6 +450,8 @@ static void run_resolver_in(struct kgenome_diag_apihash_set *a, const struct kge
 		/* THE BUDGET ENDED IT, said in the product: a caller told "these
 		 * are the calls" when the run was cut short has no way to know
 		 * there were more. */
+		if (st == KGENOME_EMU_STOP_BUDGET || st == KGENOME_EMU_STOP_STALLED || st == KGENOME_EMU_STOP_UNSUPPORTED)
+			KOF_TRACE("[cut] %s:%d api-hash resolution run stopped (emulator stop %d, %llu instructions of %llu allowed)\n", __FILE__, __LINE__, (int)st, (unsigned long long)done, (unsigned long long)bud->max_insn_resolve);
 		if (st == KGENOME_EMU_STOP_BUDGET)  /* still running when it was stopped */
 			a->status = done >= bud->max_insn_resolve ? KGENOME_OVER_BUDGET
 							  : KGENOME_TRUNCATED;

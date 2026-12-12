@@ -504,6 +504,10 @@ static int fill_gaps(const struct kgenome_elf_info *e, struct kof_rlist *lib,
 
 	if (lib->n < 2u)
 		return 0;
+	/* KNOWN DEFECT AUD-TRUE-CAP (2026-12-10, Inference) [sev M]: the author-extent list is a fixed array of KGENOME_TRUE_MAX_SPANS_ALL (2048) inside struct kgenome_true_all; past it no gap is closed and the library spans stay the exact symbol extents (rule 4: a cap that removes evidence).
+	 * Trigger: an ELF with more than 2048 author extents. Effect: x64_big keeps 1698 library spans, `the cut is not whole`, limit_hits 1; 9 of 325 corpus files have limit_hits > 0, the link of each to this cap is NOT verified.
+	 * Reproducer: engram2_dbg on ramcp/x64_big, trace `[cap] trueline`. Fix: grow the list through the caller's allocator, bounded by the symbol count of the object (the input).
+	 * Risk: the struct is by value in callers; library spans (so what later stages treat as library) change on large objects: compare the diagnoses of the 9 files. */
 	if (mine->overflow || !mine->cap) {
 		KOF_TRACE("[cap] trueline: author extents %s (cap %u), no gap closed\n",
 			  mine->cap ? "past the list's bound" : "not allocated", KGENOME_TRUE_MAX_SPANS_ALL);

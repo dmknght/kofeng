@@ -88,6 +88,10 @@ _Static_assert(sizeof(struct kgenome_lineage_val) == 48, "a value is 48 bytes: e
 #define KGENOME_LINEAGE_KEY_HEAP  3u
 #define KGENOME_LINEAGE_KEY_LSTK  4u   /* a word pushed while the stack pointer is not known, by its depth from where it was lost */
 
+/* KNOWN DEFECT AUD-LIN-SLOT-WIDE (2026-12-10, M) [sev M]: a slot is 56 bytes (8 key + a 48-byte value with 14 inline tokens), sized for the worst case and copied whole at every join (_Static_assert 48).
+ * Trigger: any lineage solve. Effect: of 5142 slots sampled (40 blocks of the 1641-block function of SysWOW64_notepad.exe) 4318 hold 0 tokens, 98% hold <= 2, `more` is always 0: most of the 15.9 MB is padding.
+ * Reproducer: gdb sample at kgenome_lineage_stats_fn (engram2_dbg). Fix: key + {v 8, k, n, other, why} with 2 inline tokens and the rest in the pool (L->vx, as `more`): about 24 bytes, -9 MB on that function.
+ * Risk: state_join's memcmp of whole slots, val_join and every reader of t[] change; token order and dedup must stay identical (links compared on the corpus). */
 struct kgenome_lineage_slot {
 	uint64_t key;
 	struct kgenome_lineage_val v;

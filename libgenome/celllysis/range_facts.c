@@ -10,6 +10,7 @@
 #include <celllysis/decode.h>
 #include <genotype/image/elf_image.h>
 #include <genotype/image/pe_image.h>
+#include <kofdebug.h>
 
 /*
  * THE SHAPE THRESHOLDS. Each says which measurement chose it; the measurement is the table the change that added this file
@@ -97,103 +98,28 @@ static void startup_elf(struct kgenome_xref *map, const struct kgenome_elf_info 
 	}
 }
 
-/* One run of the sweep over code at file offset `at`, `have` bytes, running at `va`. */
-static void sweep_run(struct kgenome_xref *map, unsigned arch, kof_buf f, uint64_t at, uint64_t have, uint64_t va)
+/* Name the start points of the object to a map (PE and ELF): the ONE reader of them - the engine's scan used to read them again beside it (its .fini_array read took the
+ * width from the architecture and the byte order as little: KIND-D4, gone with that reader). The map that gets them is the caller's own, fed by the walk's decode
+ * (kof_scan_option.on_insn); the order against the feed does not matter, the map compares at its first question. Nothing for an object that is neither a parsed ELF nor a PE. */
+void kgenome_xref_startups(const struct kgenome_obj *obj, kof_buf file, struct kgenome_xref *map)
 {
-	uint64_t pos, end;
-
-	kgenome_xref_begin(map, arch);
-	for (pos = at, end = at + have; pos < end; ) {
-		struct kgenome_cell_insn ci;
-		uint64_t rem = end - pos;
-		uint32_t len = kgenome_cell_decode(arch, 0, f.p + pos, rem > UINT32_MAX ? UINT32_MAX : (uint32_t)rem,
-						   va + (pos - at), &ci);
-
-		if (len) {
-			ci.at = pos;
-			kgenome_xref_feed(map, &ci);
-			pos += len;
-		} else {
-			kgenome_xref_feed(map, NULL);       /* data in the code */
-			pos++;
-		}
-	}
-}
-
-/* KNOWN DEFECT PIPE-8 (2026-12-06, R) [sev M]: two code->data collectors: c_data_xref (engine, ELF x86 only, kgenome_xref keeps 512 addresses, XREF-CAP-1) and
- * kgenome_range_xref_build (kofexamine, ELF+PE x86, its own kgenome_cell_decode with be=0 instead of the walk's trace). Trigger: kofexaminer --scfind or kof_data_xref.
- * Effect: two decodes, two answers, no PE and no other architecture in the engine. Reproducer: none (read). Fix: one collector fed by the walk's decode. */
-enum kgenome_status kgenome_range_xref_build(const struct kgenome_obj *obj, kof_buf file, const struct kgenome_budget *budget,
-					     struct kgenome_xref **out)
-{
-	uint64_t left, total = 0;
-	struct kgenome_xref *map;
-	uint32_t i;
-	int cut = 0, caller = budget && budget->max_steps;
-
-	*out = NULL;
-	if (!obj || !obj->file_header || (obj->format != KGENOME_FMT_ELF && obj->format != KGENOME_FMT_PE))
-		return KGENOME_BAD_INPUT;
-	if (!arch_is_x86(obj->arch))
-		return KGENOME_UNSUPPORTED;
-	left = caller ? budget->max_steps : KGENOME_XREF_MAX;
-	map = kgenome_xref_new();
-	if (!map)
-		return KGENOME_NOMEM;
+	if (!obj || !map || !obj->file_header)
+		return;
 	if (obj->format == KGENOME_FMT_ELF) {
 		const struct kgenome_elf_info *e = kgenome_obj_elf(obj);
 
-		if (!e->valid) {
-			kgenome_xref_free(map);
-			return KGENOME_BAD_INPUT;
-		}
-		startup_elf(map, e, file);
-		for (i = 0; i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
-			const struct kgenome_elf_sec *sec = &e->sec[i];
-			uint64_t at, have;
-
-			if (!kgenome_elf_sec_is_code(sec) || !(have = kgenome_elf_sec_extent(sec, file.n, &at)))
-				continue;
-			total += have;
-			if (have > left) {
-				have = left;
-				cut = 1;
-			}
-			left -= have;
-			sweep_run(map, obj->arch, file, at, have, sec->mem_addr);
-		}
-	} else {
+		if (e->valid)
+			startup_elf(map, e, file);
+	} else if (obj->format == KGENOME_FMT_PE) {
 		const struct kgenome_pe_info *p = kgenome_obj_pe(obj);
+		uint32_t i;
 
-		if (!p->valid) {
-			kgenome_xref_free(map);
-			return KGENOME_BAD_INPUT;
-		}
 		/* the image's start points (kgenome_pe_info.starts: the entry, the TLS callbacks); an image with none names no startup
 		 * address (it named the image base, the headers, for an entry of 0) */
-		for (i = 0; i < p->starts.n && i < KGENOME_STARTS_MAX; i++)
-			kgenome_xref_startup(map, p->image_base + p->starts.v[i].at);
-		for (i = 0; i < p->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++) {
-			const struct kgenome_pe_sec *sec = &p->sec[i];
-			uint64_t at, have;
-
-			if (!kgenome_pe_sec_is_code(p, sec) || !(have = kgenome_pe_sec_extent(sec, file.n, &at)))
-				continue;
-			total += have;
-			if (have > left) {
-				have = left;
-				cut = 1;
-			}
-			left -= have;
-			sweep_run(map, obj->arch, file, at, have, p->image_base + sec->mem_rva);
-		}
+		if (p->valid)
+			for (i = 0; i < p->starts.n && i < KGENOME_STARTS_MAX; i++)
+				kgenome_xref_startup(map, p->image_base + p->starts.v[i].at);
 	}
-	if (cut || total > (caller ? budget->max_steps : (uint64_t)KGENOME_XREF_MAX) || kgenome_xref_full(map)) {
-		*out = map;
-		return caller ? KGENOME_OVER_BUDGET : KGENOME_TRUNCATED;
-	}
-	*out = map;
-	return KGENOME_OK;
 }
 
 /* ---- the facts of one range --------------------------------------------------------------------------------- */
@@ -422,8 +348,10 @@ enum kgenome_status kgenome_range_facts(const struct kgenome_range_req *rq, stru
 	}
 	va_base = rq->va;
 	f->refs_ptr = count_ptrs(rq->obj, rq->file, rq->off, rq->size, va_base, &ptr_cut);
-	if (ptr_cut && st == KGENOME_OK)
+	if (ptr_cut && st == KGENOME_OK) {
+		KOF_TRACE("[cut] %s:%d range facts: the pointer count of the range was cut\n", __FILE__, __LINE__);
 		st = KGENOME_TRUNCATED;
+	}
 	if (arch_decodes(rq->obj->arch))
 		sweep_decode(rq->obj, rq->file.p + rq->off, n, rq->va, f);
 	same = byte_stats(rq->file.p + rq->off, n, f);

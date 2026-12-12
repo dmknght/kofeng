@@ -28,6 +28,7 @@
 #include "../celllysis/space.h"
 #include "../genotype/image/elf_image.h"
 #include "../genotype/image/image_addr.h"
+#include <kofdebug.h>
 
 struct cm_ext {
 	uint64_t at, len;
@@ -323,6 +324,7 @@ static int cm_from_walk(struct cm_build *b, const uint8_t *base, uint64_t size)
 	}
 	if (n) {
 		if (!cm_charge(m->led, &m->charged, (uint64_t)n * sizeof *m->v)) {
+			KOF_TRACE("[cut] %s:%d codemap: %llu entries refused by the ledger\n", __FILE__, __LINE__, (unsigned long long)n);
 			m->status = KGENOME_OVER_BUDGET;
 			return 0;
 		}
@@ -495,6 +497,7 @@ void kgenome_codemap_walk_numbers(struct kgenome_diag_walk *wk, const struct kge
 	}
 	goto out;
 refused:
+	KOF_TRACE("[cut] %s:%d codemap: the walk's syscall numbers were not made (%s): every build that reads the table says so\n", __FILE__, __LINE__, wk->lg && wk->lg->status == KGENOME_OVER_BUDGET ? "ledger" : "memory");
 	/* the walk's syscalls carry no number: the table says so to every build that reads it (its state, kgenome_diag_walk_cmrefs) - never a silent "none" */
 	wk->t_status = kgenome_status_merge(wk->t_status, wk->lg && wk->lg->status == KGENOME_OVER_BUDGET ? KGENOME_OVER_BUDGET : KGENOME_NOMEM);
 out:
@@ -582,6 +585,7 @@ int kgenome_codemap_build(const struct kgenome_obj *obj, const uint8_t *base, ui
 	free(ext);
 	kgenome_diag_walk_free(own_wk);
 	if (!ok) {
+		KOF_TRACE("[cut] %s:%d codemap: the table was not made (%s)\n", __FILE__, __LINE__, led && led->status == KGENOME_OVER_BUDGET ? "ledger" : "memory");
 		st = led && led->status == KGENOME_OVER_BUDGET ? KGENOME_OVER_BUDGET : KGENOME_NOMEM;
 		kgenome_codemap_free(out);
 		out->status = st;

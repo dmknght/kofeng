@@ -29,6 +29,8 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 		     const struct kof_result *res, void *user);
 void proc_collect(struct view *v, kof_engine *eng, uint32_t pid);
 void objects_collect(struct view *v, kof_engine *eng);
+/* Registers the collector of the engine's walk on a scan that reports objects (kv_collect.c). */
+void scan_collect(struct view *v, struct kof_scan_option *opt);
 const char *sym_byte_colour(const uint8_t *b, uint32_t n, uint64_t off);
 int sym_view(const struct view *v);
 const uint8_t *sym_block(const struct view *v, uint64_t *n);

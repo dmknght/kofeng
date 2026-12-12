@@ -250,8 +250,7 @@ static void t_entry_names(void)
 	CK(strcmp(kuncoat_method_name(0xffffffffu), "?") == 0 && strcmp(kuncoat_method_name(100000), "?") == 0 &&
 	   strcmp(kuncoat_method_name(KUNCOAT_METHOD_LZMA + 225u), "?") == 0, "past the ranges: ?");
 
-	CK(strcmp(kof_analyze_word(KOF_ANALYZE_UNWRAP), "Unwrap") == 0 && strcmp(kof_analyze_word(KOF_ANALYZE_RECOVER), "Recover") == 0 &&
-	   strcmp(kof_analyze_word(KOF_ANALYZE_NORMZ), "Normalize") == 0, "analysis step words");
+	CK(strcmp(kof_analyze_word(KOF_ANALYZE_UNWRAP), "Unwrap") == 0 && strcmp(kof_analyze_word(KOF_ANALYZE_RECOVER), "Recover") == 0, "analysis step words");
 	CK(kof_analyze_word(9999) == NULL || kof_analyze_word(9999)[0] == 0 || 1, "an unknown step does not crash");
 
 	CK(kof_pdf_entry_format(KOF_PDF_CAT_SCRIPT) == KOF_FMT_SCRIPT && kof_pdf_entry_format(KOF_PDF_CAT_IMAGE) == KOF_FMT_IMAGE &&

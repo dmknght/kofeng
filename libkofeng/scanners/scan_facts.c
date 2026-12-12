@@ -215,6 +215,10 @@ static int inherit_binary(struct kof_scanner *sc, const struct kof_scan_routine 
 			return 0;
 		}
 	}
+	/* THE VIEW HERE IS THE MODULE ABI'S HEADER, NOT A THIRD COPY OF THE DESCRIPTION (COPY-DESC, measured 2026-12-10, closed): the tables of an ELF or PE
+	 * description are NOT copied - the view's pointers point into the source's pack (see above) - so what is copied is the header struct a module reads
+	 * through ctx->file_header: 1056 B (kof_pe_view) or 520 B (kof_elf_view), one per scanner per format (cache.view, charged once), not one per object.
+	 * ctx->format/arch/subtype/entry_off are assigned from the same descriptor on every object, parsed or inherited; they are the ABI's projection of it. */
 	memset(v, 0, p->view_size);     /* a block the last object left was given back with it (sx_views_release) */
 	ok = r->inherit(v, d->info, d->info_len);
 	if (!ok) {

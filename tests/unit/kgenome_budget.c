@@ -227,7 +227,10 @@ static void tiny_budget(void)
 	 * first, its descent's allowance being what the ledger has left: a small allowance now cuts the WALK (OVER_BUDGET, the code it did not read is not
 	 * swept) before the node store is ever full. So this row is the walk's cut: 64 nodes and 64 KiB keep a part of the 303 nodes (128, M), say
 	 * OVER_BUDGET, and stay inside the allowance. (It was: the node store refused past 64 with 1 KiB of room, the rest decoded linearly.) */
-	b.max_bytes = 64u * sizeof(struct kgenome_diag_hit) + 65536u;
+	/* FLIP 2026-12-11 (a run of plain instructions is ONE walk record, cfg_obj.c struct rec): the walk of this object is smaller, so 64 KiB no longer cuts it
+	 * (all 303 nodes, measured). Measured here, 64 nodes plus: 40960 -> 0 nodes, 43008..45056 -> 16, 46080 -> 0, 48128 and 49152 -> 303 (the cut moves with
+	 * the chunk the walk's tables grow by, so it is not monotone: a count that is neither 0 nor 303 is found in the band, not under a bound). */
+	b.max_bytes = 64u * sizeof(struct kgenome_diag_hit) + 44032u;
 	s = scan_budget(300, &b);
 	CK(s != NULL);
 	CK(kgenome_diag_scan_count(s) > 0u && kgenome_diag_scan_count(s) < 303u);

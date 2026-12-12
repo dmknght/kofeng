@@ -23,6 +23,7 @@
 #include "elf_image.h"
 #include "pe_image.h"
 #include "fntab_private.h"
+#include <kofdebug.h>
 
 
 
@@ -387,6 +388,7 @@ static void funcs_remap(const uint8_t *par, uint64_t par_n,
 			uint64_t charge = window < rest ? window : rest;   /* the search cannot run past the view */
 
 			if (charge > work) {
+				KOF_TRACE("[cut] %s:%d function search: the window of %llu bytes is over the %llu bytes of allowance left\n", __FILE__, __LINE__, (unsigned long long)charge, (unsigned long long)work);
 				st = KGENOME_OVER_BUDGET;       /* the search is cut, and the set says so */
 				break;
 			}
@@ -411,6 +413,7 @@ static void funcs_remap(const uint8_t *par, uint64_t par_n,
 			}
 			found = find_bytes(view, view_n, cursor, window, want, f->len, &at, &work);
 			if (found < 0) {
+				KOF_TRACE("[cut] %s:%d function search: the compares ran out of allowance at offset %llu\n", __FILE__, __LINE__, (unsigned long long)cursor);
 				st = KGENOME_OVER_BUDGET;       /* the compares ran out of allowance: said, not dropped */
 				break;
 			}

@@ -85,6 +85,8 @@ enum kgenome_cfg_sp {
 	KGENOME_CFG_SP_UNKNOWN                  /* writes it some other way, or the row does not say */
 };
 enum kgenome_cfg_sp kgenome_cfg_isa_sp(const struct kgenome_cfg_isa *isa, const struct kgenome_cell_insn *in, const uint8_t *bytes, uint64_t n);
+/* 1 when kgenome_cfg_isa_sp answers UNKNOWN for every instruction of this ISA (all but x86): the class says nothing, so it is the same for all and a walk need not look. */
+int kgenome_cfg_isa_sp_all(const struct kgenome_cfg_isa *isa);
 
 /* Is this a syscall instruction (the SYSCALL class, or `int N` where the row says so)? Asked of every instruction twice by the builder: inline, the
  * common answer is one compare (measured: 29.4 M Ir of 245 M in the per-function cutter, deleted E19, as a call, over 1.85 M instructions). */

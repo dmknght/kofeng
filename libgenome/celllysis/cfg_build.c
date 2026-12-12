@@ -9,11 +9,12 @@
  * caller's `switch_src`, its own callee callback and `site` marks) - is DELETED, with its request (kgenome_cfg_req) and flags. Nothing on
  * the scan path called it since 2026-12-07 (BLOCK step 2); its tests moved onto the walk (tests/lib/genome/cfg_kit.h ck_walk_cfg). Rules it
  * had that the walk does not, kept as KNOWN DEFECTs at the walk's sinks: E19-TRAP-MID (a trap mid-body), E19-ANNUL (a likely branch's slot),
- * E19-SLOT-TGT (a branch into its own slot), E19-JB-BOUND (a `jb` guard taken into the dispatch).
+ * E19-JB-BOUND (a `jb` guard taken into the dispatch); E19-SLOT-TGT (a branch into its own slot) was fixed 2026-12-10.
  */
 #include <string.h>
 
 #include "cfg_private.h"
+#include <kofdebug.h>
 
 void *kgenome_cfg_alloc(const struct kgenome_cfg_mem *mem, size_t n)
 {
@@ -59,7 +60,7 @@ static enum kgenome_status switch_tgt_push(struct kgenome_budget *budget, const 
 		uint32_t *nv;
 
 		if (kgenome_cfg_over(budget, (uint64_t)newcap * sizeof *nv))
-			return KGENOME_OVER_BUDGET;
+			return (KOF_TRACE("[cut] %s:%d cfg: the switch-target table of %u entries is over the graph's budget\n", __FILE__, __LINE__, newcap), KGENOME_OVER_BUDGET);
 		nv = kgenome_cfg_alloc(mem, (size_t)newcap * sizeof *nv);
 		if (!nv)
 			return KGENOME_NOMEM;
@@ -204,6 +205,7 @@ enum kgenome_status kgenome_cfg_of_obj(const struct kgenome_cfg_obj_fn_req *r, s
 		return out->status;
 	}
 	if (kgenome_cfg_over(r->budget, (uint64_t)r->n_blk * (sizeof *b + sizeof *stk))) {
+		KOF_TRACE("[cut] %s:%d cfg: %u blocks need more than the graph's budget\n", __FILE__, __LINE__, (unsigned)r->n_blk);
 		out->status = KGENOME_OVER_BUDGET;
 		return out->status;
 	}
@@ -297,7 +299,7 @@ enum kgenome_status kgenome_cfg_of_obj(const struct kgenome_cfg_obj_fn_req *r, s
 	}
 	if (st == KGENOME_OK && n_calls_all) {
 		if (kgenome_cfg_over(r->budget, (uint64_t)r->n_blk * (sizeof *b + sizeof *stk) + (uint64_t)n_calls_all * sizeof *out->call))
-			st = KGENOME_OVER_BUDGET;
+			st = (KOF_TRACE("[cut] %s:%d cfg: %u blocks and %u calls are over the graph's budget\n", __FILE__, __LINE__, (unsigned)r->n_blk, (unsigned)n_calls_all), KGENOME_OVER_BUDGET);
 		else if (!(out->call = kgenome_cfg_alloc(&r->mem, (size_t)n_calls_all * sizeof *out->call)))
 			st = KGENOME_NOMEM;
 		else

@@ -352,7 +352,7 @@ static void view_functions(const char *db, const char *shipped)
 		sc = s2;
 		if (!k) {
 			a = scan(img, len, "stub.bin", 0);
-			CK(a.n_obj >= 2u);                      /* the parent and its view */
+			CK(a.n_obj == 1u);                      /* the object alone: no whole-object view since 2026-12-10 */
 			CK(a.all[KOF_PROD_FUNCS] >= 1u);        /* a block rule may read it */
 		} else {
 			b = scan(img, len, "stub.bin", 0);

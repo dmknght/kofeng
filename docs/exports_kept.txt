@@ -9,6 +9,7 @@ as a user.
    reaches by a name cannot be made static. Listed by defining file:
 
   libgenome/celllysis/strings.c: kgenome_strings_supported, kgenome_strings_begin, kgenome_strings_feed, kgenome_strings_end (the string observer of the walk, fix_pipe P5-1; the engine calls it from P5-2 on; tests/lib/genome/strings_arch.c drives it)
+  libgenome/celllysis/strings.c: kgenome_strings_use_supported, kgenome_use_merge, kgenome_use_kind_of (how a place is used, read from the decode: x86 and x86-64; the engine reads it from the next step; tests/lib/genome/strings_use.c drives it, tests/fuzz/diag/cell_xref.c fuzzes it)
   libgenome/celllysis/cfg_sign.c: kgenome_cfg_sign, kgenome_cfg_pct (the per-function shape signature and its similarity; the engine integration is the next step, tests/lib/genome/cfg_*.c drive them)
   libgenome/celllysis/cfg_anchor.c: kgenome_cfg_anchor (is a function worth hashing; same)
   libgenome/celllysis/cfg_view.c: kgenome_cfg_view_make, kgenome_cfg_view_free (what the viewer's CFG dialog will draw; same)

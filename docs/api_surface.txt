@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2401)
+== libkofeng.a (2400)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -430,6 +430,9 @@ kgenome_disasm_level
 kgenome_disasm_level_obj
 kgenome_disasm_max_len  [exports_kept]
 kgenome_disasm_name
+kgenome_dk_classify
+kgenome_dk_items
+kgenome_dk_narrow
 kgenome_dom_dominates
 kgenome_dom_free
 kgenome_dom_make
@@ -653,7 +656,6 @@ kgenome_emu_hit
 kgenome_emu_hop_add
 kgenome_emu_hop_bounds
 kgenome_emu_hop_from
-kgenome_emu_host_dshift16
 kgenome_emu_i2d
 kgenome_emu_i2f
 kgenome_emu_icache_full
@@ -1118,6 +1120,7 @@ kgenome_strings_begin  [exports_kept]
 kgenome_strings_end  [exports_kept]
 kgenome_strings_feed  [exports_kept]
 kgenome_strings_supported  [exports_kept]
+kgenome_strings_use_supported  [exports_kept]
 kgenome_textual_arg_num
 kgenome_textual_aspx_value
 kgenome_textual_bat_fn_table  [no_public_header]
@@ -1281,6 +1284,9 @@ kgenome_true_find_all  [exports_kept]
 kgenome_true_find_object
 kgenome_true_has_addr
 kgenome_true_touches
+kgenome_use_kind_of  [exports_kept]
+kgenome_use_merge  [exports_kept]
+kgenome_use_sum_add
 kgenome_x86_asz
 kgenome_x86_cat
 kgenome_x86_cmp_text
@@ -1741,6 +1747,7 @@ kof_mutation_block_hashes  [exports_kept]
 kof_mutation_block_id  [exports_kept]
 kof_mutation_build
 kof_mutation_build_req
+kof_mutation_cfg_unit  [exports_kept]
 kof_mutation_counts
 kof_mutation_ctx_done
 kof_mutation_ctx_init
@@ -2317,6 +2324,11 @@ oc_store_free
 oc_store_reset
 oc_store_submit
 oc_stream_note
+oc_strings_drop
+oc_strings_end
+oc_strings_function
+oc_strings_patches
+oc_strings_register
 oc_sym_import
 oc_syms
 oc_syms_build
@@ -2353,16 +2365,9 @@ pdf_mark_redefined
 pdf_read_docinfo
 pdf_read_trailer
 pdf_walk_objects
-sx_bits_set
 sx_declared_resolve_scan
 sx_dense_code_unread
 sx_derived_by
-sx_endian_apply
-sx_endian_begin
-sx_endian_describe
-sx_endian_finish
-sx_endian_funcs
-sx_endian_wide
 sx_ext_release
 sx_feed_cut
 sx_identify
@@ -2375,14 +2380,6 @@ sx_mutation_feed
 sx_mutation_loaded
 sx_need_multi
 sx_need_mutation
-sx_norm_emit
-sx_norm_gather
-sx_norm_keep_bits
-sx_norm_keep_exec
-sx_norm_keep_exec_pe
-sx_norm_patch_apply
-sx_norm_patch_end
-sx_norm_syms
 sx_obj_begin
 sx_open_end
 sx_open_step
@@ -2400,13 +2397,15 @@ sx_scan_object
 sx_script_forms
 sx_script_score
 sx_script_score_drop
+sx_string_declare
+sx_string_readers
 sx_sym_halves_present
 sx_verdict_gap
 sx_verdict_make
 sx_views_release
 sx_walk_check
 
-== libkgenome.a (1265)
+== libkgenome.a (1271)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -2785,6 +2784,9 @@ kgenome_disasm_level
 kgenome_disasm_level_obj
 kgenome_disasm_max_len  [exports_kept]
 kgenome_disasm_name
+kgenome_dk_classify
+kgenome_dk_items
+kgenome_dk_narrow
 kgenome_dom_dominates
 kgenome_dom_free
 kgenome_dom_make
@@ -3008,7 +3010,6 @@ kgenome_emu_hit
 kgenome_emu_hop_add
 kgenome_emu_hop_bounds
 kgenome_emu_hop_from
-kgenome_emu_host_dshift16
 kgenome_emu_i2d
 kgenome_emu_i2f
 kgenome_emu_icache_full
@@ -3473,6 +3474,7 @@ kgenome_strings_begin  [exports_kept]
 kgenome_strings_end  [exports_kept]
 kgenome_strings_feed  [exports_kept]
 kgenome_strings_supported  [exports_kept]
+kgenome_strings_use_supported  [exports_kept]
 kgenome_textual_arg_num
 kgenome_textual_aspx_value
 kgenome_textual_bat_fn_table  [no_public_header]
@@ -3636,6 +3638,9 @@ kgenome_true_find_all  [exports_kept]
 kgenome_true_find_object
 kgenome_true_has_addr
 kgenome_true_touches
+kgenome_use_kind_of  [exports_kept]
+kgenome_use_merge  [exports_kept]
+kgenome_use_sum_add
 kgenome_x86_asz
 kgenome_x86_cat
 kgenome_x86_cmp_text
@@ -4227,6 +4232,9 @@ kgenome_disasm_level
 kgenome_disasm_level_obj
 kgenome_disasm_max_len
 kgenome_disasm_name
+kgenome_dk_classify
+kgenome_dk_items
+kgenome_dk_narrow
 kgenome_dom_dominates
 kgenome_dom_free
 kgenome_dom_make
@@ -4972,6 +4980,7 @@ kgenome_strings_begin
 kgenome_strings_end
 kgenome_strings_feed
 kgenome_strings_supported
+kgenome_strings_use_supported
 kgenome_tab_tag
 kgenome_textual_arg_num
 kgenome_textual_aspx_value
@@ -5169,6 +5178,9 @@ kgenome_true_find_all
 kgenome_true_find_object
 kgenome_true_has_addr
 kgenome_true_touches
+kgenome_use_kind_of
+kgenome_use_merge
+kgenome_use_sum_add
 kgenome_x86_asz
 kgenome_x86_cat
 kgenome_x86_cmp_text
@@ -6051,6 +6063,7 @@ kof_svr_kind
 kof_sym_count
 kof_sym_extent_recs
 kof_sym_extents
+kof_sym_extents_keep
 kof_sym_first
 kof_sym_index_at
 kof_sym_name
@@ -6470,6 +6483,11 @@ oc_store_row
 oc_store_submit
 oc_store_value
 oc_stream_note
+oc_strings_drop
+oc_strings_end
+oc_strings_function
+oc_strings_patches
+oc_strings_register
 oc_sym_import
 oc_syms
 oc_syms_build
@@ -6518,16 +6536,9 @@ pei_hdr_span
 pei_image_end
 pei_pad
 pei_span
-sx_bits_set
 sx_declared_resolve_scan
 sx_dense_code_unread
 sx_derived_by
-sx_endian_apply
-sx_endian_begin
-sx_endian_describe
-sx_endian_finish
-sx_endian_funcs
-sx_endian_wide
 sx_ext_release
 sx_feed_cut
 sx_identify
@@ -6540,14 +6551,6 @@ sx_mutation_feed
 sx_mutation_loaded
 sx_need_multi
 sx_need_mutation
-sx_norm_emit
-sx_norm_gather
-sx_norm_keep_bits
-sx_norm_keep_exec
-sx_norm_keep_exec_pe
-sx_norm_patch_apply
-sx_norm_patch_end
-sx_norm_syms
 sx_obj_begin
 sx_open_end
 sx_open_step
@@ -6564,6 +6567,8 @@ sx_scan_object
 sx_script_forms
 sx_script_score
 sx_script_score_drop
+sx_string_declare
+sx_string_readers
 sx_sym_halves_present
 sx_verdict_gap
 sx_verdict_make
@@ -6574,7 +6579,7 @@ wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (960)
+== header-type (971)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -6836,6 +6841,11 @@ kgenome_dir_decl
 kgenome_disasm_level
 kgenome_disasm_req
 kgenome_disasm_res
+kgenome_dk_enc
+kgenome_dk_item_fn
+kgenome_dk_kind
+kgenome_dk_req
+kgenome_dk_res
 kgenome_dom
 kgenome_dom_edge
 kgenome_dom_req
@@ -7055,7 +7065,11 @@ kgenome_status
 kgenome_strings
 kgenome_strings_built
 kgenome_strings_cb
+kgenome_strings_ptr
 kgenome_strings_req
+kgenome_strings_slot
+kgenome_strings_snap
+kgenome_strings_use
 kgenome_sysrow
 kgenome_textual_apply_fn
 kgenome_textual_arg
@@ -7118,6 +7132,9 @@ kgenome_thumb_id
 kgenome_thumb_insn
 kgenome_true_all
 kgenome_true_result
+kgenome_use_how
+kgenome_use_kind
+kgenome_use_sum
 kgenome_x86_cat
 kgenome_x86_enc
 kgenome_x86_id
@@ -7533,10 +7550,9 @@ pdf_key
 pdf_tabs
 pending
 sink_carry
-sx_endian
 walk
 
-== header-member (5909)
+== header-member (5989)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -8639,6 +8655,24 @@ kgenome_disasm_res.has_x86
 kgenome_disasm_res.len
 kgenome_disasm_res.status
 kgenome_disasm_res.target
+kgenome_dk_req.b
+kgenome_dk_req.be
+kgenome_dk_req.end_of
+kgenome_dk_req.limit
+kgenome_dk_req.n
+kgenome_dk_req.nul_end
+kgenome_dk_req.off
+kgenome_dk_req.off_of_va
+kgenome_dk_req.priv
+kgenome_dk_req.ptr
+kgenome_dk_req.use
+kgenome_dk_res.enc
+kgenome_dk_res.extent
+kgenome_dk_res.kind
+kgenome_dk_res.n_ptr
+kgenome_dk_res.records
+kgenome_dk_res.status
+kgenome_dk_res.stride
 kgenome_dom.bytes_
 kgenome_dom.exact
 kgenome_dom.m
@@ -10203,13 +10237,24 @@ kgenome_starts.cut
 kgenome_starts.n
 kgenome_starts.n_bad
 kgenome_starts.v
+kgenome_strings.accw
+kgenome_strings.at
+kgenome_strings.cmpc
 kgenome_strings.last
+kgenome_strings.ld
+kgenome_strings.ld_ok
 kgenome_strings.limit_gp
 kgenome_strings.limit_toc
+kgenome_strings.mroot
+kgenome_strings.mulc
 kgenome_strings.n_built
 kgenome_strings.n_named
+kgenome_strings.n_use
+kgenome_strings.pl
+kgenome_strings.pl_ok
 kgenome_strings.reg_ok
 kgenome_strings.reg_val
+kgenome_strings.root_n
 kgenome_strings.row
 kgenome_strings.rq
 kgenome_strings.run
@@ -10224,6 +10269,10 @@ kgenome_strings.run.lo
 kgenome_strings.run.n_put
 kgenome_strings.run.on
 kgenome_strings.run.push_disp
+kgenome_strings.slot
+kgenome_strings.slot_next
+kgenome_strings.snap
+kgenome_strings.snap_next
 kgenome_strings.st
 kgenome_strings_built.bytes
 kgenome_strings_built.end
@@ -10231,7 +10280,13 @@ kgenome_strings_built.first
 kgenome_strings_built.n
 kgenome_strings_cb.built
 kgenome_strings_cb.place
+kgenome_strings_cb.use
 kgenome_strings_cb.user
+kgenome_strings_ptr.bound
+kgenome_strings_ptr.disp
+kgenome_strings_ptr.off
+kgenome_strings_ptr.scale
+kgenome_strings_ptr.stride
 kgenome_strings_req.arch
 kgenome_strings_req.base
 kgenome_strings_req.be
@@ -10241,6 +10296,26 @@ kgenome_strings_req.off_of_va
 kgenome_strings_req.priv
 kgenome_strings_req.ptr
 kgenome_strings_req.size
+kgenome_strings_slot.key
+kgenome_strings_slot.pl
+kgenome_strings_slot.used
+kgenome_strings_snap.cmpc
+kgenome_strings_snap.key
+kgenome_strings_snap.ld
+kgenome_strings_snap.ld_ok
+kgenome_strings_snap.mroot
+kgenome_strings_snap.mulc
+kgenome_strings_snap.pl
+kgenome_strings_snap.pl_ok
+kgenome_strings_snap.slot
+kgenome_strings_use._pad
+kgenome_strings_use.bound
+kgenome_strings_use.disp
+kgenome_strings_use.how
+kgenome_strings_use.off
+kgenome_strings_use.scale
+kgenome_strings_use.stride
+kgenome_strings_use.width
 kgenome_sysrow.cap
 kgenome_sysrow.name
 kgenome_sysrow.nr
@@ -10590,6 +10665,25 @@ kgenome_true_all.span
 kgenome_true_all.truncated
 kgenome_true_result.n
 kgenome_true_result.span
+kgenome_use_sum._pad
+kgenome_use_sum.bound
+kgenome_use_sum.dmax
+kgenome_use_sum.dmin
+kgenome_use_sum.load_w
+kgenome_use_sum.misaligned
+kgenome_use_sum.n
+kgenome_use_sum.n_addr
+kgenome_use_sum.n_arg
+kgenome_use_sum.n_deref
+kgenome_use_sum.n_disp
+kgenome_use_sum.n_indexed
+kgenome_use_sum.n_load
+kgenome_use_sum.n_step
+kgenome_use_sum.n_store
+kgenome_use_sum.scale_mask
+kgenome_use_sum.step_w
+kgenome_use_sum.store_w
+kgenome_use_sum.stride
 kgenome_x86_insn.asz
 kgenome_x86_insn.code
 kgenome_x86_insn.dsz
@@ -12518,6 +12612,20 @@ kof_scan_obj_diag.relocs
 kof_scan_obj_diag.relocs_tab
 kof_scan_obj_diag.run
 kof_scan_obj_diag.status
+kof_scan_obj_diag.strs
+kof_scan_obj_diag.strs_cb
+kof_scan_obj_diag.strs_pl
+kof_scan_obj_diag.strs_pl.cap
+kof_scan_obj_diag.strs_pl.full
+kof_scan_obj_diag.strs_pl.held
+kof_scan_obj_diag.strs_pl.idx
+kof_scan_obj_diag.strs_pl.n
+kof_scan_obj_diag.strs_pl.n_live
+kof_scan_obj_diag.strs_pl.next
+kof_scan_obj_diag.strs_pl.order
+kof_scan_obj_diag.strs_pl.rd
+kof_scan_obj_diag.strs_pl.ready
+kof_scan_obj_diag.strs_pl.v
 kof_scan_obj_diag.traced
 kof_scan_obj_diag.use
 kof_scan_obj_diag.use_arch
@@ -12660,21 +12768,16 @@ kof_scan_pend.xf
 kof_scan_pend.xf_method
 kof_scan_pend.xw
 kof_scan_routine.apihash
-kof_scan_routine.byte_order_twin
 kof_scan_routine.completes_syms
 kof_scan_routine.fact_view
 kof_scan_routine.format
 kof_scan_routine.import_table
 kof_scan_routine.impsearch_req
 kof_scan_routine.inherit
-kof_scan_routine.keep_exec
 kof_scan_routine.lib_facts
 kof_scan_routine.map_perm
-kof_scan_routine.norm_img
-kof_scan_routine.norm_syms
 kof_scan_routine.nucleo_table
 kof_scan_routine.obj_kind
-kof_scan_routine.offsets
 kof_scan_routine.open_end
 kof_scan_routine.relocs
 kof_scan_routine.servable
@@ -12709,7 +12812,6 @@ kof_scan_spill.since
 kof_scan_spill.state
 kof_scan_spill.why
 kof_scan_store.charged
-kof_scan_store.patch_carried
 kof_scan_store.pool
 kof_scan_store.pool_cap
 kof_scan_store.pool_n
@@ -12860,7 +12962,6 @@ kof_stats.mutation_visits
 kof_stats.names_invalid
 kof_stats.object_bytes
 kof_stats.objects
-kof_stats.peak_norm
 kof_stats.peak_resident
 kof_stats.ran
 kof_stats.scan_trims
@@ -13421,11 +13522,6 @@ pdf_tabs.obj_limit
 pending.depth
 pending.path
 sink_carry.ctx
-sx_endian.applied
-sx_endian.eligible
-sx_endian.plan
-sx_endian.ran
-sx_endian.wide_runs
 walk.aborted
 walk.cap
 walk.cb

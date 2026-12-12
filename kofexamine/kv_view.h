@@ -24,6 +24,8 @@ struct dis_flow {
 	uint8_t ok;
 };
 
+#include "kofscfind.h"
+
 struct view {
 #include "kv_view_mutation.inc"
 #include "kv_view_session.inc"

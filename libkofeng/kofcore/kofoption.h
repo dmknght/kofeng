@@ -73,6 +73,33 @@ typedef void (*kof_on_event_detected)(const char *object,
 				      void *user);
 
 /*
+ * THE WALK'S ONE DECODE, GIVEN TO THE HOST (owner 2026-12-10: the engine keeps no table that nothing of its own reads; a tool that wants
+ * the data makes its own table and the engine pushes into it).
+ *
+ * `in` is one instruction the object's walk decoded, `arch` the object's architecture (enum kgenome_arch: the instruction does not say, and a reader
+ * that tracks x86 registers begins its table for it), `path_start` is non-zero at the first instruction of a new path (the registers a reader tracks
+ * are not carried across it). It is called while the walk is made, on the scanning thread, in the order the walk reads
+ * (a path at a time, not address order), and it is outside the callback lock of a parallel walk - a host that scans on several
+ * threads keeps one collector per scanner. The instruction is valid for the call only.
+ *
+ * WHICH OBJECT: none is named. A host collects into one pending table and takes it when the object is reported (kof_on_object): the
+ * instructions of an object are all delivered before its report and after the previous object's.
+ *
+ * WHEN: only for an object whose walk the engine makes for its own readers (the function table, a diagnose, the similarity feed); asking
+ * for this does not make a walk. A walk made again (the first was cut, or made over other bytes) is told by `on_insn_reset`: the host
+ * discards what it collected for this object and begins again.
+ *
+ * `in` is a type of libgenome (kgenome_cell_insn, <celllysis/cell.h>), the one a host links already through <kgenome.h>.
+ */
+struct kgenome_cell_insn;
+typedef void (*kof_on_insn)(const struct kgenome_cell_insn *in, int path_start, unsigned arch, void *user);
+typedef void (*kof_on_insn_reset)(void *user);
+/* Once per object, at the end of its pipeline and before it is reported (kof_on_object): `cut` is zero when the decode the host was given is all the code the
+ * object's walk reaches, and non-zero when it is less - the walk was cut by its allowance, was not made, or was made over other bytes. What the host did not
+ * see is then "none seen" and not "none" (a status says whether the answer is complete). */
+typedef void (*kof_on_insn_done)(int cut, void *user);
+
+/*
  * How a scan is allowed to spread, and how thorough it has to be.
  *
  * Data, and passed per scan rather than set on the engine: a limit is the caller's
@@ -119,6 +146,12 @@ struct kof_scan_option {
 	 */
 	kof_on_event_detected on_event_detected;
 	void                 *event_user;
+
+	/* The walk's decode, pushed to the host as it is made - see kof_on_insn. NULL: nobody collects it. */
+	kof_on_insn           on_insn;
+	kof_on_insn_reset     on_insn_reset;
+	kof_on_insn_done      on_insn_done;
+	void                 *insn_user;
 
 	/*
 	 * WHETHER A SCAN DECIDES TO ANALYSE IS THE DATABASE'S: a diagnose

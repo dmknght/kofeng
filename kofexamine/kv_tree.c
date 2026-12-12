@@ -160,7 +160,7 @@ static int obj_stood_for(const struct view *v, uint32_t i)
 	uint32_t k;
 
 	for (k = i + 1u; k < v->n_obj && v->obj[k].depth > o->depth; k++)
-		if (v->obj[k].depth == o->depth + 1u && v->obj[k].heur.stands_for_parent)
+		if (v->obj[k].depth == o->depth + 1u && v->obj[k].say.stands_for_parent)
 			return 1;
 	return 0;
 }

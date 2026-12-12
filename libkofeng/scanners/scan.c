@@ -342,6 +342,7 @@ void kof_scan_free(struct kof_scanner *sc)
 	(void)caches_give(sc);
 	kof_mutation_ctx_done(&sc->mutation);
 	kgenome_xref_free(sc->obj.diag.use);
+	oc_strings_drop(sc);
 	free(sc->syms.buf);
 	kgenome_funcs_free(&sc->obj.sym.funcs);
 	oc_script_islands_drop(sc);
@@ -703,6 +704,7 @@ void sx_obj_begin(struct kof_scanner *sc)
 	kgenome_funcs_free(&sc->obj.sym.funcs);
 	oc_script_islands_drop(sc);
 	kof_prod_sync_walk(sc);
+	oc_strings_drop(sc);                    /* the places of an object that ended before its walk was over */
 	if (kgenome_diag_walk_capped(sc->obj.diag.walk))
 		sc->st.trace_capped++;
 	kgenome_diag_walk_free(sc->obj.diag.walk);

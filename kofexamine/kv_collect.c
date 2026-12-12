@@ -168,8 +168,7 @@ struct object *cur_obj(struct view *v)
  * lent for the callback and the table under Strings is drawn long after. The
  * names inside belong to the database, which outlives every object here.
  *
- * `heur` is a shallow copy of the whole result, so its pointer is cleared - a
- * borrowed pointer left in a record that is kept is a use after the callback.
+ * What else of the result a screen reads is kept by obj_keep_result (kv_dashdata.c), value by value.
  */
 /* KNOWN DEFECT KXN-1 (2026-11-23, R) [sev L]: diag_keep drops the lineage copy silently when malloc refuses it (o->lineage NULL, n_lineage 0).
  * Trigger: memory refused while an explained object's records are copied. Effect: a reader of o->lineage (the CFG dialog, kv_cfgdlg.c) shows no node
@@ -179,18 +178,12 @@ static void diag_keep(struct object *o, const struct kof_result *res)
 	free(o->diag);
 	o->diag = NULL;
 	o->n_diag = 0;
-	o->heur.diag = NULL;
-	o->heur.n_diag = 0;
 	free(o->lineage);
 	o->lineage = NULL;
 	o->n_lineage = 0;
-	o->heur.lineage = NULL;
-	o->heur.n_lineage = 0;
 	free(o->lineage_in);
 	o->lineage_in = NULL;
 	o->n_lineage_in = 0;
-	o->heur.lineage_in = NULL;      /* borrowed for the callback like lineage: it was left in the kept copy, pointing at the scanner's buffer */
-	o->heur.n_lineage_in = 0;
 	if (res->diag && res->n_diag) {
 		o->diag = malloc(res->n_diag * sizeof *o->diag);
 		if (o->diag) {
@@ -214,31 +207,19 @@ static void diag_keep(struct object *o, const struct kof_result *res)
 	}
 }
 
-/*
- * THE ENGINE'S OBFUSCATION SCORES OF THIS OBJECT (kof_result.obf), copied: lent for the callback, drawn long after. heur.obf (the shallow copy) is
- * pointed at the copy; a copy the allocator refused leaves it NULL with heur.obf.n kept, which the Overview says (dash_islands).
- */
-static void obf_keep(struct object *o, const struct kof_result *res)
-{
-	free(o->obf);
-	o->obf = NULL;
-	o->heur.obf.v = NULL;
-	if (res->obf.v && res->obf.n) {
-		o->obf = malloc(res->obf.n * sizeof *o->obf);
-		if (o->obf)
-			memcpy(o->obf, res->obf.v, res->obf.n * sizeof *o->obf);
-	}
-	o->heur.obf.v = o->obf;
-}
-
 int on_object(const char *name, const void *bytes, uint64_t len,
 		     const struct kof_result *res, void *user)
 {
 	struct view *v = user;
 	struct object *o;
+	/* The map the engine's walk fed for THIS object (it is reported after its walk and before the next one's): kept by the row that is stored, freed by every
+	 * path that is not. */
+	struct kofscfind_xmap xm = kofscfind_xcol_take(&v->xcol);
 
-	if (v->n_obj >= MAX_OBJ || !len)
+	if (v->n_obj >= MAX_OBJ || !len) {
+		kofscfind_xmap_free(&xm);
 		return 0;
+	}
 	if (!v->fmap)
 		v->fmap = kverdict_filemap_new();
 	if (v->fmap)
@@ -251,6 +232,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	 */
 	if (v->skip_root) {
 		v->skip_root = 0;
+		kofscfind_xmap_free(&xm);
 		return 0;
 	}
 
@@ -284,6 +266,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 			if (!e->buf.p ||
 			    memcmp(e->buf.p, bytes, (size_t)len) != 0)
 				continue;
+			kofscfind_xmap_free(&xm);
 			return 0;
 		}
 	}
@@ -296,11 +279,11 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	if (v->into_obj >= 0) {
 		o = &v->obj[v->into_obj];
 		v->into_obj = -1;
-		o->heur = *res;
+		obj_keep_result(o, res);
 		diag_keep(o, res);
-		obf_keep(o, res);
 		o->broken = res->broken;
 		o->emu_done |= res->emu_unpacked;
+		kofscfind_xmap_free(&xm);      /* the row keeps what it was scanned with; the map is of the same bytes and is not taken twice */
 		return 0;
 	}
 
@@ -317,8 +300,12 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	kgenome_diag_walk_free(o->walk);
 	kof_codenotes_free(&o->notes);
 	kgenome_callnames_free(&o->calls, NULL);
+	kofscfind_xmap_drop(&o->xmap);
 	dash_drop(o);
 	memset(o, 0, sizeof *o);
+	o->xmap = kofscfind_xmap_keep(&xm);
+	if (!o->xmap)
+		kofscfind_xmap_free(&xm);
 	snprintf(o->name, sizeof o->name, "%s", name);
 	o->broken = res->broken;
 	/* The engine runs the interpreter by itself when an unpacker declares
@@ -334,23 +321,18 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	 * engine's, which drifted the moment the engine learned to tell a
 	 * packer from a container.
 	 */
-	o->heur = *res;
+	obj_keep_result(o, res);
 	diag_keep(o, res);
-	obf_keep(o, res);
 	/*
 	 * THE PACKER, AS THE ENGINE'S TWO VALUES AND NOTHING WORKED OUT HERE: the
 	 * name (kof_result.opened_by) and the version (kof_result.packer_build), kept
 	 * as they came. The guess this once replaced remembered the last debug note
 	 * anybody emitted and pinned it on whichever object arrived next.
 	 *
-	 * `heur` is a copy of the result and its two pointers are borrowed for the
-	 * callback only, so they are cleared there: the copies here are the one
-	 * carrier this object keeps.
+	 * They are copied into o->packer and o->packer_ver (the result's pointers are borrowed for the callback only), the one carrier this object keeps.
 	 */
 	snprintf(o->packer, sizeof o->packer, "%s", res->opened_by ? res->opened_by : "");
 	snprintf(o->packer_ver, sizeof o->packer_ver, "%s", res->packer_build ? res->packer_build : "");
-	o->heur.opened_by = NULL;
-	o->heur.packer_build = NULL;
 	/*
 	 * AND WHERE THE INFECTION IS, straight off the result - see
 	 * struct kof_infected. It has a channel of its own, so nothing has to
@@ -463,7 +445,10 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 		o->buf = kof_buf_make(NULL, 0);
 		o->too_big = 1;
 	} else if (len >= OBJ_SPILL) {
-		int fd = kof_src_tmpfile();
+		/* KNOWN DEFECT VIEWER-RETAIN-SPILL (2026-12-10, R) [sev L]: an object of 8 MiB or more is written to a scratch file and mapped (kof_scratch_file) so that the viewer can show it after the callback: every child is kept.
+		 * Trigger: a scan that produces large children. Effect: up to OBJ_BUDGET (256 MiB) held as pages and files for objects nobody opens; measured 72 of 87.5 MB reported on 200 container files are children with their own buffer, none a window.
+		 * Reproducer: none (read). Fix: keep the value the screen needs (hash, size, place) and re-derive the bytes when an object is opened (rescan keyed by name, bounded cache); not measured: the latency. */
+		int fd = kof_scratch_file();
 
 		if (fd < 0)
 			return 0;
@@ -482,6 +467,9 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 			v->obj_held += len;
 		}
 	} else {
+		/* KNOWN DEFECT VIEWER-RETAIN-OWN (2026-12-10, R) [sev L]: a child under 8 MiB is copied into the viewer (malloc + memcpy) and kept for the session; the engine freed its own at the end of the callback.
+		 * Trigger: every child object of a scan. Effect: the copy is the only one held, up to OBJ_BUDGET (256 MiB) in total, whether or not the object is ever opened.
+		 * Reproducer: none (read). Fix: as VIEWER-RETAIN-SPILL: keep values, re-derive bytes on open. */
 		o->own = malloc((size_t)len);
 		if (!o->own)
 			return 0;
@@ -790,12 +778,23 @@ static void scan_option(const struct view *v, struct kof_scan_option *opt)
 	opt->emu_use = v->emu_mode ? KOF_EMU_ONLY : KOF_EMU_NEVER;
 }
 
+/* Registers the viewer's collector of the engine's walk on a scan that reports objects (on_object takes what it collected). Not on an explain scan: nothing takes it there. */
+void scan_collect(struct view *v, struct kof_scan_option *opt)
+{
+	kofscfind_xcol_drop(&v->xcol);
+	opt->on_insn = kofscfind_xcol_insn;
+	opt->on_insn_reset = kofscfind_xcol_reset;
+	opt->on_insn_done = kofscfind_xcol_done;
+	opt->insn_user = &v->xcol;
+}
+
 void objects_collect(struct view *v, kof_engine *eng)
 {
 	struct kof_scan_option opt;
 	kof_scanner *sc;
 
 	scan_option(v, &opt);
+	scan_collect(v, &opt);
 	/*
 	 * The most this build's heuristic can be asked for.
 	 *
@@ -855,7 +854,7 @@ const struct kdet_object *view_explain(struct view *v, const struct object *ob)
 	 * Trigger: shikata_ga_nai, Unpack (DECRYPT, 439 B). Effect: the root's run holds no root//0 and the fallback needs has_verdict, so
 	 * o->lineage stays empty although the engine makes 6 records with 7 inputs for it. Reproducer: /mnt/games/normtest/fix_unpbug/w/expl.c (expl DB shdec.bin auto).
 	 * Fix: explain an emulator-made child's own bytes whenever a panel asks, whatever its verdict. */
-	if (!k && ob->heur.has_verdict && ob->buf.p && ob->buf.n && !ob->too_big) {
+	if (!k && ob->say.has_verdict && ob->buf.p && ob->buf.n && !ob->too_big) {
 		/* The root's run does not hold this object: a child the emulator made on request. Its own bytes are scanned as a root,
 		 * once, when somebody looks at it and it has a verdict. */
 		uint32_t idx = (uint32_t)(ob - v->obj);
@@ -1153,7 +1152,7 @@ static int scfind_object(struct object *o, struct kofscfind *f)
 		return 0;
 	o->sc_done = 1;
 	gobj = &(&o->ctx)->obj;
-	if (kofscfind_find(gobj, o->buf.p, o->buf.n, f) != KGENOME_OK ||
+	if (kofscfind_find(gobj, o->buf.p, o->buf.n, o->xmap, f) != KGENOME_OK ||
 	    !f->found)
 		return 0;
 	o->payload_at = f->va;

@@ -12,6 +12,7 @@
  * once, independently of both (the oracle of tests/lib/genome/lineage_flow.c runs frames addressed through either register).
  */
 #include "diag_lineage_private.h"
+#include <kofdebug.h>
 
 /* the row's stack pointer: every function below has the stage in hand */
 #define SP (L->abi.sp)
@@ -19,6 +20,7 @@
 int kgenome_lineage_charge(struct kgenome_lineage *L, uint64_t n)
 {
 	if (!kgenome_ledger_charge(&L->s->led, n)) {
+		KOF_TRACE("[cut] %s:%d lineage: %llu bytes refused by the ledger: the solve stops\n", __FILE__, __LINE__, (unsigned long long)n);
 		L->halt = 1;                    /* the ledger said KGENOME_OVER_BUDGET */
 		return 0;
 	}
@@ -278,6 +280,10 @@ static const struct kgenome_lineage_val *slot_get(const struct kgenome_lineage_s
 	return p < st->n_slot && st->slot[p].key == key ? &st->slot[p].v : NULL;
 }
 
+/* KNOWN DEFECT AUD-LIN-SLOT-DOUBLING (2026-12-10, M) [sev M]: slots grow by doubling and are never shrunk, so a block's state keeps up to 2x what it holds; the state of every block lives for the whole solve (AUD-LIN-STATE-PER-BLOCK).
+ * Trigger: a function with many blocks and slots. Effect: the 1641-block function of SysWOW64_notepad.exe holds 283570 slots allocated for 205017 used = 15.9 MB for 11.5 MB (+38%).
+ * Reproducer: gdb sample at kgenome_lineage_stats_fn on that file (engram2_dbg). Fix: realloc down when a block's fixpoint settles, or grow by 1/8 as trace_store does.
+ * Risk: one realloc per block per run (time not measured), a later join re-grows; gate: lineage links and nodes identical on the corpus, time and ledger peak of the same files. */
 static int slot_room(struct kgenome_lineage *L, struct kgenome_lineage_state *st, uint32_t want)
 {
 	struct kgenome_lineage_slot *ns;

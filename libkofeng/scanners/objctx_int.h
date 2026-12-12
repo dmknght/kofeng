@@ -191,12 +191,22 @@ const uint8_t *oc_graph(const struct kof_obj_ctx *ctx, uint32_t *nbytes);
 uint16_t *oc_diag_keep_caps(struct kof_scanner *sc, uint32_t *n);
 /* The routes the object's walk runs while it is made (E22, S4: objctx_diag_route.c), registered by oc_walk before the walk is made. */
 void oc_walk_routes(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kgenome_elf_relocs *relocs);
+/* Registers the host's collector of the walk's decode (kof_scan_option.on_insn) on the walk being made; nothing when the host gave none. */
+void oc_walk_host(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
+/* Tells the host (kof_scan_option.on_insn_done) whether what it was given is the whole decode of this object; nothing when it gave no callback. */
+void oc_walk_host_done(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 const uint8_t *oc_syms(const struct kof_obj_ctx *ctx, uint32_t *nbytes);
 /* The functions of the object, built once - see funcs.h. Never NULL. */
 const struct kgenome_func_set *oc_funcs(const struct kof_obj_ctx *ctx);
 /* The strings observer of the walk (objctx_strings.c): registered by oc_walk before the walk is made; at the walk's end it says the run it still holds. */
 void oc_strings_register(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 void oc_strings_end(struct kof_scanner *sc);
+/* The strings the instructions of one function named first are read and declared (owner 2026-12-10): called by the similarity feed after it has signed that function, with the end of its extent. */
+void oc_strings_function(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint64_t end);
+/* The table of places the observer recorded, given back (the end of the walk gives it back too; this is for an object that ends without one). */
+void oc_strings_drop(struct kof_scanner *sc);
+/* The ranges a module declared as decrypted, read as strings and declared (once per object, the EMBED stage). */
+void oc_strings_patches(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
 /* A script's islands (celllysis/script_islands.h), made with its function table on the first ask (objctx_diag.c); NULL for any other
  * object, or one whose islands the ledger could not hold. oc_script_islands_drop gives them back at the end of the object. */
 struct kgenome_script_islands;
@@ -438,6 +448,8 @@ void oc_scan_release_cb(void *sc, uint64_t produced);
  * resident ceiling when it is pushed - see kid_charge, objctx_child_sink.c. */
 uint64_t oc_kid_cost(void);
 void oc_diag_trim(struct kof_scanner *sc);
+/* The codemap's and transfers' tables of the walk, given back at the end of the object's pipeline (objctx_diag.c). */
+void oc_diag_tables_drop(struct kof_scanner *sc);
 /* THE ACCOUNT A LEDGER OF THE LIB TELLS (kgenome_ledger.account, kgenome_budget.led_account): `user` is the scanner, a charge or a release of
  * its ceiling as the lib's ledger takes or gives back (the walk, the diagnose scan, the text scan: one carrier each, their own ledger). */
 void oc_ledger_account(void *user, uint64_t n, int give);
@@ -495,11 +507,7 @@ uint64_t oc_spill_room(const struct kof_scanner *sc);
 #define EMU_EXTRA_MAX 32u
 
 struct emu_extra {
-	const uint8_t *p;
-	/* Set when `p` is a copy this function made - see the note in
-	 * kof_scanner.emu.rgn. It is handed to the scanner with the region and
-	 * freed with it. */
-	uint8_t       *own;
+	const uint8_t *p;       /* the emulator's bytes (a snapshot or a run buffer): borrowed, valid until it is freed */
 	uint64_t       n, va;
 	int            code;
 };

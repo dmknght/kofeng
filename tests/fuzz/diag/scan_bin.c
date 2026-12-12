@@ -441,6 +441,14 @@ void diag_exercise_ex(struct fz_ctx *c, const struct kgenome_obj *obj, const uin
 		}
 		if (fz_below(c->rng, 2))
 			kgenome_diag_walk_trim(wk);
+		if (fz_below(c->rng, 2)) {
+			uint32_t nn;
+			enum kgenome_status ts;
+
+			kgenome_diag_walk_tables_free(wk);
+			kgenome_diag_walk_tables_free(NULL);
+			FZ_CHECK(c, kgenome_diag_walk_xfers(wk, &nn, &ts) == NULL && ts == KGENOME_BAD_INPUT && nn == 0, "a freed table still answers");
+		}
 		(void)kgenome_diag_walk_capped(wk);
 		if (fs.n)
 			FZ_CHECK(c, fs.v != NULL, "functions counted and no table");
@@ -580,7 +588,7 @@ FZ_ADAPTER(scan_bin, .name = "kgenome/diag_scan_bin",
 		     "kgenome_diag_scan_status kgenome_diag_scan_free kgenome_diag_scan_own kgenome_diag_scan_ran kgenome_diag_scan_full "
 		     "kgenome_diag_scan_bytes kgenome_diag_scan_account kgenome_diag_scan_eval_cut kgenome_diag_scan_refused kgenome_diag_str_at kgenome_diag_str_count "
 		     "kgenome_diag_str_at_node kgenome_diag_note_at kgenome_diag_code_bytes kgenome_diag_funcs_of kgenome_diag_funcs_with_walk "
-		     "kgenome_diag_funcs_of_view kgenome_diag_walk_new kgenome_diag_walk_free kgenome_diag_walk_runs kgenome_diag_walk_trim "
+		     "kgenome_diag_funcs_of_view kgenome_diag_walk_new kgenome_diag_walk_free kgenome_diag_walk_runs kgenome_diag_walk_trim kgenome_diag_walk_tables_free "
 		     "kgenome_diag_walk_set_cap kgenome_diag_walk_capped kgenome_diag_walk_hold kgenome_diag_walk_held_count kgenome_diag_walk_hold_ledger "
 		     "kgenome_diag_code_run kgenome_diag_code_range kgenome_diag_apihash_run kgenome_diag_apihash_make kgenome_diag_apihash_free kgenome_diag_apihash_distinct "
 		     "kgenome_emu_adopt kgenome_emu_last_stop "

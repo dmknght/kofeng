@@ -273,14 +273,14 @@ static void mips_slot(void)
 	CK(g.n_all == 2 && g.b[0].term == KGENOME_CFG_T_COND && g.b[0].succ[0] == 1 && g.b[0].succ[1] == 1);
 	CK(g.n_all == 2 && g.b[1].term == KGENOME_CFG_T_EXIT);
 	kgenome_cfg_free(&g, NULL);
-	/* aim the branch at its own slot (bne $1,$0,0: the target is the slot's address). defect E19-SLOT-TGT: the walk cuts a block at the slot
-	 * (branch and slot in two blocks: [nop; bne] COND, [slot] FALL, [nop; jr; slot]); the old cutter dropped the edge and kept the slot in the branch's block */
+	/* aim the branch at its own slot (bne $1,$0,0: the target is the slot's address). The edge is dropped and the slot stays in the branch's block
+	 * ([nop; bne; slot] with no taken edge - the layout shows a conditional branch with no target as FALL into the next block - and [nop; jr; slot]); E19-SLOT-TGT, fixed 2026-12-10, was a block cut at the slot */
 	{
 		static const uint32_t wd[6] = { 0x00000000u, 0x14200000u, 0x00000000u, 0x00000000u, 0x03e00008u, 0x00000000u };
 		uint8_t buf[24];
 
 		CK(words_cfg(&ISAS[4], wd, 6, buf, &w, &g) == KGENOME_OK);
-		CKM(g.n_all == 3 && g.b[0].n_insn == 2 && g.b[1].n_insn == 1 && g.b[1].term == KGENOME_CFG_T_FALL, "E19-SLOT-TGT: n_all %u b0.n_insn %u", g.n_all,
+		CKM(g.n_all == 2 && g.b[0].n_insn == 3 && g.b[0].term == KGENOME_CFG_T_FALL && g.b[0].succ[0] == 1 && g.b[1].n_insn == 3, "branch into its own slot: n_all %u b0.n_insn %u", g.n_all,
 		    g.n_all ? g.b[0].n_insn : 0u);
 		kgenome_cfg_free(&g, NULL);
 		ck_walk_free(&w);

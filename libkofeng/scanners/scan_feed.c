@@ -45,9 +45,8 @@ struct mutation_feed {
 	const uint8_t *p;
 	const struct kof_obj_ctx *ctx;
 	kof_buf b;
-#if 0 /* DISABLED by the owner 2026-11-15 (CFG): the ledger of a function unit's CFG signature; re-enable with mutation_feed_func */
 	const struct kof_cfgsign_host *cfg;
-#endif
+	uint32_t n_cfg;         /* function units signed by their CFG and credited (kof_mutation_cfg_unit) */
 	uint32_t n_units;       /* DEBUG: how many units the pass sketched, and their bytes */
 	uint64_t n_bytes;
 	uint32_t n_nosig;       /* function units listed and not signed (KGENOME_MUTATION_SIG_NONE: CFG signing disabled by the owner 2026-11-15) */
@@ -59,7 +58,6 @@ struct mutation_feed {
  * To re-enable: take this #if 0 out, the call in mutation_feed_unit below, the `cfg` members of struct mutation_feed and struct kof_scan_cut and sx_feed_cut's ledger set-up (all in #if 0), with kof_cfgsign_function (analyzers/cfgsign.c), kof_mutation_cfg_unit (kofmutation.c) and kgenome_mutation_signature answering KGENOME_MUTATION_SIG_CFG.
  * The code below is inside #if 0 (it holds comments, and C block comments do not nest).
  */
-#if 0 /* DISABLED by the owner 2026-11-15 (CFG) */
 /*
  * A FUNCTION UNIT is signed by the shape of its function - kof_cfgsign_function, the one place a function is decoded for a
  * graph - and the sketch is credited to the blocks of the region by the matcher's second scoring kind (kof_mutation_cfg_unit: containment
@@ -104,7 +102,6 @@ static int mutation_feed_func(struct mutation_feed *f, uint64_t len, uint32_t si
 	kof_mutation_cfg_unit(f->pc, f->mask, side, &cs.sign, len);
 	return 0;
 }
-#endif /* DISABLED by the owner 2026-11-15 (CFG) */
 
 static int mutation_feed_unit(void *user, uint64_t off, uint64_t len, uint32_t side,
 			    const struct kgenome_func *first)
@@ -119,10 +116,16 @@ static int mutation_feed_unit(void *user, uint64_t off, uint64_t len, uint32_t s
 		return 0;
 	}
 	/* DISABLED by the owner 2026-11-15: the CFG signing of a function unit. To re-enable: take this #if 0 out with mutation_feed_func's above. */
-#if 0 /* DISABLED by the owner 2026-11-15 (CFG) */
-	if (kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_CFG)
-		return mutation_feed_func(f, len, side, first);
-#endif /* DISABLED by the owner 2026-11-15 (CFG) */
+	if (kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_CFG) {
+		const int rc = mutation_feed_func(f, len, side, first);
+
+		/* THE ONE PASS OVER A FUNCTION (owner 2026-12-10): its CFG is signed and credited; now the strings its instructions named first are identified, decoded, normalised,
+		 * minhashed and searched, and dropped. The disasm is the walk's, made once. */
+		/* no live scanner (kof_scan_of NULL: the viewer's rescore, CFG-CRASH-1) has no strings to read */
+		if (kof_scan_of(f->ctx))
+			oc_strings_function(kof_scan_of(f->ctx), (struct kof_obj_ctx *)(uintptr_t)f->ctx, off + len);
+		return rc;
+	}
 	f->n_units++;
 	f->n_bytes += len;
 	if (f->asks)
@@ -428,6 +431,8 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
 	f.p  = b.p;
 	f.ctx = ctx;
 	f.b = b;
+	f.cfg = cut->cfg;
+	f.n_cfg = 0;
 	f.n_units = 0;
 	f.n_bytes = 0;
 	f.n_nosig = 0;
@@ -629,12 +634,10 @@ void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t
 	cut->lib = sc->cur.lib_ok ? &sc->cur.lib : NULL;
 	cut->fixed = kof_src_fixed_of(sc->cur.src, &cut->n_fixed);
 	/* DISABLED by the owner 2026-11-15: the ledger a function unit's CFG signature was made under. To re-enable: take this #if 0 out with mutation_feed_func's. */
-#if 0 /* DISABLED by the owner 2026-11-15 (CFG) */
 	sc->cfgsign.mem.alloc = oc_cfg_alloc;
 	sc->cfgsign.mem.release = oc_cfg_release;
 	sc->cfgsign.mem.user = sc;
 	cut->cfg = &sc->cfgsign;
-#endif /* DISABLED by the owner 2026-11-15 (CFG) */
 }
 
 /* What the matcher's state may take is what the object's ledger has left on top of what it already holds for this object (the feed, a declared string). */

@@ -575,6 +575,9 @@ static void emu_gather_header_image(const struct kof_obj_ctx *ctx,
 		} else {
 			if (len < 4 || memcmp(bytes, "\177ELF", 4))
 				continue;
+			/* KNOWN DEFECT AUD-REBUILD-LEDGER (2026-12-10, R) [sev M]: the rebuilt ELF is allocated by the lib (up to sc->ledger.obj_cap, the object's cap and not what the ledger has left) and charged only afterwards, in emu_gather_charge.
+			 * Trigger: an emulated ELF whose segments describe a file larger than the room. Effect: the allocation happens before the ledger is asked (peak above the cap until the charge, or a refusal after the memory is taken).
+			 * Reproducer: none. Fix: ask kof_budget_ask first and pass the smaller of the two as `cap`, or give the lib the engine's allocator (see AUD-REBUILD-STATUS2). */
 			if (!kgenome_elf_rebuild(va, emu_rd, e, sc->ledger.obj_cap,
 					     &file, &flen, &g->built_lo,
 					     &g->built_hi))
@@ -648,9 +651,7 @@ static void emu_gather_exec_snapshots(const struct kof_obj_ctx *ctx,
 		 * image, and emu_one_child puts them together. */
 		if (g->n_ex < EMU_EXTRA_MAX && !emu_dup(g->ex, g->n_ex, va, bytes, len)) {
 			g->ex[g->n_ex].p = bytes;
-			g->ex[g->n_ex].own = NULL;   /* a snapshot lives in the
-						* machine, which outlives the
-						* module - see emu_rgn */
+			/* a snapshot lives in the machine, which outlives the module - see emu_rgn */
 			g->ex[g->n_ex].n = len;
 			g->ex[g->n_ex].va = va;
 			g->ex[g->n_ex].code = 1;
@@ -782,24 +783,16 @@ static void emu_gather_written(const struct kof_obj_ctx *ctx,
 			if (g->n_ex < EMU_EXTRA_MAX &&
 			    !emu_dup(g->ex, g->n_ex, va, bytes, len)) {
 				/*
-				 * COPIED, BECAUSE THIS ONE IS BORROWED. See
-				 * kgenome_emu_next_written: the buffer it answers
-				 * with is replaced on the next call, so every
-				 * region but the last would be freed before
-				 * the module that asked for them ran.
+				 * BORROWED, LIKE A SNAPSHOT. The run buffer is the emulator's (emu.h:
+				 * kept until it is freed, one buffer per distinct run, its bytes already
+				 * charged to the run's page budget), and the machine outlives the module
+				 * that asked for the run (kof_scan_emu_release). It was copied here under
+				 * "replaced on the next call", which stopped being true when run_buffer
+				 * began keeping every run: the copy held each region twice, charged the
+				 * second to no ledger, and leaked if the gather stopped before
+				 * emu_gather_regions took it (COPY-EMUREGION, EMUUNI-D1: both gone with it).
 				 */
-				uint8_t *own = malloc((size_t)len);
-
-				/* KNOWN DEFECT EMUUNI-D1 (2026-11-25, R) [sev L]: a refused copy ends the walk with nothing said.
-				 * Trigger: malloc of one written region fails. Effect: that region and every later one are not handed
-				 * over and the object carries no KOF_BROKEN_LIMIT (rule 4: a cap that deletes evidence is reported).
-				 * Reproducer: none (R; needs an allocation failure under a heap limit). Fix: oc_scan_capped(sc,
-				 * KOF_BROKEN_LIMIT) before the break, and charge the copy to the ledger (scan_charge) before taking it. */
-				if (!own)
-					break;
-				memcpy(own, bytes, (size_t)len);
-				g->ex[g->n_ex].p = own;
-				g->ex[g->n_ex].own = own;
+				g->ex[g->n_ex].p = bytes;
 				g->ex[g->n_ex].n = len;
 				g->ex[g->n_ex].va = va;
 				g->ex[g->n_ex].code = 0;
@@ -861,7 +854,7 @@ static void emu_gather_regions(struct kof_scanner *sc,
 
 		for (q = 0; q < g->n_ex && sc->emu.n_rgn < KOF_EMU_RGN_MAX; q++) {
 			sc->emu.rgn[sc->emu.n_rgn].p = g->ex[q].p;
-			sc->emu.rgn[sc->emu.n_rgn].own = g->ex[q].own;
+			sc->emu.rgn[sc->emu.n_rgn].own = NULL;     /* the emulator's (snapshot or run buffer) */
 			sc->emu.rgn[sc->emu.n_rgn].va = g->ex[q].va;
 			sc->emu.rgn[sc->emu.n_rgn].n = g->ex[q].n;
 			sc->emu.rgn[sc->emu.n_rgn].kind = g->ex[q].code

@@ -322,48 +322,6 @@ static const struct seen *kid_equal(const uint8_t *b, uint64_t n)
 	return NULL;
 }
 
-/* The view whose name has `levels` "//" in it (1: the file's own), copied out: `*n` bytes, NULL when there is none. */
-static uint8_t *view_copy(unsigned levels, uint64_t *n)
-{
-	unsigned i;
-
-	for (i = 0; i < n_norm && i < 8u; i++) {
-		const char *a = view[i].name;
-		unsigned k = 0;
-
-		while ((a = strstr(a, "//")) != NULL) {
-			k++;
-			a += 2;
-		}
-		if (k == levels && view[i].b) {
-			uint8_t *c = malloc(view[i].n ? (size_t)view[i].n : 1u);
-
-			if (c)
-				memcpy(c, view[i].b, (size_t)view[i].n);
-			*n = view[i].n;
-			return c;
-		}
-	}
-	return NULL;
-}
-
-static int holds(const uint8_t *b, uint64_t n, const char *s)
-{
-	return b && memmem(b, (size_t)n, s, strlen(s)) != NULL;
-}
-
-/* The same, as the UTF-16LE text a record holds. */
-static int holds_wide(const uint8_t *b, uint64_t n, const char *s)
-{
-	uint8_t w[128];
-	size_t i, k = strlen(s);
-
-	for (i = 0; i < k && i < 64u; i++) {
-		w[2u * i] = (uint8_t)s[i];
-		w[2u * i + 1u] = 0;
-	}
-	return b && memmem(b, (size_t)n, w, 2u * i) != NULL;
-}
 
 /* A child that is a PE: a second copy of a program */
 static int kid_mz(void)
@@ -398,8 +356,6 @@ int main(int argc, char **argv)
 	static uint8_t f[BIG], narrow[BIG], orig[PE_LEN];
 	kof_engine *eng = keng_open(db);
 	kof_scanner *sc;
-	uint8_t *got = NULL, *want = NULL;
-	uint64_t got_n = 0, want_n = 0;
 	uint32_t n, worm, m, i;
 
 	if (!eng) {
@@ -416,46 +372,29 @@ int main(int argc, char **argv)
 	program(f, narrow, ".itext", 1);
 	CK(scan(sc, path, f, PE_LEN));
 	CK(kids() == 0u && !kid_mz());
-	CK(n_norm_root == 1u && n_norm == 1u);
 	CK(root() && root()->n_inf == 0u && root()->n == PE_LEN && !memcmp(root()->b, f, PE_LEN));    /* the file is not changed */
-	got = view_copy(1u, &got_n);
 	/*
-	 * EVERY DECLARED RECORD IS NARROWED, IN THE KEPT CODE SECTION TOO (owner, 2026-11-20: "cái đấy là string đã decrypt
-	 * thì phải ghi vào chứ"). The view is BYTE FOR BYTE the view of the same file with every record holding its
-	 * plaintext already narrowed (packed left, the rest of the record zero): the record in .text is narrowed although
-	 * .text is kept verbatim, "xJoinFt" and "Svchost" are narrowed although they are under the run floor, and no byte
-	 * outside a record differs from what the view made of the file before. Before the fix: the .text record stayed wide.
+	 * KNOWN LOSS (2026-12-10, owner: the whole-object view is gone): this test used to read the decrypted plaintext out of the view
+	 * (every declared record narrowed, the gates ".itexx" and "no marker" leaving it encrypted). The plaintext now goes to the string
+	 * pipeline (objctx_strings.c, oc_strings_patches: declared, scanned, dropped), which no caller reads back, so it is not observable
+	 * here. What is still asserted: the file is not changed and no child is made.
 	 */
 	CK(scan(sc, path, narrow, PE_LEN));
-	CK(kids() == 0u && n_norm == 1u);
-	want = view_copy(1u, &want_n);
-	CK(got && want && got_n == want_n && !memcmp(got, want, (size_t)got_n));
-	for (i = 0; i < 4u; i++)
-		CK(holds(got, got_n, secret[i]) && !holds_wide(got, got_n, secret[i]));
-	free(got);
-	free(want);
-	got = want = NULL;
+	CK(kids() == 0u);
 
 	/* GATES */
 	program(f, NULL, ".itexx", 1);
 	CK(scan(sc, path, f, PE_LEN));
 	CK(kids() == 0u);
-	CK(n_norm == 1u && (got = view_copy(1u, &got_n)) != NULL && !holds(got, got_n, secret[1]));
-	free(got);
-	got = NULL;
 	program(f, NULL, ".itext", 0);
 	CK(scan(sc, path, f, PE_LEN));
 	CK(kids() == 0u);
-	CK(n_norm == 1u && (got = view_copy(1u, &got_n)) != NULL && !holds(got, got_n, secret[1]));
-	free(got);
-	got = NULL;
 
 	/* INFECTION: [worm copy][original][u32 len][enc("xJoinFt")] */
 	program(f, narrow, ".itext", 1);
 	worm = trailer(f, PE_LEN, PE_LEN, "xAF0005");          /* the worm copy's own trailer */
 	(void)trailer(narrow, PE_LEN, PE_LEN, "xAF0005");
 	CK(scan(sc, path, narrow, worm));                       /* the worm copy alone, decrypted: what its view must be */
-	want = view_copy(1u, &want_n);
 	pe32(orig, ".rdata", 0x55);
 	memcpy(orig + DATA_OFF, "the host program, intact", 24);
 	m = PE_LEN;
@@ -472,14 +411,6 @@ int main(int argc, char **argv)
 	CK(kid_equal(f, worm) != NULL);                         /* the worm copy */
 	CK(kid_equal(orig, m) != NULL);                         /* the original, byte for byte */
 	CK(kids() == 2u);
-	got = NULL;
-	for (i = 0; i < n_norm && i < 8u; i++)                  /* the worm copy's view: that of its decrypted bytes */
-		if (want && view[i].n == want_n && !memcmp(view[i].b, want, (size_t)want_n))
-			got = view[i].b;
-	CK(got != NULL);
-	free(want);
-	want = NULL;
-	got = NULL;
 	if (failures) {
 		for (i = 0; i < n_obj; i++)
 			printf("  object %s  %llu bytes\n", obj[i].name, (unsigned long long)obj[i].n);

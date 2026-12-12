@@ -32,6 +32,7 @@
 #include <stdlib.h>
 
 #include "kgenome_status.h"
+#include <kofdebug.h>
 
 struct kgenome_budget {
 	/* ---- what the object is: hints the defaults are scaled from ---------- */
@@ -221,6 +222,7 @@ static inline int kgenome_ledger_charge(struct kgenome_ledger *l, uint64_t n)
 	if (n > kgenome_ledger_room(l) && l->evict)
 		l->evict(l->evict_user);        /* a cache first: the answer has the room */
 	if (n > kgenome_ledger_room(l)) {
+		KOF_TRACE("[cap] ledger refused a charge of %llu bytes: used %llu, limit %llu\n", (unsigned long long)n, (unsigned long long)l->used, (unsigned long long)l->limit);
 		kgenome_ledger_note(l, KGENOME_OVER_BUDGET);
 		return 0;
 	}

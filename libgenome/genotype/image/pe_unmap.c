@@ -271,6 +271,9 @@ static int has_relocs(kof_buf img, const struct hdr *h)
 	return len != 0 && kof_in_range(img, rva, len);
 }
 
+/* KNOWN DEFECT AUD-REBUILD-STATUS (2026-12-10, R) [sev M]: kgenome_pe_unmap answers int 0/1: "not a mapped PE", "file past `cap`", "no memory" and a header that does not read are one 0, and the file is a plain calloc the caller frees.
+ * Trigger: any caller that must tell a refusal from an absence (the engine: a cut is KOF_BROKEN_LIMIT, an absence is nothing). Effect: a cap or an allocation failure reads as "not a PE": evidence lost without a status (CLAUDE.md 12, Errors).
+ * Reproducer: none (no engine caller; docs/api_coverage_genome.txt). Fix: a kgenome_status result, `out` through the caller's allocator, as kgenome_cfg_* does (struct kgenome_cfg_mem). */
 int kgenome_pe_unmap(kof_buf img, uint64_t mapped_at, uint64_t preferred_base,
 		 uint64_t cap, uint8_t **out, uint64_t *out_len,
 		 struct kgenome_pe_unmap_info *info)

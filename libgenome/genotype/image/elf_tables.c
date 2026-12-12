@@ -40,6 +40,7 @@ static enum kgenome_status tables_one(const struct kgenome_elf_tables_req *rq, e
 	if (!n)
 		return KGENOME_OK;
 	if (n > SIZE_MAX / sizeof *r->v || (rq->lg && !kgenome_ledger_charge(rq->lg, n * sizeof *r->v))) {
+		KOF_TRACE("[cut] %s:%d elf symbol records: %llu records are refused (size overflow or the ledger)\n", __FILE__, __LINE__, (unsigned long long)n);
 		r->refused = 1;
 		return KGENOME_OVER_BUDGET;
 	}

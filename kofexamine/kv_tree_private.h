@@ -15,7 +15,7 @@
  */
 static inline uint32_t obj_row_depth(const struct object *o)
 {
-	return o->depth - (o->heur.stands_for_parent && o->depth ? 1u : 0u);
+	return o->depth - (o->say.stands_for_parent && o->depth ? 1u : 0u);
 }
 
 /* kv_tree.c */

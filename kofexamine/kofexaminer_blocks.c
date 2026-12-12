@@ -44,6 +44,7 @@
  * scanner and the viewer make - and its library is already moved out.
  */
 int kex_g_blocks, kex_g_hashes, kex_g_scfind;
+struct kofscfind_xmap *kex_g_xmap;
 int kex_g_decl_level;          /* the object on hand's level (kof_result.level): KOF_LEVEL_NORMALIZE is a normalised view */
 const char *kex_g_root_path;   /* the file a recovered object came from */
 
@@ -77,6 +78,9 @@ static void blk_func(struct blk_ctx *c, const struct kgenome_func *first)
 	rq.data = c->buf;
 	rq.off = first->off;
 	rq.len = first->len;
+	/* KNOWN DEFECT VIEWER-CFGSIGN-BLOCKS (2026-12-10, R) [sev L]: --blocks signs a function itself (kof_cfgsign_function) with a request the tool fills: the signature is the engine's product.
+	 * Trigger: kofexaminer --blocks, one call per function. Effect: each call may make its own walk (AUD-SIGN-OWNWALK) when the tool passes none.
+	 * Reproducer: none (read). Fix: the engine hands the object's function signatures out with the scan's walk; the tool reads them. */
 	(void)kof_cfgsign_function(&rq, &cs);
 	if (cs.state != KOF_CFGSIGN_SIGNED) {
 		printf("  windows=-  block_id=-  (function unit: not signed: %s", kof_cfgsign_state_name(cs.state));
@@ -302,6 +306,9 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 
 		c.fs = &fs;
 		c.wk = wk;
+		/* KNOWN DEFECT VIEWER-UNITS-BLOCKS (2026-12-10, R) [sev L]: --blocks walks the object's similarity units itself (kof_scan_mutation_units): the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+		 * Trigger: kofexaminer --blocks. Effect: the units are computed twice, once by the scan and once here, and may drift.
+		 * Reproducer: none (read). Fix: the engine returns the object's unit hashes and, for a matching rule, the percent; the tool prints them. the viewer takes the engine's values (a hash, and for a match the percent), it does not run the analysis (CLAUDE.md 11). */
 		kof_scan_mutation_units(ctx, buf, ~0u, &basis, &eb, blk_unit, &c);
 	}
 	/*
@@ -334,7 +341,7 @@ void kex_print_scfind(kof_buf buf, const struct kof_obj_ctx *ctx)
 		return;
 	}
 	gobj = &(ctx)->obj;
-	st = kofscfind_find(gobj, buf.p, buf.n, &f);
+	st = kofscfind_find(gobj, buf.p, buf.n, kex_g_xmap, &f);
 	if (st != KGENOME_OK || !f.found) {
 		printf("  scfind    %snone%s\n", kex_C_NOTE, kex_C_OFF);
 		return;

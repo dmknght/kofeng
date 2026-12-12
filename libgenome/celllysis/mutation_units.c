@@ -83,7 +83,7 @@ int kgenome_mutation_has_blocks(uint32_t format)
  */
 uint32_t kgenome_mutation_signature(const struct kgenome_func *first)
 {
-	return (first && first->kind != KGENOME_FN_SCRIPT) ? KGENOME_MUTATION_SIG_NONE : KGENOME_MUTATION_SIG_WINDOWS;
+	return (first && first->kind != KGENOME_FN_SCRIPT) ? KGENOME_MUTATION_SIG_CFG : KGENOME_MUTATION_SIG_WINDOWS;
 }
 
 const char *kgenome_mutation_sig_word(uint32_t sig)

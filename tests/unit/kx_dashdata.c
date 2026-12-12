@@ -39,6 +39,7 @@
 
 #include "../../kofexamine/kv_dashdata.c"
 #include "../info_itab.h"
+#include "../lib/xref_sweep.h"
 
 static struct object OB;
 static struct kof_parser FMT;
@@ -58,6 +59,19 @@ static uint64_t rd(const uint8_t *p, unsigned n, int be)
 	return v;
 }
 
+/* The reference map of the object's code, as the engine's walk would have fed it (see tests/lib/xref_sweep.h): the object the viewer holds keeps it (struct object.xmap). */
+static void obj_xmap(void)
+{
+	struct kgenome_obj g = OB.ctx.obj;
+	struct kofscfind_xmap xm;
+
+	g.file_header = OB.info;
+	g.obj_size = OB.buf.n;
+	memset(&xm, 0, sizeof xm);
+	xm.cut = xs_build(&g, OB.buf, NULL, &xm.map) != KGENOME_OK;
+	OB.xmap = kofscfind_xmap_keep(&xm);
+}
+
 static void obj_elf(struct hk_elf *e)
 {
 	itab_elf(&EI);
@@ -74,6 +88,7 @@ static void obj_elf(struct hk_elf *e)
 	OB.ctx.arch = e->is64 ? KGENOME_ARCH_X86_64 : KGENOME_ARCH_X86;
 	OB.ctx.subtype = (uint8_t)(e->rel ? KGENOME_ELF_REL : KGENOME_ELF_EXEC);
 	OB.ctx.entry_off = e->rel ? KGENOME_NA : e->text;
+	obj_xmap();
 }
 
 static void obj_pe(int plus)
@@ -91,6 +106,7 @@ static void obj_pe(int plus)
 	OB.info = &PI;
 	OB.ctx.format = KOF_FMT_PE;
 	OB.ctx.arch = plus ? KGENOME_ARCH_X86_64 : KGENOME_ARCH_X86;
+	obj_xmap();
 }
 
 /* The text of a row: its spans joined. */
@@ -1531,7 +1547,7 @@ static void count_text(void)
  * the tree, with no click (owner 2026-11-23: island extraction is a branch of the recursive loop, the score a stage of every script object's
  * pipeline). The heads are MaLeWo and Jen-Shannon by those names exactly; each score is the engine's number with two decimals, coloured by the
  * interface's ranges; nothing is scored here. The objects come from a real scan (the engine is the oracle: its records are compared cell by cell),
- * laid out as the viewer's collector lays them (walk order, depth from the name, heur the result, the records copied). No code, no model, a limit,
+ * laid out as the viewer's collector lays them (walk order, depth from the name, what it keeps of the result by obj_keep_result). No code, no model, a limit,
  * a refused copy and a cut 3-gram read are said, not shown as numbers.
  */
 static void score_text(const struct kof_obf_score *r, int alg, char *out, size_t cap)
@@ -1542,8 +1558,8 @@ static void score_text(const struct kof_obf_score *r, int alg, char *out, size_t
 static kof_engine  *KE;
 static kof_scanner *KS;
 
-/* The viewer's collector, as far as these pages read it: one object per result, in walk order, its depth the name's "//" count, `heur` the result
- * with its borrowed pointers cleared, and the engine's obfuscation records copied (kv_collect.c, obf_keep). */
+/* The viewer's collector, as far as these pages read it: one object per result, in walk order, its depth the name's "//" count, what it keeps of the result by obj_keep_result (the viewer's own function, kv_dashdata.c)
+ * and the engine's obfuscation records copied. */
 static int collect(const char *name, const void *bytes, uint64_t len, const struct kof_result *res, void *user)
 {
 	struct view *v = user;
@@ -1562,17 +1578,7 @@ static int collect(const char *name, const void *bytes, uint64_t len, const stru
 	o->entry_kind = res->entry_kind;
 	o->level = res->level;
 	o->buf = kof_buf_make(NULL, len);
-	o->heur = *res;
-	o->heur.diag = NULL;
-	o->heur.lineage = NULL;
-	o->heur.lineage_in = NULL;
-	o->heur.opened_by = NULL;
-	o->heur.packer_build = NULL;
-	o->heur.image = NULL;
-	o->heur.obf.v = NULL;
-	if (res->obf.v && res->obf.n && (o->obf = malloc(res->obf.n * sizeof *o->obf)) != NULL)
-		memcpy(o->obf, res->obf.v, res->obf.n * sizeof *o->obf);
-	o->heur.obf.v = o->obf;
+	obj_keep_result(o, res);
 	return 0;
 }
 
@@ -1669,10 +1675,10 @@ static void islands_block(void)
 		p = &v->obj[0];
 		dash_islands(v, p, &b);
 		CK(strcmp(b.head, "Obfuscation score") == 0 && b.head_alone && b.n == 0u);
-		CK(p->heur.obf.n == 3u && p->obf[0].kind == KOF_OBF_FILE && p->obf[1].kind == KOF_OBF_PLACE && p->obf[2].kind == KOF_OBF_PLACE);
-		for (i = 0; i < p->heur.obf.n && i < 8u; i++)
+		CK(p->say.obf_n == 3u && p->obf[0].kind == KOF_OBF_FILE && p->obf[1].kind == KOF_OBF_PLACE && p->obf[2].kind == KOF_OBF_PLACE);
+		for (i = 0; i < p->say.obf_n && i < 8u; i++)
 			rec[i] = &p->obf[i];
-		rows_are(v, p, rec, p->heur.obf.n);
+		rows_are(v, p, rec, p->say.obf_n);
 	}
 	tree_free(v);
 
@@ -1684,14 +1690,14 @@ static void islands_block(void)
 
 		p = &v->obj[0];
 		for (i = 1; i < v->n_obj; i++)
-			if (v->obj[i].depth == 1u && v->obj[i].heur.obf.n && v->obj[i].obf && v->obj[i].obf[0].kind == KOF_OBF_ISLAND)
+			if (v->obj[i].depth == 1u && v->obj[i].say.obf_n && v->obj[i].obf && v->obj[i].obf[0].kind == KOF_OBF_ISLAND)
 				isl = &v->obj[i];
 		CK(isl != NULL && isl->entry_kind == KOF_ENT_SCRIPT && isl->level == KOF_LEVEL_EMBEDDED);
 		n = 0;
-		rec[n++] = p->heur.obf.n ? &p->obf[0] : NULL;
+		rec[n++] = p->say.obf_n ? &p->obf[0] : NULL;
 		if (isl)
 			rec[n++] = &isl->obf[0];
-		CK(p->heur.obf.n == 1u && rec[0] && isl && isl->obf[0].len == strlen("echo 1;") && isl->obf[0].at > 0u && isl->obf[0].at < sizeof cf_page &&
+		CK(p->say.obf_n == 1u && rec[0] && isl && isl->obf[0].len == strlen("echo 1;") && isl->obf[0].at > 0u && isl->obf[0].at < sizeof cf_page &&
 		   isl->obf[0].line == 4u);
 		if (rec[0] && isl)
 			rows_are(v, p, rec, n);
@@ -1707,20 +1713,18 @@ static void islands_block(void)
 			CK(d.n_row == 1u);
 			isl->depth = 1;
 		}
-		/* a copy the allocator refused (heur.obf.n with no records) is said on the page that would list it */
+		/* a copy the allocator refused (say.obf_n with no records) is said on the page that would list it */
 		if (isl) {
 			struct object *m = isl;
 			struct kof_obf_score *keep = m->obf;
 
 			m->obf = NULL;
-			m->heur.obf.v = NULL;
 			dash_islands(v, p, &b);
 			row_text(&b.row[0], t, sizeof t);
 			CK(b.n == 1u && strcmp(t, "not enough memory") == 0);
 			dash_islands_table(v, p, &d);
 			CK(d.n_row == 1u);
 			m->obf = keep;
-			m->heur.obf.v = keep;
 		}
 	}
 	tree_free(v);
@@ -1755,13 +1759,12 @@ static void islands_block(void)
 		r[0].kind = KOF_OBF_FILE;
 		r[0].state = KOF_OBF_NO_CODE;
 		OB.obf = r;
-		OB.heur.obf.v = r;
-		OB.heur.obf.n = 1;
+		OB.say.obf_n = 1;
 		dash_islands(NULL, &OB, &b);
 		dash_islands_cell(NULL, &OB, 0, cell, tone);
 		CK(b.n == 0u && strcmp(cell[2], "no code") == 0 && strcmp(cell[3], "no code") == 0 && tone[2] == DT_DIM);
 		r[0].state = KOF_OBF_LIMIT;
-		OB.heur.obf.status = (uint8_t)KGENOME_OVER_BUDGET;
+		OB.say.obf_status = (uint8_t)KGENOME_OVER_BUDGET;
 		dash_islands(NULL, &OB, &b);
 		row_text(&b.row[0], t, sizeof t);
 		CK(b.n == 1u && strcmp(t, kgenome_status_name(KGENOME_OVER_BUDGET)) == 0 && b.row[0].s[0].tone == DT_WARN);
@@ -1771,17 +1774,16 @@ static void islands_block(void)
 		r[0].malewo = 3.25;
 		r[0].jsd3 = 2.5;
 		r[0].flags = KOF_OBF_F_JSD_CUT;
-		OB.heur.obf.status = 0;
+		OB.say.obf_status = 0;
 		dash_islands_cell(NULL, &OB, 0, cell, tone);
 		CK(strcmp(cell[2], "3.25") == 0 && strcmp(cell[3], "2.50+") == 0 && tone[2] == DT_LOW && tone[3] == DT_HIGH);
-		OB.heur.obf.v = NULL;           /* the copy was refused */
-		OB.obf = NULL;
+		OB.obf = NULL;           /* the copy was refused */
 		dash_islands(NULL, &OB, &b);
 		row_text(&b.row[0], t, sizeof t);
 		CK(b.n == 1u && strcmp(t, "not enough memory") == 0);
 		dash_islands_table(NULL, &OB, &d);
 		CK(d.n_col == 0u && d.n_row == 0u);
-		OB.heur.obf.n = 0;              /* nothing reported */
+		OB.say.obf_n = 0;              /* nothing reported */
 		dash_islands(NULL, &OB, &b);
 		row_text(&b.row[0], t, sizeof t);
 		CK(b.n == 1u && strcmp(t, "the engine reported no score for this object") == 0);
@@ -1811,7 +1813,7 @@ static void islands_norm_view(void)
 		tree_free(v);
 		return;
 	}
-	CK(c->heur.obf.n == 0u && p->heur.obf.n == 3u);         /* the engine scores the file and not its view */
+	CK(c->say.obf_n == 0u && p->say.obf_n == 3u);         /* the engine scores the file and not its view */
 	got = dash_scored(v, c);
 	CK(got == p);
 	/* the parent itself, a view that is not a normalised one, a view of a non-script parent, and an object outside the list: their own */

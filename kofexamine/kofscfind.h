@@ -26,6 +26,7 @@
 #include <celllysis/range_facts.h>
 
 struct kgenome_obj;
+struct kgenome_cell_insn;
 
 /* The payload sizes considered: shorter is a string, longer is a table. */
 #define KOFSCFIND_SIZE_MIN  64u
@@ -50,6 +51,42 @@ struct kofscfind {
 	uint8_t  dec[KOFSCFIND_SIZE_MAX];
 };
 
+/*
+ * THE REFERENCE MAP OF AN OBJECT'S CODE, collected by the tool from the engine's walk (owner 2026-12-10).
+ *
+ * The engine keeps no such table - nothing of its own reads one - and the examiner did not sweep the code a second time with its own decode.
+ * The tool registers a collector with the scan (kof_scan_option.on_insn, on_insn_reset, on_insn_done, insn_user = the collector); the engine pushes the
+ * walk's one decode into it and the map is built here, with the library's xref table. After each object is reported the caller takes the map
+ * (kofscfind_xcol_take) and keeps it with the object; it is freed with kofscfind_xmap_free.
+ *
+ * `map` is NULL when nothing was collected: the object is not x86 or x86-64 (the table tracks those registers only), or the engine made no walk for it. The
+ * finder and the lister then answer "not analysed" to the reference question, never "not referred to". `cut` is the engine's word that the decode it pushed was
+ * less than the code the object reaches (kof_on_insn_done), so a zero is "none seen". `started` is set once the object's start points have been named to the
+ * map (kgenome_xref_startups), which needs the parsed object and so is done at the first question.
+ */
+struct kofscfind_xmap {
+	struct kgenome_xref *map;
+	int                  cut;
+	int                  started;
+};
+
+/* One scanner's collector: the map of the object being scanned. */
+struct kofscfind_xcol {
+	struct kofscfind_xmap x;
+};
+
+void kofscfind_xcol_insn(const struct kgenome_cell_insn *in, int path_start, unsigned arch, void *user);
+void kofscfind_xcol_reset(void *user);
+void kofscfind_xcol_done(int cut, void *user);
+/* The map of the object just reported, handed to the caller; the collector is empty again. */
+struct kofscfind_xmap kofscfind_xcol_take(struct kofscfind_xcol *c);
+/* What the collector holds, given up (an object that keeps none of it). */
+void kofscfind_xcol_drop(struct kofscfind_xcol *c);
+void kofscfind_xmap_free(struct kofscfind_xmap *x);
+/* An object's own: a heap copy of a taken map, or NULL when nothing was collected (`*xp` NULL is the answer "not analysed"). */
+struct kofscfind_xmap *kofscfind_xmap_keep(const struct kofscfind_xmap *x);
+void kofscfind_xmap_drop(struct kofscfind_xmap **xp);
+
 /* `xref` answers how the code refers to [va, va + size), as the
  * KGENOME_XREF_* flags of <celllysis/xref.h>; NULL means "no sweep", and the
  * byte tests decide alone. */
@@ -67,12 +104,11 @@ struct kofscfind_in {
 enum kgenome_status kofscfind_run(const struct kofscfind_in *in,
 				  struct kofscfind *out);
 
-/* The analysis as the examiner runs it: the sweep over the object's own code is
- * made here with the genome's decoder and xref map. On x86 and x86-64 only; any
- * other architecture answers "not analysed" to the xref question and the byte
- * tests decide. */
+/* The analysis as the examiner runs it: the reference question is answered from `xm`, the map collected from the engine's walk (see kofscfind_xmap). A NULL
+ * `xm`, or one with no map, answers "not analysed" and the byte tests decide. */
 enum kgenome_status kofscfind_find(const struct kgenome_obj *obj,
 				   const uint8_t *data, uint64_t n,
+				   struct kofscfind_xmap *xm,
 				   struct kofscfind *out);
 
 /*
@@ -92,10 +128,6 @@ enum kgenome_status kofscfind_find(const struct kgenome_obj *obj,
  * the caller's own evidence and is returned whenever it was given).
  */
 #define KOFSCFIND_ROWS_MAX  1024u
-/* The most bytes of code the lister's reference sweep reads (the library's budget.max_steps). The finder's own sweep keeps the
- * library default (KGENOME_XREF_MAX, 8192) it was measured with; the lister reads the whole code of an ordinary program
- * (/bin/ls: 130 KB) once. */
-#define KOFSCFIND_LIST_CODE_MAX  (1u << 20)
 #define KOFSCFIND_ROW_NAME  96u
 
 enum kofscfind_what { KOFSCFIND_W_FINDER = 1, KOFSCFIND_W_SYMBOL, KOFSCFIND_W_RANGE };
@@ -124,6 +156,7 @@ struct kofscfind_list_in {
 	uint32_t                  payload_bits;
 	struct kofscfind_row     *out;
 	uint32_t                  cap;
+	struct kofscfind_xmap    *xmap;      /* the object's collected map (see kofscfind_xmap); NULL: references are not asked */
 };
 
 struct kofscfind_list_res {

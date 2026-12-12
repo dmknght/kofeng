@@ -35,6 +35,7 @@
 #include "../analyzers/parsers/binaries/pe/pe_sym.h"
 #include <phenotype/diag_scan.h>      /* kgenome_diag_code_range, kgenome_diag_code_run */
 #include "objctx_int.h"
+#include "../kofcore/kofmod/elf.h"        /* kof_elf: the library test of a symbol (sym_not_library) */
 
 /* The script folding pass and the lexical table it is driven from - see
  * kof_scan_script_forms below. */
@@ -168,6 +169,23 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
  * the cell would make the other half unreachable for every later asker. The
  * block is small enough that repeating the search is cheaper than the bug.
  */
+/*
+ * THE TOOLCHAIN'S SYMBOLS ARE NOT SEARCHED (owner 2026-12-10: "Symbol cũng phải giữ lại"; the whole-object view that used to carry a block without
+ * them, elf_norm_syms, is gone). Two unrelated static binaries export the same hundreds of libc names, so a rule on SYM_EXP/SYM_IMP would be
+ * answered by the toolchain. The block is the object's, whole, and is not copied: a record whose address lies in the library spans sx_lib_facts
+ * worked out (kgenome_true_has_addr, the one classification) is left out of the extents of its half. An ELF only: a PE's block is carried whole,
+ * as it was in the view. A symbol that covers nothing (size 0, no address in a span) stays, as it did in the view.
+ */
+static int sym_not_library(const void *user, const uint8_t *rec)
+{
+	const struct kof_obj_ctx *ctx = user;
+	const struct kof_scanner *sc = kof_scan_of(ctx);
+
+	if (ctx->format != KOF_FMT_ELF || !sc->cur.lib_ok || !ctx->file_header)
+		return 1;
+	return !kgenome_true_has_addr(kof_elf(ctx), &sc->cur.lib, kof_sym_u64(rec, KOF_SYM_R_VALUE), kof_sym_u64(rec, KOF_SYM_R_SIZE));
+}
+
 static int c_find_str_sym(const struct kof_obj_ctx *ctx, uint32_t mask,
 			  const uint8_t *bytes, const struct kof_str_ent *e)
 {
@@ -207,11 +225,11 @@ static int c_find_str_sym(const struct kof_obj_ctx *ctx, uint32_t mask,
 				}
 			}
 			sc->syms.ext_n[half] =
-				kof_sym_extents(sym, sym_n,
+				kof_sym_extents_keep(sym, sym_n,
 						half ? KOF_SCAN_SYM_EXP
 						     : KOF_SCAN_SYM_IMP,
 						sc->syms.ext[half],
-						KOF_SCAN_MAX_EXTENTS);
+						KOF_SCAN_MAX_EXTENTS, sym_not_library, ctx);
 			sc->obj.sym.ext_done[half] = 1;
 		}
 		if (sc->syms.ext_n[half] &&

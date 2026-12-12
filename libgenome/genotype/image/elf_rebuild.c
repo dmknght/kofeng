@@ -20,6 +20,9 @@
 #define MAX_SHNUM   4096u
 #define DEF_CAP     (256ull << 20)
 
+/* KNOWN DEFECT AUD-REBUILD-STATUS2 (2026-12-10, R) [sev M]: kgenome_elf_rebuild answers int 0/1 as kgenome_pe_unmap does (not an ELF, over `cap`, a header that fails its checks and no memory are one 0), and the file is a plain calloc of up to `cap`.
+ * Trigger: objctx_emu_gather.c / objctx_emu_rebuild.c, `cap` = sc->ledger.obj_cap. Effect: the engine learns of a cut or of no memory as "no image"; the allocation is outside the ledger until the caller charges it after the fact.
+ * Reproducer: none. Fix: a status result and the output through the caller's allocator; the caller passes what its ledger has left. */
 int kgenome_elf_rebuild(uint64_t base, kgenome_elf_rebuild_rd rd, void *user,
 		    uint64_t cap, uint8_t **out, uint64_t *out_len,
 		    uint64_t *covered_lo, uint64_t *covered_hi)

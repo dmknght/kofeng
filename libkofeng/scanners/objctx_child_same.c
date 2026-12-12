@@ -182,7 +182,7 @@ int oc_kid_merge(struct kof_scanner *sc, uint32_t at, struct kof_objsrc *kid, ui
 	uint32_t x0 = kof_src_xf_of(old, &m0);
 	uint64_t off, end, n, cap = sc->ledger.obj_cap;
 	uint8_t *b;
-	int cut = 0;
+	int cut = 0, in_place = 0;
 
 	sc->st.child_reused++;
 	kof_src_declare_level(old, level, x0 | xf, m0 ? m0 : sc->pend.xf_method);
@@ -206,25 +206,34 @@ int oc_kid_merge(struct kof_scanner *sc, uint32_t at, struct kof_objsrc *kid, ui
 	end = nb.n > cap - off ? cap : off + nb.n;
 	cut |= end - off < nb.n;
 	n = end > ob.n ? end : ob.n;
-	if (!n || n > oc_scan_room(sc) || !(b = malloc((size_t)n))) {
+	/*
+	 * THE CHILD'S OWN BLOCK IS GROWN, NOT REBUILT (COPY-MERGE, closed). A child that owns its heap block alone
+	 * (kof_src_grow: charged, no window or walk holding it) is realloc'd to the merged length and only the new
+	 * range is written, so a patch inside it copies nothing but the patch and an append costs the growth, not
+	 * the object twice. Room is asked for the growth only. A window, a map, a spill or a shared child answers
+	 * NULL and takes the path below, which builds the merged bytes in a new buffer as before.
+	 */
+	if (n && n - ob.n <= oc_scan_room(sc) && (b = kof_src_grow(old, n)) != NULL) {
+		scan_charge(sc, n - ob.n);
+		in_place = 1;
+	} else if (!n || n > oc_scan_room(sc) || !(b = malloc((size_t)n))) {
 		KOF_TRACE("[child] push: %llu byte(s) for child %u over the room: the later content is not added, said\n",
 			  (unsigned long long)n, (unsigned)at);
 		kof_src_mark_cut(old, KOF_BROKEN_LIMIT);
 		oc_scan_limit(sc);
 		return OC_MERGE_INTO;
 	}
-	/* KNOWN DEFECT COPY-MERGE (2026-12-02, R) [sev M]: merging a later push into an existing child allocates a new buffer of the merged size and copies the old bytes into it, so the old and the new
-	 * object are alive together until kof_src_rebytes replaces the old. Root cause: the old bytes are heap-owned by the child (or a spill) and could be grown in place, but the code always builds a fresh one.
-	 * Trigger: a module pushing a child whose name an earlier push made (OC_MERGE_INTO). Effect: peak of old + merged (about 2x the child) charged to the ledger, per merge.
-	 * Reproducer: none committed (read; the mem_cap stress does not merge). Fix: realloc the old buffer when it is a heap block the child owns (kof_src_rebytes with the grown pointer), copy only the new range. */
-	memcpy(b, ob.p, (size_t)ob.n);
+	if (!in_place)
+		memcpy(b, ob.p, (size_t)ob.n);
 	if (off > ob.n)
 		memset(b + ob.n, 0, (size_t)(off - ob.n));
 	memcpy(b + off, nb.p, (size_t)(end - off));
-	scan_charge(sc, n);
-	/* the new bytes are produced and charged; when the child dies they go back (a window's had no account) */
-	(void)kof_src_rebytes(old, b, n);       /* the old bytes go back to THEIR account (a spill file's is the disk's) */
-	kof_src_on_free(old, oc_scan_release_cb, sc);
+	if (!in_place) {
+		scan_charge(sc, n);
+		/* the new bytes are produced and charged; when the child dies they go back (a window's had no account) */
+		(void)kof_src_rebytes(old, b, n);       /* the old bytes go back to THEIR account (a spill file's is the disk's) */
+		kof_src_on_free(old, oc_scan_release_cb, sc);
+	}
 	if (cut) {
 		kof_src_mark_cut(old, KOF_BROKEN_LIMIT);
 		oc_scan_limit(sc);

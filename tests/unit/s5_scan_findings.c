@@ -9,7 +9,7 @@
  * only considered >= ran, which the defect breaks the other way and nothing ran there
  * (class (c): the result was checked loosely, never the identity the scanner relies on).
  *
- * S5-2: kofexaminer re-parses a normalised view's bytes as a file and prints that parse's
+ * S5-2 (retired 2026-12-10 with the whole-object view): kofexaminer re-parses a normalised view's bytes as a file and prints that parse's
  * segments and sections. The view moved bytes and is never parsed by the engine (it carries
  * the parent's description through the offmap), so the tool shows a table the engine does
  * not have: "sections 0 of 3 declared" here, garbage section rows on an ARM Mirai sample of
@@ -65,88 +65,6 @@ static void t_s5_1_counters(void)
 	 * so the identity the scanner's --stats checks holds. */
 	CK(st->ran + skipped == st->considered);
 	CK(st->ran > 0);
-}
-
-/* An ELF64 whose zero run and UTF-16 text sit BEFORE its section table: the view collapses
- * both, so the table's bytes move and the header's e_shoff no longer points at them. */
-static uint64_t mk_view_elf(uint8_t *b, uint64_t cap)
-{
-	static const char shs[] = "\0.text\0.shstrtab\0";
-	static const char txt[] = "THIS_IS_A_WIDE_STRING_OF_TEXT_32";
-	uint64_t len, so, sh, i;
-
-	for (i = 0; i < 64u; i += 8u)
-		memcpy(code + i, "\x55\x48\x89\xe5\x31\xc0\x5d\xc3", 8);
-	len = cf_elf64(b, cap, code, 64u);
-	put32(b, 68, 5);                                /* R-X */
-	len += 4096u;                                   /* zeros */
-	for (i = 0; i + 1u < sizeof txt; i++)
-		b[len + 2u * i] = (uint8_t)txt[i];
-	len += 2u * (sizeof txt - 1u);
-	so = (len + 7u) & ~7ull;
-	memcpy(b + so, shs, sizeof shs);
-	sh = (so + sizeof shs + 7u) & ~7ull;
-	memset(b + sh, 0, 3u * 64u);
-	put32(b + sh + 64, 0, 1); put32(b + sh + 64, 4, 1); put64(b + sh + 64, 8, 6);
-	put64(b + sh + 64, 16, 0x400078u); put64(b + sh + 64, 24, 0x78u); put64(b + sh + 64, 32, 64u);
-	put64(b + sh + 64, 48, 1);
-	put32(b + sh + 128, 0, 7); put32(b + sh + 128, 4, 3); put64(b + sh + 128, 24, so);
-	put64(b + sh + 128, 32, sizeof shs); put64(b + sh + 128, 48, 1);
-	put64(b, 40, sh);
-	put16(b, 58, 64);
-	put16(b, 60, 3);
-	put16(b, 62, 2);
-	return sh + 3u * 64u;
-}
-
-static void t_s5_2_examiner_view(void)
-{
-	char dir[] = "build/kof_s5find_XXXXXX", path[128], cmd[512];
-	const char *view;
-	char *out = NULL;
-	uint64_t len;
-	size_t cap = 1u << 16, n = 0, r;
-	FILE *f, *p;
-
-	if (!mkdtemp(dir)) {
-		CK(0);
-		return;
-	}
-	snprintf(path, sizeof path, "%s/view.elf", dir);
-	len = mk_view_elf(img, sizeof img);
-	f = fopen(path, "wb");
-	CK(f != NULL);
-	if (!f)
-		goto done;
-	CK(fwrite(img, 1, (size_t)len, f) == (size_t)len);
-	fclose(f);
-	snprintf(cmd, sizeof cmd, "ulimit -v 4194304; timeout -s KILL 120 build/release/bin/kofexaminer --no-color "
-		 "--blocks --db build/release/databases %s 2>/dev/null", path);
-	p = popen(cmd, "r");
-	CK(p != NULL);
-	out = malloc(cap);
-	if (!p || !out)
-		goto done;
-	while ((r = fread(out + n, 1, cap - n - 1u, p)) > 0) {
-		n += r;
-		if (n + 1u >= cap) {            /* the rows asserted are near the top: keep the first 64 KiB, drain the rest */
-			while (fread(cmd, 1, sizeof cmd, p) > 0)
-				;
-			break;
-		}
-	}
-	out[n] = 0;
-	pclose(p);
-	view = strstr(out, "//0:norm\n");
-	CK(strstr(out, "sections  3 of 3 declared") != NULL);   /* the parent's own table */
-	CK(view != NULL);                                       /* a view was made        */
-	/* KNOWN DEFECT S5-2 (2026-11-30, M): pinned here. The view's rows are the tool's own parse of the moved
-	 * bytes: its section table is not found. Fixed: the view prints the parent's table (3 of 3) or none. */
-	CK(view && strstr(view, "sections  0 of 3 declared") != NULL);
-done:
-	free(out);
-	unlink(path);
-	rmdir(dir);
 }
 
 static double cpu_now(void)
@@ -249,7 +167,6 @@ int main(int argc, char **argv)
 	/* The release database, as tool_agree.c reads it: the forms that trip the counters are its diagnoses. */
 	CK(e2e_open(argc > 1 ? argv[1] : "build/release/databases"));
 	t_s5_1_counters();
-	t_s5_2_examiner_view();
 	t_s5_3_norm_marks();
 	t_s5_4_decode_tails();
 	printf("s5 scan findings: %s\n", fails ? "FAILED" : "ok");

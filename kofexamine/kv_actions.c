@@ -58,11 +58,6 @@ void editor_attach(struct view *v)
  * wrote. Experiment on real samples before designing anything; nothing here
  * supports it yet.
  */
-/* KNOWN DEFECT UNP-1 (2026-11-29, M) [sev H]: Unpack on a normalised view rescans the view's bytes as a new file.
- * Trigger: Unpack on a KOF_LEVEL_NORMALIZE row (0afd9f... norm). Effect: the parent's kept header is re-parsed: a view of the view,
- * SLIB_CODE 35148 -> 9836, UNCLAIMED 2 -> 28186, wrong header and regions, search drops its hits (kv_find.c view_unmap).
- * Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (unp DB s1 o auto; unp DB o/obj01.bin o2 only).
- * Fix: refuse the action on a NORMALIZE object (owner: UI), or let kscan_bytes take the object's declared description. */
 void emu_here(struct view *v)
 {
 	struct object *o = cur_obj(v);
@@ -172,6 +167,7 @@ void emu_here(struct view *v)
 	 * dedup in on_object. Zero afterwards, because an ordinary collect
 	 * starts from an empty list and has nothing to compare against. */
 	v->dedup_from = v->n_obj;
+	scan_collect(v, &opt);
 	kscan_bytes(sc, o->buf.p, o->buf.n, o->name, &opt, on_object, v);
 	kscan_free(sc);
 	v->dedup_from = 0;
@@ -734,11 +730,11 @@ void rebuild_db(struct view *v)
 	int fd, ok = 0;
 
 	{
-		/* A NAMED file, so it cannot use kof_src_tmpfile: the build
+		/* A NAMED file, so it cannot use kof_scratch_file: the build
 		 * writes it, make exits, and only then is it read back for the
 		 * line to show. The directory is the engine's answer either
 		 * way - one search for a writable place, not two. */
-		const char *td = kof_src_tmpdir();
+		const char *td = kof_scratch_dir();
 
 		if (!td) {
 			v->act_ok = 0;

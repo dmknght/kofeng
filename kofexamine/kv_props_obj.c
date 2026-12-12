@@ -406,6 +406,6 @@ void prop_object_rows(struct view *v, const struct object *ob, int full)
 
 		kof_packer_label(ob->packer, ob->packer_ver, pk, sizeof pk);
 		prop_add(A_DIM "  %-11s " A_OFF "%s%s" A_OFF, "opened by",
-			 ob->heur.opened_by_packer ? A_BAD : A_WARN, pk);
+			 ob->say.opened_by_packer ? A_BAD : A_WARN, pk);
 	}
 }

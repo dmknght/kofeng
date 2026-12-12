@@ -188,7 +188,6 @@ void oc_store_reset(struct kof_scanner *sc)
 	for (k = 0; k < KOF_STORE_KINDS; k++)
 		st->tab[k].n = 0;
 	st->pool_n = 0;
-	st->patch_carried = 0;
 }
 
 /* The scanner's end, or a trim: the buffers are freed and their charge is given back. Called only by kof_scan_free and kof_scan_trim.

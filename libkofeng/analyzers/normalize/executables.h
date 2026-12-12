@@ -211,6 +211,9 @@ struct kof_exe_norm_span {
  * Returns non-zero when something was rewritten, 0 when the object had no wide
  * text and the view would be a copy - and then no view should be made.
  */
+/* KNOWN DEFECT EXE-NORM-DEAD (2026-12-10, R) [sev L]: kof_exe_norm, kof_exe_strtab and kof_exe_has_wide, with kof_exe_unwide, are built and no engine path calls them since the whole-object view went.
+ * Trigger: none, they are not reached. Effect: code and tests kept for nothing (rule 10); only kof_exe_decode_ex is used (strings, scripts).
+ * Reproducer: grep the engine for the names. Fix: delete them and their tests when the owner has said so. Checklist row PIPE-17c. */
 int kof_exe_unwide(const uint8_t *in, uint64_t n, uint8_t *out);
 /*
  * The same narrowing with the run floor given by the caller (`min` characters, at least 1), and `out` may be `in`.

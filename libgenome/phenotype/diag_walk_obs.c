@@ -26,6 +26,7 @@
 #include "diag_wrapper_private.h"
 #include "codemap.h"
 #include <genotype/image/image_addr.h>
+#include <kofdebug.h>
 
 int kgenome_diag_walk_want(struct kgenome_diag_walk *wk, unsigned tables)
 {
@@ -57,6 +58,10 @@ int kgenome_diag_walk_observe(struct kgenome_diag_walk *wk, const struct kgenome
  * (OVER_BUDGET): the walk is never cut for them. */
 
 /* One more entry of a table. 0 when refused: the table stops there and says so (t_status NOMEM). */
+/* KNOWN DEFECT AUD-WALKOBS-COEXIST (2026-12-10, M) [sev M]: the codemap and transfer tables (cm, xf) are filled in path order from on_insn while the descent runs, so they are alive at its peak beside rec, page_of and the blocks, and grow by doubling.
+ * Trigger: any walk with a table wanted. Effect: gdb (11.7 MB, 1.45 M insn): 12.0 MB in kgenome_diag_walk_report of a 124 MB heap peak (rec 33, page_of 20, grow_slow 12, the file 11), measured with mt.c.
+ * Reproducer: engram2p + peak.sh on ramcp/gdb (scratchpad). Fix: fill the tables after the descent from what the walk holds (needs the instructions again), or grow by 1/8 as trace_store does.
+ * Risk: a second read of the code (time unmeasured); order and dedup (t_dup) must be identical. See REV-WALKOBS-UNCHARGED in this function. */
 static int t_grow(struct kgenome_diag_walk *wk, void **v, uint32_t *cap, uint32_t n, size_t each)
 {
 	uint32_t nc;
@@ -71,6 +76,7 @@ static int t_grow(struct kgenome_diag_walk *wk, void **v, uint32_t *cap, uint32_
 	 * with OVER_BUDGET before realloc. */
 	nc = *cap ? *cap * 2u : 256u;
 	if (nc <= *cap || (nv = realloc(*v, (size_t)nc * each)) == NULL) {
+		KOF_TRACE("[cut] %s:%d walk table (codemap/xfer) cannot grow from %u to %u entries of %zu bytes: no memory\n", __FILE__, __LINE__, *cap, nc, each);
 		wk->t_status = KGENOME_NOMEM;
 		return 0;
 	}
@@ -145,6 +151,7 @@ void kgenome_diag_walk_report_done(struct kgenome_diag_walk *wk)
 		free(wk->xf);
 		wk->cm = NULL;
 		wk->xf = NULL;
+		KOF_TRACE("[cut] %s:%d walk tables (%u codemap, %u xfer entries, %llu bytes) refused by the walk's ledger: given back\n", __FILE__, __LINE__, wk->n_cm, wk->n_xf, (unsigned long long)bytes);
 		wk->n_cm = wk->cap_cm = wk->n_xf = wk->cap_xf = 0;
 		wk->t_status = KGENOME_OVER_BUDGET;
 		return;
@@ -173,6 +180,15 @@ void kgenome_diag_walk_report_free(struct kgenome_diag_walk *wk)
 	wk->n_cm = wk->cap_cm = wk->n_xf = wk->cap_xf = 0;
 	wk->t_status = KGENOME_OK;
 	wk->t_dup = 0;
+}
+
+void kgenome_diag_walk_tables_free(struct kgenome_diag_walk *wk)
+{
+	if (!wk)
+		return;
+	kgenome_diag_walk_report_free(wk);
+	/* a freed table says so: t_state answers BAD_INPUT ("not registered") for it, and kgenome_diag_walk_want refuses it on a walk already made */
+	wk->want &= ~(KGENOME_DIAG_WALK_T_CODEMAP | KGENOME_DIAG_WALK_T_XFER);
 }
 
 /* What a table's reader is told: not registered (BAD_INPUT, NULL), refused room (NOMEM), the walk cut (OVER_BUDGET: what it read) or not made for the

@@ -1220,13 +1220,13 @@ static void t_mutation_sig_word(void)
 	CK(kgenome_mutation_sig_text(7u, 0x1234u, t, sizeof t) == 1u && !strcmp(t, "-"));
 	CK(kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_WINDOWS, 0xffffffffu, t, 4) == 10u && !strcmp(t, "M:f"));   /* cut, the length it wanted */
 	CK(kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_WINDOWS, 1u, NULL, 8) == 0 && kgenome_mutation_sig_text(KGENOME_MUTATION_SIG_WINDOWS, 1u, t, 0) == 0);
-	/* the kind a unit has is the engine's: a function unit none, a script function and a piece of bytes a window sketch */
+	/* the kind a unit has is the engine's: a function unit the shape of its CFG, a script function and a piece of bytes a window sketch */
 	{
 		struct kgenome_func fn;
 
 		memset(&fn, 0, sizeof fn);
 		CK(kgenome_mutation_signature(NULL) == KGENOME_MUTATION_SIG_WINDOWS);
-		CK(kgenome_mutation_signature(&fn) == KGENOME_MUTATION_SIG_NONE);
+		CK(kgenome_mutation_signature(&fn) == KGENOME_MUTATION_SIG_CFG);
 		fn.kind = KGENOME_FN_SCRIPT;
 		CK(kgenome_mutation_signature(&fn) == KGENOME_MUTATION_SIG_WINDOWS);
 	}

@@ -1109,27 +1109,27 @@ static void t_on_insn(void)
 	kgenome_cfg_obj_free(&o.g, NULL);
 }
 
-/* ---- the record table (2026-11-30, perf port M: 24-byte records kept in chunks of 4096 that never move) ------------------------------------------------------- */
+/* ---- the record table (2026-11-30, perf port M: records kept in chunks of 4096 that never move) ------------------------------------------------------- */
 
-/* The smallest byte allowance under which `n` x86-64 instructions (n - 1 nops, a ret) in a 0x3000-byte extent answer OK. The map is the same for every `n`, so two
- * answers differ by what the records cost. */
+/* The smallest byte allowance under which `n` MIPS32 BE instructions (n - 2 nops, `jr $ra`, its delay slot) in a 0x9000-byte extent answer OK. MIPS has delay slots,
+ * so its walk keeps ONE RECORD PER INSTRUCTION; on the other ISAs a run of plain instructions is one record (2026-12-11, `struct rec`: x86-64 nops cost the map and
+ * nothing else), so the table is measured here. The map is the same for every `n`, so two answers differ by what the records cost. */
 static uint64_t min_allowance(uint32_t n)
 {
-	static uint8_t b[0x3000];
+	static uint8_t b[0x9000];
 	static const uint64_t s0[1] = { 0 };
 	struct one o;
 	struct kgenome_budget bud;
 	uint64_t lo = 1, hi = 8u << 20;
 
-	memset(b, 0xcc, sizeof b);
-	memset(b, 0x90, n - 1u);
-	b[n - 1u] = 0xc3;
+	memset(b, 0, sizeof b);
+	memcpy(b + (n - 2u) * 4u, "\x03\xe0\x00\x08", 4);
 	while (lo < hi) {
 		const uint64_t mid = lo + (hi - lo) / 2u;
 
 		memset(&bud, 0, sizeof bud);
 		bud.max_bytes = mid;
-		one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+		one(&o, KGENOME_ARCH_MIPS, 1, b, sizeof b, s0, 0, 0);
 		o.rq.n_seed = 1;
 		o.rq.budget = &bud;
 		(void)kgenome_cfg_obj_build(&o.rq, &o.g);
@@ -1143,7 +1143,7 @@ static uint64_t min_allowance(uint32_t n)
 }
 
 /* Across the chunk boundaries the records read back as they were put (a straight run, a MIPS delay slot whose branch is the last record of the first chunk), and the
- * table grows a chunk at a time with nothing copied: past two full chunks one more instruction costs exactly one chunk of 24-byte records (4096 x 24). RED on the
+ * table grows a chunk at a time with nothing copied: past two full chunks one more instruction costs exactly one chunk of 32-byte records (4096 x 32; 24 until 2026-12-11, when a run became one record and the record gained its terminal's place). RED on the
  * table it replaced (32-byte records in one array that doubled, the old and the new held at once, then a second array in address order): there the record
  * after 8192 cost 16384 x 32 bytes more. Why the old tests missed it: (c) the budget sweep checks the answer under an allowance, not what one record costs. */
 static void t_rec_chunks(void)
@@ -1178,11 +1178,12 @@ static void t_rec_chunks(void)
 	{
 		const uint64_t a = min_allowance(8192), c = min_allowance(8193), d = min_allowance(8194);
 
-		/* the 8193rd record opens a chunk of 4096 records, and its place the map's third page (4096 places, a byte and an index word each, and the
-		 * page's pointer to its bytes: ADV-F3, 2026-12-01, the map is made a page at a time; it was sized by the whole buffer before the first instruction) */
-		if (c - a != 4096u * 24u + 4096u * 5u + sizeof(void *) || d != c)
+		/* the 8193rd record opens a chunk of 4096 records, and its place the map's ninth page (4096 places: a byte each, and an index word a place
+		 * that an instruction can start on, one in four here, and the page's pointer to its bytes: ADV-F3, 2026-12-01, the map is made a page at a
+		 * time; it was sized by the whole buffer before the first instruction) */
+		if (c - a != 4096u * 32u + 4096u + 1024u * 4u + sizeof(void *) || d != c)
 			printf("  allowance: 8192 -> %llu, 8193 -> %llu, 8194 -> %llu\n", (unsigned long long)a, (unsigned long long)c, (unsigned long long)d);
-		CK(c - a == 4096u * 24u + 4096u * 5u + sizeof(void *));
+		CK(c - a == 4096u * 32u + 4096u + 1024u * 4u + sizeof(void *));
 		CK(d == c);
 	}
 	/* (a small object does not pay for a whole chunk: the first chunk grows as a table does; t_budget's sweep answers OK under 32 KiB for a 0x30-byte object) */

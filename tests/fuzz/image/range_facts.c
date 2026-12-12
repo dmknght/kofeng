@@ -1,5 +1,5 @@
 /*
- * image/range_facts - kgenome_range_xref_build, kgenome_range_facts and kgenome_xref_refs on corrupt ELF and PE objects.
+ * image/range_facts - kgenome_xref_startups, kgenome_range_facts and kgenome_xref_refs on corrupt ELF and PE objects (the map by tests/lib/xref_sweep.h).
  *
  * Seeds are the ELF (64 and 32 bit, executable and relocatable) and PE (PE32, PE32+) objects of tests/lib/genome/hk.h. The walk
  * builds the reference map once, then asks about ranges drawn from the iteration's seed: the whole object, each section or
@@ -14,6 +14,7 @@
 
 #include "../../lib/genome/hk.h"
 #include "../../lib/fuzz_drv.h"
+#include "../../lib/xref_sweep.h"
 #include "../../info_itab.h"
 
 static void seeds(struct fz_corpus *c)
@@ -106,15 +107,24 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 	uint64_t seed = c->seed * 6364136223846793005ull + 17u, base = s->obj.format == KGENOME_FMT_PE ? s->p.image_base : 0;
 	unsigned i;
 
-	xs = kgenome_range_xref_build(&s->obj, f, NULL, &map);
+	xs = xs_build(&s->obj, f, NULL, &map);
 	FZ_CHECK(c, (unsigned)xs <= (unsigned)KGENOME_NOMEM, "xref build: status outside the enum");
 	FZ_CHECK(c, (map != NULL) == (xs == KGENOME_OK || xs == KGENOME_TRUNCATED || xs == KGENOME_OVER_BUDGET),
 		 "xref build: the map and the status disagree");
+	/* the start points alone, on a map of their own: every object, a NULL object, a NULL map (must not fault) */
+	{
+		struct kgenome_xref *sm = kgenome_xref_new();
+
+		kgenome_xref_startups(&s->obj, f, sm);
+		kgenome_xref_startups(NULL, f, sm);
+		kgenome_xref_startups(&s->obj, f, NULL);
+		kgenome_xref_free(sm);
+	}
 	memset(&tight, 0, sizeof tight);
 	tight.max_steps = 1u + (uint32_t)(next(&seed) % 64u);
 	if (xs != KGENOME_NOMEM) {
 		struct kgenome_xref *m2 = NULL;
-		enum kgenome_status x2 = kgenome_range_xref_build(&s->obj, f, &tight, &m2);
+		enum kgenome_status x2 = xs_build(&s->obj, f, &tight, &m2);
 
 		FZ_CHECK(c, (unsigned)x2 <= (unsigned)KGENOME_NOMEM, "xref build with a budget: status outside the enum");
 		kgenome_xref_free(m2);
@@ -143,5 +153,5 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 }
 
 FZ_ADAPTER(range_facts, .name = "kgenome/range_facts",
-	   .covers = "kgenome_range_xref_build kgenome_range_facts kgenome_xref_refs",
+	   .covers = "kgenome_xref_startups kgenome_range_facts kgenome_xref_refs",
 	   .shape = FZ_PARSE, .seeds = seeds, .parse = parse, .walk = walk);

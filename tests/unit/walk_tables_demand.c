@@ -43,8 +43,8 @@ static kof_scanner *g_sc;
 static int first_open;
 static int got;                         /* the root's callback ran */
 static int walk_made;
-static unsigned want, run;
-static uint64_t charged;
+static unsigned want, run, want_after;
+static uint64_t charged, charged_after;
 static int graph;
 
 void __real_oc_diag_forms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, int sim, struct kof_result *out);
@@ -58,6 +58,18 @@ void __wrap_oc_diag_forms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, int s
 	__real_oc_diag_forms(sc, ctx, sim, out);
 }
 
+/* The tables are given back at the end of the object's pipeline (oc_diag_tables_drop): what was registered and charged is read just before, what is left after in the callback. */
+void __real_oc_diag_tables_drop(struct kof_scanner *sc);
+void __wrap_oc_diag_tables_drop(struct kof_scanner *sc);
+void __wrap_oc_diag_tables_drop(struct kof_scanner *sc)
+{
+	const struct kgenome_diag_walk *wk = sc->obj.diag.walk;
+
+	want = wk ? wk->want : 0u;           /* (the fixtures have no child: the one object) */
+	charged = wk ? wk->t_charged : 0u;
+	__real_oc_diag_tables_drop(sc);
+}
+
 static int on_object(const char *name, const void *bytes, uint64_t len, const struct kof_result *res, void *user)
 {
 	struct kof_scanner *sc = g_sc;
@@ -68,8 +80,8 @@ static int on_object(const char *name, const void *bytes, uint64_t len, const st
 		return 0;
 	got = 1;
 	walk_made = wk && wk->built;
-	want = wk ? wk->want : 0u;
-	charged = wk ? wk->t_charged : 0u;
+	want_after = wk ? wk->want : 0u;
+	charged_after = wk ? wk->t_charged : 0u;
 	graph = sc->obj.diag.graph != NULL;
 	run = sc->obj.diag.run;
 	return 0;
@@ -80,8 +92,8 @@ static void scan(const uint8_t *b, uint64_t n)
 	struct kof_scan_option opt;
 
 	first_open = got = walk_made = graph = 0;
-	want = run = 0;
-	charged = 0;
+	want = run = want_after = 0;
+	charged = charged_after = 0;
 	memset(&opt, 0, sizeof opt);
 	opt.max_produced_bytes = 64u << 20;
 	opt.max_resident_bytes = 256u << 20;
@@ -128,6 +140,7 @@ static void one(const char *db_name, int ran, const char *what, const uint8_t *b
 	printf("  %-4s %-10s walk %d, scan %d run %#x, tables wanted %#x charged %llu\n", db_name, what, walk_made, graph, run, want,
 	       (unsigned long long)charged);
 	CK(got && walk_made);                   /* the fixture is walked, and early */
+	CK((want_after & (KGENOME_DIAG_WALK_T_CODEMAP | KGENOME_DIAG_WALK_T_XFER)) == 0u && charged_after == 0u); /* given back at the pipeline's end */
 	if (!ran) {
 		CK(!graph);                     /* no gate opens and no form can ask: no diagnose scan */
 		CK(want == 0u);                 /* old: 3 - both tables made on a walk nobody reads */

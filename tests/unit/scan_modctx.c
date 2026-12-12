@@ -589,8 +589,8 @@ static void t_prod_sync(void)
  * a function unit is signed through kof_cfgsign_function with `rq.ctx` the tool's own no-scanner
  * ctx, never through kof_scan_of.
  */
-/* FLIPPED 2026-11-15 (owner: CFG signing DISABLED): the function units now have no signature (KGENOME_MUTATION_SIG_NONE) and are counted in n_nosig; the
- * signing branch below, which reached the signed and the below-floor states, is inside #if 0 with kof_cfgsign_function. RED on the old code: n_nosig stayed 0. */
+/* CFG signing enabled again 2026-12-09 (owner): the function unit is answered (signed, or below the floor: n_signed, n_below_floor); a function unit with no signature is
+ * counted in n_nosig (the undeclared entries). */
 struct cfg_crash1_seen {
 	const struct kof_obj_ctx *ctx;
 	kof_buf b;
@@ -607,7 +607,6 @@ static int cfg_crash1_unit_cb(void *user, uint32_t region, uint64_t off, uint64_
 	if (first && kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_NONE)
 		s->n_nosig++;
 	/* DISABLED by the owner 2026-11-15: the CFG signing of a function unit. To re-enable: take this #if 0 out with kof_cfgsign_function's. */
-#if 0 /* DISABLED by the owner 2026-11-15 (CFG) */
 	if (first && kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_CFG) {
 		struct kof_cfgsign_req rq;
 		struct kof_cfgsign cs;
@@ -621,7 +620,6 @@ static int cfg_crash1_unit_cb(void *user, uint32_t region, uint64_t off, uint64_
 		s->n_signed += cs.state == KOF_CFGSIGN_SIGNED;
 		s->n_below_floor += cs.state == KOF_CFGSIGN_BELOW_FLOOR;
 	}
-#endif /* DISABLED by the owner 2026-11-15 (CFG) */
 	return 0;
 }
 
@@ -727,10 +725,10 @@ static int cfg_crash1_child(void *arg)
 		seen.ctx = &ctx;
 		seen.b = b;
 		kof_scan_mutation_units(&ctx, b, 0xffffffffu, &cut, &eb, cfg_crash1_unit_cb, &seen);
-		if (seen.n_nosig < 2u || seen.n_signed || seen.n_below_floor) {      /* round 2: the undeclared entries are unsigned units too, so at least the two */      /* FLIPPED 2026-11-15: was `!seen.n_signed || !seen.n_below_floor` */
+		if (seen.n_signed + seen.n_below_floor < 1u) {
 			kgenome_funcs_free(&fs);
 			kof_inspect_free(p, view, &ctx);
-			return 25;       /* both functions are listed with no signature (KGENOME_MUTATION_SIG_NONE), none signed */
+			return 25;       /* the function unit the table holds was not answered by kof_cfgsign_function (signed or below the floor); with no scanner the table lists ONE function (measured: 6 units, 0 signed, 1 below the floor), enabled again 2026-12-09 */
 		}
 	}
 

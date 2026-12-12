@@ -26,7 +26,6 @@
 struct kof_scanner;
 struct kof_obj_ctx;
 struct kof_src_region;
-struct sx_endian;
 struct kgenome_pe_imptab;
 struct kgenome_impsearch_req;
 struct kgenome_diag_apihash_set;
@@ -36,8 +35,6 @@ struct kof_scan_routine {
 	uint16_t nucleo_table;          /* the table of names an import of the object is read by (oc_name_cap) */
 	uint8_t completes_syms;         /* a module may report an import into the symbol block (oc_sym_import), and the completed
 					 * block is the result's (kof_scan_served_syms) */
-	uint8_t byte_order_twin;        /* the object can be big-endian, so the normaliser may make its little-endian twin
-					 * (sx_endian_begin) */
 
 	/*
 	 * THE STEPS OF A DESCRIBED BINARY (owner 2026-12-06, decided: "1. các info parse từ header -> ... đây là metadata chung. Đây là bước 1
@@ -79,16 +76,6 @@ struct kof_scan_routine {
 	void (*walk_observe)(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 	/* the map of what the code does with data addresses, read from the walk's observer (c_data_xref keeps the latch); 0 when the object has none */
 	int (*use_map)(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
-
-	/* ---- the normaliser (NORMZ, a reader of step 2 and step 3) ---- */
-	/* narrow the kept CODE to what the format says may not be rewritten */
-	void (*keep_exec)(uint8_t *keep, uint64_t n, const struct kof_obj_ctx *ctx, const struct kof_src_region *r, uint32_t nr);
-	/* every file offset of the object's description (the collapse is asked about each) */
-	void (*offsets)(const struct kof_obj_ctx *ctx, kgenome_off_fn fn, void *user);
-	/* the description of the view, remapped and packed: a malloc'd block the child takes, NULL when memory was refused */
-	void *(*norm_img)(const struct kof_obj_ctx *ctx, const struct sx_endian *en, const struct kgenome_offmap *m, uint32_t *len);
-	/* the view's symbol block */
-	uint32_t (*norm_syms)(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint8_t *out, uint32_t cap);
 
 	/* ---- the end of the unpack call (the OPEN stage) ---- */
 	/* asked when nothing opened the object */

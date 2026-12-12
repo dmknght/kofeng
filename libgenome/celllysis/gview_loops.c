@@ -15,6 +15,7 @@
 
 #include "cfg_private.h"
 #include "gview.h"
+#include <kofdebug.h>
 
 #define NONE_ 0xffffffffu
 #define DOM_PASSES 32u
@@ -118,7 +119,7 @@ enum kgenome_status kgenome_dom_make(const struct kgenome_dom_req *rq, struct kg
 		return KGENOME_OK;
 	bytes = lp_bytes(n, m);
 	if (kgenome_cfg_over(rq->budget, bytes))
-		return KGENOME_OVER_BUDGET;
+		return (KOF_TRACE("[cut] %s:%d graph loops: %llu bytes of work are over the graph's budget (loop marks become RETREAT)\n", __FILE__, __LINE__, (unsigned long long)bytes), KGENOME_OVER_BUDGET);
 	w = kgenome_cfg_alloc(mem, bytes);
 	if (!w)
 		return KGENOME_NOMEM;

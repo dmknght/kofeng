@@ -565,9 +565,6 @@ struct kgenome_diag_wrapper_ctx {
 	struct kgenome_diag_walk *wk;       /* the object's walk, see above */
 	/* the block of the instruction being placed, for what each block writes (kgenome_diag_walk_bw_insn): on 2 wanted and not begun, 1 made */
 	struct { uint32_t next, blk; uint64_t bend; uint8_t on; } cw;
-	uint64_t tr_need;               /* the bytes the trace will hold, when the caller knows them before the first record (the tier-1 walk stores
-					 * every record at once): its first growth, 0 for 64 KiB. A fixed 64 KiB took the whole of a 64 KiB scan
-					 * allowance for a 12-instruction object (diag_graph_bin t_small_allowance, 2026-11-30) */
 	uint32_t *fret;                 /* per call target: the node + 1 its AX holds at ret */
 	uint32_t *fmiss;                /* per call target: a call asked before it was set, by the group (its number + 1, ugrp) */
 	uint64_t *open;                 /* sites whose NUMBER the sweep could not read */

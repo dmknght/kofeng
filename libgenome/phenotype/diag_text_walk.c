@@ -14,6 +14,7 @@
 
 #include "diag_text_walk.h"
 #include <textual/textual.h>
+#include <kofdebug.h>
 
 /* The name a variable's callee evaluates to, as the table's capability: 0 when it is not constant or not a name the table has. */
 static uint16_t callee_cap(struct kgenome_dtx *x, const struct kgenome_dtx_val *val, char *nb, size_t nbn)
@@ -191,6 +192,7 @@ static void island_add(struct kgenome_dtx *x, uint64_t at, const uint8_t *p, uin
 	if (!n)
 		return;
 	if (!kgenome_dtx_grow(x, (void **)&s->v, &s->cap, s->n + 1u, sizeof *s->v)) {
+		KOF_TRACE("[cut] %s:%d text walk: the span table cannot grow past %u entries (ledger or memory)\n", __FILE__, __LINE__, (unsigned)s->cap);
 		s->status = KGENOME_OVER_BUDGET;
 		return;
 	}

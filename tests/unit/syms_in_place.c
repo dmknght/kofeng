@@ -7,7 +7,7 @@
  *       SERVE (st_serve: malloc + memcpy into the object's source, charged to no ledger: UNCHARGED-TABLES), and every later reader
  *       read the copy - so an import merged after SERVE was in the scanner's block and in no reader's (SYMS-DIVERGE). Now the result
  *       carries the scanner's block itself, borrowed for the callback (kof_result.syms), so the pointer is the scanner's.
- *   S2  t_no_records_no_alloc: the normaliser sized the view's symbol buffer max(KOF_SYM_MAX_BYTES, parent block) and allocated it
+ *   S2  (retired 2026-12-10 with the whole-object view) t_no_records_no_alloc: the normaliser sized the view's symbol buffer max(KOF_SYM_MAX_BYTES, parent block) and allocated it
  *       for every view, so a parent with no symbol records left a 327,696-byte buffer behind; it is now sized to the parent's block
  *       and nothing is allocated when there is none.
  * Why the old tests missed them: (c) the served-symbols tests (scan_modctx.c) check what kof_scan_served_syms answers, not where the
@@ -120,25 +120,6 @@ static int holds(const uint8_t *b, uint32_t n, const char *txt)
 	return b && n && memmem(b, n, txt, strlen(txt)) != NULL;
 }
 
-/* S2: a parent with no symbol records leaves no view symbol buffer behind. */
-static void t_no_records_no_alloc(kof_engine *eng)
-{
-	struct kof_scanner *sc = kscan_new(eng);
-	struct seen s;
-
-	ok(sc != NULL, "a fresh scanner");
-	if (!sc)
-		return;
-	scan(sc, &s, 0);
-	ok(s.view_seen, "the PE has a normalised view");
-	ok(s.root_syms == NULL && s.view_copy == NULL, "no symbols reported: none served, none carried");
-	printf("  view symbol buffer left on the scanner: %u byte(s)\n", (unsigned)sc->pend.syms_cap);
-	ok(sc->pend.syms_cap == 0, "no view symbol buffer is allocated for a parent with no records");
-	free(s.root_copy);
-	free(s.view_copy);
-	kscan_free(sc);
-}
-
 /* S1: the block the engine completed is the result's, in place. */
 static void t_served_in_place(kof_engine *eng)
 {
@@ -152,10 +133,9 @@ static void t_served_in_place(kof_engine *eng)
 	ok(s.injected, "the import was reported before SERVE");
 	ok(s.root_syms != NULL && holds(s.root_syms, s.root_n, "Sleep"), "the root's result carries the reported import");
 	ok(s.root_syms == s.root_buf && s.root_n == s.root_bn, "the result reads the scanner's block in place (no copy at SERVE)");
-	ok(s.view_seen && s.view_copy && s.root_copy && s.view_n == s.root_n && !memcmp(s.view_copy, s.root_copy, s.root_n),
-	   "the PE view carries its parent's block whole");
+	ok(!s.view_seen, "no whole-object view is made of the PE (2026-12-10), so no block is copied for one");
 	free(s.root_copy);
-	free(s.view_copy);
+
 	kscan_free(sc);
 }
 
@@ -168,7 +148,6 @@ int main(int argc, char **argv)
 		printf("FAIL no database\n");
 		return 1;
 	}
-	t_no_records_no_alloc(eng);
 	t_served_in_place(eng);
 	keng_close(eng);
 	printf("%s\n", fails ? "FAIL" : "PASS");

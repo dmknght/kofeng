@@ -40,6 +40,9 @@
 	 * Rule to find: a unit/function whose bytes do not decode as a plausible instruction run (invalid opcodes, conditional-execute junk) and that is referenced as DATA is data in an executable segment: a start found by a call target must be checked against that before it becomes a function. */
 
 
+/* KNOWN DEFECT AUD-PARTS-PARALLEL (2026-12-10, R) [sev L]: one list kept as two parallel arrays (`at` extents and `root`), grown by two reallocs: a failure of the second leaves `at` reallocated to a size `cap` does not say; plain realloc, outside the ledger, no status to the caller beyond 0.
+ * Trigger: no memory while parts are added (fntab_derive.c). Effect: a part is dropped and the function's ranges are short, unsaid. Reproducer: none.
+ * Fix: one array of {at, len, root} grown in one allocation, charged to the ledger the derive step already holds (kgenome_ledger_charge there). */
 int kgenome_fntab_parts_add(struct kgenome_fntab_parts *p, uint64_t at, uint64_t len, uint64_t root)
 {
 	if (p->n == p->cap) {

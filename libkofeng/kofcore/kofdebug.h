@@ -90,7 +90,6 @@ enum kof_time_slot {
 	KOF_T_DIAG_LINEAGE,     /* which node reaches which, through the program */
 	KOF_T_DIAG_MATCH,       /* fitting diagnoses to what was found   */
 	KOF_T_RECOVER,          /* what the object hides about itself (the API-resolution run) */
-	KOF_T_NORMZ,            /* the normalised view                   */
 	KOF_T_SIMILAR,          /* the similarity detectors              */
 	KOF_T_SCRIPT,           /* the second form of a script           */
 	KOF_T_COUNT

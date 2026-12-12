@@ -19,6 +19,7 @@
 #include "fntab_build_private.h"
 #include <celllysis/space.h>
 #include <celllysis/cfg.h>
+#include <kofdebug.h>
 
 /* The seed bits of the entry the descent made for `off` (g->e, sorted by off), 0 when no seed starts there. */
 static uint32_t seed_src(const struct kgenome_cfg_obj *g, uint64_t off)
@@ -265,6 +266,7 @@ void kgenome_fntab_blocks_own(struct kgenome_cfg_obj *g, struct kgenome_ledger *
 	if (!g->n_b)
 		return;
 	if (lg && !kgenome_ledger_charge(lg, work)) {
+		KOF_TRACE("[cut] %s:%d function derivation: the %llu bytes of the block table are refused by the ledger: no function ownership\n", __FILE__, __LINE__, (unsigned long long)work);
 		g->fn_status = KGENOME_OVER_BUDGET;
 		return;
 	}
@@ -373,6 +375,7 @@ static int functions(const struct kgenome_cfg_obj *g, struct kgenome_fntab_deriv
 	if (g->fn_over)
 		d->over = 1;                            /* the ownership's bound of promotion passes fired: what it promoted stays, said */
 	if (d->lg && !kgenome_ledger_charge(d->lg, work)) {
+		KOF_TRACE("[cut] %s:%d function derivation: the %llu bytes of its work are refused by the ledger\n", __FILE__, __LINE__, (unsigned long long)work);
 		d->over = 1;
 		d->status = KGENOME_OVER_BUDGET;
 		return 0;

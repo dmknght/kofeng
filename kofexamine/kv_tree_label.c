@@ -49,6 +49,9 @@ void region_row(struct view *v, const struct object *o, uint32_t i,
 	{
 		struct kof_ext_buf eb = kof_ext_fixed(v->ext2, KOF_SCAN_MAX_EXTENTS);
 
+		/* KNOWN DEFECT VIEWER-RANGE-LABEL (2026-12-10, R) [sev L]: a region's size in the tree label is summed from extents the viewer resolved itself (kof_scan_resolve_range): the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+		 * Trigger: drawing a tree row with a region bit. Effect: the label's number is the viewer's own result, not the engine's.
+		 * Reproducer: none (read). Fix: the engine's region table carries the byte count per region; the viewer prints it. the viewer takes the engine's values (a hash, and for a match the percent), it does not run the analysis (CLAUDE.md 11). */
 		n = kof_scan_resolve_range(&o->ctx, bit, &eb);
 	}
 	for (j = 0; j < n; j++)
@@ -92,7 +95,7 @@ void obj_label(const struct object *o, char *out, size_t cap)
 	 * variable and the line it was executed from - so "~1:$U@L11//0 Script-PHP" keeps on the row what the
 	 * hidden row said, and the "//0" says this is its view.
 	 */
-	if (o->heur.stands_for_parent) {
+	if (o->say.stands_for_parent) {
 		const char *p, *prev = NULL, *last = NULL;
 
 		for (p = strstr(o->name, KOF_OBJ_SEP); p; p = strstr(p + KOF_OBJ_SEP_LEN, KOF_OBJ_SEP)) {

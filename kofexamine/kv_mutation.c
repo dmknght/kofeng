@@ -179,6 +179,9 @@ static int mtn_mark(struct view *v, const struct object *o,
 		rq.data = o->buf;
 		rq.off = first->off;
 		rq.len = first->len;
+		/* KNOWN DEFECT VIEWER-CFGSIGN-MTN (2026-12-10, R) [sev L]: the panel signs a function itself (kof_cfgsign_function): the signature is the engine's product and is already made by the scan's walk.
+		 * Trigger: selecting a function in the Mutation panel. Effect: a signing request per function from the viewer, with its own decode when no walk is passed.
+		 * Reproducer: none (read). Fix: read the function signatures the engine published for the object. */
 		(void)kof_cfgsign_function(&rq, &cs);
 		b->why = (uint8_t)cs.state;
 		b->fn_blk = cs.sign.n_blk;
@@ -565,8 +568,14 @@ void mtn_segment(struct view *v)
 		struct kof_ext_buf eb = kof_ext_fixed(v->ext2, KOF_SCAN_MAX_EXTENTS);
 		const struct kof_scan_cut basis = { .funcs = mtn_funcs(v, o), .lib = &lib, .fixed = o->fixed, .n_fixed = o->n_fixed };
 
+		/* KNOWN DEFECT VIEWER-UNITS-COUNT (2026-12-10, R) [sev L]: the Mutation panel counts the object's similarity units with its own pass (kof_scan_mutation_units): the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+		 * Trigger: opening the panel on an object. Effect: a full walk of the units to count them, then another to take them (the next call).
+		 * Reproducer: none (read). Fix: one engine answer holding the units (hash, place) and the match percents; the panel shows it. the viewer takes the engine's values (a hash, and for a match the percent), it does not run the analysis (CLAUDE.md 11). */
 		kof_scan_mutation_units(&o->ctx, o->buf, ~0u, &basis, &eb, mtn_count_cb, &cut);
 		mtn_share(&cut, o->ctx.format);
+		/* KNOWN DEFECT VIEWER-UNITS-TAKE (2026-12-10, R) [sev L]: the same units are walked a second time to be taken (kof_scan_mutation_units): the count pass above has already produced them.
+		 * Trigger: every open of the Mutation panel. Effect: the walk is paid twice per open and the viewer holds its own copy of the table.
+		 * Reproducer: none (read). Fix: count and units in one answer, sized by the engine to what the object has (no second pass). */
 		kof_scan_mutation_units(&o->ctx, o->buf, ~0u, &basis, &eb, mtn_take_cb, &cut);
 	}
 	/*
@@ -695,6 +704,9 @@ void mtn_rescore(struct view *v)
 		const struct kof_scan_cut basis = { .funcs = mtn_funcs(v, o), .lib = o->n_rgn ? NULL : &slib,
 						    .fixed = o->fixed, .n_fixed = o->n_fixed };
 
+		/* KNOWN DEFECT VIEWER-FEED (2026-12-10, R) [sev L]: the viewer feeds the similarity matcher itself (kof_scan_mutation_feed) to learn which rule a block belongs to: the matcher is the engine's.
+		 * Trigger: drawing the similarity marks of an object. Effect: matching logic runs in the tool; it drifts from the scan when the engine's rule changes.
+		 * Reproducer: none (read). Fix: the engine reports, with the scan's result, the matched block hashes and their percent; the viewer marks them. */
 		kof_scan_mutation_feed(&ctx, &o->ctx, o->buf, ~0u, o->level, &basis, &eb);
 	}
 	for (i = 0, nb = 0; i < v->ed.dr.n_blk; i++) {

@@ -457,8 +457,10 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 	 */
 	for (i = 0; i < w->sc->child.n && !cut; i++)
 		if (cur->depth + 1u >
-		    depth_allowance(kof_src_buf(w->sc->child.list[i]).n))
+		    depth_allowance(kof_src_buf(w->sc->child.list[i]).n)) {
+			KOF_TRACE("[cut] %s:%d child %u of %llu bytes is past the depth allowance (depth %u)\n", __FILE__, __LINE__, (unsigned)i, (unsigned long long)kof_src_buf(w->sc->child.list[i]).n, (unsigned)cur->depth + 1u);
 			cut = 1;
+		}
 	/*
 	 * AND A CHILD WHOSE NAME DOES NOT FIT THE NAMES QUOTA, for the same reason:
 	 * tree_take_kids refuses it (a name is never cut to fit), and refusing in
@@ -480,6 +482,7 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 			need = (uint64_t)kid_name_chars(cur->name, i,
 				kof_src_label_of(w->sc->child.list[i])) + 1u;
 			if (need > room) {
+				KOF_TRACE("[cut] %s:%d child %u: its name needs %llu bytes of the names quota, %llu left: not walked\n", __FILE__, __LINE__, (unsigned)i, (unsigned long long)need, (unsigned long long)room);
 				cut = 1;
 				break;
 			}
@@ -492,8 +495,10 @@ static void tree_mark_refused(struct walk *w, struct layer_stack *sk, const stru
 	 * Limit, counted once; the children that fit are still walked.
 	 */
 	if (w->sc->child.n && tree_descends(w, cur) &&
-	    !stack_reserve(sk, (uint64_t)sk->n + w->sc->child.n))
+	    !stack_reserve(sk, (uint64_t)sk->n + w->sc->child.n)) {
+		KOF_TRACE("[cut] %s:%d the layer stack cannot hold %llu children over %llu: refused\n", __FILE__, __LINE__, (unsigned long long)w->sc->child.n, (unsigned long long)sk->n);
 		cut = 1;
+	}
 	/*
 	 * COUNTED WHATEVER THE OBJECT ALREADY SAYS (RSN-1, fixed 2026-12-01): a refusal is a limit that fired, and it is counted
 	 * once for the object; the object's reason is the first one (an earlier DAMAGED stands). The checks ran only on an object
@@ -659,6 +664,7 @@ static void tree_take_kids(struct walk *w, struct layer_stack *sk,
 					 * file is not clean (tree_mark_refused said so before the
 					 * verdict, and the counter moves). */
 					w->incomplete = 1;
+					KOF_TRACE("[cut] %s:%d child %u not walked: the names quota is full (limit_hits)\n", __FILE__, __LINE__, (unsigned)i);
 					w->sc->st.limit_hits++;
 					continue;
 				}
@@ -789,6 +795,10 @@ static void scan_tree_body(struct walk *w, struct kof_objsrc *root, const char *
 	}
 	free(sk.v);
 	w->root = NULL;
+	w->sc->obj.diag.host_insn = NULL;      /* the host's collector is the caller's, for this scan call */
+	w->sc->obj.diag.host_reset = NULL;
+	w->sc->obj.diag.host_done = NULL;
+	w->sc->obj.diag.host_user = NULL;
 	OC_MEM(w->sc, "tree end %s", path);
 }
 
@@ -942,8 +952,10 @@ static void scan_one(struct walk *w, const char *path)
 		return;
 	}
 	/* A head of a larger file is a limit that fired, and counted like the others. */
-	if (kof_src_cut(src) == KOF_BROKEN_LIMIT)
+	if (kof_src_cut(src) == KOF_BROKEN_LIMIT) {
+		KOF_TRACE("[cut] %s:%d the source is a head of a larger file (a bound of the read cut it): limit_hits\n", __FILE__, __LINE__);
 		w->sc->st.limit_hits++;
+	}
 	before = w->found;
 	w->incomplete = 0;
 	w->file_reported = 0;
@@ -1101,6 +1113,7 @@ static int walk_result(struct walk *w, int none)
 	if (w->out_of_memory) {
 		if (w->objects == w->undelivered)
 			return KOF_ERR_NOMEM;
+		KOF_TRACE("[cut] %s:%d out of memory in the walk: %llu of %llu objects were not delivered (limit_hits)\n", __FILE__, __LINE__, (unsigned long long)w->undelivered, (unsigned long long)w->objects);
 		w->sc->st.limit_hits++;
 	}
 	return w->objects ? (int)w->objects : none;

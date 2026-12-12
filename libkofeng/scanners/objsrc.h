@@ -400,6 +400,10 @@ void        kof_src_declare_made_by(struct kof_objsrc *, const char *name);
  * 1 done; 0 refused (nothing changed, `bytes` freed).
  */
 int         kof_src_rebytes(struct kof_objsrc *, uint8_t *bytes, uint64_t len);
+/* THE SAME BYTES, ROOM FOR MORE: the writable block when this source owns one alone (heap, charged, no other
+ * reference), grown to `len` in place; NULL otherwise and the caller builds a new buffer. The caller charges
+ * `len - length` first and writes every new byte. See objsrc.c. */
+uint8_t    *kof_src_grow(struct kof_objsrc *, uint64_t len);
 const char *kof_src_made_by(const struct kof_objsrc *);
 
 /*
@@ -456,26 +460,5 @@ kof_buf kof_src_buf(const struct kof_objsrc *);
  * place and comes down in exactly one place, and the second is the free itself.
  */
 void kof_src_on_free(struct kof_objsrc *, void (*fn)(void *, uint64_t), void *user);
-
-/*
- * An unnamed temporary file to write produced bytes into, or -1.
- *
- * Here rather than in the sink that uses it because the reason it is unnamed is the
- * same reason this header exists at all: the lifetime is the descriptor's, not a
- * directory entry's.
- */
-int kof_src_tmpfile(void);
-int kof_src_tmpfile_at(const char *dir);
-
-/*
- * The directory a scratch file may be written in, or NULL when none is usable.
- *
- * Exported beside kof_src_tmpfile because a caller that needs a file it can
- * REOPEN BY NAME - a build log the viewer reads back after the build has
- * finished - cannot use the anonymous one, and would otherwise repeat the
- * search for a writable directory along with the environment variable that
- * differs per platform. One answer, two shapes of caller.
- */
-const char *kof_src_tmpdir(void);
 
 #endif /* KOFENG_OBJSRC_H */

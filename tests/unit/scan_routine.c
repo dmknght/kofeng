@@ -30,12 +30,12 @@ static void ok(int cond, const char *what)
 		fails++;
 }
 
-/* Every slot a generic row calls without testing it for NULL (scan_facts.c, objctx_diag*.c, scan_norm*.c, objtree_embed.c), and step 2's tables
+/* Every slot a generic row calls without testing it for NULL (scan_facts.c, objctx_diag*.c, objtree_embed.c), and step 2's tables
  * (objctx_tables.c oc_tables: both formats have them, fix_pipe 8b). */
 static int called_unguarded_filled(const struct kof_scan_routine *r)
 {
 	return r->inherit && r->fact_view && r->valid && r->map_perm && r->obj_kind && r->impsearch_req &&
-	       r->offsets && r->norm_img && r->tables;
+	       r->tables;
 }
 
 int main(void)
@@ -54,8 +54,7 @@ int main(void)
 
 	ok(called_unguarded_filled(pe), "PE: every slot a row calls unguarded is filled");
 	ok(called_unguarded_filled(elf), "ELF: every slot a row calls unguarded is filled");
-	ok(pe->servable && elf->servable && pe->keep_exec && elf->keep_exec && pe->norm_syms && elf->norm_syms,
-	   "both: diagnose routes, kept code, view symbols");
+	ok(pe->servable && elf->servable, "both: diagnose routes");
 
 	/* the PE-only branches */
 	ok(pe->import_table && !elf->import_table, "import table: PE only");
@@ -68,7 +67,6 @@ int main(void)
 	ok(elf->lib_facts && !pe->lib_facts, "library spans: ELF only");
 	ok(elf->relocs && !pe->relocs, "relocation table: ELF only");
 	ok(elf->use_map && !pe->use_map, "data-address map: ELF only");
-	ok(elf->byte_order_twin && !pe->byte_order_twin, "big-endian twin: ELF only");
 
 	printf("%s\n", fails ? "FAIL" : "PASS");
 	return fails ? 1 : 0;

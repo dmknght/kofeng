@@ -251,6 +251,9 @@ const struct kof_parser *kof_inspect_declare(kof_buf buf, uint8_t format,
 	return p;
 }
 
+/* KNOWN DEFECT VIEWER-IDENT (2026-12-10, R) [sev L]: kof_inspect_identify identifies and parses an object inside the tool (the viewer's kof_obj_ctx every site above depends on): identification is the engine's job and it is done in the scan.
+ * Trigger: every object the viewer shows. Effect: each object is identified twice, by the scan and here, and the tool's ctx is what the engine units are then run on.
+ * Reproducer: none (read). Fix: move identify and locate into the engine (analyzers) behind a host call; the tool keeps describe and dump (text). */
 const struct kof_parser *kof_inspect_identify(kof_buf buf,
 						   struct kof_obj_ctx *ctx,
 						   void **view_out)

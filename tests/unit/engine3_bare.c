@@ -175,9 +175,10 @@ static int run(void *unused)
 	       (unsigned long long)emu_full);
 	CK(bare.objects == 1u, "bare pack: a view was made for a pack that has nothing to read it (%u objects) (BE-4)", bare.objects);
 	CK(emu_bare == 0, "bare pack: the API-resolution run executed %llu instructions for a pack that has nothing to read it (BE-6)", (unsigned long long)emu_bare);
-	CK(full.objects == 2u, "test pack: the view is missing from a pack that reads it (%u objects)", full.objects);
+	/* 2026-12-10: the whole-object view is gone, so no pack and no tool adds an object to a plain binary. */
+	CK(full.objects == 1u, "test pack: an object was added (%u objects)", full.objects);
 	/* A tool that is a reader (kofviewer, kofexaminer: a person looks at the objects) reads the view whatever the pack holds. */
-	CK(shown.objects == 2u, "bare pack, reader: the view is missing for a tool that looks at the object (%u objects)", shown.objects);
+	CK(shown.objects == 1u, "bare pack, reader: an object was added for a tool that looks at the object (%u objects)", shown.objects);
 	return he_fails != 0 ? 1 : 0;
 }
 

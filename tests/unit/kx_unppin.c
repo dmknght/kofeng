@@ -442,34 +442,7 @@ static void unp1(kof_engine *eng)
 	for (i = 0; i < g.n; i++)
 		if (g.k[i].level == KOF_LEVEL_NORMALIZE)
 			v = &g.k[i];
-	CK(v != NULL && v->n_rg);
-	if (v && v->n_rg) {
-		struct kof_obj_ctx ctx;
-		void *view = NULL;
-		const struct kof_parser *fp = kof_inspect_identify(kof_buf_make(v->b, v->n), &ctx, &view);
-		static struct kof_range ext[64];
-		uint64_t dec_off = 0, dec_len = 0;
-		uint32_t q, ne = 0;
-
-		for (q = 0; q < v->n_rg; q++)
-			if (v->rg[q].mask == (uint32_t)KGENOME_SCAN_ELF_CODE) {
-				dec_off = v->rg[q].off;
-				dec_len = v->rg[q].len;
-				break;
-			}
-		if (fp && ctx.resolve_scan)
-			ne = ctx.resolve_scan(&ctx, (uint32_t)KGENOME_SCAN_ELF_CODE, ext, 64);
-		printf("  UNP-1: view declares CODE off=%llu len=%llu; its bytes parsed as a file: CODE off=%llu len=%llu\n",
-		       (unsigned long long)dec_off, (unsigned long long)dec_len, ne ? (unsigned long long)ext[0].off : 0ull,
-		       ne ? (unsigned long long)ext[0].len : 0ull);
-		/* The view's header is its parent's: parsed as a file, CODE is where the PARENT had it. Right: the button does not
-		 * rescan a view as a file (or the scan is given the view's description), so the regions are the declared ones. */
-		/* KNOWN DEFECT UNP-1 (2026-11-29, M): this row pins it, green until fixed. */
-		CK(dec_len && ne && (ext[0].off != dec_off || ext[0].len != dec_len));
-		kof_inspect_free(fp, view, &ctx);
-		/* The view of the view the sample made (0afd9f...: SLIB_CODE 35148 -> 9836) needs a library span this fixture
-		 * does not build: what is pinned is the cause, the parse of the view's bytes against the parent's header. */
-	}
+	CK(v == NULL);   /* 2026-12-10: the whole-object view is gone, so there is no view to press Unpack on (UNP-1 retired with it) */
 	got_free(&g);
 }
 

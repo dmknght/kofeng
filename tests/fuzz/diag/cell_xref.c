@@ -310,6 +310,7 @@ struct fz_str {
 	size_t n;
 	uint64_t last, said;
 	int refuse_at, stopped;
+	struct kgenome_use_sum sum;
 };
 
 static int fz_str_place(void *u, uint64_t off)
@@ -325,6 +326,21 @@ static int fz_str_place(void *u, uint64_t off)
 		return 0;
 	}
 	t->said++;
+	return 1;
+}
+
+/* A use record: how is one of the four, the width and the scale are the ones an x86 operand has, the place is inside the object. It never refuses (the refusal rows are the place's). */
+static int fz_str_use(void *u, const struct kgenome_strings_use *x)
+{
+	struct fz_str *t = u;
+
+	FZ_CHECK(t->c, !t->stopped, "STRINGS: a use said after a refusal");
+	FZ_CHECK(t->c, x->how >= KGENOME_USE_ADDR && x->how <= KGENOME_USE_ARG, "STRINGS: a use of no known kind");
+	FZ_CHECK(t->c, x->off < t->n, "STRINGS: a use at a place outside the object");
+	FZ_CHECK(t->c, x->width == 0 || x->width == 1 || x->width == 2 || x->width == 4 || x->width == 8 || x->width == 10 || x->width == 16 || x->width == 32 || x->width == 64,
+		 "STRINGS: a use of a width no operand has");
+	FZ_CHECK(t->c, x->scale == 0 || x->scale == 1 || x->scale == 2 || x->scale == 4 || x->scale == 8, "STRINGS: a use with a scale no operand has");
+	kgenome_use_merge(&t->sum, x);
 	return 1;
 }
 
@@ -349,7 +365,7 @@ static void run_strings(struct fz_ctx *c, const struct kgenome_obj *obj, const u
 	struct kgenome_strings s;
 	struct kgenome_strings_req rq;
 	struct fz_str t;
-	const struct kgenome_strings_cb cb = { fz_str_place, fz_str_built, &t };
+	const struct kgenome_strings_cb cb = { fz_str_place, fz_str_built, &t, fz_str_use };
 	const unsigned ps = kgenome_obj_ptr_size(obj);
 	unsigned steps;
 	enum kgenome_status st;
@@ -388,8 +404,95 @@ static void run_strings(struct fz_ctx *c, const struct kgenome_obj *obj, const u
 	st = kgenome_strings_end(&s);
 	FZ_CHECK(c, st == KGENOME_OK || st == KGENOME_OVER_BUDGET, "STRINGS: end answered another status");
 	FZ_CHECK(c, (st == KGENOME_OVER_BUDGET) == (t.stopped != 0), "STRINGS: a refusal and the status disagree");
+	FZ_CHECK(c, kgenome_use_kind_of(&t.sum, ps ? ps : 4u) <= KGENOME_UK_ROWS, "STRINGS: a use sum of no known kind");
+	FZ_CHECK(c, kgenome_strings_use_supported(obj->arch) || s.n_use == 0, "STRINGS: a use said for an architecture with no use rows");
 	fz_digest(c, t.said ^ ((uint64_t)s.n_built << 32));
 }
+
+/*
+ * DATAKIND: what the bytes of a datum are (celllysis/datakind.c) over hostile bytes, with a use summary made of random records. Held: every item is a range inside the object and an
+ * encoding the lib names; the walk stops when the callback refuses and says OVER_BUDGET; the narrowed text is at most as long as the units it came from; a datum is never read past the
+ * object or past KGENOME_DK_MAX; nothing is read outside the object whatever the limit, the pointer size or the byte order.
+ */
+struct fz_dk {
+	struct fz_ctx *c;
+	uint64_t n;
+	unsigned items;
+	unsigned stop_at;
+};
+
+static uint64_t fz_dk_map(void *priv, uint64_t va)
+{
+	return kgenome_image_addr_to_off(priv, va);
+}
+
+static int fz_dk_item(void *u, uint64_t off, uint64_t len, unsigned enc)
+{
+	struct fz_dk *t = u;
+
+	FZ_CHECK(t->c, off < t->n && len <= t->n - off, "DATAKIND: an item outside the object");
+	FZ_CHECK(t->c, enc <= KGENOME_DK_E_U32BE, "DATAKIND: an item of no known encoding");
+	t->items++;
+	return !t->stop_at || t->items < t->stop_at;
+}
+
+static void run_datakind(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, size_t n)
+{
+	unsigned k;
+
+	for (k = 0; n && k < 6u; k++) {
+		struct kgenome_dk_req rq;
+		struct kgenome_dk_res res;
+		struct kgenome_use_sum sum, other;
+		struct fz_dk t;
+		unsigned r, ptr = kgenome_obj_ptr_size(obj);
+		uint8_t narrow[64];
+		enum kgenome_status st, st2;
+
+		memset(&sum, 0, sizeof sum);
+		memset(&other, 0, sizeof other);
+		for (r = 0; r < 3u; r++) {
+			struct kgenome_strings_use u;
+
+			memset(&u, 0, sizeof u);
+			u.how = (uint8_t)(1u + fz_below(c->rng, 6));
+			u.width = (uint8_t)(1u << fz_below(c->rng, 4));
+			u.scale = (uint8_t)(fz_below(c->rng, 2) ? 1u << fz_below(c->rng, 4) : 0u);
+			u.stride = fz_below(c->rng, 3) ? (uint32_t)fz_below(c->rng, 80) : (uint32_t)fz_below(c->rng, 1u << 20);
+			u.disp = (int32_t)fz_below(c->rng, 256) - 64;
+			kgenome_use_merge(&sum, &u);
+			kgenome_use_merge(&other, &u);
+		}
+		kgenome_use_sum_add(&sum, &other, (int64_t)fz_below(c->rng, 64));
+		memset(&rq, 0, sizeof rq);
+		rq.b = in;
+		rq.n = n;
+		rq.off = fz_below(c->rng, n);
+		rq.limit = fz_below(c->rng, 4) ? rq.off + fz_below(c->rng, n + 16u) : (uint64_t)n * 3u;
+		rq.use = fz_below(c->rng, 4) ? &sum : NULL;
+		rq.ptr = ptr ? ptr : (fz_below(c->rng, 2) ? 4u : 8u);
+		rq.be = kgenome_obj_big_endian(obj);
+		rq.off_of_va = fz_dk_map;
+		rq.priv = (void *)(uintptr_t)obj;
+		st = kgenome_dk_classify(&rq, &res);
+		FZ_CHECK(c, st == KGENOME_OK || st == KGENOME_TRUNCATED || st == KGENOME_BAD_INPUT, "DATAKIND: classify answered another status");
+		FZ_CHECK(c, res.kind <= KGENOME_DK_PTRS, "DATAKIND: a datum of no known kind");
+		FZ_CHECK(c, res.extent <= KGENOME_DK_MAX && (st == KGENOME_BAD_INPUT || rq.off + res.extent <= n), "DATAKIND: an extent past the object or the bound");
+		if (st == KGENOME_BAD_INPUT)
+			continue;
+		memset(&t, 0, sizeof t);
+		t.c = c;
+		t.n = n;
+		t.stop_at = (unsigned)fz_below(c->rng, 4);
+		st2 = kgenome_dk_items(&rq, &res, fz_dk_item, &t);
+		FZ_CHECK(c, st2 == KGENOME_OK || st2 == KGENOME_TRUNCATED || st2 == KGENOME_OVER_BUDGET || st2 == KGENOME_BAD_INPUT, "DATAKIND: items answered another status");
+		FZ_CHECK(c, !t.stop_at || t.items <= t.stop_at, "DATAKIND: an item after a refusal");
+		fz_step(&c->steps, 1);
+		FZ_CHECK(c, kgenome_dk_narrow(fz_below(c->rng, 5), in + rq.off, n - rq.off < 64u ? n - rq.off : 64u, narrow) <= 64u, "DATAKIND: narrowed text longer than its bytes");
+		fz_digest(c, res.extent ^ ((uint64_t)t.items << 40));
+	}
+}
+
 
 static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 {
@@ -400,6 +503,7 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 	run_codemap(c, obj, in, n);
 	run_trueline(c, obj, in, n);
 	run_strings(c, obj, in, n);
+	run_datakind(c, obj, in, n);
 }
 
 static int run_code(struct fz_ctx *c, const uint8_t *in, size_t n)
@@ -415,6 +519,7 @@ static int run_code(struct fz_ctx *c, const uint8_t *in, size_t n)
 	run_codemap(c, &st->obj, img, total);
 	run_trueline(c, &st->obj, img, total);
 	run_strings(c, &st->obj, img, total);
+	run_datakind(c, &st->obj, img, total);
 	return 0;
 }
 
@@ -426,6 +531,8 @@ FZ_ADAPTER(cell_xref, .name = "kgenome/diag_cell_xref",
 		     "kgenome_xref_new kgenome_xref_begin kgenome_xref_feed kgenome_xref_in kgenome_xref_full kgenome_xref_startup kgenome_xref_free "
 		     "kgenome_codemap_build kgenome_codemap_free kgenome_codemap_at kgenome_codemap_to "
 		     "kgenome_true_find kgenome_true_find_all kgenome_true_find_object kgenome_true_touches kgenome_true_has_addr "
-		     "kgenome_strings_supported kgenome_strings_begin kgenome_strings_feed kgenome_strings_end kgenome_obj_ptr_size",
+		     "kgenome_strings_supported kgenome_strings_begin kgenome_strings_feed kgenome_strings_end kgenome_obj_ptr_size "
+		     "kgenome_strings_use_supported kgenome_use_merge kgenome_use_kind_of "
+		     "kgenome_dk_classify kgenome_dk_items kgenome_dk_narrow kgenome_use_sum_add",
 	   .flags = FZ_MAY_HIT_CAP, .backstop_s = 3000, .steps_base = 1000000u, .steps_per_byte = 64,
 	   .shape = FZ_PARSE, .seeds = diag_seeds_bin, .dict = diag_dict_bin, .parse = diag_parse_bin, .walk = walk);

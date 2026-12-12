@@ -93,7 +93,7 @@ static const char *tree_colour(const struct view *v, const struct node *n)
 		return A_BOLD;
 	/* The engine's verdict for the object, painted the red a match is. Evidence
 	 * (what a module reported) is not a verdict and does not colour the row. */
-	return v->obj[n->obj].heur.has_verdict ? A_HIT1 : A_BOLD;
+	return v->obj[n->obj].say.has_verdict ? A_HIT1 : A_BOLD;
 }
 
 /*

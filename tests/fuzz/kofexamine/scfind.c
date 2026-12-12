@@ -127,8 +127,51 @@ static void answer(struct fz_ctx *c, const struct kofscfind *f, uint64_t n, cons
 	FZ_CHECK(c, f->dec_n == 0 || f->len >= 8u, "a decoded payload from fewer than 8 bytes of text");
 }
 
+/* The collector the examiner registers with the scan, fed here with the object's own linear decode (what the engine's walk pushes into it): every function of it is
+ * run, the map taken, and the answer of a second collector that is reset and dropped. */
+static struct kofscfind_xmap collect(const struct kgenome_obj *obj, const uint8_t *in, uint64_t n)
+{
+	struct kofscfind_xcol col, col2;
+	struct kofscfind_xmap xm;
+	const struct kgenome_elf_info *e = obj->format == KGENOME_FMT_ELF && obj->file_header ? kgenome_obj_elf(obj) : NULL;
+	uint32_t i;
+
+	memset(&col, 0, sizeof col);
+	memset(&col2, 0, sizeof col2);
+	for (i = 0; e && e->valid && i < e->sec_count && i < KGENOME_ELF_MAX_SECTIONS; i++) {
+		const struct kgenome_elf_sec *sec = &e->sec[i];
+		uint64_t at, have, pos;
+		int first = 1;
+
+		if (!kgenome_elf_sec_is_code(sec) || !(have = kgenome_elf_sec_extent(sec, n, &at)))
+			continue;
+		if (have > 4096u)
+			have = 4096u;
+		for (pos = at; pos < at + have; ) {
+			struct kgenome_cell_insn ci;
+			uint32_t len = kgenome_cell_decode(obj->arch, 0, in + pos, (uint32_t)(at + have - pos), sec->mem_addr + (pos - at), &ci);
+
+			if (!len) {
+				pos++;
+				continue;
+			}
+			ci.at = pos;
+			kofscfind_xcol_insn(&ci, first, (unsigned)obj->arch, &col);
+			kofscfind_xcol_insn(&ci, 0, (unsigned)obj->arch, &col2);
+			first = 0;
+			pos += len;
+		}
+	}
+	kofscfind_xcol_done(0, &col);
+	kofscfind_xcol_reset(&col2);
+	kofscfind_xcol_drop(&col2);
+	xm = kofscfind_xcol_take(&col);
+	return xm;
+}
+
 /* the list of where shellcode could sit, on the same object, with the answer the finder cached (or none) */
-static void list_check(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, uint64_t n, const struct kofscfind *f)
+static void list_check(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, uint64_t n, const struct kofscfind *f,
+		       struct kofscfind_xmap *xm)
 {
 	static struct kofscfind_row rows[KOFSCFIND_ROWS_MAX + 1u];
 	struct kofscfind_list_in li;
@@ -144,6 +187,7 @@ static void list_check(struct fz_ctx *c, const struct kgenome_obj *obj, const ui
 	li.payload_bits = f->found ? f->bits : 0u;
 	li.out = rows;
 	li.cap = KOFSCFIND_ROWS_MAX;
+	li.xmap = xm;
 	st = kofscfind_list(&li, &rs);
 	FZ_CHECK(c, (unsigned)st <= (unsigned)KGENOME_NOMEM, "kofscfind_list: status outside the enum");
 	FZ_CHECK(c, rs.n <= rs.total && rs.n <= li.cap, "kofscfind_list: more rows than the total or the room");
@@ -180,6 +224,7 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 	struct st *s = h;
 	static struct kofscfind f, g;
 	struct kofscfind_in req;
+	struct kofscfind_xmap xm;
 	struct xr xr;
 	enum kgenome_status st;
 	uint8_t out[KOFSCFIND_IMAGE_MAX + 32];
@@ -187,7 +232,8 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 	unsigned round;
 
 	memset(&f, 0x5a, sizeof f);
-	st = kofscfind_find(&s->gobj, in, n, &f);
+	xm = collect(&s->gobj, in, n);
+	st = kofscfind_find(&s->gobj, in, n, &xm, &f);
 	FZ_CHECK(c, (unsigned)st <= (unsigned)KGENOME_NOMEM, "kofscfind_find: status outside the enum");
 	if (st == KGENOME_OK) {
 		FZ_CHECK(c, f.found == 0 || f.found == 1, "found is neither 0 nor 1");
@@ -195,7 +241,7 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 		fz_digest(c, ((uint64_t)f.found << 40) ^ f.at ^ f.len << 8 ^ f.dec_n ^ (uint64_t)f.bits << 56);
 	}
 
-	list_check(c, &s->gobj, in, n, &f);
+	list_check(c, &s->gobj, in, n, &f, &xm);
 
 	/* the search on its own, with an answer from the rng: every gate */
 	for (round = 0; round < 4; round++) {
@@ -240,6 +286,14 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 		}
 	}
 	{
+		struct kofscfind_xmap *k = kofscfind_xmap_keep(&xm);
+
+		if (k)
+			kofscfind_xmap_drop(&k);
+		else
+			kofscfind_xmap_free(&xm);
+	}
+	{
 		struct kofscfind none;
 
 		memset(&none, 0, sizeof none);
@@ -249,5 +303,6 @@ static void walk(struct fz_ctx *c, void *h, const uint8_t *in, size_t n)
 
 FZ_ADAPTER(kx_scfind,
 	   .name = "kofexamine/scfind",
-	   .covers = "kofscfind_find kofscfind_run kofscfind_image kofscfind_list",
+	   .covers = "kofscfind_find kofscfind_run kofscfind_image kofscfind_list kofscfind_xcol_insn kofscfind_xcol_reset kofscfind_xcol_done kofscfind_xcol_take "
+		     "kofscfind_xcol_drop kofscfind_xmap_free kofscfind_xmap_keep kofscfind_xmap_drop",
 	   .shape = FZ_PARSE, .seeds = seeds, .dict = dict, .parse = parse, .walk = walk);

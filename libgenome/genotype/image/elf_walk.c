@@ -374,6 +374,7 @@ static uint32_t reloc_build(kof_buf f, const struct kgenome_elf_info *p, unsigne
 		return 0;
 	out->held = led ? (uint64_t)total * sizeof *out->v : 0;
 	if (out->held && !kgenome_ledger_charge(led, out->held)) {
+		KOF_TRACE("[cut] %s:%d elf relocations: the table of %u records (%llu bytes) is refused by the ledger\n", __FILE__, __LINE__, (unsigned)total, (unsigned long long)out->held);
 		out->status = KGENOME_OVER_BUDGET;     /* the caller's ceiling refused the table: said, not an empty table */
 		out->held = 0;
 		return 0;

@@ -219,7 +219,6 @@ static inline uint32_t kof_level_of_step(uint32_t step)
 	case KOF_ANALYZE_UNPACK:
 	case KOF_ANALYZE_DECRYPT: return KOF_LEVEL_UNPACK;
 	case KOF_ANALYZE_CARVE:   return KOF_LEVEL_EMBEDDED;
-	case KOF_ANALYZE_NORMZ:   return KOF_LEVEL_NORMALIZE;
 	default:                  return KOF_LEVEL_NONE;
 	}
 }

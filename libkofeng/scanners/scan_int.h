@@ -143,93 +143,6 @@ void sx_verdict_make(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 void sx_verdict_gap(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		    struct kof_result *res, int incomplete);
 
-/* ---- the normalised view (scan_norm*.c) ------------------------------------ */
-
-/*
- * THE SAME EXECUTABLE, SAID PLAINLY, AS ONE CHILD.
- *
- * A UTF-16 marker is the same letters with a zero between each one, so an
- * ASCII pattern does not match it; a long run of padding is bytes every rule
- * is swept across for nothing. executables.h turns both into a shorter view
- * that says the same thing, and this is where that view becomes an object.
- *
- * A CHILD, NEVER A REWRITE. The parent keeps every byte and every offset it
- * had: cure_patch writes the file at an offset, kof_find_str_where hands a
- * module an offset to read a layout from, and a module author has no way to
- * know which view an offset came from. So the view gets its own object with
- * its own offset space and its own name, which is what the scan tree is for.
- *
- * ONE CHILD AND NOT ONE PER REGION. The presence table is 32MB built per
- * object, so N children cost N builds; one child costs one. The view is the
- * whole object normalised rather than a bag of pieces, so the ranges inside it
- * still mean what they meant.
- *
- * WHAT IT IS WORTH, measured before it was written: 2.6% of bytes on 293 ELF64
- * from /usr/bin and 1.1% on 1129 PE. That is not the reason it is here - the
- * reason is the wide marker and, later, the decoded payload - and the floor
- * below exists so the 97% of objects with nothing to gain do not pay for a
- * copy to find that out.
- */
-#define NORM_MIN_OBJ   (4u << 10)   /* below this there is nothing to save */
-
-/*
- * The executable region, in the one bit ELF and PE agree on: KGENOME_SCAN_ELF_CODE
- * and KGENOME_SCAN_PE_CODE are both 1u << 2. Written as the bit rather than as
- * either name because norm_emit serves both formats and naming one of them
- * would read as though the other were an oversight.
- */
-#define NORM_CODE_MASK     (1u << 2)
-
-/* 7.5 bits per byte, which is DENSE_EIGHTHS in emu_unpack_gate.c and is measured
- * there. Not shared through a header: the two are the same number for the same
- * reason rather than one derived from the other, and a later measurement may
- * move one without moving the other. */
-#define NORM_DENSE_EIGHTHS 60u
-
-/*
- * THE PARENT'S REGIONS, GATHERED SO THE VIEW CAN CARRY THEM.
- *
- * One entry per extent rather than per region, because a region is a list: an
- * ELF with three executable segments has three CODE extents and a view that
- * named one of them would hide the other two.
- *
- * Bits 1 to 7, which covers both vocabularies - an ELF names five kinds and a
- * PE seven, and both number from 1. Bit 0 is KOF_SCAN_ALL, which is the whole
- * object and needs no carrying; the symbol bits are 30 and 31 and are extents
- * over the canonical RECORDS, not over the file, so no byte of this buffer is
- * ever theirs.
- */
-#define NORM_RGN_BITS 7u
-
-/*
- * WHICH OF THEM MUST NOT MOVE, AS A BIT PER BYTE.
- *
- * HEADERS and CODE, and the two share their bit numbers across the formats -
- * KGENOME_SCAN_ELF_HEADERS and KGENOME_SCAN_PE_HEADERS are both 1u << 1, CODE both
- * 1u << 2 - so one test serves an ELF and a PE without asking which this is.
- * That is a coincidence of two independent choices and not a rule, so it is
- * checked here rather than relied on silently.
- */
-#define NORM_KEEP_MASK ((1u << 1) | (1u << 2))
-
-/* ---- the normalised view (scan_norm*.c) ---- */
-void sx_norm_emit(struct kof_scanner *sc, struct kof_obj_ctx *ctx,       kof_buf buf);
-/* The view's DECRYPT step: the ranges a module declared (scan_norm_patch.c; kept in the object's store, kind KOF_STORE_PATCH). */
-void sx_norm_patch_apply(const struct kof_scanner *sc, uint8_t *dst, uint64_t dn, const uint8_t *keep);
-void sx_norm_patch_end(struct kof_scanner *sc);
-uint32_t sx_norm_gather(struct kof_obj_ctx *ctx, struct kof_src_region *r, uint32_t cap);
-void sx_bits_set(uint8_t *b, uint64_t from, uint64_t to);
-void sx_norm_keep_bits(uint8_t *keep, uint64_t n, const struct kof_src_region *r,
-		       uint32_t nr, uint32_t keep_mask);
-void sx_norm_keep_exec(uint8_t *keep, uint64_t n, const struct kgenome_elf_info *e,
-		       const struct kof_src_region *r, uint32_t nr);
-void sx_norm_keep_exec_pe(uint8_t *keep, uint64_t n, const struct kgenome_pe_info *e,
-			  const struct kof_src_region *r, uint32_t nr);
-struct sx_endian;
-struct kgenome_offmap;
-uint32_t sx_norm_syms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint8_t *out,
-		      uint32_t cap);
-
 
 /* ---- stages of one object (scan.c and the stage units) ---- */
 int sx_prefilter(const struct kof_module *m, const struct kof_obj_ctx *ctx,
@@ -349,7 +262,6 @@ enum kof_stage {
 	KOF_STAGE_CARVE,
 	KOF_STAGE_CONTENTS,     /* step 2: the object's tables, after the unpack call - the host's own, no module */
 	KOF_STAGE_EMBED,        /* the objects the host holds in its variables - the host's own, no module */
-	KOF_STAGE_NORMZ,        /* the object said plainly - the host's own      */
 	KOF_STAGE_SIMILAR,      /* similarity detectors, on the object that is left */
 	KOF_STAGE_SCRIPT,       /* the second form of a script                    */
 	KOF_STAGE_SERVE,        /* what the engine completed, declared            */

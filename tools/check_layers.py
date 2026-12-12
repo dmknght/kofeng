@@ -408,6 +408,35 @@ EXEMPT = {
         'tools/genotype/arm_index_gen.c -> libgenome/genotype/arm64/arm64_private.h': 'the generator of the ARM and AArch64 decoders\' derived tables: it is the lib\'s own table builder, run by `make genotype-arm-index`, and reads the rows the lib keeps private',
         'tools/obfmodel/obf_model_gen.c -> libgenome/phenotype/diag_text_obf_private.h': 'the generator of the obfuscation scores\' model tables: it fits them on the lib\'s own features and 3-grams (run by `make obf-model`, the corpus is not in the tree), and writes the table layout the lib keeps private',
     },
+    'viewer engine headers': {
+        'libkofeng/analyzers/callnames.h': 'the viewer calls kof_callnames_applicable kof_callnames_build kof_callnames_name from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/cfgsign.h': 'the viewer calls kgenome_diag_walk kof_cfgsign kof_cfgsign_function kof_cfgsign_req kof_cfgsign_state and 1 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/cfgview.h': 'the viewer calls kof_cfgview kof_cfgview_build kof_cfgview_call kof_cfgview_free kof_cfgview_req from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/codenotes.h': 'the viewer calls kgenome_diag_walk kof_codenotes kof_codenotes_at kof_codenotes_build kof_codenotes_free and 2 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/genome_obj.h': 'the viewer names a type of it (no function); phase 2 of the viewer API plan replaces it with the engine answer',
+        'libkofeng/analyzers/lineageview.h': 'the viewer calls kof_lineageview_build kof_lineageview_req from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/binaries/elf/elf_sym.h': 'the viewer calls kgenome_elf_info kgenome_elf_tables kof_elf_syms from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/binaries/funcs.h': 'the viewer calls kgenome_diag_walk kof_func_name kof_sym_name_at kof_unit_name kof_unit_name_req from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/binaries/pe/pe_sym.h': 'the viewer calls kgenome_pe_info kof_pe_syms from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/containers/sevenzip_parse.h': 'the viewer calls kof_7z_header_kind_name from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/containers/zip_parse.h': 'the viewer calls kof_zip_kind_name from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/events/amsi_parse.h': 'the viewer calls kof_amsi_view from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/kofformat.h': 'the viewer calls kof_obj_regionless kof_parser kof_parser_list kof_parser_of kof_view_ops and 1 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/analyzers/parsers/scripts/script_route.h': 'the viewer calls kgenome_func_set kof_obj_ctx kof_script_entry_is_code kof_script_from_code kof_script_funcs_build and 2 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/databases/dbloader.h': 'the viewer names a type of it (no function); phase 2 of the viewer API plan replaces it with the engine answer',
+        'libkofeng/databases/diagsrc.h': 'the viewer calls kof_dsrc kof_dsrc_catalog_word_ok kof_dsrc_head kof_dsrc_item kof_dsrc_lit_escape and 15 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/databases/pack/dbcore.h': 'the viewer calls kof_str_abuts from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/databases/pack/diagform.h': 'the viewer calls kof_form kof_form_add_match kof_form_free kof_form_match kof_form_new and 5 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/databases/pack/hexprog.h': 'the viewer calls kof_hex_compile kof_hex_error kof_hex_stat kof_regex_compile from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/detectors/linkage/kofdiag.h': 'the viewer calls kof_diag_fact_canon kof_diag_fact_cmp kof_diag_fact_req kof_diag_fact_value kof_diag_form_leaves_valid and 3 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/detectors/linkage/kofmeta.h': 'the viewer calls kof_form_query kof_meta_attr kof_meta_attr_takes_id kof_meta_count kof_meta_fact and 14 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/detectors/mutations/kofmutation.h': 'the viewer calls kof_mutation_begin kof_mutation_build kof_mutation_ctx kof_mutation_ctx_done kof_mutation_ctx_init and 3 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/detectors/pattern/kofmatch.h': 'the viewer calls kof_hex_walk_flags kof_match_at kof_match_begin kof_match_ctx kof_match_lookup and 3 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/scanners/scan.h': 'the viewer calls kgenome_func_set kgenome_true_all kof_ext_fixed kof_mutation_ctx kof_scan_cut and 4 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/verdictor/catstore.h': 'the viewer calls kof_catcomment kof_catcomment_check kof_catcomment_text kof_catstore from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/verdictor/famcat.h': 'the viewer calls kof_famcat kof_famcat_add_family kof_famcat_add_variant kof_famcat_cap_family kof_famcat_cap_variant and 34 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+        'libkofeng/verdictor/tagcat.h': 'the viewer calls kof_tagcat kof_tagcat_act_count kof_tagcat_act_name kof_tagcat_act_value kof_tagcat_add_fields and 21 more from it: analysis it runs itself on its own object context, not through kscan_* (phase 2 of the viewer API plan moves it behind the engine)',
+    },
     'function length': {
         'bases/unp/mpress_pe.c: kof_unpack': 'a module: pack bytes depend on the line numbers of bases/ (CLAUDE.md 12)',
         'bases/unp/upx_elf_00.c: kof_unpack': 'a module: pack bytes depend on the line numbers of bases/ (CLAUDE.md 12)',
@@ -459,6 +488,21 @@ def tool_include_violations():
                 if target.split('/')[0] in ENGINE_TREES:
                     out[f'{src} -> {target}'] = ''
     return out
+
+# ---- VIEWER ENGINE HEADERS ------------------------------------------------------
+#
+# kofexamine/ is a tool and CLAUDE.md 11 says what a tool is: it takes input and displays what the engine
+# returned. Its include list is the measure of how far it does more: a header of the ENGINE (everything under
+# libkofeng/ except the public API, libkofeng/kofeng.h, and the foundation, libkofeng/kofcore/) is a unit the
+# viewer calls itself instead of asking the engine. The list is frozen: a new header needs an entry in EXEMPT with
+# the reason, and an entry whose include is gone is reported so the line can be deleted (the ratchet only goes down).
+def viewer_header_violations():
+    out = {}
+    for src in sorted(sources('kofexamine')):
+        for t in includes_of(src):
+            if t.startswith('libkofeng/') and t != 'libkofeng/kofeng.h' and not t.startswith('libkofeng/kofcore/'):
+                out.setdefault(t, set()).add(posixpath.basename(src))
+    return {k: ', '.join(sorted(v)[:4]) + (' ...' if len(v) > 4 else '') for k, v in out.items()}
 
 # ---- INCLUDE GUARDS -------------------------------------------------------------
 #
@@ -1356,6 +1400,8 @@ def layers_main():
                  'a core file reaches libgenome/libuncoat through its includes:')
     rc |= ratchet('tool includes', tool_include_violations(),
                  'a program names the engine by a relative path (use an include root, <kofeng.h> or <databases/x.h>):')
+    rc |= ratchet('viewer engine headers', viewer_header_violations(),
+                  'kofexamine includes a header of the engine that is not in the frozen list (CLAUDE.md 11: ask the engine through its API, or name the reason in EXEMPT):', EXEMPT['viewer engine headers'])
     rc |= ratchet('include guards', guard_violations(),
                  'a header guard does not carry the header\'s name:')
     rc |= ratchet('module includes', module_include_violations(),

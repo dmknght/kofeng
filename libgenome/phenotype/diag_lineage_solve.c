@@ -1110,6 +1110,10 @@ void kgenome_lineage_solve(struct kgenome_lineage *L, uint32_t fi, struct kgenom
 			return;
 		}
 		g.nb = nb;
+		/* KNOWN DEFECT AUD-LIN-STATE-PER-BLOCK (2026-12-10, M) [sev M]: one full state (800 B + its slots) is kept for EVERY block from the first run to the end of the solve, though only a join (in_deg >= 2) needs one stored.
+		 * Trigger: a large function (an entry-extent PE x86 with no symbols). Effect: 1641 blocks hold 205017 slots (125 a block) = 15.9 MB, 70% of the 22 MB heap peak of SysWOW64_notepad.exe (0.31 MB file); 571 blocks (35%) are joins and hold 35% of the slots; all slots are stack slots and sp is unknown in 99.99% of the sampled states.
+		 * Reproducer: gdb sample at kgenome_lineage_stats_fn (engram2_dbg). Fix: (a) keep states at joins and loop heads and re-step a single-predecessor block from its predecessor (up to -65% slots); (b) drop STACK slots once sp is lost - HYPOTHESIS, a frame-pointer function still names them through ebp.
+		 * Risk: (a) more steps per run (g->left counts them), time unmeasured; (b) wrong links. Gate: links, nodes and time on the corpus, ledger peak of the same files. */
 		g.bs = calloc(nb, sizeof *g.bs);
 		g.wl = calloc(nb, sizeof *g.wl);
 		g.inq = calloc(nb, 1);

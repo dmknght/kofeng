@@ -1,5 +1,6 @@
 /*
- * range_facts - kgenome_range_xref_build, kgenome_range_facts and kgenome_xref_refs on hand-built images. Linked against
+ * range_facts - kgenome_range_facts, kgenome_xref_startups and kgenome_xref_refs on hand-built images (the map is made by tests/lib/xref_sweep.h:
+ * the library has no sweep of its own, the engine's walk feeds the map). Linked against
  * libkgenome.a alone.
  *
  * Oracle: the image is built here from numbers the test writes down. An x86-64 .text holds `lea rax,[rip+disp]; call rax; ret`
@@ -11,6 +12,7 @@
 #include <kgenome.h>
 
 #include "hk.h"
+#include "../xref_sweep.h"
 #include "../../info_itab.h"
 
 #define FILE_SIZE 0x5000u
@@ -125,7 +127,7 @@ static void ordinary_variables(void)
 	struct kgenome_range_facts f;
 
 	build();
-	XS = kgenome_range_xref_build(&O, kof_buf_make(file, FILE_SIZE), NULL, &MAP);
+	XS = xs_build(&O, kof_buf_make(file, FILE_SIZE), NULL, &MAP);
 	CK(XS == KGENOME_OK && MAP != NULL);
 
 	/* the payload: code refers to it (lea, then call through the register), a table points at it, it decodes, it has a syscall */
@@ -203,25 +205,10 @@ static void bounds_and_hostile(void)
 	O.format = KGENOME_FMT_NONE;
 	CK(facts(PAY, 16, 0, NULL, NULL, &f) == KGENOME_BAD_INPUT);
 	O.format = KGENOME_FMT_ELF;
-	/* the xref build refuses what is not parsed, and says UNSUPPORTED for an architecture the sweep does not track */
-	{
-		struct kgenome_xref *m = (struct kgenome_xref *)1;
-
-		CK(kgenome_range_xref_build(NULL, kof_buf_make(file, FILE_SIZE), NULL, &m) == KGENOME_BAD_INPUT && m == NULL);
-		O.arch = KGENOME_ARCH_RISCV64;
-		CK(kgenome_range_xref_build(&O, kof_buf_make(file, FILE_SIZE), NULL, &m) == KGENOME_UNSUPPORTED && m == NULL);
-		CK(facts(PAY, 16, va_of(PAY), NULL, NULL, &f) == KGENOME_OK && !f.decodes && f.decode_pct == 0u && !f.syscall);
-		O.arch = KGENOME_ARCH_X86_64;
-		/* the code bound: the caller says 4 bytes of code, the sweep is cut and the map says so */
-		{
-			struct kgenome_budget bb;
-
-			memset(&bb, 0, sizeof bb);
-			bb.max_steps = 4;
-			CK(kgenome_range_xref_build(&O, kof_buf_make(file, FILE_SIZE), &bb, &m) == KGENOME_OVER_BUDGET && m != NULL);
-			kgenome_xref_free(m);
-		}
-	}
+	/* an architecture the map does not track: no map is given, and the facts say refs are unknown */
+	O.arch = KGENOME_ARCH_RISCV64;
+	CK(facts(PAY, 16, va_of(PAY), NULL, NULL, &f) == KGENOME_OK && !f.decodes && f.decode_pct == 0u && !f.syscall);
+	O.arch = KGENOME_ARCH_X86_64;
 	/* kgenome_xref_refs on a range that wraps, at address zero and on an empty map */
 	{
 		struct kgenome_xref_refs z;
@@ -311,7 +298,7 @@ static void pe_image(void)
 	PO.obj_size = 0xc00;
 	PO.entry_off = 0x400;
 	PO.file_header = &P;
-	CK(kgenome_range_xref_build(&PO, kof_buf_make(file, 0xc00), NULL, &m) == KGENOME_OK && m != NULL);
+	CK(xs_build(&PO, kof_buf_make(file, 0xc00), NULL, &m) == KGENOME_OK && m != NULL);
 	memset(&rq, 0, sizeof rq);
 	rq.obj = &PO;
 	rq.file = kof_buf_make(file, 0xc00);

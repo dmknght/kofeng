@@ -113,6 +113,9 @@ void view_select(struct view *v)
 		 * to charge) and a region that fills it is cut, as it always was. */
 		struct kof_ext_buf eb = kof_ext_fixed(v->ext, KOF_SCAN_MAX_EXTENTS);
 
+		/* KNOWN DEFECT VIEWER-RANGE-VIEW (2026-12-10, R) [sev L]: the extents of the selected region are resolved here (kof_scan_resolve_range) on the viewer's own context: the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+		 * Trigger: every region selection in the hex or text pane. Effect: a second parse of the object and a fixed extent buffer (KOF_SCAN_MAX_EXTENTS) of the viewer's own.
+		 * Reproducer: none (read). Fix: the engine reports each region's extents in the object's result or answers a request keyed by the scan; the viewer takes the engine's values (a hash, and for a match the percent), it does not run the analysis (CLAUDE.md 11). */
 		v->n_ext = kof_scan_resolve_range(&o->ctx,
 						  v->node[v->sel_node].mask ?
 						  v->node[v->sel_node].mask :
@@ -397,6 +400,9 @@ uint32_t node_at(struct view *v, uint32_t obj, uint64_t file_off)
 		{
 			struct kof_ext_buf eb = kof_ext_fixed(v->probe, KOF_SCAN_MAX_EXTENTS);
 
+			/* KNOWN DEFECT VIEWER-RANGE-PROBE (2026-12-10, R) [sev L]: which region holds a file offset is found by resolving every region (kof_scan_resolve_range) per probe: the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+			 * Trigger: a click or cursor move on an offset. Effect: one resolve per region per probe, repeated for every move; the answer is a property of the object.
+			 * Reproducer: none (read). Fix: the engine publishes the region table once per object; the viewer searches it. the viewer takes the engine's values (a hash, and for a match the percent), it does not run the analysis (CLAUDE.md 11). */
 			n = kof_scan_resolve_range(&v->obj[obj].ctx, v->node[k].mask, &eb);
 		}
 		for (j = 0; j < n; j++)

@@ -10,6 +10,24 @@
 struct dash_infect;
 struct dash_shell;
 
+/*
+ * WHAT THE VIEWER KEEPS OF THE ENGINE'S kof_result PAST THE CALLBACK: the values a screen reads, and nothing else.
+ *
+ * It was `struct kof_result heur`, a copy of the whole record (1456 bytes: the infection list, the verdict's trace, every
+ * borrowed pointer, which then had to be cleared one by one so no use after the callback could reach it) for each of up to
+ * MAX_OBJ objects, of which eight values were ever read. The values are filled in one place, obj_keep_result (kv_dashdata.c),
+ * by the viewer and by the test that lays objects out as the viewer does.
+ */
+struct obj_say {
+	uint8_t  stands_for_parent;   /* kof_result.stands_for_parent: a view stands for its parent (one row, not two) */
+	uint8_t  has_verdict;         /* kof_result.has_verdict */
+	uint8_t  opened_by_packer;    /* kof_result.opened_by_packer: the colour of the packer's name */
+	uint8_t  obf_status;          /* kof_result.obf.status: the lib's enum kgenome_status of the score set */
+	uint32_t obf_n;               /* kof_result.obf.n: how many records the engine made; object.obf holds them when its copy was kept */
+	uint64_t anomalies;           /* kof_result.anomalies: the word the Overview lists the bits of (kv_dashdata.c, draft_gate_offer) */
+	char     verdict[224];        /* kof_result.verdict.name: the engine's line (kof_verdict_name), quoted and never composed here */
+};
+
 struct object {
 	char      name[256];
 
@@ -178,8 +196,8 @@ struct object {
 	 * means UPX 3.9x: the module reported a field called version and this
 	 * shows the field.
 	 */
-	/* What the engine said about this object, kept whole. */
-	struct kof_result heur;
+	/* What the engine said about this object that the viewer reads after the callback, and nothing else (obj_keep_result). */
+	struct obj_say say;
 	/*
 	 * Whether the engine got to the end of THIS object, and what stopped it.
 	 *
@@ -285,6 +303,9 @@ struct object {
 	uint64_t          payload_len;
 	uint32_t          payload_bits;
 	uint8_t           sc_done;
+	/* The reference map of this object's code, collected from the engine's walk while it was scanned (kofscfind_xmap): the finder and the Shellcode list ask it; NULL
+	 * is "not analysed" (not x86, or the engine made no walk). Owned: freed with the object (kofscfind_xmap_drop). */
+	struct kofscfind_xmap *xmap;
 	/* Set on the object the VIEWER derived from a parent's payload (the
 	 * engine never produces one), so the
 	 * menu can find it without inferring anything from the name. A name
@@ -307,7 +328,7 @@ struct object {
 	struct dash_infect *inf_data;
 	struct dash_shell  *shell_data;
 	/* The obfuscation scores of a script, the ENGINE's (kof_result.obf, made by the scan's SCORE stage): an owned copy of the records, which the
-	 * engine lends only for the callback; heur.obf.v points at it, and heur.obf.n with this NULL says the copy was refused (kv_collect.c). */
+	 * engine lends only for the callback; say.obf_n with this NULL says the copy was refused (obj_keep_result). */
 	struct kof_obf_score *obf;
 	/*
 	 * WHICH MAPPED FILE OF A PROCESS VIEW THIS ROW IS, plus one - zero

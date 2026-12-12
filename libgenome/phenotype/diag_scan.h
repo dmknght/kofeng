@@ -458,13 +458,13 @@ struct kgenome_diag_walk *kgenome_diag_walk_new(void);
  * defect or a request for more than the first kept (the trace). */
 uint32_t kgenome_diag_walk_runs(const struct kgenome_diag_walk *wk);
 /* 1 when the walk was built over exactly these bytes (the same buffer and size): what it holds (trace, blocks) describes them. A view of the object is another
- * buffer, and a walk of the parent says nothing about it. (Public since BLOCK step 2: a tool
- * that holds a walk asks it before handing it to the signing of a function.) */
+ * buffer, and a walk of the parent says nothing about it. (Public since BLOCK step 2: a tool that holds a walk asks it before the signing of a function.) */
 int kgenome_diag_walk_is_of(const struct kgenome_diag_walk *wk, const uint8_t *base, uint64_t size);
 void kgenome_diag_walk_free(struct kgenome_diag_walk *);
-/* Give back the decode trace (a cache: a later reader that wants it decodes again, the
- * answer unchanged) and what the walk charged for it. The entries and the sites stay. */
+/* Give back the decode trace (a cache: a later reader that wants it decodes again, the answer unchanged) and what the walk charged for it. Entries and sites stay. */
 void kgenome_diag_walk_trim(struct kgenome_diag_walk *);
+/* Give back the codemap and transfer tables once their last reader ran (the engine: pipeline end); asked after, a reader gets BAD_INPUT (not registered), not an empty table. */
+void kgenome_diag_walk_tables_free(struct kgenome_diag_walk *);
 /* The most the trace may grow to, from the caller's own allowance (0 = the default,
  * 32 MiB; a larger number is cut to it). `capped` says the trace was refused room, by
  * this cap or by the ledger: a cache that was cut, the answer unchanged. */

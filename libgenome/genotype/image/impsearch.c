@@ -9,6 +9,7 @@
 #include "pe_image.h"
 #include "elf_image.h"
 #include <celllysis/nucleo.h>
+#include <kofdebug.h>
 
 static int u64_cmp(const void *a, const void *b)
 {
@@ -132,6 +133,7 @@ static void from_elf(const struct kgenome_impsearch_req *rq, struct build *b, en
 	}
 	nw = kgenome_elf_symrecs_decl(rs);
 	if (rs->capped) {
+		KOF_TRACE("[cap] %s:%d import search: the .dynsym cap was reached, the records after it are not read (partial)\n", __FILE__, __LINE__);
 		b->capped = 1;          /* the .dynsym cap (elf_image.h, applied by the walker): the records after it are not read, PARTIAL and said (kgenome_impsearch_make answers TRUNCATED) */
 		*st = KGENOME_IMPSEARCH_PARTIAL;
 	}
@@ -199,6 +201,7 @@ enum kgenome_status kgenome_impsearch_make(const struct kgenome_impsearch_req *r
 			b.v[n++] = b.v[i];
 	if (n && rq->lg && !kgenome_ledger_charge(rq->lg, (uint64_t)n * sizeof *b.v)) {
 		free(b.v);
+		KOF_TRACE("[cut] %s:%d import search: %u candidates refused by the ledger\n", __FILE__, __LINE__, (unsigned)n);
 		out->state = KGENOME_IMPSEARCH_OVER_BUDGET;
 		return KGENOME_OVER_BUDGET;
 	}

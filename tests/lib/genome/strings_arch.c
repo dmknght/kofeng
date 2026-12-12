@@ -86,7 +86,7 @@ static void put_word(uint64_t off, uint64_t v, unsigned w, int be)
 static enum kgenome_status run(unsigned arch, int be, unsigned ptr, uint64_t gp, const uint8_t *code, unsigned n, uint64_t at, struct got *g,
 			       struct kgenome_strings *s)
 {
-	const struct kgenome_strings_cb cb = { on_place, on_built, g };
+	const struct kgenome_strings_cb cb = { on_place, on_built, g, NULL };
 	struct kgenome_strings_req rq;
 	unsigned pos = 0;
 	enum kgenome_status st;
@@ -392,7 +392,7 @@ static void row_gate(void)
 {
 	static const unsigned tested[] = { KGENOME_ARCH_X86, KGENOME_ARCH_X86_64, KGENOME_ARCH_ARM, KGENOME_ARCH_ARM64, KGENOME_ARCH_MIPS,
 					   KGENOME_ARCH_MIPS64, KGENOME_ARCH_PPC, KGENOME_ARCH_PPC64 };
-	const struct kgenome_strings_cb cb = { on_place, on_built, NULL };
+	const struct kgenome_strings_cb cb = { on_place, on_built, NULL, NULL };
 	unsigned a, i, bad = 0;
 
 	for (a = 0; a < 256u; a++) {

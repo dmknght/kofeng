@@ -173,7 +173,7 @@
  * library, so this costs an include path and nothing else. */
 #include <x86/x86.h>
 #include "../libkofeng/scanners/scan.h"
-#include "../libkofeng/scanners/objsrc.h"
+#include "../libkofeng/kofcore/kofscratch.h"
 #include <phenotype/emu_unpack.h>
 #include "../libkofeng/detectors/pattern/kofmatch.h"
 #include "../libkofeng/databases/pack/hexprog.h"

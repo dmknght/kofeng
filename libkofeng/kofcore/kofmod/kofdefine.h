@@ -177,12 +177,6 @@ void kof_unpack(const struct kof_obj_ctx *ctx);
  *                           completes, and the opening steps never stand in
  *                           front of it.
  *
- *     KOF_ANALYZE_NORMZ     the host itself
- *                           The same object said plainly - see norm_emit in
- *                           scan.c. Last, because it is about the data INSIDE a
- *                           file and everything above it is about getting the
- *                           file's real data out in the first place.
- *
  * THE MEMBERS ARE VERBS, and that is deliberate: they name what the ANALYSER
  * does, not what a module is. The old kind PACKER named the module and five
  * different jobs ended up wearing it - UPX, an AES decryptor, three shellcode
@@ -193,7 +187,6 @@ enum kof_analyze {
 	KOF_ANALYZE_UNPACK,
 	KOF_ANALYZE_DECRYPT,
 	KOF_ANALYZE_CARVE,
-	KOF_ANALYZE_NORMZ,
 	/*
 	 * Last in the enum so no stored step moves; the pipeline's own table, and
 	 * not this order, says it runs FIRST - see KOF_ANALYZE_RECOVER above.
@@ -210,7 +203,6 @@ static inline const char *kof_analyze_word(uint32_t step)
 	case KOF_ANALYZE_UNPACK:  return "Unpack";
 	case KOF_ANALYZE_DECRYPT: return "Decrypt";
 	case KOF_ANALYZE_CARVE:   return "Carve";
-	case KOF_ANALYZE_NORMZ:   return "Normalize";
 	case KOF_ANALYZE_RECOVER: return "Recover";
 	}
 	return "";

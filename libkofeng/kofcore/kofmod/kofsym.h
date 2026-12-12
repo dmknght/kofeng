@@ -570,9 +570,12 @@ static inline uint32_t kof_sym_first(const uint8_t *b, uint32_t n)
  * because the count and `_start` index are the host's bookkeeping and the numeric
  * fields move with every build; neither is anything the object says by name.
  */
-static inline uint32_t kof_sym_extents(const uint8_t *b, uint32_t n,
-				       uint32_t mask, struct kof_range *ext,
-				       uint32_t cap)
+/* The same, and a record `keep` answers 0 for is left out (the host's: the records a static library covers are the toolchain's and not what the object
+ * says about itself, 2026-12-10; nothing is copied, the record stays in the block). `keep` NULL keeps all. */
+static inline uint32_t kof_sym_extents_keep(const uint8_t *b, uint32_t n,
+					    uint32_t mask, struct kof_range *ext,
+					    uint32_t cap, int (*keep)(const void *user, const uint8_t *rec),
+					    const void *user)
 {
 	uint32_t k = 0, half;
 
@@ -607,6 +610,8 @@ static inline uint32_t kof_sym_extents(const uint8_t *b, uint32_t n,
 			if (((r[KOF_SYM_R_FLAGS] & KOF_SYM_F_UNDEFINED) != 0u)
 			    == (half != 0u))
 				continue;
+			if (keep && !keep(user, r))
+				continue;
 			if (!kof_sym_run(b, n, i, &off, &len))
 				continue;
 			/* The run just above is the one being built, so it grows
@@ -627,6 +632,13 @@ static inline uint32_t kof_sym_extents(const uint8_t *b, uint32_t n,
 		}
 	}
 	return k;
+}
+
+static inline uint32_t kof_sym_extents(const uint8_t *b, uint32_t n,
+				       uint32_t mask, struct kof_range *ext,
+				       uint32_t cap)
+{
+	return kof_sym_extents_keep(b, n, mask, ext, cap, NULL, NULL);
 }
 
 /*

@@ -23,8 +23,8 @@ import os, re, sys
 
 TOOL_DIRS = ['kofexamine', 'kofscanner', 'ksigbuilder', 'kofwatcher']
 INNER = re.compile(r'#\s*include\s*["<](?:\.\./libkofeng/|(?:verdictor|scanners|detectors|databases|analyzers)/)')
-# a result's own fields (heur. is the viewer's copy of kof_result): the fields of a kverdict_file (e->has_verdict) are the ENGINE's roll-up and are the answer
-VERDICT_READ = re.compile(r'(?:heur\.|\bres->|\bres\.|\bresult\.|\br->)(?:has_verdict|verdict\.name|verdict\.n_diag|verdict\.diag|cat\.level)')
+# a result's own fields (say. is what the viewer keeps of kof_result): the fields of a kverdict_file (e->has_verdict) are the ENGINE's roll-up and are the answer
+VERDICT_READ = re.compile(r'(?:say\.|\bres->|\bres\.|\bresult\.|\br->)(?:has_verdict|verdict\.name|verdict\.n_diag|verdict\.diag|cat\.level)')
 LOOP_HEAD = re.compile(r'^\s*(for|while)\s*\(')
 SPELL = [
     (re.compile(r'"[^"]*%s#%s[^"]*"'), 'a verdict spelled with "#"'),
@@ -157,10 +157,10 @@ def selftest(scratch):
     cases = [
         ('kofscanner/x.c', '#include "../libkofeng/verdictor/verdict.h"\n', 'INCLUDE'),
         ('kofexamine/x.c', '#include "../libkofeng/verdictor/vmatch.h"\n', 'INCLUDE'),
-        ('kofexamine/x.c', 'void f(struct view *v)\n{\n\tfor (k = 0; k < v->n_obj; k++)\n\t\tif (v->obj[k].heur.has_verdict)\n\t\t\tn++;\n}\n', 'LOOP'),
+        ('kofexamine/x.c', 'void f(struct view *v)\n{\n\tfor (k = 0; k < v->n_obj; k++)\n\t\tif (v->obj[k].say.has_verdict)\n\t\t\tn++;\n}\n', 'LOOP'),
         ('kofscanner/x.c', 'void g(void)\n{\n\tsnprintf(b, n, "%s#%s", a, c);\n}\n', 'SPELL'),
         ('kofexamine/x.c', 'void h(void)\n{\n\tsnprintf(verdict, n, "%s-%s", fam, var);\n}\n', 'SPELL'),
-        ('kofexamine/x.c', 'void k(void)\n{\n\tout_fmt(o, "no verdict  %s", kid->heur.verdict.name);\n}\n', 'SPELL'),
+        ('kofexamine/x.c', 'void k(void)\n{\n\tout_fmt(o, "no verdict  %s", kid->say.verdict);\n}\n', 'SPELL'),
         ('kofexamine/x.c', 'void j(void)\n{\n\tn += ob->diag[i].state == KOF_DIAG_ST_MATCH;\n}\n', 'COUNT'),
     ]
     clean = [

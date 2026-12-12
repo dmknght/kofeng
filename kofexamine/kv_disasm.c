@@ -1355,6 +1355,9 @@ static void dis_calls_once(struct object *o, char *msg, size_t cap)
 {
 	if (o->calls_done || !kof_callnames_applicable(&o->ctx))
 		return;
+	/* KNOWN DEFECT VIEWER-CALLNAMES (2026-12-10, R) [sev L]: the disassembly pane names the calls itself (kof_callnames_build) on the viewer's context: the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+	 * Trigger: opening the disassembly of an object. Effect: call names are derived a second time, in the tool.
+	 * Reproducer: none (read). Fix: the engine publishes the call-name table with the object; the pane prints it. */
 	if (!kof_callnames_build(&o->ctx, o->buf, NULL, &o->calls)) {
 		snprintf(msg, cap, "; Nothing to resolve: %s", kgenome_status_name(o->calls.status));
 		return;
@@ -1373,6 +1376,9 @@ void dis_analyse(struct view *v)
 	dis_calls_once(o, calls_msg, sizeof calls_msg);
 	kof_codenotes_free(&o->notes);
 	o->notes_done = 0;
+	/* KNOWN DEFECT VIEWER-CODENOTES (2026-12-10, R) [sev L]: the code notes are built here (kof_codenotes_build) from the viewer's context, symbols and function list: the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+	 * Trigger: opening the disassembly of an object. Effect: a second analysis of the same code with the viewer's own symbol copy (o->sym).
+	 * Reproducer: none (read). Fix: the engine's on-request product for the object returns the notes; the pane draws them. */
 	ok = kof_codenotes_build(&o->ctx, o->buf, mtn_funcs(v, o), o->sym, o->sym_n,
 				 v->dis_bits ? (unsigned)v->dis_bits : (unsigned)dis_default_bits(o),
 				 o->calls_done ? &o->calls : NULL, &o->notes);

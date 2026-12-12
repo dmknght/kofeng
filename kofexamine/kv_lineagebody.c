@@ -187,6 +187,9 @@ void kv_lineagebody_make(struct kv_lineage_body *u, const struct kof_lineageview
 	struct kv_graph_edge *e;
 
 	memset(u, 0, sizeof *u);
+	/* KNOWN DEFECT VIEWER-LINEAGEVIEW (2026-12-10, R) [sev L]: the lineage dialog builds its graph with the engine's unit (kof_lineageview_build) on the viewer's context: the viewer builds its own kof_obj_ctx (kofinspect.c identify) and calls an engine unit on it, so the object is analysed a second time outside the scan.
+	 * Trigger: opening a lineage view. Effect: the lineage is solved again for the view (see AUD-LIN-STATE-PER-BLOCK for its cost).
+	 * Reproducer: none (read). Fix: an on-request engine product keyed by the scan's object; the dialog draws what it returns. */
 	(void)kof_lineageview_build(rq, &u->gv);
 	u->tick = calloc(u->gv.n_note + 1u, 1);
 	u->lit = calloc(u->gv.n_edge + 1u, 1);

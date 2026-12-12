@@ -48,6 +48,7 @@
  * kofeditor_proto_types.h  the draft model's types      (prototype)
  * kofeditor_object.h       struct object
  * kofeditor_proto_fn.h     struct kof_editor and the functions on a draft (prototype) */
+struct kofscfind_xmap;
 #include "kofeditor_proto_types.h"
 #include "kofeditor_object.h"
 #include "kofeditor_proto_fn.h"

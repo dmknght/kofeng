@@ -111,11 +111,6 @@ int kex_examine_bytes(kof_buf buf, const char *display, const char *dir)
 		 * with no blocks section - the declared format is asked for directly instead, the same
 		 * way kof_inspect_declare already exists for a caller that built the bytes itself.
 		 */
-		/* KNOWN DEFECT S5-2 (2026-11-30, M) [sev L]: kex_examine_bytes parses a NORMALIZE child (kex_g_decl_level) with kof_inspect_identify
-		 * as if it were a file. Trigger: any object that makes a view whose collapse moves the section table. Effect: the view's segment and
-		 * section rows are the tool's parse of moved bytes ("sections 0 of 3", garbage rows on an ARM Mirai of Bazaar.2026.08), not the
-		 * parent's description the engine carries (rule 11). Reproducer: tests/unit/s5_scan_findings.c t_s5_2 (green until fixed).
-		 * Fix: for a view print the engine's remapped description (or say "the parent's header, bytes moved") instead of a parse. */
 		f = kex_g_decl_lang ? kof_inspect_declare(buf, KOF_FMT_SCRIPT, &ctx, &view)
 				    : kof_inspect_identify(buf, &ctx, &view);
 		/* And the engine's answer beats this one - see kex_g_decl_lang. */

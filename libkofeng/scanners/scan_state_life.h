@@ -111,6 +111,14 @@ struct kof_scan_obj_diag {
 	uint8_t use_cut;
 	uint8_t use_arch;
 	uint8_t use_ask;        /* a module asked for the map before the walk was made: its observer is registered (scan_routine_elf.c elf_use_map) */
+	/* THE HOST'S COLLECTOR OF THE WALK'S DECODE (kof_scan_option.on_insn): copied from the option at the start of the object (sx_begin) and cleared
+	 * when the tree ends (kof_scan_walk), so a walk made after the scan call returns never reaches a host that has gone. The observer that
+	 * forwards to it is registered where the walk is made (oc_walk, objctx_diag.c). */
+	kof_on_insn host_insn;
+	uint8_t host_arch;      /* the object's architecture, told with every instruction (set where the observer is registered) */
+	kof_on_insn_reset host_reset;
+	kof_on_insn_done host_done;
+	void *host_user;
 	/*
 	 * DID ANYTHING ASK FOR THE DIAGNOSE ANALYSIS on this object - see
 	 * oc_diag_demand. Per object and recomputed, like emu_stance: an
@@ -156,6 +164,19 @@ struct kof_scan_obj_diag {
 	 */
 	struct kgenome_strings strs;
 	struct kgenome_strings_cb strs_cb;
+	/* the places the observer named and the sum of how each was used, until the walk is over (objctx_strings.c): an index of slots into a dense array, charged to the ledger */
+	struct oc_pltab {
+		struct oc_pl *v;
+		uint32_t *idx;
+		uint32_t n, cap;
+		uint64_t held;
+		int full;               /* the ledger refused a place: no more are recorded */
+		/* the places made into datums, in the order of the function that names each first (strs_prepare); read by oc_strings_function, one function at a time, and by oc_strings_end */
+		uint32_t *order;
+		uint32_t n_live, next;
+		int ready;
+		void *rd;               /* the reader (struct strs_rd, objctx_strings.c): its buffer is reused by every datum and given back with the table */
+	} strs_pl;
 	/* THE ENTROPY OF EACH OF THE OBJECT'S SECTIONS AND SEGMENTS, made the first time a metadata query asks for one and read by every
 	 * query after (kof_meta_query, objctx_diag_form.c's meta_ask): once per object, wiped with it. */
 	struct kof_meta_cache meta;
@@ -288,13 +309,10 @@ struct kof_scan_obj_text {
  * một chỗ"): what a module or a stage submitted about the object, through ONE entry (oc_store_submit), one table per kind and every value
  * in one pool. A row is a place in the object (`off`, `len`; 0 for a kind with none) and its value (`n` bytes at `at` in `pool`).
  *
- *   KOF_STORE_PATCH   the `norm_patch` slot: a range's plaintext once a cipher is undone - the input of the DECRYPT step of the
- *                     normalised view (scan_norm.c, norm_decode); increasing order, none overlapping; the rest of a range is zero
+ *   KOF_STORE_PATCH   the `norm_patch` slot: a range's plaintext once a cipher is undone - declared as strings by the string pipeline
+ *                     (objctx_strings.c, oc_strings_patches); increasing order, none overlapping; the rest of a range is zero
  *   KOF_STORE_IMPORT  the `sym_import` slot: an import a module reported, the value "dll\0fn\0"; merged into the symbol block
  *                     (objctx_diag.c, sym_declared); one (dll, fn) is kept once
- *
- * `patch_carried` is set when a view was made from the PATCH rows: an object that declared ranges and made no view reports it
- * (sx_norm_patch_end).
  *
  * LIFETIME (owner 2026-12-06: "không free trong loop mà free tổng thể"; one owner, one free site, reset and free never mixed):
  *   the ROWS are the object's, the CAPACITY is the scanner's. So the store is a member of the scanner (sc->store), not of sc->obj,
@@ -332,7 +350,6 @@ struct kof_scan_store {
 	uint8_t *pool;
 	uint64_t pool_n, pool_cap;
 	uint64_t charged;       /* bytes of capacity charged to the engine (oc_kept_grew); given back only by oc_store_free */
-	uint8_t  patch_carried;
 };
 
 /*

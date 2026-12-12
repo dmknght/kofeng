@@ -50,6 +50,104 @@
  */
 #define KGENOME_STRINGS_RUN 512u
 
+/* How many branches keep what the registers held for the path that starts at their target (strings.c use_path_start). */
+#define KGENOME_STRINGS_SNAPS 32u
+/* How many slots of the frame the observer remembers a place in (an unoptimised program keeps its pointers there). */
+#define KGENOME_STRINGS_SLOTS 16u
+
+/*
+ * HOW A PLACE IS USED, read from the same decode (owner 2026-12-09: "từ disasm kể cả file thường và file stripped static vẫn detect được đúng dạng data được sử dụng").
+ *
+ * A place says WHERE a datum is. What the code DOES with it says what the datum is, and needs no symbol, no size and no terminator (a stripped static object has
+ * none of them, and a variable may be binary): a byte read at index i is a char array or a byte table; an element read at scale 8 is a table of 8-byte values or
+ * of pointers; a row multiplied by a constant before it is added is a table of rows of that stride; an address that only goes to a call is a buffer or a string.
+ * Content then confirms (celllysis/datakind.h); this says what the instructions did.
+ *
+ * ONE RECORD PER ACCESS, said through `cb->use` (the caller keeps the sum: kgenome_use_merge; nothing here holds a list):
+ *   how     ADDR  the address was taken (lea, mov reg, imm, push imm, a pc-relative operand): the datum is reached through a pointer;
+ *           LOAD / STORE  an access of `width` bytes at the place (+ `disp`), through a register that held it or directly;
+ *           DEREF a value LOADED from the place (of the pointer's size) was used as an address (a base, an argument): the place holds a pointer;
+ *           STEP  a register that held the place was advanced by `width` bytes right after an access of that width (a pointer walked along an array: `mov rdi,[rbx]; add rbx,8`);
+ *           ARG   a register that held the place was an argument of a call (rdi rsi rdx rcx r8 r9), or a pushed argument (x86-32).
+ *   scale   the index scale of the access (1, 2, 4, 8), 0 when it was not indexed;
+ *   stride  the constant the index was multiplied by (imul, shl) before it was added to the address: the size of a row. 0: none seen;
+ *   bound   the immediate the index register was last compared with: a count, or the last index. 0: none seen. Said as it was, not adjusted.
+ *
+ * NAMED LIMITS: x86 and x86-64 only (kgenome_strings_use_supported; every other architecture says nothing, and the answer is "not asked", never "none"); a pointer
+ * kept in memory (spilled to the stack) is not followed; a register copied through memory loses its place; an address built by arithmetic other than add, lea,
+ * imul and shl is dropped; two places in one register are not told apart (the last one set wins).
+ */
+enum kgenome_use_how { KGENOME_USE_ADDR = 1, KGENOME_USE_LOAD, KGENOME_USE_STORE, KGENOME_USE_ARG, KGENOME_USE_DEREF, KGENOME_USE_STEP };
+
+struct kgenome_strings_use {
+	uint64_t off;           /* the place: a file offset, as `place` says it */
+	int32_t  disp;          /* bytes from the place to the access (a field of a record, an offset into the datum) */
+	uint32_t stride;
+	uint32_t bound;
+	uint8_t  how;           /* enum kgenome_use_how */
+	uint8_t  width;         /* bytes the access moves; 0 for ADDR and ARG */
+	uint8_t  scale;
+	uint8_t  _pad;
+};
+
+/* WHAT ONE PLACE WAS USED FOR, summed by the caller over every record it was given. Plain data: 40 bytes. */
+struct kgenome_use_sum {
+	uint32_t n;             /* records merged */
+	uint32_t n_addr, n_arg, n_deref, n_load, n_store, n_indexed, n_disp, n_step;
+	uint8_t  step_w;                /* bit per width, as load_w: the widths a pointer was advanced by after an access of that width */
+	int32_t  dmin, dmax;            /* the lowest and the highest offset from the place an access was made at */
+	uint8_t  misaligned;            /* an access at an offset that is not a multiple of its width */
+	uint32_t stride, bound; /* the largest seen */
+	uint8_t  load_w, store_w;       /* bit per width: 1 -> bit 0, 2 -> bit 1, 4 -> bit 2, 8 -> bit 3 */
+	uint8_t  scale_mask;            /* bit per scale, same bits */
+	uint8_t  _pad;
+};
+
+/* What the instructions say the datum is, from a kgenome_use_sum. Content confirms it; this never reads a byte of the datum. */
+enum kgenome_use_kind {
+	KGENOME_UK_NONE = 0,    /* no record */
+	KGENOME_UK_ADDR,        /* the address was taken and nothing was seen done with it */
+	KGENOME_UK_ARG,         /* the address was only passed to a call: a buffer or a string */
+	KGENOME_UK_SCALAR,      /* one value read or written in place */
+	KGENOME_UK_STRUCT,      /* several fields (accesses at offsets, or of mixed widths) */
+	KGENOME_UK_BYTES,       /* bytes read one at a time: a char array, a string, a byte table */
+	KGENOME_UK_WORDS,       /* elements of 2, 4 or 8 bytes read by index: a table of numbers */
+	KGENOME_UK_PTRS,        /* elements of the object's pointer size read by index: a table of pointers (or of numbers that wide) */
+	KGENOME_UK_ROWS,        /* rows of `stride` bytes: a two-dimensional array (bytes read inside a row, or the row passed whole) */
+	KGENOME_UK_PTRVAR       /* one pointer-sized value that the code followed as an address: a variable that holds a pointer */
+};
+
+/* 1 when the architecture's instructions are read for use records; 0: no `use` record will be said for it. */
+int  kgenome_strings_use_supported(unsigned arch);
+void kgenome_use_merge(struct kgenome_use_sum *sum, const struct kgenome_strings_use *u);
+/* `ptr` is the object's pointer size (4 or 8). */
+enum kgenome_use_kind kgenome_use_kind_of(const struct kgenome_use_sum *sum, unsigned ptr);
+
+/* A register that holds a place, or a pointer made from one: the place, the bytes added to it, the index scale, stride and bound carried with it. Observer state. */
+struct kgenome_strings_ptr {
+	uint64_t off;
+	int64_t  disp;
+	uint32_t stride, bound;
+	uint8_t  scale;
+};
+
+/* A slot of the frame that holds a place. Observer state. */
+struct kgenome_strings_slot {
+	uint64_t key;                           /* the frame register and the displacement */
+	struct kgenome_strings_ptr pl;
+	uint8_t  used;
+};
+
+/* What the registers held at a branch, for the path that starts at its target. Observer state. */
+struct kgenome_strings_snap {
+	uint64_t key;                           /* the target's file offset + 1; 0: empty */
+	uint16_t pl_ok, ld_ok;
+	struct kgenome_strings_ptr pl[16];
+	uint32_t mulc[16], mroot[16], cmpc[16];
+	uint64_t ld[16];
+	struct kgenome_strings_slot slot[KGENOME_STRINGS_SLOTS];
+};
+
 struct kgenome_strings_built {
 	uint64_t       first, end;      /* the code offsets of the first store and the end of the last one */
 	const uint8_t *bytes;           /* the text, without the NULs that end it; valid during the call */
@@ -61,6 +159,7 @@ struct kgenome_strings_cb {
 	int  (*place)(void *user, uint64_t off);
 	int  (*built)(void *user, const struct kgenome_strings_built *b);
 	void  *user;
+	int  (*use)(void *user, const struct kgenome_strings_use *u);     /* NULL: how a place is used is not asked */
 };
 
 /* One request: the object's architecture, its width and order, its bytes and the map from an address to a file offset (the walk's cell space). */
@@ -84,6 +183,7 @@ struct kgenome_strings {
 	struct kgenome_strings_req        rq;
 	enum kgenome_status               st;
 	uint64_t                          last;             /* the offset said last: a repeat of it is not said again */
+	uint64_t                          at;               /* the offset of the instruction being read: a callback may read it, it is the SITE of the place or use it is told (the engine attributes a datum to the function that names it) */
 	uint32_t                          reg_ok;           /* bit r: reg_val[r] is a constant this observer built */
 	uint64_t                          reg_val[32];
 	uint64_t                          n_named, n_built, limit_gp, limit_toc;
@@ -95,6 +195,19 @@ struct kgenome_strings {
 		uint32_t n_put, lo, hi;
 		uint8_t  buf[KGENOME_STRINGS_RUN], have[KGENOME_STRINGS_RUN];
 	} run;
+	/* how a place is used (x86, x86-64): the registers that hold a place, what an index was multiplied by and compared with */
+	struct kgenome_strings_ptr        pl[16];
+	uint32_t                          mulc[16], mroot[16], cmpc[16];     /* a register as a multiple of a value: the value, the constant; what it was compared with */
+	uint32_t                          root_n;
+	uint8_t                           accw[16];             /* the width of the last access made through register r, while it holds a place */
+	struct kgenome_strings_slot       slot[KGENOME_STRINGS_SLOTS];
+	unsigned                          slot_next;
+	uint16_t                          pl_ok;
+	uint64_t                          n_use;
+	uint16_t                          ld_ok;                /* bit r: r was loaded from the place ld[r] */
+	uint64_t                          ld[16];
+	struct kgenome_strings_snap       snap[KGENOME_STRINGS_SNAPS];
+	unsigned                          snap_next;
 };
 
 /* Does the architecture have a row: 1 or 0. The ONE answer the engine asks (no list of its own: INV-DATAREF-GATE-TWICE). */

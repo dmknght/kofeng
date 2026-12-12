@@ -36,6 +36,7 @@
 #include <celllysis/cfg_private.h>
 #include <celllysis/cell_state.h>
 #include <genotype/image/image_addr.h>
+#include <kofdebug.h>
 
 /* the instructions main's finder may read: two calls' searches of 96 and the two of each pc-fetch check */
 #define PRE_MAX 400u
@@ -54,20 +55,66 @@ struct pre {
 	struct kgenome_diag_walk *wk;
 };
 
+/* The address delta of the records, by offset: one interval a delta (a delta is a property of the place, the image map's), at most DSPAN_MAX. */
+#define DSPAN_MAX 64u
+struct dspan {
+	uint64_t lo, hi, delta;
+};
+struct dspans {
+	struct dspan v[DSPAN_MAX];
+	uint32_t n, last;               /* `last`: the interval the record before went into */
+};
+
+/* Record that the place `at` (of `len` bytes) has `delta`. 0 when the intervals are too many: no trace is kept (said by `capped`). */
+static int dspan_add(struct dspans *d, uint64_t at, unsigned len, uint64_t delta)
+{
+	uint32_t i;
+
+	if (d->n && d->v[d->last].delta == delta) {     /* (the common case: the delta of the record before; one compare a record) */
+		struct dspan *v = &d->v[d->last];
+
+		v->lo = at < v->lo ? at : v->lo;
+		v->hi = at + len > v->hi ? at + len : v->hi;
+		return 1;
+	}
+	for (i = 0; i < d->n; i++)
+		if (d->v[i].delta == delta) {
+			d->v[i].lo = at < d->v[i].lo ? at : d->v[i].lo;
+			d->v[i].hi = at + len > d->v[i].hi ? at + len : d->v[i].hi;
+			d->last = i;
+			return 1;
+		}
+	if (d->n == DSPAN_MAX)
+		return 0;
+	d->last = d->n;
+	d->v[d->n].lo = at;
+	d->v[d->n].hi = at + len;
+	d->v[d->n++].delta = delta;
+	return 1;
+}
+
+static int dspan_cmp(const void *a, const void *b)
+{
+	const uint64_t x = ((const struct dspan *)a)->lo, y = ((const struct dspan *)b)->lo;
+
+	return x < y ? -1 : x > y;
+}
+
+
 struct reach {
 	struct kgenome_diag_wrapper_ctx *c;
 	struct pre pre;
-	/* the records in the order read, each packed against the one read before it (its offset and delta dropped where that order carries them, M1,
-	 * 2026-12-01: 12 bytes a record, the offset the descent's own record holds too, measured -14.8% of the walk's peak on 164 files), in chunks of TMP_CHUNK that never move (M6, 2026-12-01: the one array grew by doubling, so it held up to
-	 * twice what it used - 24% of what it held over 51 files of exp_t1perf - and a realloc that copies holds both). A record does not cross a chunk; a
-	 * record's place is chunk << TMP_SHIFT | offset. */
-	uint8_t **tmp;
-	uint32_t *tmp_used;             /* bytes used of each chunk */
-	uint32_t n_ch, cap_ch;
-	size_t n_tmp, cap_tmp;          /* bytes used, bytes held (the chunks) */
-	uint64_t rd_end, rd_delta;      /* where the record read last ends, and its address delta */
-	uint64_t tmp_charged;           /* what of tmp the walk's ledger holds charged (scratch_charge) */
-	uint32_t n_pos;                 /* the records in tmp (each begins where the one before ends: rec[0] is its length) */
+	/* THE RECORDS, BUCKETED BY ADDRESS AS THEY ARE READ (2026-12-10, COPY-TRACE: they were kept in the order read, ranked, and copied into the address-order trace
+	 * while the first copy lived on, 18.9 MB beside 20.9 MB on python3.14). A record goes into the bucket of the 4 KiB page of the code span it lies in, packed
+	 * against the record put into that bucket before it (its offset said only where it is not where that one ended; its delta never: `ds` says it), and
+	 * trace_build gives each bucket back as the trace takes it, in address order: the two never hold more than the records and one page. */
+	struct kgenome_cfg_pdir bk;     /* the buckets, a page of the code span a slot, made when its first record comes (a 256 MiB extent with three instructions holds three) */
+	int bk_ok;                      /* the directory's table is made */
+	uint64_t bk_charged;            /* what of the buckets (directory and blocks) the walk's ledger holds charged (scratch_charge) */
+	uint64_t tr_lo, tr_hi;          /* the extents the trace covers: a record outside them is not placed (`unordered`) */
+	struct dspans ds;               /* the address delta of the records, by offset (a delta is a property of the place) */
+	int unordered;                  /* a record that cannot be placed (outside the segments, or more deltas than DSPAN_MAX): no trace, said by `capped` in trace_build */
+	uint32_t n_pos;                 /* the records kept */
 	int keep;                       /* the trace is kept (asked for, and every record fit) */
 	int nomem;                      /* a fact (a kernel-entry site) could not be kept: the walk is refused, said by the caller (a cache may be lost, a fact not) */
 	int mips;
@@ -447,13 +494,19 @@ static int pe_stub(struct reach *z, const struct kgenome_cell_insn *in)
 	return 1;
 }
 
-#define TMP_SHIFT 20u
-#define TMP_CHUNK (1u << TMP_SHIFT)
-
-static inline const uint8_t *tmp_at(const struct reach *z, uint32_t pos)
-{
-	return z->tmp[pos >> TMP_SHIFT] + (pos & (TMP_CHUNK - 1u));
-}
+/* A bucket is a list of blocks of BK_BLOCK bytes (a record does not cross one). The slot of the page holds the
+ * newest block (a new block goes in front: the order of a bucket is the sort's, never the order read). A block costs 1 KiB and is the only waste: half of one a
+ * page. The directory is the descent's sparse one (cfg_private.h), through plain malloc: bk_put runs inside the walk's allocator's yield (bk_yield), so it must not
+ * call it. */
+#define BK_SHIFT 14u
+#define BK_PAGE (1u << BK_SHIFT)
+#define BK_BLOCK 1024u
+struct tblk {
+	struct tblk *next;
+	uint32_t used;
+	uint32_t end;           /* where the last record put into this bucket ended (a file offset): the next one says its offset only when it is not there */
+	uint8_t d[BK_BLOCK - 16u];
+};
 
 /* The bytes of `starts` page `p` (KGENOME_DIAG_STARTS_PAGE, the last one what is left). */
 static size_t starts_page_bytes(const struct kgenome_diag_walk *wk, uint64_t p)
@@ -503,7 +556,7 @@ static void starts_set(struct reach *z, uint64_t rel)
 
 /* THE TRACE'S WORKING MEMORY IS CHARGED TO THE WALK'S LEDGER (T1P-1, fixed 2026-11-30: tmp, perm and rank were plain malloc, outside every allowance): soft, as the
  * trace is (kgenome_ledger_try: it is a cache, a refusal only means the readers decode again, said by `capped`). The records take what room there is; when the
- * descent needs it, the walk's allocator has them give it back (tmp_yield: the answer has the room first). It was a reserve of the descent's whole allowance
+ * descent needs it, the walk's allocator has them give it back (bk_yield: the answer has the room first). It was a reserve of the descent's whole allowance
  * (T1-D1B, 2026-12-01: under an engine ledger as large as that allowance no record was ever kept, every object decoded again). 1 when charged (or no ledger
  * holds the walk). */
 static int scratch_charge(const struct reach *z, uint64_t n)
@@ -513,6 +566,7 @@ static int scratch_charge(const struct reach *z, uint64_t n)
 	if (!wk->lg)
 		return 1;
 	if (!kgenome_ledger_try(wk->lg, n)) {
+		KOF_TRACE("[cap] %s:%d trace scratch of %llu bytes refused by the walk's ledger (used %llu, limit %llu): no trace, the readers decode\n", __FILE__, __LINE__, (unsigned long long)n, (unsigned long long)wk->lg->used, (unsigned long long)wk->lg->limit);
 		wk->capped = 1;
 		return 0;
 	}
@@ -526,33 +580,112 @@ static void scratch_release(const struct reach *z, uint64_t n)
 }
 
 /* The records are given up (a refusal): the trace will not be kept, and what they held goes back now, to the allocator and to the ledger. */
-static void tmp_drop(struct reach *z)
+static void bk_drop(struct reach *z)
 {
-	uint32_t i;
+	const struct kgenome_cfg_mem plain = { NULL, NULL, NULL, NULL };
+	uint64_t p;
 
-	for (i = 0; i < z->n_ch; i++)
-		free(z->tmp[i]);
-	free(z->tmp);
-	free(z->tmp_used);
-	scratch_release(z, z->tmp_charged);
-	z->tmp = NULL;
-	z->tmp_used = NULL;
-	z->n_ch = z->cap_ch = 0;
-	z->n_tmp = z->cap_tmp = 0;
-	z->tmp_charged = 0;
+	if (z->bk_ok) {
+		for (p = kgenome_cfg_pdir_next(&z->bk, 0); p < z->bk.n_pages; p = kgenome_cfg_pdir_next(&z->bk, p + 1u)) {
+			struct tblk *b = kgenome_cfg_pdir_get(&z->bk, p);
+
+			while (b) {
+				struct tblk *nx = b->next;
+
+				free(b);
+				b = nx;
+			}
+		}
+		kgenome_cfg_pdir_free(&z->bk, &plain);
+	}
+	scratch_release(z, z->bk_charged);
+	z->bk_ok = 0;
+	z->bk_charged = 0;
 	z->n_pos = 0;
 	z->keep = 0;
 }
 
 /* The walk's allocator asks for the room the records hold (the descent needs it): they are given up, the trace will not be kept, said by `capped`. */
-static void tmp_yield(void *user)
+static void bk_yield(void *user)
 {
 	struct reach *z = user;
 
-	if (z->tmp) {
-		tmp_drop(z);
+	if (z->bk_ok) {
+		KOF_TRACE("[cap] %s:%d the walk's allocator asked for room (ledger pressure): the trace buckets are given back, no trace\n", __FILE__, __LINE__);
+		bk_drop(z);
 		z->c->wk->capped = 1;
 	}
+}
+
+/* The slot of bucket page `pg`, its block of the directory charged to the walk's ledger before it is made; NULL when refused. */
+static void **bk_slot(struct reach *z, uint64_t pg)
+{
+	const struct kgenome_cfg_mem plain = { NULL, NULL, NULL, NULL };
+	const uint64_t cost = kgenome_cfg_pdir_cost(&z->bk, pg);
+	void **slot;
+
+	if (cost && !scratch_charge(z, cost))
+		return NULL;
+	slot = kgenome_cfg_pdir_slot(&z->bk, pg, &plain);
+	if (!slot) {
+		scratch_release(z, cost);
+		return NULL;
+	}
+	z->bk_charged += cost;
+	return slot;
+}
+
+/* The instruction `in` packed into its page's bucket. 1; 0 when memory was refused (the records are given up, no trace); -1 when the record cannot be made
+ * (a wider instruction than it holds: no trace, the readers decode). */
+static int bk_put(struct reach *z, const struct kgenome_cell_insn *in)
+{
+	const struct kgenome_cfg_mem plain = { NULL, NULL, NULL, NULL };
+	const uint64_t pg = (in->at - z->c->wk->starts_lo) >> BK_SHIFT;
+	uint8_t rec[128];
+	struct tblk *t;
+	unsigned n;
+	void **slot;
+
+	if (!z->bk_ok) {
+		const uint64_t np = ((z->c->wk->starts_n << 3) + BK_PAGE - 1u) >> BK_SHIFT, tab = ((np + KGENOME_CFG_PDIR_N - 1u) >> KGENOME_CFG_PDIR_BITS) * sizeof(void *);
+
+		if (!scratch_charge(z, tab))
+			return 0;
+		if (!kgenome_cfg_pdir_init(&z->bk, np, &plain)) {
+			scratch_release(z, tab);
+			return 0;
+		}
+		z->bk_ok = 1;
+		z->bk_charged = tab;
+	}
+	if (pg >= z->bk.n_pages)
+		return 0;
+	if (!(slot = bk_slot(z, pg)))
+		return 0;
+	t = *slot;
+	/* the offset where the bucket's last record ended is carried (no field), the first of a bucket says it (one past it is "not there"); the delta is never said */
+	n = kgenome_diag_wrapper_trace_pack(rec, in, 0, t ? t->end : in->at + 1u, in->at_va - in->at);
+	if (!n)
+		return -1;
+	if (!t || t->used + n > sizeof t->d) {
+		struct tblk *nb;
+
+		if (!scratch_charge(z, BK_BLOCK))
+			return 0;
+		if (!(nb = malloc(sizeof *nb))) {
+			scratch_release(z, BK_BLOCK);
+			return 0;
+		}
+		nb->next = t;
+		nb->used = 0;
+		nb->end = t ? t->end : 0;
+		z->bk_charged += BK_BLOCK;
+		*slot = t = nb;
+	}
+	memcpy(t->d + t->used, rec, n);
+	t->used += n;
+	t->end = (uint32_t)(in->at + in->len);
+	return 1;
 }
 
 /* KNOWN DEFECT E29-HELD-OBJECT (2026-12-08, M) [sev M]: every instruction the descent reads is packed here into `tmp` and held until the WHOLE object is read
@@ -565,77 +698,22 @@ static uint64_t on_insn(void *user, const struct kgenome_cell_insn *in, int path
 	struct reach *z = user;
 	struct kgenome_diag_wrapper_ctx *c = z->c;
 
-	if (z->keep) {
-		uint8_t rec[128];
-		const unsigned n = kgenome_diag_wrapper_trace_pack(rec, in, z->n_pos == 0, z->rd_end, z->rd_delta);
+	if (z->keep && !z->unordered) {
+		int put;
 
-		if (!n || z->n_pos == UINT32_MAX) {
+		if (z->n_pos == UINT32_MAX) {
+			z->keep = 0;
+		} else if (!c->wk->starts_ok || in->at < z->tr_lo || in->at >= z->tr_hi || in->at < c->wk->starts_lo ||
+			   !dspan_add(&z->ds, in->at, in->len, in->at_va - in->at)) {
+			z->unordered = 1;       /* not placeable in the trace's segments (trace_build says it: no trace, `capped`) */
+		} else if ((put = bk_put(z, in)) > 0) {
+			z->n_pos++;
+		} else if (put < 0) {
 			z->keep = 0;            /* a record that cannot be made: no trace (the readers decode, as with no walk) */
 		} else {
-			if (!z->n_ch || z->tmp_used[z->n_ch - 1u] + n > (z->n_ch == 1u ? z->cap_tmp : TMP_CHUNK)) {     /* (chunk 0 is cap_tmp bytes) */
-				/* a new chunk: the first is as small as a small object needs (64 KiB, as the array's first growth was), the rest TMP_CHUNK */
-				const size_t sz = !z->n_ch ? ((size_t)1u << 16) : TMP_CHUNK;
-				uint8_t *ch;
-
-				if (z->n_ch == 1u && z->cap_tmp < TMP_CHUNK) {
-					/* the first chunk grows to TMP_CHUNK in place before a second is made (one realloc a doubling, at most four) */
-					size_t nc = z->cap_tmp * 2u;
-
-					while (nc < z->tmp_used[0] + n)
-						nc *= 2u;
-					if (!scratch_charge(z, nc - z->cap_tmp)) {
-						tmp_drop(z);
-						goto facts;
-					}
-					if (!(ch = realloc(z->tmp[0], nc))) {
-						scratch_release(z, nc - z->cap_tmp);
-						tmp_drop(z);
-						goto facts;
-					}
-					z->tmp_charged += nc - z->cap_tmp;
-					z->tmp[0] = ch;
-					z->cap_tmp = nc;
-				} else {
-					if (z->n_ch >= (1u << (32u - TMP_SHIFT)) || !scratch_charge(z, sz)) {
-						tmp_drop(z);
-						goto facts;
-					}
-					if (z->n_ch == z->cap_ch) {
-						const uint32_t nc = z->cap_ch ? z->cap_ch * 2u : 16u;
-						uint8_t **nt = realloc(z->tmp, (size_t)nc * sizeof *nt);
-						uint32_t *nu = nt ? realloc(z->tmp_used, (size_t)nc * sizeof *nu) : NULL;
-
-						if (nt)
-							z->tmp = nt;
-						if (!nu || !(ch = malloc(sz))) {
-							if (nu)
-								z->tmp_used = nu;
-							scratch_release(z, sz);
-							tmp_drop(z);
-							goto facts;
-						}
-						z->tmp_used = nu;
-						z->cap_ch = nc;
-					} else if (!(ch = malloc(sz))) {
-						scratch_release(z, sz);
-						tmp_drop(z);
-						goto facts;
-					}
-					z->tmp[z->n_ch] = ch;
-					z->tmp_used[z->n_ch++] = 0;
-					z->tmp_charged += sz;
-					z->cap_tmp += sz;
-				}
-			}
-			memcpy(z->tmp[z->n_ch - 1u] + z->tmp_used[z->n_ch - 1u], rec, n);
-			z->tmp_used[z->n_ch - 1u] += n;
-			z->n_pos++;
-			z->n_tmp += n;
-			z->rd_end = in->at + in->len;
-			z->rd_delta = in->at_va - in->at;
+			bk_drop(z);
 		}
 	}
-facts:
 	if (c->wk->starts_ok && in->at >= c->wk->starts_lo && (in->at - c->wk->starts_lo) >> 3 < c->wk->starts_n)
 		starts_set(z, in->at - c->wk->starts_lo);
 	if (c->wk->sites && kgenome_diag_wrapper_entry_test(c, in->op, in->n_op && in->o[0].kind == KGENOME_CELL_O_IMM && in->o[0].imm == 0x80u, in->at) &&
@@ -664,188 +742,16 @@ static uint64_t starts64(const struct kgenome_diag_walk *wk, uint64_t i)
 	return v;
 }
 
-/* The records in address order WITHOUT a sort (2026-11-30, perf idea 1): every record's offset is a bit of `starts` (on_insn sets one bit per record, and the
- * descent reads an offset once), so the rank of the offset among the set bits is the record's place. One pass over the bitmap words of [lo, hi) for the
- * running count, one pass over the records to put each where its rank says. `perm` gets the records' tmp positions in address order. 0 when memory was
- * refused or the bitmap does not hold exactly one bit per record (then no trace is kept, as when the sort was refused). */
-/* The address delta of the records, by offset: one interval a delta (a delta is a property of the place, the image map's), at most DSPAN_MAX. */
-#define DSPAN_MAX 64u
-struct dspan {
-	uint64_t lo, hi, delta;
-};
-struct dspans {
-	struct dspan v[DSPAN_MAX];
-	uint32_t n, last;               /* `last`: the interval the record before went into */
-};
-
-/* Record that the place `at` (of `len` bytes) has `delta`. 0 when the intervals are too many: no trace is kept (said by `capped`). */
-static int dspan_add(struct dspans *d, uint64_t at, unsigned len, uint64_t delta)
+/* The starts the bitmap holds, all pages: the records' count when every record set exactly one bit (an instruction read twice, or a bit set with no record, makes
+ * the two differ, and then no trace is kept: the readers decode, as when the ranks failed). */
+static uint64_t starts_count(const struct kgenome_diag_walk *wk)
 {
-	uint32_t i;
+	uint64_t n = 0, p, w;
 
-	if (d->n && d->v[d->last].delta == delta) {     /* (the common case: the delta of the record before; one compare a record) */
-		struct dspan *v = &d->v[d->last];
-
-		v->lo = at < v->lo ? at : v->lo;
-		v->hi = at + len > v->hi ? at + len : v->hi;
-		return 1;
-	}
-	for (i = 0; i < d->n; i++)
-		if (d->v[i].delta == delta) {
-			d->v[i].lo = at < d->v[i].lo ? at : d->v[i].lo;
-			d->v[i].hi = at + len > d->v[i].hi ? at + len : d->v[i].hi;
-			d->last = i;
-			return 1;
-		}
-	if (d->n == DSPAN_MAX)
-		return 0;
-	d->last = d->n;
-	d->v[d->n].lo = at;
-	d->v[d->n].hi = at + len;
-	d->v[d->n++].delta = delta;
-	return 1;
-}
-
-static int dspan_cmp(const void *a, const void *b)
-{
-	const uint64_t x = ((const struct dspan *)a)->lo, y = ((const struct dspan *)b)->lo;
-
-	return x < y ? -1 : x > y;
-}
-
-/* The next place `starts` holds at or after *pos (the code span's bitmap; ord_rank made sure there are as many as records). A page not made is passed whole. */
-static uint64_t starts_next(const struct kgenome_diag_walk *wk, uint64_t *pos)
-{
-	uint64_t r = *pos - wk->starts_lo;
-
-	for (;;) {
-		const uint64_t b = r >> 3, p = b / KGENOME_DIAG_STARTS_PAGE;
-		const uint8_t *g = kgenome_cfg_pdir_get(&wk->starts, p);
-		unsigned sh, m;
-
-		if (!g) {
-			r = kgenome_cfg_pdir_next(&wk->starts, p) * KGENOME_DIAG_STARTS_PAGE * 8u;
-			continue;
-		}
-		sh = (unsigned)(r & 7u);
-		m = (unsigned)(g[b % KGENOME_DIAG_STARTS_PAGE] >> sh);
-		if (m) {
-			r += (unsigned)__builtin_ctz(m);
-			break;
-		}
-		r += 8u - sh;
-	}
-	*pos = wk->starts_lo + r + 1u;
-	return wk->starts_lo + r;
-}
-
-/* THE RANK OF A START, by the pages that hold starts (ADV-F3, 2026-12-01: a running count was kept for every 64 offsets of the span, 4 bytes each, 2 MiB for
- * a 32 MiB extent however little was read). `pg` lists the pages made, in order; `word` the running count at each of their words. */
-struct start_rank {
-	uint64_t *pg;           /* the pages made, ascending */
-	uint32_t *first;        /* the index in `word` of each page's first word */
-	uint32_t *word;         /* the count of starts before each word of the pages made */
-	uint32_t n_pg;
-	uint64_t bytes;
-};
-
-/* The rank of the start at `at`: the count before its word, and the bits before it in the word. UINT32_MAX when its page is not made. */
-static uint32_t start_rank_of(const struct kgenome_diag_walk *wk, const struct start_rank *k, uint64_t at)
-{
-	const uint64_t rel = at - wk->starts_lo, b = (rel >> 6) * 8u, p = b / KGENOME_DIAG_STARTS_PAGE;
-	uint32_t lo = 0, hi = k->n_pg;
-
-	while (lo < hi) {
-		const uint32_t mid = lo + (hi - lo) / 2u;
-
-		if (k->pg[mid] < p)
-			lo = mid + 1u;
-		else
-			hi = mid;
-	}
-	if (lo == k->n_pg || k->pg[lo] != p)
-		return UINT32_MAX;
-	return k->word[k->first[lo] + (uint32_t)((b % KGENOME_DIAG_STARTS_PAGE) / 8u)] +
-	       (uint32_t)__builtin_popcountll(starts64(wk, b) & ((1ull << (rel & 63u)) - 1u));
-}
-
-static int ord_rank(const struct reach *z, uint64_t lo, uint64_t hi, uint32_t *perm, struct dspans *ds)
-{
-	const struct kgenome_diag_walk *wk = z->c->wk;
-	struct start_rank k = { NULL, NULL, NULL, 0, 0 };
-	uint32_t i, sum = 0, ci, n_w = 0;
-	uint64_t p, run_end = 0, run_delta = 0;
-	size_t q;
-	int ok = 0;
-
-	if (!z->n_pos)
-		return 1;
-	for (p = kgenome_cfg_pdir_next(&wk->starts, 0); p < wk->starts.n_pages; p = kgenome_cfg_pdir_next(&wk->starts, p + 1u)) {
-		k.n_pg++;
-		n_w += (uint32_t)((starts_page_bytes(wk, p) + 7u) / 8u);
-	}
-	if (!k.n_pg)
-		return 0;
-	k.bytes = (uint64_t)k.n_pg * (sizeof *k.pg + sizeof *k.first) + (uint64_t)n_w * sizeof *k.word;
-	if (!scratch_charge(z, k.bytes))
-		return 0;
-	if (!(k.pg = malloc((size_t)k.bytes)))         /* one allocation: the pages (8 bytes each, first), their first words and the words */
-		goto out;
-	k.first = (uint32_t *)(void *)(k.pg + k.n_pg);
-	k.word = k.first + k.n_pg;
-	for (i = 0, n_w = 0, p = kgenome_cfg_pdir_next(&wk->starts, 0); p < wk->starts.n_pages; p = kgenome_cfg_pdir_next(&wk->starts, p + 1u), i++) {
-		const uint64_t nw = (starts_page_bytes(wk, p) + 7u) / 8u;
-		uint64_t w;
-
-		k.pg[i] = p;
-		k.first[i] = n_w;
-		for (w = 0; w < nw; w++) {
-			k.word[n_w++] = sum;
-			sum += (uint32_t)__builtin_popcountll(starts64(wk, p * KGENOME_DIAG_STARTS_PAGE + w * 8u));
-		}
-	}
-	if (sum != z->n_pos)
-		goto out;
-	for (i = 0; i < z->n_pos; i++)
-		perm[i] = UINT32_MAX;
-	for (i = 0, ci = 0, q = 0; i < z->n_pos && ci < z->n_ch; i++) {      /* (memory: no array of positions, the records are walked, chunk by chunk) */
-		const uint8_t *rec;
-		uint32_t at, r;
-
-		if (q >= z->tmp_used[ci]) {
-			ci++;
-			q = 0;
-			i--;
-			continue;
-		}
-		rec = z->tmp[ci] + q;
-		/* the offset and the delta as the order read carries them: written where they changed */
-		if (rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_AT)
-			memcpy(&at, rec + 7u, 4);
-		else
-			at = (uint32_t)run_end;
-		if (rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_DELTA)
-			memcpy(&run_delta, rec + 7u + ((rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_AT) ? 4u : 0u), 8);
-		run_end = (uint64_t)at + rec[3];
-		if (at < lo || at >= hi || at < wk->starts_lo || !dspan_add(ds, at, rec[3], run_delta))
-			break;
-		r = start_rank_of(wk, &k, at);
-		if (r >= z->n_pos || perm[r] != UINT32_MAX)
-			break;
-		perm[r] = ci << TMP_SHIFT | (uint32_t)q;
-		q += rec[0];
-	}
-	if (i != z->n_pos)
-		goto out;
-	qsort(ds->v, ds->n, sizeof *ds->v, dspan_cmp);
-	for (i = 1; i < ds->n; i++)
-		if (ds->v[i].lo < ds->v[i - 1u].hi)
-			goto out;       /* two deltas over one place: not a function of the offset, no trace (a cache: the readers decode) */
-	ok = 1;
-out:
-	free(k.pg);
-	scratch_release(z, k.bytes);
-	return ok;
+	for (p = kgenome_cfg_pdir_next(&wk->starts, 0); p < wk->starts.n_pages; p = kgenome_cfg_pdir_next(&wk->starts, p + 1u))
+		for (w = 0; w < (starts_page_bytes(wk, p) + 7u) / 8u; w++)
+			n += (uint64_t)__builtin_popcountll(starts64(wk, p * KGENOME_DIAG_STARTS_PAGE + w * 8u));
+	return n;
 }
 
 static int stub_cmp(const void *a, const void *b)
@@ -862,91 +768,183 @@ static int u64_cmp(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-/* The trace: every record put into the segment (merged extent) that holds it, in address order. The walk is `reach` when every record went in. */
+/* The trace: every record put into the segment (merged extent) that holds it, in address order, a page of the code span at a time: the page's bucket is sorted by
+ * the offset it carries and given back as the trace takes it. The walk is `reach` when every record went in. */
+struct ordrec {
+	uint32_t off;
+	const uint8_t *rec;
+};
+
+static int off_cmp(const void *a, const void *b)
+{
+	const uint32_t x = ((const struct ordrec *)a)->off, y = ((const struct ordrec *)b)->off;
+
+	return x < y ? -1 : x > y;
+}
+
 static void trace_build(struct reach *z, const struct kgenome_fntab_extent *seg, uint32_t n_seg)
 {
 	struct kgenome_diag_wrapper_ctx *c = z->c;
-	uint32_t i, s = 0, *perm, di = 0;
-	uint64_t perm_bytes, pos;
-	struct dspans ds;
+	struct kgenome_diag_walk *wk = c->wk;
+	uint32_t i, s = 0, di = 0;
+	struct ordrec *ord = NULL;
+	uint64_t pg, ord_bytes = 0, ord_cap = 0;
+	int done = 0;
 
 	if (!z->keep || !n_seg)
 		return;
-	if (!c->wk->starts_ok) {
-		c->wk->capped = 1;      /* the bitmap was refused: no trace, said */
+	if (!wk->starts_ok || z->unordered) {
+		KOF_TRACE("[cap] %s:%d no trace: starts bitmap %s, records %s\n", __FILE__, __LINE__, wk->starts_ok ? "made" : "refused", z->unordered ? "with no place in the segments" : "placed");
+		wk->capped = 1;         /* the bitmap was refused, or a record has no place: no trace, said */
 		return;
 	}
-	/* KNOWN DEFECT COPY-TRACE (2026-12-02, M) [sev M]: the records exist twice while the trace is built: the read-order chunks (z->tmp) and the address-order trace c->wk->tr that trace_store fills from them (perm, 4 B a record, is the small third).
-	 * Root cause: the descent reads in path order and the trace must be in address order, so the records are packed, ranked and COPIED; a record's place in the trace needs the sizes of all the records below it, so the chunks cannot be given back one by one.
-	 * Trigger: any ELF/PE the tier-1 walk reaches. Effect: python3.14 chunks 18.9 MB + trace 20.9 MB (+ perm 3.3 MB) live together, 22% of an 86.6 MB heap peak (libcrypto 15.7 + 16.6, 18%). Reproducer: LD_PRELOAD heap shim over kofscanner --heur 2 (NOTE_STATE_2026-12-02.md s.8).
-	 * Fix: produce the records into per-address-page buckets (explicit offset), emit and free a page at a time; or two passes (exact sizes by rank, then a read-order placement that frees each chunk). Allocator note: freed 1 MiB chunks return to the OS only if they were mmapped. */
-	perm_bytes = (uint64_t)(z->n_pos ? z->n_pos : 1u) * sizeof *perm;
-	if (!scratch_charge(z, perm_bytes))
-		return;
-	if (!(perm = malloc((size_t)perm_bytes))) {
-		scratch_release(z, perm_bytes);
+	/* (COPY-TRACE, fixed 2026-12-10: the records were kept in the order read, ranked by the bitmap into a `perm` and copied into the trace while the chunks lived on
+	 * (python3.14: 18.9 MB beside 20.9 MB, 22% of an 86.6 MB heap peak, M). They are bucketed by address as they are read (on_insn), so what is held is the records
+	 * once and the trace grows as the buckets are given back.) */
+	if (starts_count(wk) != z->n_pos) {
+		KOF_TRACE("[cap] %s:%d no trace: %llu records for %llu starts (an instruction read twice, or a start with no record)\n", __FILE__, __LINE__, (unsigned long long)z->n_pos, (unsigned long long)starts_count(wk));
+		wk->capped = 1;         /* an instruction read twice, or a start with no record: no trace (a cache) */
 		return;
 	}
-	ds.n = ds.last = 0;
-	if (!ord_rank(z, seg[0].at, seg[n_seg - 1u].at + seg[n_seg - 1u].len, perm, &ds)) {
-		c->wk->capped = 1;
-		free(perm);
-		scratch_release(z, perm_bytes);
+	if (z->n_pos) {
+		qsort(z->ds.v, z->ds.n, sizeof *z->ds.v, dspan_cmp);
+		for (i = 1; i < z->ds.n; i++)
+			if (z->ds.v[i].lo < z->ds.v[i - 1u].hi) {
+				KOF_TRACE("[cap] %s:%d no trace: two deltas over one place (%llu..%llu), not a function of the offset\n", __FILE__, __LINE__, (unsigned long long)z->ds.v[i].lo, (unsigned long long)z->ds.v[i - 1u].hi);
+				wk->capped = 1; /* two deltas over one place: not a function of the offset, no trace (a cache: the readers decode) */
+				return;
+			}
+	}
+	/* one page's records, sorted by their offset: room for the page with the most records (one pass over the records' lengths; an object of a few instructions holds
+	 * a few slots, and never the page's worth of a byte a record) */
+	{
+		uint64_t most = 1, p;
+
+		for (p = kgenome_cfg_pdir_next(&z->bk, 0); p < z->bk.n_pages; p = kgenome_cfg_pdir_next(&z->bk, p + 1u)) {
+			const struct tblk *t;
+			uint64_t m = 0;
+
+			for (t = kgenome_cfg_pdir_get(&z->bk, p); t; t = t->next) {
+				uint32_t q;
+
+				for (q = 0; q < t->used; q += t->d[q])
+					m++;
+			}
+			if (m > most)
+				most = m;
+		}
+		ord_bytes = most * sizeof *ord;
+		ord_cap = most;
+	}
+	if (!scratch_charge(z, ord_bytes))
+		return;
+	if (!(ord = malloc((size_t)ord_bytes))) {
+		scratch_release(z, ord_bytes);
 		return;
 	}
-	/* THE TRACE'S SIZE, before its one allocation: the records as kept, plus the offset (4) and the delta (8) a record says again at the first of each index stride
-	 * and of each segment. A record that follows the one before it in read order says neither, and in address order the record before it is that same one (an
-	 * instruction starts once), so the store writes nothing back for it; a record that says them in read order loses them where its predecessor ends at it. The old bound
-	 * added 12 bytes for EVERY record that said neither: 30.4 MB of the ledger for the 20.9 MB python3.14's trace holds (M). A stream where two instructions overlap
-	 * outgrows this and the store's own growth takes over (trace_store), so the bound is a first allocation and never a limit. */
-	c->tr_need = z->n_tmp + 12u * ((uint64_t)z->n_pos / KGENOME_DIAG_WRAPPER_TRACE_EVERY + n_seg + 1u);
-	for (i = 0, c->wk->n_tseg = n_seg; i < n_seg; i++) {        /* the segments the trace keeps (WH-1): these, with their ranges */
-		struct kgenome_diag_wrapper_seg *g = &c->wk->tseg[i];
+	/* (the trace is NOT sized up front: that took the whole trace while every bucket was still held, the two copies this replaces; it grows with the pages given back, in the store) */
+	for (i = 0, wk->n_tseg = n_seg; i < n_seg; i++) {        /* the segments the trace keeps (WH-1): these, with their ranges */
+		struct kgenome_diag_wrapper_seg *g = &wk->tseg[i];
 
 		g->lo = seg[i].at;
 		g->hi = seg[i].at + seg[i].len;
-		g->pos = g->end = c->wk->n_tr;
-		g->ix = c->wk->n_ix;
+		g->pos = g->end = wk->n_tr;
+		g->ix = wk->n_ix;
 		g->complete = 1;
 		g->given_up = 0;
 	}
-	pos = seg[0].at;
-	for (i = 0; i < z->n_pos; i++) {
-		const uint8_t *rec = tmp_at(z, perm[i]);
-		/* the record of rank i is at the i-th place `starts` holds (ord_rank placed it so) */
-		const uint64_t at = starts_next(c->wk, &pos);
-		uint64_t delta;
+	for (pg = kgenome_cfg_pdir_next(&z->bk, 0); pg < z->bk.n_pages && !done; pg = kgenome_cfg_pdir_next(&z->bk, pg + 1u)) {
+		const struct tblk *t;
+		uint32_t n = 0, k;
 
-		while (di + 1u < ds.n && at >= ds.v[di].hi)
-			di++;
-		delta = ds.v[di].delta;
-		while (s < n_seg && at >= seg[s].at + seg[s].len)
-			s++;
-		if (s == n_seg)
-			break;
-		if (!c->wk->tseg[s].n) {               /* the segment's records begin here: the ones before belong to the segments below */
-			c->wk->tseg[s].pos = c->wk->tseg[s].end = c->wk->n_tr;
-			c->wk->tseg[s].ix = c->wk->n_ix;
+		{
+			/* the blocks are newest first: turned about, the records are in the order they were put, and each offset is where the one before ended unless it says so */
+			struct tblk *rv = NULL, *nx;
+			uint32_t prev_end = 0;
+
+			for (nx = kgenome_cfg_pdir_get(&z->bk, pg); nx; ) {
+				struct tblk *nn = nx->next;
+
+				nx->next = rv;
+				rv = nx;
+				nx = nn;
+			}
+			*bk_slot(z, pg) = rv;
+			for (t = rv; t; t = t->next) {
+				uint32_t q = 0;
+
+				while (q < t->used) {
+					const uint8_t *rec = t->d + q;
+					uint32_t a32 = prev_end;
+
+					if (n >= ord_cap)
+						goto bad;               /* (cannot be, the count checked: but never an overrun) */
+					if (rec[1] & KGENOME_DIAG_WRAPPER_TRACE_HAS_AT)
+						memcpy(&a32, rec + 7, 4);
+					ord[n].off = a32;
+					ord[n].rec = rec;
+					prev_end = a32 + rec[3];
+					n++;
+					q += rec[0];
+				}
+			}
 		}
-		/* the record as packed in the order read: the store writes its offset and delta where the address order needs them, nothing unpacked */
-		kgenome_diag_wrapper_trace_store(c, s, rec, at, rec[3], delta);
+		qsort(ord, n, sizeof *ord, off_cmp);
+		for (k = 0; k < n; k++) {
+			const uint8_t *rec = ord[k].rec;
+			const uint64_t at = ord[k].off;
+			uint64_t delta;
+
+			while (di + 1u < z->ds.n && at >= z->ds.v[di].hi)
+				di++;
+			delta = z->ds.v[di].delta;
+			while (s < n_seg && at >= seg[s].at + seg[s].len)
+				s++;
+			if (s == n_seg) {
+				done = 1;
+				break;
+			}
+			if (!wk->tseg[s].n) {               /* the segment's records begin here: the ones before belong to the segments below */
+				wk->tseg[s].pos = wk->tseg[s].end = wk->n_tr;
+				wk->tseg[s].ix = wk->n_ix;
+			}
+			/* the record as packed: the store writes its offset and delta where the address order needs them, nothing unpacked */
+			kgenome_diag_wrapper_trace_store(c, s, rec, at, rec[3], delta);
+		}
+		/* this page's records are in the trace: given back now (the point of the buckets) */
+		{
+			struct tblk *b = kgenome_cfg_pdir_get(&z->bk, pg);
+			void **sl = bk_slot(z, pg);
+
+			while (b) {
+				struct tblk *nx = b->next;
+
+				free(b);
+				scratch_release(z, BK_BLOCK);
+				z->bk_charged -= BK_BLOCK;
+				b = nx;
+			}
+			if (sl)
+				*sl = NULL;
+		}
 	}
-	free(perm);
-	scratch_release(z, perm_bytes);
+bad:
+	free(ord);
+	scratch_release(z, ord_bytes);
 	/* the store kept less than the standalone records (2026-11-30, memory: an offset and a delta a record are dropped in order): the rest is given back,
 	 * to the allocator and to the ledger the growth was charged to */
-	if (c->wk->tr && c->wk->n_tr && c->wk->n_tr < c->wk->cap_tr) {
-		uint8_t *nt = realloc(c->wk->tr, c->wk->n_tr);
+	if (wk->tr && wk->n_tr && wk->n_tr < wk->cap_tr) {
+		uint8_t *nt = realloc(wk->tr, wk->n_tr);
 
 		if (nt) {
-			const uint64_t back = (uint64_t)(c->wk->cap_tr - c->wk->n_tr);
+			const uint64_t back = (uint64_t)(wk->cap_tr - wk->n_tr);
 
-			if (c->wk->lg && c->wk->lg_charged >= back) {
-				kgenome_ledger_release(c->wk->lg, back);
-				c->wk->lg_charged -= back;
+			if (wk->lg && wk->lg_charged >= back) {
+				kgenome_ledger_release(wk->lg, back);
+				wk->lg_charged -= back;
 			}
-			c->wk->tr = nt;
-			c->wk->cap_tr = c->wk->n_tr;
+			wk->tr = nt;
+			wk->cap_tr = wk->n_tr;
 		}
 	}
 }
@@ -1007,8 +1005,10 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 			seg[n_seg++] = tmp[i];
 		}
 	}
-	/* the bitmap of reached starts covers the code span, from a 64-bit boundary (the ranks read it a word at a time) */
+	/* the bitmap of reached starts covers the code span, from a 64-bit boundary (its words are counted a word at a time) */
 	if (n_seg) {
+		z.tr_lo = seg[0].at;
+		z.tr_hi = seg[n_seg - 1u].at + seg[n_seg - 1u].len;
 		c->wk->starts_lo = seg[0].at & ~(uint64_t)63u;
 		c->wk->starts_n = (seg[n_seg - 1u].at + seg[n_seg - 1u].len - c->wk->starts_lo + 7u) / 8u;
 	}
@@ -1088,7 +1088,7 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	z.bud = &bud;   /* the pages of `starts` made while the descent runs are taken from the ledger's room the allowance follows (starts_set) */
 	z.bud_cap = KGENOME_FNTAB_DERIVE_BYTES;         /* (bud.max_bytes before the room cut it) */
 	z.bud_room = c->wk->lg ? kgenome_ledger_room(c->wk->lg) : UINT64_MAX;
-	c->wk->yield = tmp_yield;
+	c->wk->yield = bk_yield;
 	c->wk->yield_user = &z;
 	rq.budget = &bud;
 	rq.mem = (struct kgenome_cfg_mem){ kgenome_diag_wrapper_walk_alloc, kgenome_diag_wrapper_walk_release, c->wk, kgenome_diag_wrapper_walk_resize };
@@ -1096,8 +1096,10 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	z.bud = NULL;
 	c->wk->yield = NULL;            /* the descent is done: the records are the trace's to make */
 	c->wk->yield_user = NULL;
-	if ((sd.over || !c->wk->starts_ok) && c->wk->g->status == KGENOME_OK)
+	if ((sd.over || !c->wk->starts_ok) && c->wk->g->status == KGENOME_OK) {
+		KOF_TRACE("[cut] %s:%d walk cut: seeds refused by the ledger %d, starts bitmap %s\n", __FILE__, __LINE__, (int)sd.over, c->wk->starts_ok ? "made" : "refused");
 		c->wk->g->status = KGENOME_OVER_BUDGET;         /* seeds the ledger did not hold were not read: a cut walk */
+	}
 	if (c->wk->g->status == KGENOME_OVER_BUDGET && c->wk->lg && bud.max_bytes < KGENOME_FNTAB_DERIVE_BYTES)
 		kgenome_ledger_note(c->wk->lg, KGENOME_OVER_BUDGET);     /* the scan's allowance cut it, not the walk's own bound: the scan says so too */
 	if (c->wk->g->status == KGENOME_NOMEM || c->wk->g->status == KGENOME_BAD_INPUT)
@@ -1135,7 +1137,7 @@ out:
 	free(sd.v);
 	if (sd.lg)
 		kgenome_ledger_release(sd.lg, sd.charged);
-	tmp_drop(&z);
+	bk_drop(&z);
 	if (z.pre.v)
 		kgenome_diag_wrapper_walk_release(c->wk, z.pre.v, (size_t)z.pre.cap * sizeof *z.pre.v);
 	return ok;

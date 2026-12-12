@@ -156,7 +156,7 @@ UNIT_LIBS_tables_once := -Wl,--wrap=kgenome_elf_symbol_at
 UNIT_LIBS_step_order := -Wl,--wrap=sx_open_step -Wl,--wrap=kgenome_impsearch_make -Wl,--wrap=kgenome_diag_walk_new
 UNIT_LIBS_string_declare := -Wl,--wrap=sx_string_declare
 # walk_tables_demand makes the walk at DETECT, before the forms are answered (oc_diag_forms) and a diagnose is asked (E2b)
-UNIT_LIBS_walk_tables_demand := -Wl,--wrap=oc_diag_forms
+UNIT_LIBS_walk_tables_demand := -Wl,--wrap=oc_diag_forms -Wl,--wrap=oc_diag_tables_drop
 # reltab_one_owner counts every build of an ELF relocation table by wrapping the two builders (PIPE-6: the diagnose scan builds no CODE table of its own)
 UNIT_LIBS_reltab_one_owner := -Wl,--wrap=kgenome_elf_reloc_table -Wl,--wrap=kgenome_elf_reloc_table_led
 UNIT_LIBS_codemap_decode_once := -Wl,--wrap=kgenome_cell_decode

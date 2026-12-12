@@ -22,6 +22,7 @@
 #include "known_miss.h"
 
 #include "../lib/scf_img.h"
+#include "../lib/xref_sweep.h"
 
 static uint8_t img[1u << 16];
 
@@ -137,6 +138,8 @@ static void run_tests(void)
 
 /* ---- the whole analysis: the sweep is the tool's own ------------------------- */
 
+static struct kofscfind_xmap test_xmap(const struct kgenome_obj *g, const uint8_t *b, uint64_t n);
+
 static int find_run(uint64_t len, struct kofscfind *out)
 {
 	struct kof_obj_ctx ctx;
@@ -156,11 +159,25 @@ static int find_run(uint64_t len, struct kofscfind *out)
 	CK(ok);
 	gobj = &(&ctx)->obj;
 	{
-		int r_ = kofscfind_find(gobj, img, len, out) == KGENOME_OK;
+		struct kofscfind_xmap xm = test_xmap(gobj, img, len);
+		int r_ = kofscfind_find(gobj, img, len, &xm, out) == KGENOME_OK;
 
+		kofscfind_xmap_free(&xm);
 		view_rel(&ctx, view);
 		return r_;
 	}
+}
+
+/* The map the engine's walk would have fed the examiner (kofscfind_xmap): this test has no scan, so it is made by one linear decode (tests/lib/xref_sweep.h). */
+static struct kofscfind_xmap test_xmap(const struct kgenome_obj *g, const uint8_t *b, uint64_t n)
+{
+	struct kofscfind_xmap xm;
+	enum kgenome_status st;
+
+	memset(&xm, 0, sizeof xm);
+	st = xs_build(g, kof_buf_make(b, n), NULL, &xm.map);
+	xm.cut = st != KGENOME_OK;
+	return xm;
 }
 
 static void find_tests(void)
@@ -311,8 +328,10 @@ static int try_find(const uint8_t *b, uint64_t len, struct kofscfind *out)
 	gobj = &(&ctx)->obj;
 	memset(out, 0xa5, sizeof *out);
 	{
-		int r_ = kofscfind_find(gobj, b, len, out) == KGENOME_OK;
+		struct kofscfind_xmap xm = test_xmap(gobj, b, len);
+		int r_ = kofscfind_find(gobj, b, len, &xm, out) == KGENOME_OK;
 
+		kofscfind_xmap_free(&xm);
 		view_rel(&ctx, view);
 		return r_;
 	}
@@ -462,6 +481,7 @@ static uint32_t list_img(uint64_t n, uint64_t pay_va, uint64_t pay_len, struct k
 {
 	struct kgenome_obj gobj;
 	struct kofscfind_list_in in;
+	struct kofscfind_xmap xm;
 
 	CK(parse_img(img, n, &gobj) != NULL);
 	memset(&in, 0, sizeof in);
@@ -471,7 +491,10 @@ static uint32_t list_img(uint64_t n, uint64_t pay_va, uint64_t pay_len, struct k
 	in.payload_len = pay_len;
 	in.out = lrows;
 	in.cap = KOFSCFIND_ROWS_MAX;
+	xm = test_xmap(&gobj, img, n);
+	in.xmap = &xm;
 	(void)kofscfind_list(&in, rs);
+	kofscfind_xmap_free(&xm);
 	return rs->n;
 }
 

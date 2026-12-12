@@ -264,7 +264,7 @@ static inline size_t kof_clip_get(char *out, size_t cap)
  *
  * _O_TEMPORARY: POSIX unlinks the name immediately and lets the open
  * descriptor keep the file alive, which is the trick the engine's own
- * kof_src_tmpfile documents. Windows refuses to delete a file that is open, so
+ * kof_scratch_file documents. Windows refuses to delete a file that is open, so
  * the unlink fails and the file is left behind - once per spilled object, for
  * the life of the machine. _O_TEMPORARY asks the system to delete it when the
  * last handle closes, which is the same guarantee arrived at from the other

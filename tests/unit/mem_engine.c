@@ -1,11 +1,9 @@
 /*
  * mem_engine - the memory work as the engine shows it, through kscan_bytes / kscan_path_mt.
  *
- *   LAZY VIEW        the normaliser takes its working buffer only when a view can result: an
- *                    object that cannot have one charges nothing (peak_norm 0) and one that can
- *                    charges the object and its two bitmaps, and the view it makes is the one
- *                    the findings of the parent say it should be.
- *   LEDGER           what the normaliser holds is charged and given back (resident is 0 when the
+ *   NO VIEW          an executable is scanned as itself: no whole-object copy is made, and what the scan holds
+ *                    is given back (resident is 0 when the object ends).
+ *   LEDGER           what the scan holds is charged and given back (resident is 0 when the
  *                    scan ends), peak_resident covers it, and against a REAL measurement - the
  *                    high-water mark of a child process that scanned a 24 MB object - the
  *                    ledger's peak is within a factor of two (it was 3.6 times short).
@@ -49,16 +47,14 @@ static void lazy_view(void)
 	kof_scanner *sc = kscan_new(e2e_eng);
 	struct e2e r;
 	uint64_t len;
-	const struct kof_stats *st;
-	unsigned i, has_view = 0;
+	unsigned i, has_view;
 
 	CK(sc != NULL);
+	/* NO WHOLE-OBJECT VIEW (owner 2026-12-09): an executable is scanned as itself, whether or not it holds something a normaliser would have rewritten, and what the scan holds is given back. */
 	len = mf_noview_elf(img, sizeof img, code);
 	r = run_with(sc, img, len, 256u << 20);
-	st = kscan_stats(sc);
 	CK(r.n >= 1);
-	CK(st->peak_norm == 0);                         /* no view possible: nothing was taken */
-	for (i = 0; i < r.n; i++)
+	for (has_view = 0, i = 0; i < r.n; i++)
 		has_view |= r.o[i].level == KOF_LEVEL_NORMALIZE;
 	CK(!has_view);
 	kscan_trim(sc, KSCAN_TRIM_CACHES);
@@ -66,20 +62,12 @@ static void lazy_view(void)
 
 	len = mf_view_elf(img, sizeof img, code);
 	r = run_with(sc, img, len, 256u << 20);
-	st = kscan_stats(sc);
-	CK(r.n >= 2);
-	CK(st->peak_norm >= len);                       /* the object's size ... */
-	CK(st->peak_norm <= len + len / 4u + 16u);      /* ... and a bitmap each for keep and drop */
-	CK(st->peak_resident >= st->peak_norm);
+	CK(r.n >= 1);
+	for (has_view = 0, i = 0; i < r.n; i++)
+		has_view |= r.o[i].level == KOF_LEVEL_NORMALIZE;
+	CK(!has_view);
 	kscan_trim(sc, KSCAN_TRIM_CACHES);              /* the last object's analysis is held until here */
 	CK(sc->ledger.resident == 0);                   /* all of it given back */
-	has_view = 0;
-	for (i = 1; i < r.n; i++)
-		if (r.o[i].level == KOF_LEVEL_NORMALIZE) {
-			has_view = 1;
-			CK(e2e_verdict_is(&r.o[i], "Dropper") == e2e_verdict_is(&r.o[0], "Dropper"));
-		}
-	CK(has_view);
 	kscan_free(sc);
 }
 
@@ -136,8 +124,8 @@ static void ledger_vs_real(void)
 	}
 	printf("    real high-water rise %.1f MB, ledger peak_resident %.1f MB\n",
 	       (double)rec[0] / 1048576.0, (double)rec[1] / 1048576.0);
-	/* the working buffer (24 MB) plus the view's copy in the sink is what really rose */
-	CK(rec[1] * 2u >= rec[0]);
+	/* 2026-12-10: the whole-object view (a second 24 MB copy) is gone, so what rose is the scanner's own fixed cost and the ledger holds what the object needs; the object is not copied, so the real rise may exceed the ledger by that fixed cost and no more */
+	CK(rec[0] <= rec[1] + (16u << 20));
 	CK(rec[1] <= rec[0] * 2u + (8u << 20));
 }
 
@@ -184,7 +172,7 @@ static void allowances(void)
 			CK(s.incomplete == 0);
 		}
 	}
-	/* an allowance too small for the object says so: the 24 MB view cannot be held in 8 MiB */
+	/* 2026-12-10: the 24 MB object is scanned from the bytes it was given and no view is made of it, so 8 MiB is enough and nothing is cut. */
 	{
 		kof_scanner *sc = kscan_new(e2e_eng);
 		struct e2e r;
@@ -194,8 +182,6 @@ static void allowances(void)
 		(void)k;
 		r = run_with(sc, big, 24u << 20, 8u << 20);
 		mf_sig_of(&r, &s);
-		CK(s.incomplete > 0);
-		CK(kscan_stats(sc)->limit_hits > 0);
 		kscan_free(sc);
 	}
 }

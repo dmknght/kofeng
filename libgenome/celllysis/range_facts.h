@@ -6,8 +6,8 @@
  * instructions of the object's architecture and whether one of them is a system call, how random it is, and what shape its
  * bytes have. Any caller can use it (the engine, a diagnose, a tool); it knows nothing about who asks or why.
  *
- *   kgenome_range_xref_build   the reference map of the object's OWN code, built once for any number of ranges. It is the
- *                              xref sweep of celllysis/xref.h fed by the one decoder (kgenome_cell_decode): no second walk.
+ *   kgenome_xref_startups      names the object's start points to a reference map (celllysis/xref.h) the CALLER fed: the map is made from the walk's
+ *                              one decode (the engine pushes it: kof_scan_option.on_insn) and this library makes no sweep of its own.
  *   kgenome_range_facts        the facts of one range, read from the map and the bytes.
  *
  * ADDRESSES. `va` is the address instructions name the range by: an ELF's virtual address, a PE's image base plus RVA.
@@ -17,11 +17,10 @@
  *   - budget.max_steps (zero: KGENOME_RANGE_BYTES) is the most bytes of the RANGE read for entropy, decode and shape. A longer
  *     range is judged by its first bytes, `analysed` says how many, and the status is TRUNCATED (the default bound) or
  *     OVER_BUDGET (the caller's own).
- *   - budget.max_steps for kgenome_range_xref_build is the most bytes of code swept (zero: KGENOME_XREF_MAX); more code is
- *     TRUNCATED and the map is partial. The map itself keeps 512 distinct addresses (celllysis/xref.h): when it is full the
- *     refs of a range are "none SEEN", not "none".
+ *   - the map keeps 512 distinct addresses (celllysis/xref.h): when it is full the refs of a range are "none SEEN", not "none". A map
+ *     the caller knows saw less than all the code (its walk was cut) is given with a status that is not OK (rq.xref_status).
  *   - the data-pointer count reads at most KGENOME_RANGE_PTR_SCAN bytes of the object's non-executable image bytes.
- * Architectures: the reference sweep tracks x86 and x86-64 instructions only (any other answers UNSUPPORTED and no map; the
+ * Architectures: the reference map tracks x86 and x86-64 instructions only (a caller gives no map for another one, and the
  * facts then say refs are unknown); decode runs for the architectures kgenome_cell_decode has a decoder for (x86, x86-64,
  * ARM, AArch64, MIPS), `decodes` is 0 for the rest.
  *
@@ -66,8 +65,8 @@ struct kgenome_range_req {
 	uint64_t                       off;      /* the range: file offset ... */
 	uint64_t                       size;     /* ... and length */
 	uint64_t                       va;       /* the address instructions name it by (see above) */
-	struct kgenome_xref           *xref;     /* from kgenome_range_xref_build; NULL: references are not asked */
-	enum kgenome_status            xref_status;   /* that build's status, so a cut map says "partial" */
+	struct kgenome_xref           *xref;     /* the caller's map (fed from the walk); NULL: references are not asked */
+	enum kgenome_status            xref_status;   /* the map's status (OK, or why it saw less), so a cut map says "partial" */
 	const struct kgenome_budget   *budget;   /* NULL: the defaults */
 };
 
@@ -89,12 +88,10 @@ struct kgenome_range_facts {
 };
 
 /*
- * Build the reference map of the object's own code. Returns KGENOME_OK, TRUNCATED/OVER_BUDGET (more code than the bound, or
- * the map full: partial), UNSUPPORTED (an architecture the sweep does not track: *out is NULL), BAD_INPUT (not a parsed ELF
- * or PE) or NOMEM. The caller frees a non-NULL map with kgenome_xref_free.
+ * Name the start points of the object (the entry, DT_INIT and the init and fini arrays, every executable section that is not .text; a PE's entry and TLS
+ * callbacks) to `map`, which the caller made and fed. No effect on an object that is not a parsed ELF or PE, or with no map.
  */
-enum kgenome_status kgenome_range_xref_build(const struct kgenome_obj *obj, kof_buf file, const struct kgenome_budget *budget,
-					     struct kgenome_xref **out);
+void kgenome_xref_startups(const struct kgenome_obj *obj, kof_buf file, struct kgenome_xref *map);
 
 /* The facts of one range. `*f` is written whole. BAD_INPUT for a range outside the file; otherwise OK, or the cut status. */
 enum kgenome_status kgenome_range_facts(const struct kgenome_range_req *rq, struct kgenome_range_facts *f);

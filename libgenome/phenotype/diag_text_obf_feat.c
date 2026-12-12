@@ -32,6 +32,7 @@
 
 #include "diag_text_private.h"
 #include "diag_text_obf_private.h"
+#include <kofdebug.h>
 
 #define K_STR   KGENOME_DIAG_TEXT_OBF_K_STR
 #define K_NUM   KGENOME_DIAG_TEXT_OBF_K_NUM
@@ -401,11 +402,11 @@ static int switch_cases(const struct unit *U, struct nm_tab *T, struct kgenome_l
 	if (!any)
 		return 1;
 	/* levels run from -n to n: index level + n + 1 (a slot either side to spare) */
-	need = (uint64_t)(n + 1u) * sizeof *B + 2u * (2ull * n + 3u) * sizeof *near + 2ull * n * sizeof *snap0;
+	need = ((uint64_t)n + 1u) * sizeof *B + 2u * (2ull * n + 3u) * sizeof *near + 2ull * n * sizeof *snap0;
 	if (!kgenome_ledger_charge(led, need))
 		return 0;
 	*charged += need;
-	B = malloc((size_t)(n + 1u) * sizeof *B);
+	B = malloc(((size_t)n + 1u) * sizeof *B);
 	near = malloc((size_t)(2u * n + 3u) * sizeof *near);
 	ahead = calloc((size_t)(2u * n + 3u), sizeof *ahead);
 	snap0 = malloc((size_t)(n ? n : 1u) * sizeof *snap0);
@@ -465,12 +466,12 @@ static int sh_cases(const struct unit *U, struct nm_tab *T, struct kgenome_ledge
 			any = 1;
 	if (!any)
 		return 1;
-	need = 2ull * (n + 1u) * sizeof *Q;
+	need = 2ull * ((uint64_t)n + 1u) * sizeof *Q;
 	if (!kgenome_ledger_charge(led, need))
 		return 0;
 	*charged += need;
-	Q = malloc((size_t)(n + 1u) * sizeof *Q);
-	esac = malloc((size_t)(n + 1u) * sizeof *esac);
+	Q = malloc(((size_t)n + 1u) * sizeof *Q);
+	esac = malloc(((size_t)n + 1u) * sizeof *esac);
 	if (!Q || !esac) {
 		free(Q);
 		free(esac);
@@ -808,7 +809,7 @@ enum kgenome_status kgenome_diag_text_obf_features(const struct kgenome_diag_tex
 	for (T.cap = 16u; T.cap < 2u * (nid + 1u); T.cap *= 2u)
 		;
 	if (!kgenome_ledger_charge(x->led, (uint64_t)T.cap * sizeof *T.e))
-		return KGENOME_OVER_BUDGET;
+		return (KOF_TRACE("[cut] %s:%d obfuscation features: the state table of %u slots is refused by the ledger\n", __FILE__, __LINE__, (unsigned)T.cap), KGENOME_OVER_BUDGET);
 	charged += (uint64_t)T.cap * sizeof *T.e;
 	T.e = calloc(T.cap, sizeof *T.e);
 	if (!T.e) {
@@ -819,7 +820,7 @@ enum kgenome_status kgenome_diag_text_obf_features(const struct kgenome_diag_tex
 	r1 = switch_cases(&U, &T, x->led, &charged);
 	r2 = U.lang == L_SH ? sh_cases(&U, &T, x->led, &charged) : 1;
 	if (r1 == 0 || r2 == 0)
-		st = KGENOME_OVER_BUDGET;
+		st = (KOF_TRACE("[cut] %s:%d obfuscation features: the switch/case tables were refused by the ledger (%d, %d)\n", __FILE__, __LINE__, r1, r2), KGENOME_OVER_BUDGET);
 	else if (r1 < 0 || r2 < 0)
 		st = KGENOME_NOMEM;
 	for (i = 0; i < T.cap; i++)

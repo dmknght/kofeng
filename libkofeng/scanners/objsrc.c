@@ -950,10 +950,6 @@ void kof_src_declare_syms(struct kof_objsrc *s, uint8_t **take, uint32_t n)
 {
 	if (!s || !take || !*take || !n)
 		return;
-	/* KNOWN DEFECT SYMS-COPIES (2026-12-02, R) [sev M]: (the st_serve copy was removed 2026-12-06, P4-SYMBOL) a view's symbol block is a copy of its parent's: the scanner's sc->syms.buf (kept, reused per object) is written again into sc->pend.syms (pe_norm_syms whole, elf_norm_syms filtered) and taken by this source.
-	 * Root cause: no object owns "its symbols": the block is scratch, rebuilt for the next object before the view is scanned; scripts name theirs through kof_syms_build_grow_script into the same sc->syms.buf.
-	 * Trigger: a normalised view of anything with a symbol block. Effect: one copy per view (M fix_pipe work/psym run_cnt: pe corpus 637 views 11.5 MB, s164 91 views 34.8 MB). Reproducer: tests/unit/syms_in_place.c (the view carries its parent's block whole).
-	 * Fix: owner decision, TODO(owner-decided) at pe_norm_syms and elf_norm_syms (options B, C); the ELF filtered block is a copy the KSYM layout requires. */
 	free(s->syms);
 	s->syms = src_take((void **)take, n);
 	s->n_syms = n;
@@ -1117,6 +1113,38 @@ int kof_src_rebytes(struct kof_objsrc *s, uint8_t *bytes, uint64_t len)
 	return 1;
 }
 
+/*
+ * THE SAME BYTES, ROOM FOR MORE: the writable block of a source that owns one alone, grown to `len`.
+ *
+ * Answered only when nothing else can be looking at the bytes or at the account they came from: a heap block
+ * this source made (`p` is it, no map, no parent), engine-produced and charged (`produced == n`, `on_free`
+ * set: the owner gives back what `produced` says, so growing it grows what is given back), and no other
+ * reference (a window of it, a walk stack holding it, a product: refs == 1), because a realloc moves the
+ * block. Anything else answers NULL and the caller builds a new buffer, as it did before this existed.
+ * `len` below the length is refused; equal answers the block as it is (a patch inside it needs no copy).
+ * The bytes from the old length to `len` are NOT cleared: the caller writes all of them. The CHARGE for
+ * `len - n` is the caller's, taken before the call: it is the scan's ledger, which this unit does not see.
+ * A failed realloc leaves the block as it was and answers NULL.
+ */
+uint8_t *kof_src_grow(struct kof_objsrc *s, uint64_t len)
+{
+	uint8_t *t;
+
+	if (!s || !s->heap || s->p != s->heap || s->map || s->parent || s->refs != 1 || !s->on_free ||
+	    s->produced != s->n || len < s->n || len > (uint64_t)SIZE_MAX)
+		return NULL;
+	if (len == s->n)
+		return s->heap;
+	t = realloc(s->heap, (size_t)len);
+	if (!t)
+		return NULL;
+	s->heap = t;
+	s->p = t;
+	s->n = len;
+	s->produced = len;
+	return t;
+}
+
 kof_buf kof_src_buf(const struct kof_objsrc *s)
 {
 	return s ? kof_buf_make(s->p, s->n) : kof_buf_make(NULL, 0);
@@ -1130,129 +1158,3 @@ void kof_src_on_free(struct kof_objsrc *s, void (*fn)(void *, uint64_t), void *u
 	}
 }
 
-static int kof_src_tmpfile_in(char *dir_out, size_t dir_cap, const char *first);
-
-/*
- * The first directory in the list above that a file can actually be made in.
- *
- * Answered by trying rather than by testing permissions: a directory that
- * stat says is writable can still refuse - a full filesystem, a read-only
- * mount, a container with no /tmp - and the only test that does not lie is
- * the one the caller was going to do anyway.
- */
-const char *kof_src_tmpdir(void)
-{
-	/* One answer per THREAD, not per process: a buffer shared by two threads that make their first spill file
-	 * together was written by both and read half-written (R1b). The cost is one probe per thread, the same
-	 * probe the first caller paid; the returned path stays valid for the life of the calling thread. */
-	static _Thread_local char kept[4096];
-	int fd;
-
-	if (kept[0])
-		return kept;
-	fd = kof_src_tmpfile_in(kept, sizeof kept, NULL);
-	if (fd < 0) {
-		kept[0] = 0;
-		return NULL;
-	}
-	close(fd);
-	return kept[0] ? kept : NULL;
-}
-
-int kof_src_tmpfile(void)
-{
-	return kof_src_tmpfile_in(NULL, 0, NULL);
-}
-
-/* The same, in the host's own directory when it named one and one can be made there;
- * the platform's otherwise (kof_scan_option.scratch_dir). */
-int kof_src_tmpfile_at(const char *dir)
-{
-	return kof_src_tmpfile_in(NULL, 0, dir);
-}
-
-static int kof_src_tmpfile_in(char *dir_out, size_t dir_cap, const char *first)
-{
-	/*
-	 * THE PLATFORM IS ASKED, NOT THE ENVIRONMENT.
-	 *
-	 * This read TMPDIR, TEMP and TMP, and that was wrong for an embedded
-	 * engine: where the host process writes is the host's decision, and
-	 * lifting it out of that process's environment made a variable set for
-	 * something else into engine policy. kof_tmpdir asks the platform -
-	 * GetTempPathA on Windows, the standard's P_tmpdir elsewhere - and the
-	 * conventional second place stays as a fallback below.
-	 */
-#ifdef _WIN32
-	static const char *const dirs[] = { NULL, "." };
-#else
-	static const char *const dirs[] = { NULL, "/var/tmp" };
-#endif
-	const char *env = kof_tmpdir();
-	uint32_t i;
-
-	/* `first`, when the host named one, before the platform's list. */
-	for (i = 0; i < 1u + sizeof dirs / sizeof dirs[0]; i++) {
-		const char *d = i == 0 ? first : dirs[i - 1u] ? dirs[i - 1u] : env;
-
-		char path[4096];
-		int fd;
-
-		if (!d || !*d)
-			continue;
-#ifdef O_TMPFILE
-		/* No directory entry is ever created, so there is nothing to
-		 * traverse to, nothing to race, and nothing to clean up. */
-		fd = open(d, O_TMPFILE | O_RDWR | O_EXCL, 0600);
-		if (fd >= 0) {
-			KOF_TRACE("[src] tmpfile: O_TMPFILE made in %s\n", d);
-			if (dir_out)
-				snprintf(dir_out, dir_cap, "%s", d);
-			return fd;
-		}
-#endif
-		/* Same property one syscall later: the name exists only between
-		 * these two calls, and never holds anything. */
-		if ((size_t)snprintf(path, sizeof path, "%s%ckofXXXXXX", d,
-				     KOF_PATH_SEP) >= sizeof path)
-			continue;
-#ifdef _WIN32
-		/*
-		 * TWO DIFFERENCES, BOTH SILENT IF IGNORED.
-		 *
-		 * Windows refuses to delete a file that is open, so the unlink
-		 * below cannot be used to make the file anonymous: it fails,
-		 * and every object this engine spills is left on disk. The
-		 * _O_TEMPORARY flag reaches the same guarantee from the other
-		 * end - the system deletes it when the last handle closes.
-		 *
-		 * And the CRT opens in TEXT mode by default, which turns every
-		 * 0x0A written into 0x0D 0x0A. What is spilled here is a
-		 * decompressed object - arbitrary bytes - so text mode does not
-		 * add characters to a document, it shifts everything after the
-		 * first newline and the scan reads back a file that is not the
-		 * one produced.
-		 */
-		if (!_mktemp(path))
-			continue;
-		fd = _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY |
-				 _O_TEMPORARY, _S_IREAD | _S_IWRITE);
-		if (fd >= 0) {
-			if (dir_out)
-				snprintf(dir_out, dir_cap, "%s", d);
-			return fd;
-		}
-#else
-		fd = mkstemp(path);
-		if (fd >= 0) {
-			unlink(path);
-			KOF_TRACE("[src] tmpfile: mkstemp made in %s, unlinked at once\n", d);
-			if (dir_out)
-				snprintf(dir_out, dir_cap, "%s", d);
-			return fd;
-		}
-#endif
-	}
-	KOF_TRACE("[src] tmpfile: no directory of the list could make one\n");
-	return -1;
-}

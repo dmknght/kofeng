@@ -10,6 +10,7 @@
 #include "image_addr.h"
 #include "elf_image.h"
 #include "pe_image.h"
+#include <kofdebug.h>
 
 /* The word size and byte order the host stores its pointers in. */
 static unsigned host_words(const struct kgenome_obj *obj, int *be)
@@ -221,6 +222,7 @@ static int envelope(const struct kgenome_embed_req *rq, uint64_t *lo, uint64_t *
 static int put(const struct kgenome_embed_req *rq, struct kgenome_embed_res *res, uint64_t off)
 {
 	if (!rq->emit(rq->user, off)) {
+		KOF_TRACE("[cut] %s:%d embedded candidates: the caller takes no more (at %llu): the list is partial\n", __FILE__, __LINE__, (unsigned long long)off);
 		res->status = KGENOME_TRUNCATED;
 		return 0;
 	}
@@ -278,8 +280,10 @@ void kgenome_image_embed_starts(const struct kgenome_embed_req *rq, struct kgeno
 		if (!rq->obj->tables) {
 			res->status = KGENOME_BAD_INPUT;
 		} else if (rs) {
-			if (kgenome_elf_symrecs_cut(rs))
-				res->status = KGENOME_TRUNCATED;       /* the .dynsym cap (elf_image.h), or the records refused: the OBJECT symbols after it are not candidates, said */
+			if (kgenome_elf_symrecs_cut(rs)) {
+				KOF_TRACE("[cut] %s:%d embedded candidates: the .dynsym records were cut (cap or refusal): the object symbols after it are not candidates\n", __FILE__, __LINE__);
+				res->status = KGENOME_TRUNCATED;
+			}       /* the .dynsym cap (elf_image.h), or the records refused: the OBJECT symbols after it are not candidates, said */
 			for (w = 0; w < rs->nv; w++) {
 				const struct kgenome_elf_symbol s = rs->v[w];
 				uint64_t off;

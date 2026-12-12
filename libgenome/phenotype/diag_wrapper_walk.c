@@ -11,6 +11,9 @@
 
 /* ---- pass A: call targets and syscall sites -------------------------------- */
 
+/* KNOWN DEFECT AUD-PUSH-UNCHARGED (2026-12-10, R) [sev M]: the walk's call-target and kernel-entry tables (`tgt`, `site`) grow through a plain realloc: not charged to the walk's ledger (kgenome_diag_wrapper_walk_alloc does that for its other tables) and a refusal is a 0 with no status.
+ * Trigger: an object with very many direct-call targets. Effect: memory outside the ledger and the cap; a refused push makes the walk NOMEM through its callers without saying which table.
+ * Reproducer: none. Fix: grow through kgenome_diag_wrapper_walk_alloc / _resize like the descent's tables, and say OVER_BUDGET or NOMEM. */
 int kgenome_diag_wrapper_push_u64(uint64_t **v, uint32_t *n, uint32_t *cap, uint64_t x)
 {
 	if (*n == *cap) {
@@ -267,6 +270,8 @@ unsigned kgenome_diag_wrapper_trace_pack(uint8_t *rec, const struct kgenome_cell
 
 /* Store one packed record (its offset `at`, length `len` and address delta, which the record carries when it is the first of an index stride or out of
  * step with the one before) at the end of segment `seg`'s records, in address order. A record packed standalone (every field written) may be stored anywhere. */
+/* KNOWN DEFECT AUD-TRACE-STRIDE (2026-12-10, R) [sev L]: the first record of every index stride says its offset (4 bytes) and its delta (8) though the index entry holds the same offset and `ds` (reach.c) the same delta: a value carried twice, 12 bytes of every 16 records, and the delta again wherever it changes.
+ * Trigger: any trace. Effect: size and a second source for a fact (CLAUDE.md 3). Reproducer: trace_lower reads HAS_AT / HAS_DELTA at the stride start. Fix: the index entry gives the offset, a span table in the walk the delta, readers seek with both; HAS_AT stays for gaps. */
 void kgenome_diag_wrapper_trace_store(struct kgenome_diag_wrapper_ctx *c, unsigned seg, const uint8_t *rec, uint64_t at, unsigned len, uint64_t delta)
 {
 	struct kgenome_diag_wrapper_seg *g = &c->wk->tseg[seg];
@@ -311,7 +316,8 @@ void kgenome_diag_wrapper_trace_store(struct kgenome_diag_wrapper_ctx *c, unsign
 	}
 as_is:
 	if (c->wk->n_tr + rec[0] > c->wk->cap_tr) {
-		size_t nc = c->wk->cap_tr ? (size_t)c->wk->cap_tr * 2u : c->tr_need && c->tr_need <= UINT32_MAX ? (size_t)c->tr_need : 1u << 16;
+		/* an eighth more each time (a doubling held up to twice what it kept, and was shrunk after: the peak was the doubled size) */
+		size_t nc = c->wk->cap_tr ? (size_t)c->wk->cap_tr + (c->wk->cap_tr >> 3) + (1u << 12) : 1u << 16;
 		uint8_t *nt;
 
 		/* the caller's cap bounds the trace it KEEPS; while routes registered with the walk read it in the making (S4) only the walk's own bound and the
@@ -330,6 +336,7 @@ as_is:
 		if (c->wk->n_tr + rec[0] > nc ||
 		    !wtrace_charge(c->wk, nc - c->wk->cap_tr) ||
 		    !(nt = realloc(c->wk->tr, nc))) {
+			KOF_TRACE("[cap] %s:%d trace of %llu bytes cannot grow to %llu (record %u, ledger or memory refused): no trace, the readers decode\n", __FILE__, __LINE__, (unsigned long long)c->wk->n_tr, (unsigned long long)nc, (unsigned)rec[0]);
 			c->wk->capped = 1;
 			trace_give_up(g);
 			return;
@@ -704,6 +711,7 @@ static void walk_evict(void *user)
 
 	if (!wk->busy && (wk->tr || wk->ix)) {
 		kgenome_diag_wrapper_walk_drop_trace(wk);
+		KOF_TRACE("[cap] %s:%d the walk's ledger evicted the trace (a cache): the readers decode again\n", __FILE__, __LINE__);
 		wk->capped = 1;         /* said: the readers decode again */
 	}
 }
@@ -801,6 +809,10 @@ int kgenome_diag_walkable(const struct kgenome_obj *obj)
 
 		return e && e->valid;
 	}
+	/* KNOWN DEFECT AUD-WALK-DISPATCH (2026-12-10, R) [sev M]: the walk is chosen by a gate (ELF valid; PE valid AND x86/x64; payload), not by a table of (format, arch) -> strategy.
+	 * Trigger: a PE of another arch (ARM64, 0xaa64). Effect: no walk of the scan, and each function unit walks it as a payload (AUD-SIGN-OWNWALK, cfgsign.c: 4 walks, ledger 0, rss 65 MB on System32_combase.dll).
+	 * Reproducer: break sign_one on System32_combase.dll (ARM64 PE). Fix: one table (format, arch) -> {seed source, map, byte order, disasm rules}; the PE routes that read the trace with x86 rules (imports, API hashes, lineage import slots) take the arch's rules from it.
+	 * Owner 2026-12-10: dispatch on arch AND format; the disasm and its semantics are what bound it. */
 	if (obj->format == KGENOME_FMT_PE) {
 		/* A PE is walked as x86 / x64 only: every PE route (imports, API hashes, the lineage's import slots) reads the trace with x86 rules; an ARM64 PE
 		 * has no sample in the corpora to measure a lifted gate on (fntab_pe_select.c) */

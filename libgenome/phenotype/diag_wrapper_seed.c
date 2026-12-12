@@ -7,6 +7,7 @@
 #include "diag_wrapper_private.h"
 #include "fntab_build_private.h"
 #include <genotype/image/image_addr.h>
+#include <kofdebug.h>
 
 /* ---- the seeds the loader's tables give ---- */
 
@@ -401,6 +402,8 @@ static void sd_reloc_targets(struct kgenome_diag_wrapper_seed_req *x)
 				reloc_seed(x, &own->v[i]);
 	(void)kgenome_elf_reloc_table_led(kof_buf_make(x->c->base, x->c->size), x->e,
 					  (own ? 0u : KGENOME_ELF_RELOC_CODE) | KGENOME_ELF_RELOC_DATA | KGENOME_ELF_RELOC_LOADED, &t, x->c->wk->lg);
+	if (t.status == KGENOME_NOMEM || t.status == KGENOME_OVER_BUDGET)
+		KOF_TRACE("[cut] %s:%d seeds: the relocation table was refused (%s): the walk is cut\n", __FILE__, __LINE__, kgenome_status_name(t.status));
 	x->sd->nomem |= t.status == KGENOME_NOMEM;
 	x->sd->over |= t.status == KGENOME_OVER_BUDGET;        /* (refused by the ledger: the walk says it was cut) */
 	for (i = 0; i < t.n; i++)
@@ -435,6 +438,9 @@ struct seed_row {
 	seed_strategy fn[SEED_ROW_MAX];                 /* in order; NULL ends the row */
 };
 
+/* THE SEEDS ARE NOT ONLY entry AND main, ON PURPOSE (measured 2026-12-10, tried and rejected): SEED_LINKED also seeds every loaded word and RELATIVE relocation that names code, the exports, the entry and main.
+ * With { sd_main_find, sd_entry, sd_main } alone (direct calls from main) kofexaminer --blocks lists 857 units on /usr/bin/gdb against 21461 and 4378 on python3.14 against 13256 (aarch64, release); RSS fell 92 to 19 MB and 54 to 37 MB,
+ * because the functions a C++ vtable, a callback table or a signal handler reaches are no longer read. gdb seeds: 45702, 45674 of them POINTER, 27 dynsym, 1 entry. Do not cut the row to save memory: the memory is the cost of the coverage (see AUD-WALK-WHOLE). */
 #define SEED_LINKED { sd_main_find, sd_dyn_relative, sd_load_words, sd_exports, sd_entry, sd_main }
 #define SEED_Q      (KGENOME_CFG_OBJ_Q_CODEPTR | KGENOME_CFG_OBJ_Q_SWITCH)
 static const struct seed_row seed_rows[KGENOME_ELF_K_COUNT] = {
