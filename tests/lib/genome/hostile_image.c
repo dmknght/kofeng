@@ -37,6 +37,7 @@
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
 #include "../../tabs_hold.h"
+#include "../../regions_lib.h"
 
 #define CAP 8192u
 
@@ -217,9 +218,9 @@ static void walk_elf(const uint8_t *p, size_t n, const struct kgenome_elf_info *
 			bad("true_find_object span beyond the object", n);
 	if (tall.n > KGENOME_TRUE_MAX_SPANS_ALL)
 		bad("true_all n past its array", n);
-	(void)kgenome_true_touches(&tall, 0, n);
-	(void)kgenome_true_touches(&tall, UINT64_MAX, 2);
-	(void)kgenome_true_has_addr(e, &tall, 0x400000, 4);
+	(void)t_true_touches(&tall, 0, n);
+	(void)t_true_touches(&tall, UINT64_MAX, 2);
+	(void)t_true_has_addr(e, &tall, 0x400000, 4);
 
 	kgenome_funcs_build(KGENOME_FMT_ELF, p, n, e, tabs_hold(e, p, n), &fs);
 	funcs_check(&fs, n, "function extent beyond the object");

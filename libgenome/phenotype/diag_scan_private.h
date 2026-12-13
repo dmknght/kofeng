@@ -33,6 +33,14 @@ static inline int kgenome_diag_fixed_arch(const struct kgenome_obj *obj)
 	return obj->arch == KGENOME_ARCH_ARM || obj->arch == KGENOME_ARCH_ARM64;
 }
 
+/* A PE of a machine the walk reads (kgenome_pe_walk_machine: ARM64 too) whose DIAGNOSE routes (syscall, import symbols) still read the trace with x86 rules or Linux
+ * syscall numbers: those routes are for x86 / x64 PE only. 1 for a PE of another machine; the routes say UNSUPPORTED and the walk's own product does not run them
+ * (2026-12-13, (format, arch) dispatch). An ELF of the same arch is not this: its syscall route is the fixed-arch one above. */
+static inline int kgenome_diag_pe_foreign(const struct kgenome_obj *obj)
+{
+	return obj->format == KGENOME_FMT_PE && obj->arch != KGENOME_ARCH_X86 && obj->arch != KGENOME_ARCH_X86_64;
+}
+
 /* ---- what one part offers another ---- */
 
 int kgenome_diag_arg_regs(const struct kgenome_obj *obj, const uint8_t **out);

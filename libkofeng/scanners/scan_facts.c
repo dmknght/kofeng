@@ -696,8 +696,18 @@ void sx_lib_facts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 	if (sc->obj.latch[KOF_OL_LIB])
 		return;
 	sc->obj.latch[KOF_OL_LIB] = 1;
-	sc->cur.lib.n = 0;
-	sc->cur.lib_ok = 0;
+	/* THE OBJECT'S MAP IS MADE HERE, over the bytes in hand, and the library is DECLARED into it (celllysis/regions.h). Nothing keeps a span list after this:
+	 * every reader asks the map. It is in sc->obj, wiped for each object, and not in sc->cur, which was not (a reader that ran first read the last object's). */
+	{
+		struct kgenome_regions_cfg rc;
+
+		memset(&rc, 0, sizeof rc);
+		rc.size = buf.n;
+		rc.led = oc_obj_led(sc);
+		kgenome_regions_free(&sc->obj.regions);
+		if (kgenome_regions_init(&sc->obj.regions, &rc) != KGENOME_OK)
+			return;
+	}
 	if (kof_src_level_of(sc->cur.src) == KOF_LEVEL_NORMALIZE) {
 		/*
 		 * A VIEW KNOWS WHERE ITS LIBRARY IS BECAUSE IT WAS TOLD.
@@ -719,21 +729,16 @@ void sx_lib_facts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		 */
 		uint32_t i;
 
-		for (i = 0; i < sc->cur.n_rgn &&
-			    sc->cur.lib.n < KGENOME_TRUE_MAX_SPANS_ALL; i++) {
+		for (i = 0; i < sc->cur.n_rgn; i++) {
 			if (!(sc->cur.rgn[i].mask &
 			      (KGENOME_SCAN_ELF_SLIB_CODE |
 			       KGENOME_SCAN_ELF_SLIB_DATA)))
 				continue;
 			if (!sc->cur.rgn[i].len)
 				continue;
-			sc->cur.lib.span[sc->cur.lib.n].off =
-				sc->cur.rgn[i].off;
-			sc->cur.lib.span[sc->cur.lib.n].len =
-				sc->cur.rgn[i].len;
-			sc->cur.lib.n++;
+			if (kgenome_regions_declare(&sc->obj.regions, sc->cur.rgn[i].off, sc->cur.rgn[i].len, KGENOME_REG_LIBGUESS, NULL) != KGENOME_OK)
+				OC_LIMIT(sc, "library regions of a view: refused by the ceiling or outside the view");
 		}
-		sc->cur.lib_ok = sc->cur.lib.n != 0;
 		return;
 	}
 	r = ctx ? sx_routine_of(ctx->format) : NULL;

@@ -149,27 +149,8 @@ struct kof_scan_cur {
 	uint8_t subtype;
 	uint8_t subfam;
 	uint8_t lang;
-	/*
-	 * WHICH BYTES OF THIS OBJECT ARE THE STATIC LIBRARY'S, WORKED OUT ONCE.
-	 *
-	 * At the top of scan_object, beside the parse that it needs and that
-	 * every reader of it would otherwise have to wait for anyway - so it is
-	 * a FACT ABOUT THE OBJECT, like its format or its regions, and not a
-	 * question each consumer asks for itself.
-	 *
-	 * It was the second kind. The normaliser worked it out to decide what
-	 * to leave out of the view, the block builder worked it out again to
-	 * decide which side of enum kgenome_mutation_side each block was on, and
-	 * a shape matcher (since removed) a third time - three walks of the same bytes, three
-	 * places for the answer to differ, and no way for a reader to see one
-	 * answer and know the others matched it.
-	 *
-	 * Empty for anything that is not an ELF, and for a VIEW, whose headers
-	 * describe the file its parent was: kgenome_true_find reads segment offsets,
-	 * and on a view they point at bytes that have moved.
-	 */
-	struct kgenome_true_all lib;
-	uint8_t lib_ok;
+	/* The static library's bytes of this object are the object's MAP (sc->obj.regions, scan_state_life.h): declared once by sx_lib_facts, asked by every reader.
+	 * They were a span list here (`lib`, `lib_ok`) in sc->cur, which is not wiped per object: a reader that ran before step 2 read the last object's. */
 };
 
 /*

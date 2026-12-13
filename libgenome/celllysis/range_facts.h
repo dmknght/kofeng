@@ -22,7 +22,7 @@
  *   - the data-pointer count reads at most KGENOME_RANGE_PTR_SCAN bytes of the object's non-executable image bytes.
  * Architectures: the reference map tracks x86 and x86-64 instructions only (a caller gives no map for another one, and the
  * facts then say refs are unknown); decode runs for the architectures kgenome_cell_decode has a decoder for (x86, x86-64,
- * ARM, AArch64, MIPS), `decodes` is 0 for the rest.
+ * ARM, AArch64, MIPS, PowerPC), `decodes` is 0 for the rest.
  *
  * On a damaged object: a range or an offset outside the file is BAD_INPUT with nothing computed; a size that runs past the
  * end is clipped to the file and counted in `analysed`.

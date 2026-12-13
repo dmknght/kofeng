@@ -120,6 +120,7 @@ const struct kof_scan_routine sx_routine_pe = {
 	.obj_kind = pe_obj_kind,
 	.tables = pe_tables,
 	.lib_facts = NULL,
+	.lib_code_probe = NULL,
 	.import_table = pe_import_table,
 	.impsearch_req = pe_impsearch_req,
 	.relocs = NULL,

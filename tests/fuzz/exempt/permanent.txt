@@ -24,3 +24,22 @@ kof_spill_dir_file	not byte-drivable: makes an unnamed file in a checked directo
 kof_spill_dir_space	not byte-drivable: asks the filesystem of a descriptor for its free space
 kof_spill_dir_close	takes no bytes: closes the directory handle and frees it
 kof_inspect_tables	reached only through kof_inspect_identify / kof_inspect_declare, which call it after every parse that succeeds; the kofexamine/inspect adapter drives both (fix_pipe package 8)
+kgenome_pe_walk_machine	takes no bytes: a total function of one 16-bit Machine value (three constants), no input to fuzz
+kgenome_regions_init	takes no bytes: a map of offsets and tags built by its producers; tests/lib/genome/regions.c drives every call against a byte oracle, with hostile offsets and a refusing allocator
+kgenome_regions_free	takes no bytes: a map of offsets and tags built by its producers; tests/lib/genome/regions.c drives every call against a byte oracle, with hostile offsets and a refusing allocator
+kgenome_regions_held	takes no bytes: a map of offsets and tags built by its producers; tests/lib/genome/regions.c drives every call against a byte oracle, with hostile offsets and a refusing allocator
+kgenome_regions_status	takes no bytes: a map of offsets and tags built by its producers; tests/lib/genome/regions.c drives every call against a byte oracle, with hostile offsets and a refusing allocator
+kgenome_regions_check	takes no bytes: a map of offsets and tags built by its producers; tests/lib/genome/regions.c drives every call against a byte oracle, with hostile offsets and a refusing allocator
+kgenome_regions_note	takes no bytes: folds a status into the map; tests/lib/genome/regions.c drives it
+kgenome_true_declare	takes spans, not bytes: the spans are what a producer found in the bytes (kgenome_true_find_*, fuzzed); tests/lib/genome/true_declare.c checks the map against a linear overlap oracle
+kgenome_regions_declare	takes no bytes: a map of offsets and states built by its producers; tests/lib/genome/regions.c drives every call against a byte oracle, with hostile offsets and a refusing allocator
+kgenome_regions_state	takes no bytes: a map of offsets and states built by its producers; tests/lib/genome/regions.c drives every call against a byte oracle, with hostile offsets and a refusing allocator
+kgenome_regions_has	takes no bytes: a map of offsets and states built by its producers; tests/lib/genome/regions.c checks it against an oracle
+kgenome_regions_has_lib	takes no bytes: the same question for either library evidence; tests/lib/genome/regions.c and true_declare.c
+kgenome_regions_peek	takes no bytes: a window over kgenome_regions_state; tests/lib/genome/regions.c (peek) checks it against the map
+kgenome_libcode_select	takes no bytes: a pure decision table over five facts the caller holds; tests/lib/genome/libcode.c checks every row
+kgenome_libcode_arg0	takes no bytes: a table from an architecture to its first argument register; tests/lib/genome/libcode.c
+kgenome_libcode_case_name	takes no bytes: a name for an enum value; tests/lib/genome/libcode.c
+kgenome_libcode_declare	reads the walk's block table, the entry and ONE straight run of the entry routine's first block through the cell space, declares into a map; tests/lib/genome/libcode.c builds hostile tables (an owner, a callee and a successor past the table, a ledger that refuses) and hostile entry bytes (garbage, a pointer into a block, no address map)
+kgenome_true_in_regions	takes an address and a size, not bytes: a total function of the ELF info and the map; tests/lib/genome/true_declare.c drives it
+kgenome_diag_walk_set_regions	takes no bytes: stores a pointer on the walk object; tests/lib/genome/t1_walk_gen drives the walk with a map

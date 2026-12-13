@@ -410,6 +410,8 @@ enum kgenome_status kgenome_cfg_gv_make(const struct kgenome_cfg_gv_req *req, st
  * what was read when the descent has read everything with calls still unanswered; it runs at most KGENOME_CFG_OBJ_PROOF_ROUNDS times (a DoS bound of
  * work), and past it every unanswered callee is resolved as returning (B_ASSUMED, the bound said by `n_round`). Neither changes what is decoded.
  */
+struct kgenome_regions;      /* regions.h */
+
 struct kgenome_cfg_obj_ext {
 	uint64_t off, len;                      /* file bytes [off, off + len) where an instruction may be */
 };
@@ -533,6 +535,7 @@ struct kgenome_cfg_obj_loose {
  * A heuristic of the start routine's layout (measured on glibc, musl, uClibc builds by the experiment mw.c): an invalid anchor enters everything.
  */
 #define KGENOME_CFG_OBJ_ANCHOR_DEPTH 3u
+#define KGENOME_CFG_OBJ_PROBE_INSN 4096u        /* the entry routine's flow, read in a library's bytes (see `regions`): a start routine is tens of instructions; a DoS bound, said when it fires */
 struct kgenome_cfg_obj_anchor {
 	uint64_t root;                          /* the start routine, a file offset; KGENOME_BROKEN: no anchor (a dynamic object) */
 	uint64_t floor;                         /* the entry point: an anchor is above it */
@@ -557,6 +560,14 @@ struct kgenome_cfg_obj_req {
 	struct kgenome_cfg_obj_anchor anchor;   /* root KGENOME_BROKEN (or zeroed with root 0 never a start routine: set it): no anchor */
 	kgenome_cfg_obj_insn_fn on_insn;        /* optional */
 	void *on_insn_user;
+	/* (appended 2026-12-13) THE OBJECT'S MAP OF DECIDED BYTES (regions.h), optional. IN: when it holds a KGENOME_REG_STATICLIB run, a target inside one is NOT ENTERED (the
+	 * refusal of a target above the anchor: n_beyond, and the map's share in `n_staticlib`; a call's target is still a leader), so the library is skipped from the first
+	 * place that names it and the anchor search does not run (one notion of a library, not two). The one exception is the entry routine: when it lies in such a run
+	 * and `entry` is set, its own flow is read with the gate open (KGENOME_CFG_OBJ_PROBE_INSN at most), because `main` is reached
+	 * only by a pointer it passes to the library's start function; the probe is said (lib_probe_insn, lib_probe_cut). OUT: when the build ends, every byte the descent
+	 * decoded is declared DECODED and every byte it tried and could not, FAILED. */
+	struct kgenome_regions *regions;
+	uint64_t entry;                         /* the object's entry point, a file offset; KGENOME_BROKEN: unknown. Read only with `regions` (the probe): a caller that hands a map sets it (a payload's entry is offset 0) */
 };
 
 struct kgenome_cfg_obj {
@@ -593,6 +604,11 @@ struct kgenome_cfg_obj {
 	 * (what was promoted stays: fntab_derive.c PROMOTE_PASSES) */
 	uint32_t fn_made, fn_over;
 	enum kgenome_status fn_status;
+	/* (appended 2026-12-13) targets refused because the request's map holds them as STATICLIB (a share of n_beyond); the entry routine's probe: instructions read in
+	 * the library's bytes, and 1 when its bound fired (the rest of that routine was not read) */
+	uint64_t n_staticlib;
+	uint64_t lib_probe_insn;
+	uint32_t lib_probe_cut;
 };
 
 /* Build the blocks. The result is zeroed first, so it is always safe to free. Returns out->status. */

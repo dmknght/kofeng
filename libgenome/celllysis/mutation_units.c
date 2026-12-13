@@ -136,9 +136,9 @@ static int fn_in(const struct kof_range *ext, uint32_t n, const struct kgenome_f
 	return 0;
 }
 
-static int fn_lib(const struct kgenome_true_all *lib, const struct kgenome_func *f)
+static int fn_lib(const struct kgenome_regions *lib, const struct kgenome_func *f)
 {
-	return lib && kgenome_true_touches(lib, f->off, f->len);
+	return kgenome_regions_has_lib(lib, f->off, f->len);
 }
 
 /* A function-region walk. A function the library owns is not offered. Answers 1 when the
@@ -206,7 +206,7 @@ static int printable(uint8_t c)
 	return (uint8_t)(c - 0x20u) < 0x5fu || (c < 14u && (0x2600u >> c & 1u));
 }
 
-static uint64_t side_run(const struct kgenome_true_all *lib, uint64_t pos,
+static uint64_t side_run(const struct kgenome_regions *lib, uint64_t pos,
 			 uint64_t end, uint32_t *side);
 
 /*
@@ -215,7 +215,7 @@ static uint64_t side_run(const struct kgenome_true_all *lib, uint64_t pos,
  * the whole cluster LIB, and a block cut from the author's side then scored 0
  * on the file that carries it (1 of 149 measured carriers).
  */
-static int emit_cluster(uint64_t from, uint64_t to, const struct kgenome_true_all *lib,
+static int emit_cluster(uint64_t from, uint64_t to, const struct kgenome_regions *lib,
 			kgenome_mutation_unit_fn fn, void *user)
 {
 	while (from < to) {
@@ -284,26 +284,27 @@ static int next_cluster(const uint8_t *p, uint64_t pos, uint64_t end,
 	return 0;
 }
 
-/* How far from `pos` the side stays the same, and which side it is. */
-static uint64_t side_run(const struct kgenome_true_all *lib, uint64_t pos,
+/* How far from `pos` the side stays the same, and which side it is: the runs of the library's map (a run of STATICLIB, or the bytes between two of them; bytes
+ * past the map's object, or with no map, are the author's). */
+static uint64_t side_run(const struct kgenome_regions *lib, uint64_t pos,
 			 uint64_t end, uint32_t *side)
 {
-	uint64_t next = end;
-	uint32_t i;
+	uint64_t at = pos, run = 0;
+	const int is_lib = KGENOME_REG_IS_LIB(kgenome_regions_state(lib, pos, &run));
 
-	*side = KGENOME_MUTATION_SIDE_USER;
-	for (i = 0; lib && i < lib->n; i++) {
-		uint64_t a = lib->span[i].off;
-		uint64_t b = a + lib->span[i].len;
+	*side = is_lib ? KGENOME_MUTATION_SIDE_LIB : KGENOME_MUTATION_SIDE_USER;
+	while (at < end) {
+		const int here = KGENOME_REG_IS_LIB(kgenome_regions_state(lib, at, &run));
 
-		if (pos >= a && pos < b) {
-			*side = KGENOME_MUTATION_SIDE_LIB;
-			return (b < end ? b : end) - pos;
+		if (here != is_lib)
+			break;
+		if (!run) {             /* outside the map's object: the rest is the author's, like the end of the object */
+			at = end;
+			break;
 		}
-		if (a > pos && a < next)
-			next = a;
+		at = run > end - at ? end : at + run;
 	}
-	return next - pos;
+	return at - pos;
 }
 
 struct cut_ctx {
@@ -326,7 +327,7 @@ static int cut_piece(void *user, uint64_t from, uint64_t to)
  * short run is still a unit: whether it can be scored is a count of hashes,
  * and is decided where the block is made. */
 static int cut_span(const uint8_t *p, uint64_t from, uint64_t to,
-		    const struct kgenome_true_all *lib, kgenome_mutation_unit_fn fn,
+		    const struct kgenome_regions *lib, kgenome_mutation_unit_fn fn,
 		    void *user)
 {
 	while (from < to) {

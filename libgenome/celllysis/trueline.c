@@ -38,6 +38,10 @@ static void kgenome_true_find_syms(kof_buf file, const struct kgenome_elf_info *
  * build has no strerror table to find. Closing it needs a tier this does not
  * have yet.
  */
+/* KNOWN DEFECT LIBCODE-MARKERS (2026-12-13, R) [sev M]: the marker tier decides "library" by comparing the file with about 25 hardcoded glibc strings (markers[]).
+ * Trigger: a musl, uClibc, Go or Rust static binary (none of the strings), a program that carries "GLIBC_" or "__libc_" (its data is declared library), or a literal tail-merged into a libc string.
+ * Effect: no library found, or program data declared library and not read (rule 4). Measured: an x86-64 -O2 literal "%d" lay in libc "%s%d" and made `main` a seed of the old string rule (11095 author bytes).
+ * Reproducer: none (read). Fix: make the marker tier an input only where nothing else answers, and replace it by the string-free rule of celllysis/libcode.h plus a pack of library function signatures. Checklist row LIBCODE-MARKERS. */
 static const char *const markers[] = {
 	"No such file or directory", "Permission denied", "Bad address",
 	"Cannot allocate memory", "Invalid argument", "Broken pipe",
@@ -694,79 +698,6 @@ static int symbol_spans(kof_buf file, const struct kgenome_elf_info *e, const st
 	return fill_gaps(e, l, mine, file.n);
 }
 
-/*
- * IS THE THING AT THIS ADDRESS THE LIBRARY'S, by the spans already found?
- *
- * For a caller holding a SYMBOL rather than a file offset - the normaliser,
- * deciding which records belong in a view's symbol block. It exists so that the
- * address-to-offset step lives in one place: a second copy of addr_to_off in the
- * scanner would be a second set of rules about which segment a symbol lands in,
- * and the two would answer differently the first time one of them was fixed.
- *
- * A symbol the segments cannot place - .bss, an absolute value, a section index
- * this build does not carry - is NOT the library's. That is the same direction
- * every other unknown is resolved in here: what cannot be attributed stays with
- * the author, so a view never loses a record on a guess.
- */
-int kgenome_true_touches(const struct kgenome_true_all *lib, uint64_t off, uint64_t len)
-{
-	uint32_t i;
-
-	if (!lib || !lib->n || !len)
-		return 0;
-	if (lib->sorted) {
-		/*
-		 * A SORTED LIST HAS ONE SPAN THAT CAN ANSWER: the last one that starts before
-		 * off + len. Every span before it starts before off + len as well, and their
-		 * ends do not decrease, so if any of them ends after `off` this one does.
-		 * The test is the loop's own, term for term (the same wrap rule), so the answer is.
-		 */
-		uint32_t lo = 0, hi = lib->n;
-
-		while (lo < hi) {
-			uint32_t mid = lo + (hi - lo) / 2u;
-			uint64_t a = lib->span[mid].off;
-
-			if (a <= off || a - off < len)
-				lo = mid + 1u;
-			else
-				hi = mid;
-		}
-		if (!lo)
-			return 0;
-		{
-			uint64_t a = lib->span[lo - 1u].off;
-			uint64_t b = a + lib->span[lo - 1u].len;
-
-			if (b < a)
-				b = UINT64_MAX;
-			return off < b;
-		}
-	}
-	for (i = 0; i < lib->n; i++) {
-		uint64_t a = lib->span[i].off;
-		uint64_t b = a + lib->span[i].len;
-
-		if (b < a)
-			b = UINT64_MAX;         /* a span that ends past the address space */
-		if (off < b && (a <= off || a - off < len))     /* a < off + len, without the wrap */
-			return 1;
-	}
-	return 0;
-}
-
-int kgenome_true_has_addr(const struct kgenome_elf_info *e,
-		     const struct kgenome_true_all *lib, uint64_t va, uint64_t size)
-{
-	uint64_t off;
-
-	if (!e || !size)
-		return 0;
-	if (!kgenome_elf_va_to_off(e, va, size, &off))
-		return 0;
-	return kgenome_true_touches(lib, off, size);
-}
-
 /* The marker tier into `out`; returns 1 when its list (KGENOME_TRUE_MAX_SPANS) dropped a span (`overflow`), which kgenome_true_result has no
  * field to say and kgenome_true_all says through `truncated` (lib_find_tiered). */
 static int marker_tier(kof_buf file, const struct kgenome_elf_info *e,
@@ -823,13 +754,14 @@ static void lib_find_tiered(kof_buf file, const struct kgenome_elf_info *e, cons
 	if (!out)
 		return;
 	memset(out, 0, sizeof *out);
-	out->sorted = 1;        /* empty, then the marker spans (normalised), then the list below (normalised) */
 	if (with_markers) {
 		struct kgenome_true_result marks;
 
 		out->truncated = (uint8_t)marker_tier(file, e, &marks);
 		memcpy(out->span, marks.span, marks.n * sizeof marks.span[0]);
 		out->n = marks.n;
+		memcpy(out->marker, marks.span, marks.n * sizeof marks.span[0]);
+		out->n_marker = marks.n;
 	}
 	if (!file.p || !file.n || !e || !e->valid)
 		return;
@@ -881,6 +813,11 @@ void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e, const
 }
 
 
+/* LIBPART-1 IS ANSWERED IN PART (2026-12-13): the code of a stripped static build is declared by a tier of its own AFTER the walk - celllysis/libcode.h, objctx_libcode.c - from the walk's
+ * blocks, the start function the entry routine hands `main` to, its call closure and the layout the linker made (NO string and no function shape: the string-seeded first version declared an author's code on x86-64, see LIBCODE-MARKERS above), as LIBGUESS
+ * in the object's map. Measured on 23 stripped static builds (aarch64 and x86-64, glibc, -O0..-O3): 0 bytes of the author's declared; 92.7..93.4 % (aarch64) and 87.8..89.9 % (x86-64) of the walked library on the first 16 (libcode.h, MEASURED, with the
+ * counter-examples and every named way it is wrong). What this finder returns is unchanged (the spans below are the marker tier's and the symbol tier's, and nothing here sees the code).
+ * The note below is the defect as found, kept for the span list. */
 /* KNOWN DEFECT LIBPART-1 (2026-11-29, M) [sev H]: on a stripped static build the library spans miss most of libc.
  * Trigger: no .symtab, so only the marker tier runs; it cuts the run around a few library strings (~30 KB of ~500 KB of
  * libc code in /mnt/games/strip_test/demo_static_strip in 2026-11-29; 0 bytes on main 2026-12-01: kofexaminer --blocks, SLIB_CODE=0). Effect: libc code counts as USER, so every USER product (string
@@ -920,4 +857,75 @@ static void kgenome_true_find_syms(kof_buf file, const struct kgenome_elf_info *
 		       struct kgenome_true_all *out)
 {
 	lib_find_tiered(file, e, tabs, out, 0);
+}
+
+/*
+ * THE STATIC LIBRARY'S SPANS, DECLARED (regions.h). This only states what kgenome_true_find_* already found: every byte of every span becomes
+ * KGENOME_REG_LIBGUESS or KGENOME_REG_STATICLIB in the object's map, so the passes that read the author's code ask the map and leave those bytes alone. It finds nothing and analyses
+ * nothing. Spans that overlap or touch are one run. A span outside the map's object is clipped and said (TRUNCATED); a list the producer could not finish
+ * (lib->truncated: no gap was closed) is said on the map too, so a consumer that reads UNDECODED beside it knows the cut was not whole.
+ * The result's `analysed` is summed in *analysed when it is not NULL: bytes some pass had already decoded before the library was known.
+ */
+enum kgenome_status kgenome_true_declare(const struct kgenome_true_all *lib, struct kgenome_regions *r, uint64_t *analysed)
+{
+	enum kgenome_status st = KGENOME_OK;
+	uint32_t i;
+
+	if (analysed)
+		*analysed = 0;
+	if (!lib || !r)
+		return KGENOME_BAD_INPUT;
+	for (i = 0; i < lib->n; i++) {          /* all the evidence, as a guess ... */
+		struct kgenome_regions_res res;
+
+		st = kgenome_status_merge(st, kgenome_regions_declare(r, lib->span[i].off, lib->span[i].len, KGENOME_REG_LIBGUESS, &res));
+		if (analysed)
+			*analysed += res.analysed;
+	}
+	for (i = 0; i < lib->n; i++) {          /* ... and what the marker tier did not claim as exact: a span less the marker spans */
+		uint64_t pos = lib->span[i].off;
+		const uint64_t end = lib->span[i].off + lib->span[i].len < pos ? UINT64_MAX : lib->span[i].off + lib->span[i].len;
+
+		while (pos < end) {
+			uint64_t next = end;
+			uint32_t m;
+			int inside = 0;
+
+			for (m = 0; m < lib->n_marker; m++) {
+				const uint64_t a = lib->marker[m].off, b = a + lib->marker[m].len < a ? UINT64_MAX : a + lib->marker[m].len;
+
+				if (a <= pos && pos < b) {
+					pos = b;
+					inside = 1;
+					break;
+				}
+				if (a > pos && a < next)
+					next = a;
+			}
+			if (inside)
+				continue;
+			st = kgenome_status_merge(st, kgenome_regions_declare(r, pos, next - pos, KGENOME_REG_STATICLIB, NULL));
+			pos = next;
+		}
+	}
+	if (lib->truncated) {
+		kgenome_regions_note(r, KGENOME_TRUNCATED);
+		st = kgenome_status_merge(st, KGENOME_TRUNCATED);
+	}
+	return st;
+}
+
+/*
+ * THE QUESTION ASKED OF AN ADDRESS (the span-list queries were removed: the object's MAP, regions.h, is the one carrier): does [va, va + size) touch a byte the map holds as a
+ * library, either evidence. The translation is kgenome_elf_va_to_off.
+ */
+int kgenome_true_in_regions(const struct kgenome_elf_info *e, const struct kgenome_regions *map, uint64_t va, uint64_t size)
+{
+	uint64_t off;
+
+	if (!e || !size)
+		return 0;
+	if (!kgenome_elf_va_to_off(e, va, size, &off))
+		return 0;
+	return kgenome_regions_has_lib(map, off, size);
 }

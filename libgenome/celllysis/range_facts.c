@@ -75,7 +75,7 @@ static uint64_t rd_word(const uint8_t *p, unsigned wd, int be)
 
 /* Name the addresses startup code has to the map, as the map asks (xref.h): the object's start points (the entry, DT_INIT and the
  * preinit and init arrays: kgenome_elf_info.starts, the one product; the declared bit 0 of an ARM Thumb pointer put back, as the
- * map was always handed it), every executable section that is not .text, and what .fini_array holds. */
+ * map was always handed it), every executable section the entry is not in (kgenome_elf_sec_is_stub: by flags and the entry, never by name: the files this reads are stripped), and what .fini_array holds. */
 static void startup_elf(struct kgenome_xref *map, const struct kgenome_elf_info *e, kof_buf f)
 {
 	uint32_t i, wd = e->elf_class == KGENOME_ELFCLASS_64 ? 8u : 4u;
@@ -87,7 +87,7 @@ static void startup_elf(struct kgenome_xref *map, const struct kgenome_elf_info 
 		const struct kgenome_elf_sec *sec = &e->sec[i];
 		uint64_t k, have;
 
-		if (kgenome_elf_sec_is_code(sec) && strcmp(sec->name, ".text") != 0)
+		if (kgenome_elf_sec_is_stub(e, i))
 			kgenome_xref_startup(map, sec->mem_addr);
 		if (sec->type != 15u)
 			continue;           /* FINI_ARRAY: the init arrays are start points, above */
@@ -318,8 +318,6 @@ static uint32_t count_ptrs(const struct kgenome_obj *obj, kof_buf f, uint64_t of
 	return (uint32_t)n_ptr;
 }
 
-/* KNOWN DEFECT PIPE-15B (2026-12-06, R) [sev L]: range_facts.h says decode runs for x86, x86-64, ARM, AArch64 and MIPS; kgenome_range_facts also decodes PPC.
- * Trigger: reading the header. Effect: comment and code disagree. Reproducer: none (read). Fix: list PPC in the header. */
 enum kgenome_status kgenome_range_facts(const struct kgenome_range_req *rq, struct kgenome_range_facts *f)
 {
 	enum kgenome_status st = KGENOME_OK;

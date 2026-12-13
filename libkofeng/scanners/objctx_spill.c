@@ -49,7 +49,6 @@
 #include <string.h>
 #include <unistd.h>
 #ifndef _WIN32
-#include <sys/statfs.h>
 #include <sys/statvfs.h>
 #endif
 
@@ -79,14 +78,11 @@ static int real_space(void *user, int fd, uint64_t *avail, int *ram)
 #else
 	{
 		struct statvfs v;
-		struct statfs f;
 
 		if (fstatvfs(fd, &v) != 0)
 			return 0;
 		*avail = (uint64_t)v.f_bavail * (uint64_t)v.f_frsize;
-		if (fstatfs(fd, &f) == 0)
-			*ram = (uint64_t)f.f_type == 0x01021994u ||      /* tmpfs  */
-			       (uint64_t)f.f_type == 0x858458f6u;        /* ramfs  */
+		*ram = kof_scratch_fd_ram(fd);      /* (the one test, kofscratch.c) */
 		return 1;
 	}
 #endif

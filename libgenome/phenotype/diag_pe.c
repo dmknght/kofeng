@@ -40,6 +40,7 @@
 
 #include "diag_scan.h"
 #include "diag_private.h"
+#include "diag_scan_private.h"     /* kgenome_diag_pe_foreign */
 #include <kofdebug.h>
 #include <kofcore.h>
 #include <kofcmp.h>
@@ -250,6 +251,12 @@ void kgenome_diag_run_pe_symbol(struct kgenome_diag_scan *s,
 	p = kgenome_obj_pe(obj);
 	if (!p || !p->valid)
 		return;
+	/* the call and import-slot shapes below are x86's (`call [slot]`, `jmp [slot]`); an ARM64 PE is walked (kgenome_pe_walk_machine) and says so, it does not run this
+	 * route over a trace it cannot read (before 2026-12-13 the walk refused it and this route noted NOMEM, which was not true) */
+	if (kgenome_diag_pe_foreign(obj)) {
+		kgenome_diag_note(s, KGENOME_UNSUPPORTED);
+		return;
+	}
 	wide = p->pe32_plus != 0;
 	memset(&w, 0, sizeof w);
 	f.p = base;

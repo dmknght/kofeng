@@ -202,7 +202,7 @@ void sx_views_release(struct kof_scanner *sc);
 void sx_ext_release(struct kof_scanner *sc);
 void sx_walk_check(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 		   const struct kof_module *m);
-/* The static library's spans of the object (sc->cur.lib), made once per object (latch KOF_OL_LIB): step 2 (oc_contents), or an earlier reader's ask. */
+/* The static library's bytes of the object, declared into its map (sc->obj.regions), made once per object (latch KOF_OL_LIB): step 2 (oc_contents), or an earlier reader's ask. */
 void sx_lib_facts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_buf buf);
 uint32_t sx_declared_resolve_scan(const struct kof_obj_ctx *ctx, uint32_t scan_mask,
 				  struct kof_range *out, uint32_t max_out);

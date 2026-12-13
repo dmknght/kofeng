@@ -297,6 +297,7 @@ void kof_scan_free(struct kof_scanner *sc)
 	kof_prod_unadopt(sc);
 	oc_impsearch_drop(sc);
 	oc_tables_drop(sc);
+	kgenome_regions_free(&sc->obj.regions);
 	/* The last object's graph, which the per-object reset never reached
 	 * because there was no next object - see diag_graph. */
 	kof_scan_diag_drop(sc);
@@ -687,6 +688,7 @@ void sx_obj_begin(struct kof_scanner *sc)
 	sc->match.pix_ledgered = 0;
 	oc_impsearch_drop(sc);
 	oc_tables_drop(sc);
+	kgenome_regions_free(&sc->obj.regions);
 	kgenome_xref_free(sc->obj.diag.use);
 	if (sc->obj.diag.relocs) {
 		kgenome_elf_reloc_table_free(sc->obj.diag.relocs);   /* its records; the header is sc->obj's own */

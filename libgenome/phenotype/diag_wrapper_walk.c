@@ -1,3 +1,4 @@
+#define _GNU_SOURCE   /* kofplatform.h: the walk's large blocks are mappings (mremap, madvise) */
 /*
  * diag_wrapper_walk.c - the object's walk (decoded once: call targets,
  * kernel entries), the write side of the decode trace, the walk's life, and the instructions of a run for an observer.
@@ -6,6 +7,7 @@
  */
 #include "diag_wrapper_private.h"
 #include <kofdebug.h>
+#include <kofplatform.h>        /* kof_map_anon_rw: the walk's large blocks */
 #include <celllysis/cfg_private.h>      /* kgenome_cfg_isa_of: delay slots */
 #include "fntab_build_private.h"        /* kgenome_fntab_blocks_own: the owner of every block */
 
@@ -136,6 +138,14 @@ static int wtrace_charge(struct kgenome_diag_walk *wk, uint64_t n)
 	return 1;
 }
 
+/* A BLOCK OF THE WALK'S AT LEAST WALK_MAP_MIN BYTES IS ITS OWN MAPPING, not malloc's: glibc raises its mmap threshold to 32 MiB after the first large free, so the
+ * walk's tables (records, edge list, worklist, blocks) were then cut from the brk heap and, freed, stayed resident for the life of the process (gdb aarch64, retained
+ * after the scan: 51.2 MB, 30.6 MB after malloc_trim; with a fixed 128 KiB threshold 45.2 MB: the large blocks are 6 of the 20.6; the rest is the map's pages, cut from
+ * slabs in cfg_obj.c page_of, which reach this threshold). The size a caller releases is the
+ * size it asked for, so the same test decides how a block is given back. A threshold and not every block: a mapping is a system call and a page, and a small table
+ * is cheaper from the heap. */
+#define WALK_MAP_MIN ((size_t)32768u)
+
 void *kgenome_diag_wrapper_walk_alloc(void *user, size_t n)
 {
 	struct kgenome_diag_walk *wk = user;
@@ -145,7 +155,7 @@ void *kgenome_diag_wrapper_walk_alloc(void *user, size_t n)
 		wk->yield(wk->yield_user);      /* the trace's records give their room back to the descent before it is refused */
 	if (wk->lg && !kgenome_ledger_charge(wk->lg, n))
 		return NULL;
-	p = malloc(n ? n : 1u);
+	p = n >= WALK_MAP_MIN ? kof_map_anon_rw(n) : malloc(n ? n : 1u);
 	if (!p) {
 		if (wk->lg)
 			kgenome_ledger_release(wk->lg, n);
@@ -169,7 +179,23 @@ void *kgenome_diag_wrapper_walk_resize(void *user, void *p, size_t old, size_t n
 		wk->yield(wk->yield_user);
 	if (wk->lg && more && !kgenome_ledger_charge(wk->lg, more))
 		return NULL;
-	q = realloc(p, n ? n : 1u);
+	if (p && old >= WALK_MAP_MIN && n >= WALK_MAP_MIN) {
+		q = kof_map_anon_grow(p, old, n);               /* remapped: nothing copied, the old size not held beside the new */
+	} else if (n >= WALK_MAP_MIN) {
+		q = kof_map_anon_rw(n);
+		if (q && p) {
+			memcpy(q, p, old < n ? old : n);
+			free(p);
+		}
+	} else if (p && old >= WALK_MAP_MIN) {
+		q = malloc(n ? n : 1u);
+		if (q) {
+			memcpy(q, p, n);
+			kof_unmap_anon(p, old);
+		}
+	} else {
+		q = realloc(p, n ? n : 1u);
+	}
 	if (!q) {
 		if (wk->lg && more)
 			kgenome_ledger_release(wk->lg, more);
@@ -188,7 +214,10 @@ void kgenome_diag_wrapper_walk_release(void *user, void *p, size_t n)
 
 	if (!p)
 		return;
-	free(p);
+	if (n >= WALK_MAP_MIN)
+		kof_unmap_anon(p, n);
+	else
+		free(p);
 	wk->g_bytes = n < wk->g_bytes ? wk->g_bytes - n : 0u;
 	if (wk->lg && back) {
 		kgenome_ledger_release(wk->lg, back);
@@ -651,6 +680,7 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	const uint64_t cap_bytes = wk->cap_bytes;
 	const uint32_t capped = wk->capped;
 	const int held = wk->held;
+	struct kgenome_regions *const regions = wk->regions;
 	const unsigned want = wk->want;
 	const uint32_t n_obs = wk->n_obs;
 	struct kgenome_diag_walk_obs obs[KGENOME_DIAG_WALK_OBS_MAX];
@@ -692,6 +722,7 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	wk->runs = runs;                /* nor how many times it has been made */
 	wk->cap_bytes = cap_bytes;      /* nor what its caller allows it */
 	wk->capped = capped;
+	wk->regions = regions;          /* nor the map of decided bytes its caller handed it (kgenome_diag_walk_set_regions) */
 	wk->held = held;
 	wk->want = want;                /* nor who reads its decode (kgenome_diag_walk_want, kgenome_diag_walk_observe) */
 	wk->n_obs = n_obs;
@@ -784,6 +815,12 @@ void kgenome_diag_walk_set_cap(struct kgenome_diag_walk *wk, uint64_t trace_byte
 		wk->cap_bytes = trace_bytes;
 }
 
+void kgenome_diag_walk_set_regions(struct kgenome_diag_walk *wk, struct kgenome_regions *r)
+{
+	if (wk)
+		wk->regions = r;
+}
+
 uint32_t kgenome_diag_walk_capped(const struct kgenome_diag_walk *wk)
 {
 	return wk ? wk->capped : 0;
@@ -800,8 +837,6 @@ uint32_t kgenome_diag_walk_runs(const struct kgenome_diag_walk *wk)
  * 1 when it holds the answer. */
 int kgenome_diag_walkable(const struct kgenome_obj *obj)
 {
-	const int x86 = obj && (obj->arch == KGENOME_ARCH_X86 || obj->arch == KGENOME_ARCH_X86_64);
-
 	if (!obj)
 		return 0;
 	if (obj->format == KGENOME_FMT_ELF) {
@@ -809,16 +844,13 @@ int kgenome_diag_walkable(const struct kgenome_obj *obj)
 
 		return e && e->valid;
 	}
-	/* KNOWN DEFECT AUD-WALK-DISPATCH (2026-12-10, R) [sev M]: the walk is chosen by a gate (ELF valid; PE valid AND x86/x64; payload), not by a table of (format, arch) -> strategy.
-	 * Trigger: a PE of another arch (ARM64, 0xaa64). Effect: no walk of the scan, and each function unit walks it as a payload (AUD-SIGN-OWNWALK, cfgsign.c: 4 walks, ledger 0, rss 65 MB on System32_combase.dll).
-	 * Reproducer: break sign_one on System32_combase.dll (ARM64 PE). Fix: one table (format, arch) -> {seed source, map, byte order, disasm rules}; the PE routes that read the trace with x86 rules (imports, API hashes, lineage import slots) take the arch's rules from it.
-	 * Owner 2026-12-10: dispatch on arch AND format; the disasm and its semantics are what bound it. */
+	/* THE (format, arch) ROW: ELF valid; PE valid and a machine kgenome_pe_walk_machine names (x86, x64, ARM64: the same answer the function-table selector reads, so the
+	 * table and the walk cannot disagree); a payload of any architecture celllysis has rules for. A PE of another machine (Thumb-2) is not walked: the function units
+	 * make a payload walk of their own, said at cfgsign.c (AUD-SIGN-OWNWALK). The PE routes that read the trace with x86 rules gate themselves by arch (diag_pe.c). */
 	if (obj->format == KGENOME_FMT_PE) {
-		/* A PE is walked as x86 / x64 only: every PE route (imports, API hashes, the lineage's import slots) reads the trace with x86 rules; an ARM64 PE
-		 * has no sample in the corpora to measure a lifted gate on (fntab_pe_select.c) */
 		const struct kgenome_pe_info *p = kgenome_obj_pe(obj);
 
-		return p && p->valid && x86;
+		return p && p->valid && kgenome_pe_walk_machine(p->machine);
 	}
 	/* a payload with no format: whichever architecture it was given (the descent says UNSUPPORTED where celllysis has no control-flow rules) */
 	return obj->format == KGENOME_FMT_NONE && obj->arch != KGENOME_ARCH_ANY && obj->arch != KGENOME_ARCH_OTHER;

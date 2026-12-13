@@ -23,6 +23,7 @@
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
 #include "../../tabs_hold.h"
+#include "../../regions_lib.h"
 
 /* ---- the constant map ------------------------------------------------------------------------- */
 
@@ -1034,9 +1035,9 @@ static int km_true_touches_wrap(void *arg)
 	lib.n = 1;
 	lib.span[0].off = 0x1000;
 	lib.span[0].len = 0x100;
-	if (!kgenome_true_touches(&lib, 0x1000, 8))
+	if (!t_true_touches(&lib, 0x1000, 8))
 		return 2;
-	return kgenome_true_touches(&lib, 0x800, UINT64_MAX) ? 0 : 1;
+	return t_true_touches(&lib, 0x800, UINT64_MAX) ? 0 : 1;
 }
 
 /* ---- the library spans ----------------------------------------------------------------------------------------- */
@@ -1051,25 +1052,25 @@ static void t_true(void)
 	kof_buf f;
 
 	memset(&lib, 0, sizeof lib);
-	CK(kgenome_true_touches(&lib, 0, 100) == 0);
-	CK(kgenome_true_touches(NULL, 0, 100) == 0);
+	CK(t_true_touches(&lib, 0, 100) == 0);
+	CK(t_true_touches(NULL, 0, 100) == 0);
 	lib.n = 2;
 	lib.span[0].off = 100; lib.span[0].len = 50;
 	lib.span[1].off = 400; lib.span[1].len = 10;
 	/* half-open overlap */
-	CK(kgenome_true_touches(&lib, 100, 1) == 1);
-	CK(kgenome_true_touches(&lib, 149, 1) == 1);
-	CK(kgenome_true_touches(&lib, 150, 1) == 0);
-	CK(kgenome_true_touches(&lib, 99, 1) == 0);
-	CK(kgenome_true_touches(&lib, 99, 2) == 1);
-	CK(kgenome_true_touches(&lib, 0, 1000) == 1);
-	CK(kgenome_true_touches(&lib, 150, 250) == 0);
-	CK(kgenome_true_touches(&lib, 150, 251) == 1);
-	CK(kgenome_true_touches(&lib, 120, 0) == 0);                      /* an empty range touches nothing */
-	CK(kgenome_true_touches(&lib, UINT64_MAX, 1) == 0);
+	CK(t_true_touches(&lib, 100, 1) == 1);
+	CK(t_true_touches(&lib, 149, 1) == 1);
+	CK(t_true_touches(&lib, 150, 1) == 0);
+	CK(t_true_touches(&lib, 99, 1) == 0);
+	CK(t_true_touches(&lib, 99, 2) == 1);
+	CK(t_true_touches(&lib, 0, 1000) == 1);
+	CK(t_true_touches(&lib, 150, 250) == 0);
+	CK(t_true_touches(&lib, 150, 251) == 1);
+	CK(t_true_touches(&lib, 120, 0) == 0);                      /* an empty range touches nothing */
+	CK(t_true_touches(&lib, UINT64_MAX, 1) == 0);
 	/* a zero-length span touches nothing */
 	lib.span[0].len = 0;
-	CK(kgenome_true_touches(&lib, 100, 10) == 0);
+	CK(t_true_touches(&lib, 100, 10) == 0);
 
 	/* an ELF with no library strings: nothing is the library's */
 	hk_elf(&e, 1, 0, 0);
@@ -1084,7 +1085,7 @@ static void t_true(void)
 		kgenome_true_find(f, &ei, &res);
 		CK(res.n == 0);
 	}
-	CK(kgenome_true_has_addr(&ei, &lib, 0x400000, 1) == 0);
+	CK(t_true_has_addr(&ei, &lib, 0x400000, 1) == 0);
 	/* the output is cleared even when the object is refused, and a NULL output is ignored */
 	memset(&lib, 0x55, sizeof lib);
 	kgenome_true_find_object(kof_buf_make(NULL, 0), &ei, NULL, &lib);
@@ -1095,20 +1096,20 @@ static void t_true(void)
 	kgenome_true_find_object(f, &ei, tabs_hold(&ei, f.p, f.n), NULL);
 	kgenome_true_find_all(f, &ei, tabs_hold(&ei, f.p, f.n), NULL);
 	kgenome_true_find(f, &ei, NULL);
-	CK(kgenome_true_has_addr(NULL, &lib, 0x400000, 1) == 0);
-	CK(kgenome_true_has_addr(&ei, &lib, 0x400000, 0) == 0);
-	CK(kgenome_true_has_addr(&ei, NULL, 0x400000, 1) == 0);
-	CK(kgenome_true_has_addr(&ei, &lib, UINT64_MAX, 2) == 0);
+	CK(t_true_has_addr(NULL, &lib, 0x400000, 1) == 0);
+	CK(t_true_has_addr(&ei, &lib, 0x400000, 0) == 0);
+	CK(t_true_has_addr(&ei, NULL, 0x400000, 1) == 0);
+	CK(t_true_has_addr(&ei, &lib, UINT64_MAX, 2) == 0);
 	{
 		struct kgenome_true_all one;
 		memset(&one, 0, sizeof one);
 		one.n = 1;
 		one.span[0].off = e.text;
 		one.span[0].len = 16;
-		CK(kgenome_true_has_addr(&ei, &one, 0x400000u + e.text, 4) == 1);
-		CK(kgenome_true_has_addr(&ei, &one, 0x400000u + e.text + 16u, 4) == 0);
-		CK(kgenome_true_has_addr(&ei, &one, 0x400000u + e.text - 4u, 4) == 0);
-		CK(kgenome_true_has_addr(&ei, &one, 0x400000u + e.text - 4u, 5) == 1);
+		CK(t_true_has_addr(&ei, &one, 0x400000u + e.text, 4) == 1);
+		CK(t_true_has_addr(&ei, &one, 0x400000u + e.text + 16u, 4) == 0);
+		CK(t_true_has_addr(&ei, &one, 0x400000u + e.text - 4u, 4) == 0);
+		CK(t_true_has_addr(&ei, &one, 0x400000u + e.text - 4u, 5) == 1);
 	}
 }
 
@@ -1313,7 +1314,7 @@ int main(int argc, char **argv)
 	CK(r == HK_OK);   /* regression: kgenome_xref_in freezes the answers: instructions fed after the first query are never seen */
 	t_true();
 	r = hk_isolated(km_true_touches_wrap, NULL, 10, &sig);
-	CK(r == HK_OK);   /* regression: kgenome_true_touches misses a span when the range's end wraps the address space */
+	CK(r == HK_OK);   /* regression: the span-list query missed a span when the range's end wraps the address space */
 	t_mutation_window();
 	t_mutation_by_function();
 	t_mutation_sig_word();

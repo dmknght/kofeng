@@ -1893,13 +1893,13 @@ static void t_selector(void)
 	/* the PE rows of the decision table (fntab_pe_select.c, 2026-11-30): metadata -> case -> run. Every x86 / x64 image with code is the WALK case
 	 * (owner: "đáng lẽ giờ này là PE cũng phải dùng thuật toán mới luôn rồi"); no metadata table is a function source */
 	static const struct { struct kgenome_fntab_meta m; unsigned ccase, run; } rows[] = {
-		{ { .format = KGENOME_FMT_PE, .pe_clr = 1, .pe_x86 = 1 }, KGENOME_FNTAB_C_PE_CLR, 0 },
-		{ { .format = KGENOME_FMT_PE, .pe_x86 = 1 }, KGENOME_FNTAB_C_PE_WALK, KGENOME_FNTAB_X_WALK },
+		{ { .format = KGENOME_FMT_PE, .pe_clr = 1, .pe_walk = 1 }, KGENOME_FNTAB_C_PE_CLR, 0 },
+		{ { .format = KGENOME_FMT_PE, .pe_walk = 1 }, KGENOME_FNTAB_C_PE_WALK, KGENOME_FNTAB_X_WALK },
 		/* no executable section holds a byte of the file: nothing to table, whatever the machine says (a managed image is still managed) */
-		{ { .format = KGENOME_FMT_PE, .pe_x86 = 1, .pe_nocode = 1 }, KGENOME_FNTAB_C_PE_NOCODE, 0 },
+		{ { .format = KGENOME_FMT_PE, .pe_walk = 1, .pe_nocode = 1 }, KGENOME_FNTAB_C_PE_NOCODE, 0 },
 		{ { .format = KGENOME_FMT_PE, .pe_nocode = 1 }, KGENOME_FNTAB_C_PE_NOCODE, 0 },
 		{ { .format = KGENOME_FMT_PE, .pe_clr = 1, .pe_nocode = 1 }, KGENOME_FNTAB_C_PE_CLR, 0 },
-		/* a machine the walk does not decode (ARM64, Thumb-2, any other): one NONE unit per extent (TODO(owner) in fntab_pe_select.c) */
+		/* a machine the walk does not read (kgenome_pe_walk_machine: Thumb-2, any other): one NONE unit per extent */
 		{ { .format = KGENOME_FMT_PE }, KGENOME_FNTAB_C_PE_NONE, 0 },
 		/* every ELF is the walk */
 		{ { .format = KGENOME_FMT_ELF }, KGENOME_FNTAB_C_ELF_WALK, KGENOME_FNTAB_X_WALK },
@@ -1916,6 +1916,9 @@ static void t_selector(void)
 	}
 	p = kgenome_fntab_select(NULL);
 	CK(p.ccase == KGENOME_FNTAB_C_NONE && !p.run);
+	/* the (format, arch) row of a PE (2026-12-13): x86, x64 and ARM64 are walked; Thumb-2 (0x1c4), ARM (0x1c0), MIPS, RISC-V and an unknown machine are not */
+	CK(kgenome_pe_walk_machine(0x014c) && kgenome_pe_walk_machine(0x8664) && kgenome_pe_walk_machine(0xaa64));
+	CK(!kgenome_pe_walk_machine(0x01c4) && !kgenome_pe_walk_machine(0x01c0) && !kgenome_pe_walk_machine(0x0166) && !kgenome_pe_walk_machine(0x5064) && !kgenome_pe_walk_machine(0));
 }
 
 /* The probe: metadata of a real image -> the meta fields the table above reads. */
@@ -1929,14 +1932,14 @@ static void t_probe(void)
 	x64_image(&x, 36);
 	build(x.p.b, x.p.n, &t);
 	kgenome_fntab_probe(KGENOME_FMT_PE, kof_buf_make(x.p.b, x.p.n), &t.info, &m);
-	CK(m.pe_x86 && !m.pe_clr && !m.pe_nocode);
+	CK(m.pe_walk && !m.pe_clr && !m.pe_nocode);
 	tab_free(&t);
 	free(x.p.b);
 	x86_image(&p, 0x200);
 	pb_done(&p);
 	build(p.b, p.n, &t);
 	kgenome_fntab_probe(KGENOME_FMT_PE, kof_buf_make(p.b, p.n), &t.info, &m);
-	CK(m.pe_x86 && !m.pe_clr && !m.pe_nocode);
+	CK(m.pe_walk && !m.pe_clr && !m.pe_nocode);
 	tab_free(&t);
 	free(p.b);
 }

@@ -298,9 +298,11 @@ static int mtn_mark(struct view *v, const struct object *o,
  * the program's own, and the symbol tier of everything.
  */
 
-static void obj_lib_find(const struct object *o, struct kgenome_true_all *out)
+static void obj_lib_find(const struct object *o, struct kgenome_regions *out)
 {
 	const struct kgenome_elf_info *e;
+	struct kgenome_true_all spans;
+	struct kgenome_regions_cfg rc;
 
 	memset(out, 0, sizeof *out);
 	if (!o || !o->info || o->ctx.format != KOF_FMT_ELF)
@@ -309,7 +311,11 @@ static void obj_lib_find(const struct object *o, struct kgenome_true_all *out)
 		return;
 	e = (const struct kgenome_elf_info *)o->info;
 	/* One place picks the tier - see kgenome_true_find_object. */
-	kgenome_true_find_object(o->buf, e, o->ctx.obj.tables, out);
+	memset(&rc, 0, sizeof rc);
+	rc.size = o->buf.n;
+	kgenome_true_find_object(o->buf, e, o->ctx.obj.tables, &spans);
+	if (kgenome_regions_init(out, &rc) == KGENOME_OK)
+		(void)kgenome_true_declare(&spans, out, NULL);
 }
 
 static struct mtn_slot *mtn_slot_of(struct mtn_cut *c, uint32_t mask)
@@ -474,7 +480,7 @@ void mtn_segment(struct view *v)
 	const struct kof_parser *fp;
 	uint32_t keep = 0, i;
 	struct mtn_cut cut;
-	struct kgenome_true_all lib;
+	struct kgenome_regions lib;
 
 	/*
 	 * TICKED BLOCKS ARE CARRIED, everything else is carved again.
@@ -597,6 +603,7 @@ void mtn_segment(struct view *v)
 		}
 	}
 
+	kgenome_regions_free(&lib);
 }
 
 /*
@@ -627,7 +634,7 @@ void mtn_segment(struct view *v)
 
 void mtn_rescore(struct view *v)
 {
-	struct kgenome_true_all slib;
+	struct kgenome_regions slib;
 	struct kof_mutation_block *blk;
 	uint32_t *pool;
 	struct kof_mutation_set *set;
@@ -717,6 +724,7 @@ void mtn_rescore(struct view *v)
 	}
 	kof_mutation_ctx_done(&ctx);
 	kof_mutation_set_free(set);
+	kgenome_regions_free(&slib);
 	free(blk);
 	free(pool);
 }

@@ -60,6 +60,8 @@ struct one {
 	struct kgenome_cfg_obj g;
 };
 
+static struct kgenome_regions *g_regions;       /* set by a test that hands the walk the object's map; NULL for the others */
+
 static void one(struct one *o, unsigned arch, int be, const uint8_t *b, uint32_t n, const uint64_t *seeds, uint32_t ns, uint64_t max_insn)
 {
 	uint32_t i;
@@ -84,6 +86,8 @@ static void one(struct one *o, unsigned arch, int be, const uint8_t *b, uint32_t
 	o->rq.seed = o->seed;
 	o->rq.n_seed = ns;
 	o->rq.max_insn = max_insn;
+	o->rq.regions = g_regions;
+	o->rq.entry = KGENOME_BROKEN;
 	(void)kgenome_cfg_obj_build(&o->rq, &o->g);
 }
 
@@ -142,6 +146,157 @@ static void t_descent(void)
 	CK(kgenome_cfg_obj_block_at(&o.g, 7) == KGENOME_CFG_NONE && kgenome_cfg_obj_block_at(&o.g, 0x1c) == KGENOME_CFG_NONE);
 	CK(o.g.n_loose == 0 && o.g.n_e == 1 && o.g.e[0].blk == idx(&o.g, 0) && o.g.e[0].src == KGENOME_FN_S_ENTRY);
 	CK(kgenome_cfg_obj_block_at(&o.g, 0x23) == idx(&o.g, 0x22));
+	kgenome_cfg_obj_free(&o.g, NULL);
+}
+
+
+/* THE WALK AND THE OBJECT'S MAP (regions.h): the bytes the walk decoded are declared DECODED, a place the map holds as STATICLIB is not entered, and nothing else
+ * about the walk changes with the map. Same bytes as t_descent. */
+static void t_regions(void)
+{
+	static uint8_t b[0x30];
+	static const uint64_t s0[1] = { 0 };
+	struct kgenome_regions_cfg cfg = { sizeof b, 4, NULL, NULL };
+	struct kgenome_regions m;
+	struct one plain, o;
+	uint64_t run = 0;
+
+	memset(b, 0xff, sizeof b);
+	memcpy(b, "\xe8\x0b\x00\x00\x00\xeb\x19", 7);
+	memcpy(b + 7, "\xe8\x10\x00\x00\x00hi\0\0", 9);
+	memcpy(b + 0x10, "\x31\xc0\xc3", 3);
+	memcpy(b + 0x20, "\x74\x02\x90\x90\xc3", 5);
+	one(&plain, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+
+	/* no library: the same blocks as without a map, and the decoded bytes are declared */
+	CK(kgenome_regions_init(&m, &cfg) == KGENOME_OK);
+	g_regions = &m;
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+	g_regions = NULL;
+	CK(o.g.status == plain.g.status && o.g.n_b == plain.g.n_b && o.g.n_insn == plain.g.n_insn && o.g.n_call == plain.g.n_call && o.g.n_staticlib == 0);
+	CK(kgenome_regions_state(&m, 0, &run) == KGENOME_REG_DECODED && run == 7);
+	CK(kgenome_regions_state(&m, 7, &run) == KGENOME_REG_UNDECODED && run == 9);
+	CK(kgenome_regions_state(&m, 0x10, &run) == KGENOME_REG_DECODED && run == 3);
+	CK(kgenome_regions_state(&m, 0x20, &run) == KGENOME_REG_DECODED && run == 5);
+	CK(kgenome_regions_state(&m, 0x25, &run) == KGENOME_REG_UNDECODED && run == 0x30 - 0x25);
+	CK(kgenome_regions_check(&m));
+	kgenome_regions_free(&m);
+	kgenome_cfg_obj_free(&o.g, NULL);
+
+	/* the function at 0x10 is declared a library's: it is not decoded, not a block, and the map still says STATICLIB there afterwards (never lowered) */
+	CK(kgenome_regions_init(&m, &cfg) == KGENOME_OK);
+	CK(kgenome_regions_declare(&m, 0x10, 3, KGENOME_REG_STATICLIB, NULL) == KGENOME_OK);
+	g_regions = &m;
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+	g_regions = NULL;
+	CK(o.g.n_staticlib == 1);                       /* the call to 0x10 is refused, not entered */
+	CK(blk(&o.g, 0x10) == NULL && blk(&o.g, 0x20) != NULL && blk(&o.g, 0) != NULL);
+	CK(o.g.n_insn == plain.g.n_insn - 2u);          /* `xor eax,eax; ret` were not read */
+	CK(kgenome_regions_state(&m, 0x10, &run) == KGENOME_REG_STATICLIB && run == 3);
+	CK(kgenome_regions_state(&m, 0, &run) == KGENOME_REG_DECODED && run == 7);
+	CK(kgenome_regions_state(&m, 0x20, &run) == KGENOME_REG_DECODED && run == 5);
+	CK(kgenome_regions_check(&m));
+	kgenome_regions_free(&m);
+	kgenome_cfg_obj_free(&o.g, NULL);
+	kgenome_cfg_obj_free(&plain.g, NULL);
+}
+
+/* THE LIBRARY GATE AND THE ENTRY PROBE (cfg.h, `regions`). The image: 0 `lea rdi,[rip+0x19]` (main, 0x20), 7 `call 0x40`, 0xc `hlt` - the entry routine, a library run [0, 0x10);
+ * 0x20 main: `call 0x50; ret`; 0x40 `ret`, a library function (run [0x40, 0x44)); 0x50 the author's helper `xor eax,eax; ret`. The entry is the anchor's floor. */
+static void lib_image(uint8_t *b, uint32_t n)
+{
+	memset(b, 0xcc, n);
+	memcpy(b, "\x48\x8d\x3d\x19\x00\x00\x00\xe8\x34\x00\x00\x00\xf4", 13);
+	memcpy(b + 0x20, "\xe8\x2b\x00\x00\x00\xc3", 6);
+	b[0x40] = 0xc3;
+	memcpy(b + 0x50, "\x31\xc0\xc3", 3);
+}
+
+static void t_lib_probe(void)
+{
+	static uint8_t b[0x60];
+	static const uint64_t s0[1] = { 0 };
+	struct kgenome_regions_cfg cfg = { sizeof b, 4, NULL, NULL };
+	struct kgenome_regions m;
+	struct one o;
+
+	lib_image(b, sizeof b);
+	/* the library is not entered but its entry routine is read: `main` (a pointer it passes) and the helper `main` calls are blocks, the library function is not */
+	CK(kgenome_regions_init(&m, &cfg) == KGENOME_OK);
+	CK(kgenome_regions_declare(&m, 0, 0x10, KGENOME_REG_STATICLIB, NULL) == KGENOME_OK);
+	CK(kgenome_regions_declare(&m, 0x40, 4, KGENOME_REG_STATICLIB, NULL) == KGENOME_OK);
+	g_regions = &m;
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	g_regions = NULL;
+	o.rq.regions = &m;
+	o.rq.want = KGENOME_CFG_OBJ_Q_CODEPTR;
+	o.rq.anchor.root = 0x40;
+	o.rq.anchor.floor = 0;
+	o.rq.entry = 0;
+	kgenome_cfg_obj_free(&o.g, NULL);
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(o.g.status == KGENOME_OK && blk(&o.g, 0) && blk(&o.g, 0x20) && blk(&o.g, 0x50) && !blk(&o.g, 0x40));
+	CK(o.g.lib_probe_insn == 3 && o.g.lib_probe_cut == 0 && o.g.n_staticlib >= 1 && o.g.anchor == KGENOME_BROKEN && o.g.anchor_invalid == 0);
+	kgenome_cfg_obj_free(&o.g, NULL);
+	/* the same object with the map not handed: the anchor heuristic, and the library function is read */
+	o.rq.regions = NULL;
+	o.seed[0].off = 0;
+	o.rq.n_seed = 1;                                   /* (the heuristic reads the root, not the entry: the entry is a seed) */
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(blk(&o.g, 0x20) && blk(&o.g, 0x40) && o.g.n_staticlib == 0 && o.g.lib_probe_insn == 0);
+	kgenome_cfg_obj_free(&o.g, NULL);
+	/* the entry not given: the gate still keeps the library out, nothing is probed (and `main`, named only by the library, is not found: said by no probe) */
+	o.rq.regions = &m;
+	o.rq.entry = KGENOME_BROKEN;
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(!blk(&o.g, 0x40) && o.g.lib_probe_insn == 0);
+	kgenome_cfg_obj_free(&o.g, NULL);
+	kgenome_regions_free(&m);
+}
+
+/* A jump from the author's code into a library run is refused like a call, and nothing there is read (0x50: jmp 0x40). */
+static void t_lib_tailjmp(void)
+{
+	static uint8_t b[0x60];
+	static const uint64_t s0[1] = { 0x50 };
+	struct kgenome_regions_cfg cfg = { sizeof b, 4, NULL, NULL };
+	struct kgenome_regions m;
+	struct one o;
+
+	lib_image(b, sizeof b);
+	memcpy(b + 0x50, "\xe9\xeb\xff\xff\xff", 5);
+	CK(kgenome_regions_init(&m, &cfg) == KGENOME_OK);
+	CK(kgenome_regions_declare(&m, 0x40, 4, KGENOME_REG_STATICLIB, NULL) == KGENOME_OK);
+	g_regions = &m;
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 1, 0);
+	g_regions = NULL;
+	CK(o.g.status == KGENOME_OK && blk(&o.g, 0x50) && !blk(&o.g, 0x40) && o.g.n_staticlib == 1);
+	kgenome_regions_free(&m);
+	kgenome_cfg_obj_free(&o.g, NULL);
+}
+
+/* The probe is bounded (KGENOME_CFG_OBJ_PROBE_INSN): an entry routine that never ends is read to the bound, said, and the descent goes on. */
+static void t_lib_probe_cut(void)
+{
+	enum { N = 9000 };
+	static uint8_t b[N];
+	static const uint64_t s0[1] = { 0 };
+	struct kgenome_regions_cfg cfg = { N, 4, NULL, NULL };
+	struct kgenome_regions m;
+	struct one o;
+
+	memset(b, 0x90, sizeof b);
+	b[N - 1] = 0xc3;
+	CK(kgenome_regions_init(&m, &cfg) == KGENOME_OK);
+	CK(kgenome_regions_declare(&m, 0, N, KGENOME_REG_STATICLIB, NULL) == KGENOME_OK);
+	one(&o, KGENOME_ARCH_X86_64, 0, b, sizeof b, s0, 0, 0);
+	o.rq.regions = &m;
+	o.rq.entry = 0;
+	kgenome_cfg_obj_free(&o.g, NULL);
+	(void)kgenome_cfg_obj_build(&o.rq, &o.g);
+	CK(o.g.lib_probe_cut == 1 && o.g.lib_probe_insn >= KGENOME_CFG_OBJ_PROBE_INSN && o.g.lib_probe_insn < KGENOME_CFG_OBJ_PROBE_INSN + 64u);
+	CK(o.g.status == KGENOME_OK);
+	kgenome_regions_free(&m);
 	kgenome_cfg_obj_free(&o.g, NULL);
 }
 
@@ -1178,12 +1333,14 @@ static void t_rec_chunks(void)
 	{
 		const uint64_t a = min_allowance(8192), c = min_allowance(8193), d = min_allowance(8194);
 
-		/* the 8193rd record opens a chunk of 4096 records, and its place the map's ninth page (4096 places: a byte each, and an index word a place
-		 * that an instruction can start on, one in four here, and the page's pointer to its bytes: ADV-F3, 2026-12-01, the map is made a page at a
-		 * time; it was sized by the whole buffer before the first instruction) */
-		if (c - a != 4096u * 32u + 4096u + 1024u * 4u + sizeof(void *) || d != c)
+		/* the 8193rd record opens a chunk of 4096 records, and its place the map's ninth page. Pages are cut from slabs (2026-12-13, page_of: one page, then
+		 * double, to 64 KiB), so what the ninth page adds is a slab or nothing, not a page: the chunk is exact and the rest is bounded by one slab and its
+		 * header, plus the directory's pointer (measured here: 8192 -> 335072, 8193 -> 523544) */
+		const uint64_t rest = c - a - 4096u * 32u;
+
+		if (c - a < 4096u * 32u || rest > 65536u + 16u + sizeof(void *) || d != c)
 			printf("  allowance: 8192 -> %llu, 8193 -> %llu, 8194 -> %llu\n", (unsigned long long)a, (unsigned long long)c, (unsigned long long)d);
-		CK(c - a == 4096u * 32u + 4096u + 1024u * 4u + sizeof(void *));
+		CK(c - a >= 4096u * 32u && rest <= 65536u + 16u + sizeof(void *));
 		CK(d == c);
 	}
 	/* (a small object does not pay for a whole chunk: the first chunk grows as a table does; t_budget's sweep answers OK under 32 KiB for a 0x30-byte object) */
@@ -1362,6 +1519,10 @@ int main(void)
 	t_rec_bounds();
 	t_seed_order();
 	t_descent();
+	t_regions();
+	t_lib_probe();
+	t_lib_tailjmp();
+	t_lib_probe_cut();
 	t_trap();
 	t_codeptr();
 	t_switch();

@@ -67,9 +67,9 @@ struct run_out {
  * an offset past the object, a start inside the headers), 4 a memory allowance of `budget` bytes, 5 and 6 the scan with the k-th allocation refused (5 with the table handed, 6 without). */
 static int scan_one(const struct lg_img *g, int target, unsigned stages, int how, uint64_t budget, struct run_out *out)
 {
-	struct kgenome_elf_info ei;
+	struct kgenome_elf_info ei = {0};       /* zeroed first: itab_elf takes a stack word equal to the tag as "already bound" (info_itab.h) */
+	struct kgenome_pe_info pi = {0};
 	itab_elf(&ei);
-	struct kgenome_pe_info pi;
 	itab_pe(&pi);
 	struct kgenome_obj obj;
 	struct kgenome_diag_inputs in;

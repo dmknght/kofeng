@@ -19,6 +19,80 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
+#ifndef _WIN32
+#include <sys/statfs.h>
+#endif
+
+/* See kofscratch.h. */
+int kof_scratch_fd_ram(int fd)
+{
+#ifdef _WIN32
+	(void)fd;
+	return 0;
+#else
+	struct statfs f;
+
+	return fstatfs(fd, &f) == 0 && ((uint64_t)f.f_type == 0x01021994u ||      /* tmpfs  */
+					  (uint64_t)f.f_type == 0x858458f6u);       /* ramfs  */
+#endif
+}
+
+/* One scratch file made in directory `d`, anonymous, or -1. */
+static int scratch_make(const char *d)
+{
+	char path[4096];
+	int fd;
+
+	if (!d || !*d)
+		return -1;
+#ifdef O_TMPFILE
+	/* No directory entry is ever created, so there is nothing to
+	 * traverse to, nothing to race, and nothing to clean up. */
+	fd = open(d, O_TMPFILE | O_RDWR | O_EXCL, 0600);
+	if (fd >= 0) {
+		KOF_TRACE("[scratch] file: O_TMPFILE made in %s\n", d);
+		return fd;
+	}
+#endif
+	/* Same property one syscall later: the name exists only between
+	 * these two calls, and never holds anything. */
+	if ((size_t)snprintf(path, sizeof path, "%s%ckofXXXXXX", d,
+			     KOF_PATH_SEP) >= sizeof path)
+		return -1;
+#ifdef _WIN32
+	/*
+	 * TWO DIFFERENCES, BOTH SILENT IF IGNORED.
+	 *
+	 * Windows refuses to delete a file that is open, so the unlink
+	 * below cannot be used to make the file anonymous: it fails,
+	 * and every object this engine spills is left on disk. The
+	 * _O_TEMPORARY flag reaches the same guarantee from the other
+	 * end - the system deletes it when the last handle closes.
+	 *
+	 * And the CRT opens in TEXT mode by default, which turns every
+	 * 0x0A written into 0x0D 0x0A. What is spilled here is a
+	 * decompressed object - arbitrary bytes - so text mode does not
+	 * add characters to a document, it shifts everything after the
+	 * first newline and the scan reads back a file that is not the
+	 * one produced.
+	 */
+	if (!_mktemp(path))
+		return -1;
+	fd = _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY |
+			 _O_TEMPORARY, _S_IREAD | _S_IWRITE);
+	if (fd >= 0) {
+		return fd;
+	}
+#else
+	fd = mkstemp(path);
+	if (fd >= 0) {
+		unlink(path);
+		KOF_TRACE("[scratch] file: mkstemp made in %s, unlinked at once\n", d);
+		return fd;
+	}
+#endif
+	return -1;
+}
 
 static int kof_scratch_in(char *dir_out, size_t dir_cap, const char *first);
 
@@ -81,67 +155,39 @@ static int kof_scratch_in(char *dir_out, size_t dir_cap, const char *first)
 	const char *env = kof_tmpdir();
 	uint32_t i;
 
-	/* `first`, when the host named one, before the platform's list. */
+	int spare = -1;
+	const char *spare_d = NULL;
+
+	/* `first`, when the host named one, before the platform's list. A directory of the PLATFORM'S list that is a RAM filesystem comes last: its file is memory the
+	 * allowance never saw (objctx_spill.c refused it and held the object in the heap), so the first directory that is a disk wins and the RAM one is kept only when
+	 * there is no other. A directory the host NAMED is the host's decision and is taken as it is (2026-12-13, SCRATCH-RAM-FIRST: /tmp a tmpfs, /var/tmp a disk). */
 	for (i = 0; i < 1u + sizeof dirs / sizeof dirs[0]; i++) {
 		const char *d = i == 0 ? first : dirs[i - 1u] ? dirs[i - 1u] : env;
-
-		char path[4096];
 		int fd;
 
 		if (!d || !*d)
 			continue;
-#ifdef O_TMPFILE
-		/* No directory entry is ever created, so there is nothing to
-		 * traverse to, nothing to race, and nothing to clean up. */
-		fd = open(d, O_TMPFILE | O_RDWR | O_EXCL, 0600);
-		if (fd >= 0) {
-			KOF_TRACE("[scratch] file: O_TMPFILE made in %s\n", d);
-			if (dir_out)
-				snprintf(dir_out, dir_cap, "%s", d);
-			return fd;
-		}
-#endif
-		/* Same property one syscall later: the name exists only between
-		 * these two calls, and never holds anything. */
-		if ((size_t)snprintf(path, sizeof path, "%s%ckofXXXXXX", d,
-				     KOF_PATH_SEP) >= sizeof path)
+		fd = scratch_make(d);
+		if (fd < 0)
 			continue;
-#ifdef _WIN32
-		/*
-		 * TWO DIFFERENCES, BOTH SILENT IF IGNORED.
-		 *
-		 * Windows refuses to delete a file that is open, so the unlink
-		 * below cannot be used to make the file anonymous: it fails,
-		 * and every object this engine spills is left on disk. The
-		 * _O_TEMPORARY flag reaches the same guarantee from the other
-		 * end - the system deletes it when the last handle closes.
-		 *
-		 * And the CRT opens in TEXT mode by default, which turns every
-		 * 0x0A written into 0x0D 0x0A. What is spilled here is a
-		 * decompressed object - arbitrary bytes - so text mode does not
-		 * add characters to a document, it shifts everything after the
-		 * first newline and the scan reads back a file that is not the
-		 * one produced.
-		 */
-		if (!_mktemp(path))
+		if (i > 0 && kof_scratch_fd_ram(fd)) {
+			if (spare < 0) {
+				spare = fd;
+				spare_d = d;
+			} else {
+				close(fd);
+			}
 			continue;
-		fd = _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY |
-				 _O_TEMPORARY, _S_IREAD | _S_IWRITE);
-		if (fd >= 0) {
-			if (dir_out)
-				snprintf(dir_out, dir_cap, "%s", d);
-			return fd;
 		}
-#else
-		fd = mkstemp(path);
-		if (fd >= 0) {
-			unlink(path);
-			KOF_TRACE("[scratch] file: mkstemp made in %s, unlinked at once\n", d);
-			if (dir_out)
-				snprintf(dir_out, dir_cap, "%s", d);
-			return fd;
-		}
-#endif
+		if (dir_out)
+			snprintf(dir_out, dir_cap, "%s", d);
+		return fd;
+	}
+	if (spare >= 0) {
+		KOF_TRACE("[scratch] file: only a RAM filesystem could make one: %s\n", spare_d);
+		if (dir_out)
+			snprintf(dir_out, dir_cap, "%s", spare_d);
+		return spare;
 	}
 	KOF_TRACE("[scratch] file: no directory of the list could make one\n");
 	return -1;

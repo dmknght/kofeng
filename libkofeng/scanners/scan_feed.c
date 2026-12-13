@@ -631,7 +631,7 @@ void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t
 	 * TODO(owner): the owner's model is "step 1 (header) -> unpack -> step 2 (contents)"; an unpack module scored by blocks is a case where step 1 is
 	 * not enough. Default kept: the spans are worked out when it asks. Alternative: an OPEN module's blocks are not scored before step 2. */
 	sx_lib_facts(sc, ctx, oc_mc(ctx)->data);
-	cut->lib = sc->cur.lib_ok ? &sc->cur.lib : NULL;
+	cut->lib = &sc->obj.regions;
 	cut->fixed = kof_src_fixed_of(sc->cur.src, &cut->n_fixed);
 	/* DISABLED by the owner 2026-11-15: the ledger a function unit's CFG signature was made under. To re-enable: take this #if 0 out with mutation_feed_func's. */
 	sc->cfgsign.mem.alloc = oc_cfg_alloc;

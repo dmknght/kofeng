@@ -42,6 +42,23 @@ static enum mode mode;
 static int first_open;                  /* the first row of the unpack call of the root has been seen */
 static int open_lib_set;                /* what the feed's cut read there: spans, or none */
 static unsigned open_lib_n;
+
+/* How many separate runs of the library the object's map holds (what the span list's `n` was: the fixture's four functions do not touch). */
+static unsigned lib_runs(const struct kgenome_regions *m)
+{
+	uint64_t off = 0, run = 0;
+	unsigned n = 0;
+
+	while (m) {
+		const int lib = kgenome_regions_state(m, off, &run) == KGENOME_REG_STATICLIB;
+
+		if (!run)
+			break;
+		n += (unsigned)lib;
+		off += run;
+	}
+	return n;
+}
 static int root_lib_set;                /* what the root's pipeline left (read in the host's callback for the root): lib_ok, its spans */
 static unsigned root_lib_n;
 static unsigned seq, seq_imp, seq_walk; /* the order of the first import-set make and the first walk of the scan */
@@ -62,8 +79,8 @@ void __wrap_sx_open_step(struct kof_pipeline *p)
 			p->sc->mutation.set = NULL;
 			sx_feed_cut(p->sc, &p->ctx, p->sc->cur.present, &cut);
 			p->sc->mutation.set = keep;
-			open_lib_set = cut.lib != NULL;
-			open_lib_n = cut.lib ? cut.lib->n : 0u;
+			open_lib_n = lib_runs(cut.lib);
+			open_lib_set = open_lib_n != 0u;
 		} else if (mode == M_WALK) {
 			(void)oc_funcs(&p->ctx);
 		}
@@ -198,8 +215,8 @@ static int on_object(const char *name, const void *bytes, uint64_t len, const st
 
 	(void)bytes; (void)len; (void)res; (void)user;
 	if (name && !strstr(name, "//")) {      /* the root: its pipeline has just ended, sc->cur is still its own */
-		root_lib_set = sc->cur.lib_ok != 0;
-		root_lib_n = sc->cur.lib_ok ? sc->cur.lib.n : 0u;
+		root_lib_n = lib_runs(&sc->obj.regions);
+		root_lib_set = root_lib_n != 0u;
 	}
 	return 0;
 }

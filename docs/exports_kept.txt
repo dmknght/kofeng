@@ -19,7 +19,8 @@ as a user.
   libgenome/celllysis/nucleo.c: kgenome_nucleo_row_of, kgenome_nucleo_row_cap, kgenome_nucleo_row_role, kgenome_nucleo_row_field, kgenome_nucleo_row_res, kgenome_nucleo_row_hands_on, kgenome_nucleo_row_out, kgenome_nucleo_row_release, kgenome_nucleo_entry_arg (the row table's per-API answers, 2026-11-15; the lineage stage and the function partition are their next callers - followups of fix_roles; tests/lib/genome/nucleo_rows.c and the fuzz adapter diag/tables drive them)
   libgenome/celllysis/mutation_pool.c: kgenome_mutation_core, kgenome_mutation_member
   libgenome/celllysis/nucleo_sys.c: kgenome_nucleo_sys_ordered
-  libgenome/celllysis/trueline.c: kgenome_true_find_all
+  libgenome/celllysis/trueline.c: kgenome_true_find_all, kgenome_true_declare (declares the static library spans into the object's map; the engine does not hand a map to the walk yet, so tests only until it does)
+  libgenome/celllysis/regions.c: kgenome_regions_init, kgenome_regions_free, kgenome_regions_declare, kgenome_regions_state, kgenome_regions_note, kgenome_regions_status, kgenome_regions_held, kgenome_regions_check (the map of decided bytes; the walk declares into it and reads STATICLIB from it, the engine owns one per object in a later step)
   libgenome/genotype/arm32/arm32_index.c: kgenome_arm32_stats
   libgenome/genotype/arm64/arm64.c: kgenome_arm64_decode_tree, kgenome_arm64_name
   libgenome/genotype/image/funcs.c: kgenome_pe_funcs_build

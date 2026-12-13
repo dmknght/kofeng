@@ -12,9 +12,9 @@
  *   CODEMAP  refs are in order of `at`, strictly; every ref is inside the object; kgenome_codemap_at finds exactly the refs there are
  *            and nothing else; by_to is ordered by (to, at) and kgenome_codemap_to counts exactly the refs with that target
  *            (ORACLE: a linear count); a ref with a target has it inside the object or KGENOME_BROKEN
- *   TRUELINE every span is inside the file, at most the cap of spans, a list that says sorted is sorted; kgenome_true_touches against a
+ *   TRUELINE every span is inside the file, at most the cap of spans, the map the spans are declared into (kgenome_true_declare) against a
  *            linear ORACLE over the spans (128-bit arithmetic, so that the wrap rule of the library is checked, not assumed) on the
- *            library's own lists and on lists built from the bytes, sorted and not
+ *            library's own lists and on lists built from the bytes
  */
 #include "diag_seed.h"
 
@@ -25,6 +25,7 @@
 #include <phenotype/diag_private.h>
 #include <celllysis/strings.h>
 #include <genotype/image/obj.h>
+#include "../../regions_lib.h"
 
 static void run_cursor(struct fz_ctx *c, const struct kgenome_obj *obj, const uint8_t *in, size_t n)
 {
@@ -244,16 +245,17 @@ static void check_all(struct fz_ctx *c, const struct kgenome_true_all *a, uint64
 	for (i = 0; i < a->n && i < KGENOME_TRUE_MAX_SPANS_ALL; i++) {
 		if (from_lib)
 			FZ_CHECK(c, a->span[i].off <= n && a->span[i].len <= n - a->span[i].off, "a library span outside the file");
-		if (a->sorted && i)
-			FZ_CHECK(c, a->span[i - 1u].off <= a->span[i].off && span_end(&a->span[i - 1u]) <= span_end(&a->span[i]),
-				 "a list that says sorted is not sorted with non-decreasing ends");
 	}
 	for (t = 0; t < 24u; t++) {
 		uint64_t off = t < 8u && a->n ? a->span[fz_below(c->rng, a->n)].off + fz_below(c->rng, 3) - 1u : fz_below(c->rng, n + 8u);
 		uint64_t len = t % 5u == 0 ? 0 : t % 5u == 1 ? UINT64_MAX : 1u + fz_below(c->rng, 64);
 
-		FZ_CHECK(c, (kgenome_true_touches(a, off, len) != 0) == (oracle_touch(a, off, len) != 0),
-			 "ORACLE: kgenome_true_touches disagrees with the linear overlap test");
+		if (off >= UINT64_C(1) << 40)
+			continue;                       /* (the map of a test is 2^40 bytes: what lies past it is clipped and said) */
+		if (len > (UINT64_C(1) << 40) - off)
+			len = (UINT64_C(1) << 40) - off;
+		FZ_CHECK(c, (t_true_touches(a, off, len) != 0) == (oracle_touch(a, off, len) != 0),
+			 "ORACLE: the declared map disagrees with the linear overlap test");
 	}
 }
 
@@ -276,9 +278,9 @@ static void run_trueline(struct fz_ctx *c, const struct kgenome_obj *obj, const 
 	kgenome_true_find_object(kof_buf_make(in, n), e, &tabs, &b);
 	check_all(c, &b, n, 1);
 	if (e && a.n)
-		(void)kgenome_true_has_addr(e, &a, 0x400078u, 4);
-	(void)kgenome_true_has_addr(e, &b, UINT64_MAX, 8);
-	/* lists built from the bytes: random spans, then the same sorted */
+		(void)t_true_has_addr(e, &a, 0x400078u, 4);
+	(void)t_true_has_addr(e, &b, UINT64_MAX, 8);
+	/* lists built from the bytes: random spans, then the same ordered by offset */
 	memset(&h, 0, sizeof h);
 	h.n = (uint32_t)fz_below(c->rng, 40);
 	for (i = 0; i < h.n; i++) {
@@ -287,14 +289,6 @@ static void run_trueline(struct fz_ctx *c, const struct kgenome_obj *obj, const 
 	}
 	check_all(c, &h, n, 0);
 	qsort(h.span, h.n, sizeof h.span[0], span_cmp);
-	{
-		int ok = 1;
-
-		for (i = 1; i < h.n; i++)
-			if (span_end(&h.span[i - 1u]) > span_end(&h.span[i]))
-				ok = 0;
-		h.sorted = (uint8_t)ok;
-	}
 	check_all(c, &h, n, 0);
 	fz_digest(c, a.n + ((uint64_t)b.n << 16) + ((uint64_t)r.n << 32));
 	kgenome_elf_tables_free(&tabs, NULL);
@@ -530,7 +524,7 @@ FZ_ADAPTER(cell_xref, .name = "kgenome/diag_cell_xref",
 	   .covers = "kgenome_cell_seek kgenome_cell_next kgenome_cell_fetch kgenome_cell_next_fetched kgenome_cell_step kgenome_cell_reg kgenome_cell_space_init "
 		     "kgenome_xref_new kgenome_xref_begin kgenome_xref_feed kgenome_xref_in kgenome_xref_full kgenome_xref_startup kgenome_xref_free "
 		     "kgenome_codemap_build kgenome_codemap_free kgenome_codemap_at kgenome_codemap_to "
-		     "kgenome_true_find kgenome_true_find_all kgenome_true_find_object kgenome_true_touches kgenome_true_has_addr "
+		     "kgenome_true_find kgenome_true_find_all kgenome_true_find_object "
 		     "kgenome_strings_supported kgenome_strings_begin kgenome_strings_feed kgenome_strings_end kgenome_obj_ptr_size "
 		     "kgenome_strings_use_supported kgenome_use_merge kgenome_use_kind_of "
 		     "kgenome_dk_classify kgenome_dk_items kgenome_dk_narrow kgenome_use_sum_add",

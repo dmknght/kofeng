@@ -205,6 +205,9 @@ void oc_strings_end(struct kof_scanner *sc);
 void oc_strings_function(struct kof_scanner *sc, struct kof_obj_ctx *ctx, uint64_t end);
 /* The table of places the observer recorded, given back (the end of the walk gives it back too; this is for an object that ends without one). */
 void oc_strings_drop(struct kof_scanner *sc);
+/* THE STATIC LIBRARY'S CODE (objctx_libcode.c, celllysis/libcode.h): the object's case chosen when its walk is made, and the declaration once the function table has made the ownership of the blocks (funcs_of). */
+void oc_libcode_choose(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
+void oc_libcode_declare(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 /* The ranges a module declared as decrypted, read as strings and declared (once per object, the EMBED stage). */
 void oc_strings_patches(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
 /* A script's islands (celllysis/script_islands.h), made with its function table on the first ask (objctx_diag.c); NULL for any other

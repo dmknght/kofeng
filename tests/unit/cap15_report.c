@@ -36,6 +36,7 @@
 #include <phenotype/diag_scan.h>
 #include "../info_itab.h"
 #include "../tabs_hold.h"
+#include "../regions_lib.h"
 
 #define VB        0x400000u
 #define TEXT_OFF  0x1000u
@@ -193,11 +194,11 @@ static void pipe37(void)
 
 		CK(parse(len));
 		kgenome_true_find_all(kof_buf_make(img, len), &ei, tabs_hold(&ei, img, len), &lib);
-		touched = kgenome_true_touches(&lib, TEXT_OFF + 0x80u, 0x10);
+		touched = t_true_touches(&lib, TEXT_OFF + 0x80u, 0x10);
 		lim = scanned_limit(len);
 		printf("  pipe37: %u author extents%s -> gap byte cut as library %d, object LIMIT %d\n", n[k], k ? " + victim" : "", touched, lim);
 		/* the two library functions are convicted whatever happens to the gap */
-		CK(kgenome_true_touches(&lib, TEXT_OFF + 0x000u, 0x20) && kgenome_true_touches(&lib, TEXT_OFF + 0x100u, 0x20));
+		CK(t_true_touches(&lib, TEXT_OFF + 0x000u, 0x20) && t_true_touches(&lib, TEXT_OFF + 0x100u, 0x20));
 		/* no author symbol at all: the gap is clean and IS closed (fill_gaps still works below its bound) */
 		if (!k)
 			CK(touched && lim == 0);

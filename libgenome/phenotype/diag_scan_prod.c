@@ -11,6 +11,8 @@
 unsigned kgenome_diag_walk_route_mask(const struct kgenome_obj *obj, unsigned run)
 {
 	run &= KGENOME_DIAG_RUN_SYSCALL | KGENOME_DIAG_RUN_SYMBOL;
+	if (kgenome_diag_pe_foreign(obj))      /* a PE of another machine is walked, its routes are x86's (kgenome_diag_pe_foreign) */
+		return 0u;
 	if (obj->arch != KGENOME_ARCH_X86 && obj->arch != KGENOME_ARCH_X86_64)
 		run = kgenome_diag_fixed_arch(obj) ? run & KGENOME_DIAG_RUN_SYSCALL : 0u;
 	return run;

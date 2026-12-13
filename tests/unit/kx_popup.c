@@ -54,7 +54,7 @@ static void req(struct kv_popup_req *q, int rows, int cols, int ay, int ax, int 
 static void fill(struct kv_popup *p, int n, int label_len, unsigned flags_mask)
 {
 	int i;
-	char t[KV_POP_TEXT];
+	char t[KV_POP_TEXT * 4];       /* label_len goes past the popup's row text (width_suite: 0..70) */
 
 	kv_popup_init(p, 1);
 	for (i = 0; i < n; i++) {

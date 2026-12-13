@@ -76,12 +76,17 @@ int kgenome_dtx_push(struct kgenome_dtx *x, uint32_t off, uint32_t len, uint8_t 
 	if (x->nt && x->t[x->nt - 1u].k == 'T' && k == 'P' && continues_line(x, off))
 		x->nt--;
 	if (x->nt == x->cap) {
-		/* KNOWN DEFECT AUD-GROW-HAND (2026-12-10, R) [sev L]: a hand-written `cap * 2u` where kgenome_grow_cap exists for the very reason (REV-D8: above 2^31 the product wraps and the table is written past its end). 86 such doublings remain in libgenome and libkofeng, 31 calls use the helper.
-		 * Trigger: a table of 2^31 entries (not reachable under the ledger today: the allocation fails first). Effect: none today; the next table with a smaller element or no ledger inherits the wrap. Other sinks: endian_plan.c, diag_wrapper_calls.c, diag_text_eval.c.
+		/* KNOWN DEFECT AUD-GROW-HAND (2026-12-10, R) [sev L]: a hand-written `cap * 2u` where kgenome_grow_cap exists for the very reason (REV-D8: above 2^31 the product wraps and the table is written past its end). 43 such doublings remain in libgenome and libkofeng (kgenome_dtx_push, here, was fixed 2026-12-14).
+		 * Trigger: a table of 2^31 entries (not reachable under the ledger today: the allocation fails first). Effect: none today; the next table with a smaller element or no ledger inherits the wrap. Other sinks: endian_plan.c, diag_wrapper_calls.c, diag_text_eval.c (not this table's).
 		 * Reproducer: grep -rnE 'cap \* 2u?' libgenome libkofeng. Fix: kgenome_grow_cap at each, and refuse on 0 as the helper's callers do. */
-		uint32_t nc = x->cap ? x->cap * 2u : 1024u;
+		const uint32_t nc = kgenome_grow_cap(x->cap, 1024u);
 		struct kgenome_dtx_tok *nv;
 
+		if (!nc) {
+			kgenome_diag_note(x->s, KGENOME_NOMEM);     /* the count cannot double: refused like an allocation, the table stays */
+			x->oom = 1;
+			return 0;
+		}
 		if (!kgenome_dtx_charge(x, (uint64_t)(nc - x->cap) * sizeof *x->t))
 			return 0;
 		nv = realloc(x->t, (size_t)nc * sizeof *x->t);

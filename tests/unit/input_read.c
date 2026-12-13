@@ -677,6 +677,14 @@ static int c_src(void)
 
 #define HUGE_FILE (40u << 20)
 
+/* A host with no place to spill: the file can only be held in the heap, up to the scanner's share. The test used to get this from the machine (a /tmp that is a tmpfs
+ * and nothing after it); the scratch search now takes a disk directory when there is one (kofscratch.c, SCRATCH-RAM-FIRST), which is right and not what this row measures. */
+static int no_place(void *user)
+{
+	(void)user;
+	return -1;
+}
+
 static int c_limit(void)
 {
 	kof_scanner *sc;
@@ -699,6 +707,11 @@ static int c_limit(void)
 	CK(sc != NULL, "a scanner is made under it");
 	if (!sc)
 		return 1;
+	{
+		const struct kof_spill_provider none = { no_place, NULL, 0, NULL };
+
+		kscan_set_spill(sc, &none);
+	}
 	base = used_now();
 	hits = kscan_stats(sc)->limit_hits;
 	memset(&snap_g, 0, sizeof snap_g);

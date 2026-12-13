@@ -53,7 +53,7 @@ struct kgenome_fntab_extent { uint64_t at, len; };
 struct kgenome_fntab_meta {
 	uint8_t format;         /* KGENOME_FMT_* */
 	uint8_t elf_rel;        /* ET_REL: an object file, no loadable segments */
-	uint8_t pe_x86;         /* machine i386 or amd64: the walk decodes it (x86 and x64 are one decoder) */
+	uint8_t pe_walk;         /* a machine the walk reads (kgenome_pe_walk_machine: x86, x64, ARM64) */
 	uint8_t pe_clr;         /* a CLI header: a managed image */
 	uint8_t pe_nocode;      /* a PE with no executable section that holds a byte of the file */
 };

@@ -92,6 +92,8 @@
 #include "celllysis/datakind.h"
 #include "celllysis/range_facts.h"
 #include "celllysis/trueline.h"
+#include "celllysis/regions.h"
+#include "celllysis/libcode.h"
 #include "celllysis/mutation.h"
 #include "celllysis/mutation_window.h"
 #include "celllysis/script_funcs.h"

@@ -104,4 +104,5 @@ void kgenome_cell_space_init(struct kgenome_cell_space *sp, const struct kgenome
 	sp->held = NULL;
 	sp->raw = 0;
 	sp->held_priv = NULL;
+	sp->pops_at = NULL;     /* appended after this was written: a caller's uninitialised local held a stack word, and cursor.c call_facts called it on every direct x86-64 CALL */
 }

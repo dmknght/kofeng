@@ -22,6 +22,10 @@
 #include <genotype/image/elf_image.h>
 #include <genotype/image/pe_image.h>
 
+/* The object's map of decided bytes (celllysis/regions.h), handed to the walk's descent: a target in a run it holds as STATICLIB is not entered, and what the descent decodes is
+ * declared into it (cfg.h `regions`). NULL (the default): neither. Before the walk is made; it survives the walk's re-making. Here and not in diag_scan.h, which is at its ceiling. */
+struct kgenome_regions;
+void kgenome_diag_walk_set_regions(struct kgenome_diag_walk *, struct kgenome_regions *);
 
 struct kgenome_diag_scan {
 	struct kgenome_diag_hit *hit;

@@ -772,12 +772,19 @@ void kgenome_diag_run_syscall(struct kgenome_diag_scan *s,
 			  const struct kgenome_obj *obj,
 			  const uint8_t *base, uint64_t size)
 {
-	struct kgenome_diag_walk *wk = kgenome_diag_scan_walk(s);
+	struct kgenome_diag_walk *wk;
 	const struct kgenome_cfg_obj *g;
 	struct kgenome_cell_space sp;
 	struct kgenome_diag_callees ce;
 	uint8_t *seen = NULL;
 	uint32_t i;
+
+	/* the syscall route reads Linux numbers (fixed-arch) and x86 kernel entries; a PE of another machine is walked (kgenome_pe_walk_machine) and has no such route */
+	if (kgenome_diag_pe_foreign(obj)) {
+		kgenome_diag_note(s, KGENOME_UNSUPPORTED);
+		return;
+	}
+	wk = kgenome_diag_scan_walk(s);
 
 	if (!wk) {
 		kgenome_diag_note(s, KGENOME_NOMEM);

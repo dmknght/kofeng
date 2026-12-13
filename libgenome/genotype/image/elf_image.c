@@ -244,7 +244,8 @@ static int read_shdr(kof_buf sh, int is64, int be, struct kgenome_elf_sec *s,
 		       kof_rd_u64(sh, 16, be, &s->mem_addr)  &&
 		       kof_rd_u64(sh, 24, be, &s->file_off)  &&
 		       kof_rd_u64(sh, 32, be, &s->file_size) &&
-		       link_info(sh, 40, be, out_link, out_info);
+		       link_info(sh, 40, be, out_link, out_info) &&
+		       (kof_rd_u64(sh, 48, be, &s->align) || (s->align = 0, 1));
 	}
 	{
 		uint32_t flags32, addr32, off32, size32;
@@ -260,6 +261,11 @@ static int read_shdr(kof_buf sh, int is64, int be, struct kgenome_elf_sec *s,
 		s->mem_addr  = addr32;
 		s->file_off  = off32;
 		s->file_size = size32;
+		{
+			uint32_t al32 = 0;
+
+			s->align = kof_rd_u32(sh, 32, be, &al32) ? al32 : 0;      /* sh_addralign: unread is 0, not a bad header */
+		}
 		return 1;
 	}
 }

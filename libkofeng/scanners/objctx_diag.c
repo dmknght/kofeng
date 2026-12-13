@@ -26,6 +26,7 @@
 #include "../analyzers/parsers/binaries/pe/pe_sym.h"
 #include "../analyzers/parsers/scripts/script_route.h"
 #include <celllysis/nucleo.h>
+#include <phenotype/diag_scan_state.h>   /* kgenome_diag_walk_set_regions */
 #include <kofmod/elf.h>
 #include <kofmod/pe.h>
 #include <kofmod/script.h>
@@ -509,6 +510,10 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct ko
 		 * allowance and not of what is left: what is left is the ledger's to
 		 * answer, softly, on every growth. */
 		kgenome_diag_walk_set_cap(sc->obj.diag.walk, sc->ledger.resident_max / 4u);
+		/* THE LIBRARY DECLARED AT STEP 2 IS NOT ENTERED (oc_contents ran above): the walk is handed the object's map and refuses a target inside a STATICLIB run, reading only the entry
+		 * routine's own flow when that is one (cfg.h `regions`). Measured 2026-12-13 on an aarch64 static ELF (a_static): 15664 blocks / 73247 instructions without the map; with a map that
+		 * skipped the library whole `main` was lost (23 blocks); with the entry probe, see the checklist row REGIONS-API-3 for the numbers. */
+		kgenome_diag_walk_set_regions(sc->obj.diag.walk, &sc->obj.regions);
 		/* E2 (owner: "báo với engine và dùng lại kết quả"): who reads the walk's one decode, registered before anything makes it - the lib's tables (the codemap's references, every call and jmp)
 		 * and the format's observers. E2b: a table is made only when a reader of it can run on this object - the routes a diagnose scan of it could run
 		 * (oc_diag_run_bound: the gates rest on steps 1 and 2, which oc_contents has made); "the database holds diagnoses" made them for every walk of the
@@ -517,6 +522,7 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct ko
 		oc_walk_routes(sc, ctx, sc_relocs(sc, ctx));     /* E22 (S4): the routes that run while the walk is made (objctx_diag_route.c) */
 		if (sx_routine_of(ctx->format) && sx_routine_of(ctx->format)->walk_observe)
 			sx_routine_of(ctx->format)->walk_observe(sc, ctx);
+		oc_libcode_choose(sc, ctx);           /* the library-code case, before the observer is registered: it decides whether the observer keeps the sites (objctx_libcode.c) */
 		oc_strings_register(sc, ctx);
 		oc_walk_host(sc, ctx);                /* the host's collector of the decode (objctx_diag_route.c) */
 	}
@@ -570,6 +576,10 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 						 oc_walk(sc, ctx),
 						 &sc->obj.sym.funcs);
 			kof_prod_sync_walk(sc);
+			/* THE LIBRARY'S CODE, where no symbol names it: the walk is made and its blocks are owned (this table made the ownership), so what the entry routine calls in the library, and what that calls,
+			 * are declared into the object's map (objctx_libcode.c; nothing is decoded or read again, no string is compared). Everything after this - the function pass of the
+			 * similarity feed, the strings it declares - asks the map and finds them. */
+			oc_libcode_declare(sc, ctx);
 			/* a table the walk's allowance (the scanner's ceiling) or the table's own bound cut is a cut object: said, as any other limit */
 			if (sc->obj.sym.funcs.state == KGENOME_FNTAB_OVER_BUDGET)
 				OC_LIMIT(sc, "function table cut: the walk's allowance or the table's bound");

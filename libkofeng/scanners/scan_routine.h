@@ -29,6 +29,7 @@ struct kof_src_region;
 struct kgenome_pe_imptab;
 struct kgenome_impsearch_req;
 struct kgenome_diag_apihash_set;
+struct kgenome_libcode_probe;
 
 struct kof_scan_routine {
 	uint8_t format;                 /* KOF_FMT_PE or KOF_FMT_ELF */
@@ -66,6 +67,9 @@ struct kof_scan_routine {
 	void (*impsearch_req)(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, struct kgenome_impsearch_req *rq);
 
 	/* ---- step 3: the walk and what reads it (built on the first ask, after step 2: oc_walk asks oc_contents first) ---- */
+	/* the format's part of the library-code case (oc_libcode_choose, objctx_libcode.c): whether it has a finder, whether the object is static and whether it has an entry. NULL: no finder for the format
+	 * (the case is KGENOME_LIBCODE_NONE_FORMAT). The rest of the probe is the engine's (the map). */
+	void (*lib_code_probe)(const struct kof_obj_ctx *ctx, struct kgenome_libcode_probe *p);
 	/* build the relocation table into the scanner (sc_relocs keeps the latch) */
 	void (*relocs)(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_buf b);
 	/* build what the object resolves for itself into the scanner (sc_apihash keeps the latch) */

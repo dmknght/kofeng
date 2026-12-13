@@ -25,6 +25,7 @@
 #include <phenotype/diag_walk_sig.h>
 #include <textual/textual.h>
 #include "../info_itab.h"
+#include "../regions_lib.h"
 
 static int failures;
 
@@ -87,7 +88,7 @@ static void functions(void)
 			.ext = &ext,
 			.n_ext = 1,
 			.funcs = &fs,
-			.lib = &lib,
+			.lib = t_lib_map(&lib),
 			.fn = take,
 			.user = &g,
 			.tally = &tally,
@@ -112,7 +113,7 @@ static void functions(void)
 			.ext = &ext,
 			.n_ext = 1,
 			.funcs = NULL,
-			.lib = &lib,
+			.lib = t_lib_map(&lib),
 			.fn = take,
 			.user = &g,
 		});
@@ -126,7 +127,7 @@ static void functions(void)
 		memset(&g, 0, sizeof g);
 		kgenome_mutation_units(&(const struct kgenome_mutation_req){
 				.p = obj, .n_obj = sizeof obj, .format = KOF_FMT_ELF, .mask = KGENOME_SCAN_ELF_CODE,
-				.ext = &cut, .n_ext = 1, .funcs = &fs, .lib = &lib, .fn = take, .user = &g, .tally = &t2,
+				.ext = &cut, .n_ext = 1, .funcs = &fs, .lib = t_lib_map(&lib), .fn = take, .user = &g, .tally = &t2,
 			});
 		check(t2.funcs == 6u && t2.units == 0u && t2.outside == 6u && t2.lib == 0u,
 		      "a function not wholly inside an extent is counted outside, whatever the library does");
@@ -164,7 +165,7 @@ static void functions(void)
 				.ext = &e2,
 				.n_ext = 1,
 				.funcs = &fs,
-				.lib = &lib,
+				.lib = t_lib_map(&lib),
 				.fn = take,
 				.user = &g,
 			});
@@ -191,7 +192,7 @@ static void functions(void)
 					.ext = &e2,
 					.n_ext = 1,
 					.funcs = &fs,
-					.lib = &lib,
+					.lib = t_lib_map(&lib),
 					.fn = take,
 					.user = &h,
 				});
@@ -321,7 +322,7 @@ static void data_in_code(void)
 				.ext = &ext,
 				.n_ext = 1,
 				.funcs = &fs,
-				.lib = &lib,
+				.lib = t_lib_map(&lib),
 				.fn = take,
 				.user = &g,
 			});
@@ -376,7 +377,7 @@ static void data_strings(void)
 			.ext = &e,
 			.n_ext = 1,
 			.funcs = &fs,
-			.lib = &lib,
+			.lib = t_lib_map(&lib),
 			.fn = take,
 			.user = &g,
 		});
@@ -429,7 +430,7 @@ static void fixed_units(void)
 	kgenome_mutation_units(&(const struct kgenome_mutation_req){
 			.p = obj, .n_obj = sizeof obj, .format = KOF_FMT_ELF,
 			.mask = KGENOME_SCAN_ELF_DATA, .ext = &e, .n_ext = 1,
-			.funcs = &fs, .lib = &lib, .fixed = fx, .n_fixed = 2,
+			.funcs = &fs, .lib = t_lib_map(&lib), .fixed = fx, .n_fixed = 2,
 			.fn = take, .user = &g,
 		});
 	for (i = 0; i < g.n; i++) {
@@ -454,7 +455,7 @@ static void fixed_units(void)
 	kgenome_mutation_units(&(const struct kgenome_mutation_req){
 			.p = obj, .n_obj = sizeof obj, .format = KOF_FMT_ELF,
 			.mask = KGENOME_SCAN_ELF_DATA, .ext = &e, .n_ext = 1,
-			.funcs = &fs, .lib = &lib, .fixed = fx, .n_fixed = 1,
+			.funcs = &fs, .lib = t_lib_map(&lib), .fixed = fx, .n_fixed = 1,
 			.fn = take, .user = &g,
 		});
 	for (i = 0, seen = 0; i < g.n; i++)

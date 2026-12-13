@@ -102,9 +102,9 @@
  *
  * FROM THE TOP, because format regions number upward from bit 1 and these must
  * never collide with a region a format adds later. The highest bit a format
- * uses today is 9 - PDF, whose stream regions are split by what the bytes ARE
- * rather than by how they are coded. It was 7 when this was written, so the
- * number is worth re-reading rather than trusting.
+ * uses today is 16 - LNK (kofmod/lnk.h, KOF_SCAN_LNK_TRACKER); PDF's stream regions,
+ * split by what the bytes ARE rather than by how they are coded, reach 9. It was 7
+ * when this was written, so the number is worth re-reading rather than trusting.
  *
  * The split is on KOF_SYM_F_UNDEFINED, and the extents cover the symbols' POOL
  * ENTRIES only (the four attribute bytes, the whole name, its NUL - see
@@ -150,8 +150,6 @@
  */
 #define KOF_SCAN_STRING (1u << 28)
 
-/* KNOWN DEFECT PIPE-15A (2026-12-06, M) [sev L]: the comment above KOF_SCAN_SYM_IMP says the highest format region bit is 9 (PDF); LNK uses bit 16 (lnk.h).
- * Trigger: reading it to pick a bit. Effect: a wrong free range. Reproducer: grep -n '1u << 16' libkofeng/analyzers/parsers. Fix: say 16, or the rule to find it. */
 #define KOF_SCAN_SYM_IMP (1u << 30)
 #define KOF_SCAN_SYM_EXP (1u << 31)
 #define KOF_SCAN_SYM     (KOF_SCAN_SYM_IMP | KOF_SCAN_SYM_EXP)

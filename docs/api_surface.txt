@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2400)
+== libkofeng.a (2424)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -133,6 +133,7 @@ kgenome_cfg_isa_pc_fetch
 kgenome_cfg_isa_place
 kgenome_cfg_isa_returns  [exports_kept]
 kgenome_cfg_isa_sp
+kgenome_cfg_isa_sp_all
 kgenome_cfg_isa_trap
 kgenome_cfg_jtab_bound_in
 kgenome_cfg_jtab_find
@@ -358,8 +359,10 @@ kgenome_diag_walk_route_mask
 kgenome_diag_walk_routes
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
+kgenome_diag_walk_set_regions
 kgenome_diag_walk_starts_free
 kgenome_diag_walk_tables_for
+kgenome_diag_walk_tables_free
 kgenome_diag_walk_thunk_slot
 kgenome_diag_walk_thunks
 kgenome_diag_walk_trim
@@ -909,6 +912,9 @@ kgenome_impsearch_in
 kgenome_impsearch_make
 kgenome_impsearch_name
 kgenome_infect_regions
+kgenome_libcode_case_name
+kgenome_libcode_declare
+kgenome_libcode_select
 kgenome_lineage_act
 kgenome_lineage_agg_add
 kgenome_lineage_agg_get
@@ -1076,6 +1082,7 @@ kgenome_pe_tabs_bytes
 kgenome_pe_tabs_need
 kgenome_pe_tls_callbacks
 kgenome_pe_unmap
+kgenome_pe_walk_machine
 kgenome_pe_write_hdr
 kgenome_pe_write_imports
 kgenome_ppc_attr  [no_public_header]
@@ -1087,7 +1094,16 @@ kgenome_ppc_names  [no_public_header]
 kgenome_ppc_prim
 kgenome_ppc_x31  [no_public_header]
 kgenome_range_facts
-kgenome_range_xref_build
+kgenome_regions_check  [exports_kept]
+kgenome_regions_declare  [exports_kept]
+kgenome_regions_free  [exports_kept]
+kgenome_regions_has
+kgenome_regions_has_lib
+kgenome_regions_held  [exports_kept]
+kgenome_regions_init  [exports_kept]
+kgenome_regions_note  [exports_kept]
+kgenome_regions_state  [exports_kept]
+kgenome_regions_status  [exports_kept]
 kgenome_ruby_code_nested
 kgenome_ruby_dvar_len
 kgenome_ruby_gvar_len
@@ -1279,11 +1295,11 @@ kgenome_thumb_src_narrow  [no_public_header]
 kgenome_thumb_src_narrow_n  [no_public_header]
 kgenome_thumb_src_wide  [no_public_header]
 kgenome_thumb_src_wide_n  [no_public_header]
+kgenome_true_declare  [exports_kept]
 kgenome_true_find
 kgenome_true_find_all  [exports_kept]
 kgenome_true_find_object
-kgenome_true_has_addr
-kgenome_true_touches
+kgenome_true_in_regions
 kgenome_use_kind_of  [exports_kept]
 kgenome_use_merge  [exports_kept]
 kgenome_use_sum_add
@@ -1323,6 +1339,7 @@ kgenome_xref_in
 kgenome_xref_new
 kgenome_xref_refs
 kgenome_xref_startup
+kgenome_xref_startups
 khash_sha256_bytes
 khash_sha256_file
 khash_sha256_final  [exports_kept]
@@ -1878,6 +1895,10 @@ kof_scan_trim
 kof_scan_verdict_cat  [exports_kept]
 kof_scan_walk
 kof_scan_walk_mt
+kof_scratch_dir
+kof_scratch_fd_ram
+kof_scratch_file
+kof_scratch_file_at
 kof_script_anomaly_name
 kof_script_apply
 kof_script_apply_room
@@ -1933,6 +1954,7 @@ kof_src_file
 kof_src_fixed_of
 kof_src_fmt_of
 kof_src_funcs_of
+kof_src_grow
 kof_src_heap
 kof_src_kind_of
 kof_src_label
@@ -1955,9 +1977,6 @@ kof_src_regions_of
 kof_src_stands_for_parent_of
 kof_src_syms_of
 kof_src_tables_cost
-kof_src_tmpdir
-kof_src_tmpfile
-kof_src_tmpfile_at
 kof_src_unref
 kof_src_window
 kof_src_xf_of
@@ -2180,6 +2199,7 @@ oc_diag_share
 oc_diag_share32
 oc_diag_str
 oc_diag_str32
+oc_diag_tables_drop
 oc_diag_trace_ask
 oc_diag_trace_scan
 oc_diag_trim
@@ -2242,6 +2262,8 @@ oc_kid_push
 oc_kid_replaces
 oc_kid_same
 oc_ledger_account
+oc_libcode_choose
+oc_libcode_declare
 oc_meta_drop
 oc_meta_query
 oc_name_cap
@@ -2351,6 +2373,8 @@ oc_unpack_mszip
 oc_unpack_peek
 oc_unpack_textcode
 oc_view_next
+oc_walk_host
+oc_walk_host_done
 oc_walk_routes
 pdf_build_entries
 pdf_claim_xref
@@ -2405,7 +2429,7 @@ sx_verdict_make
 sx_views_release
 sx_walk_check
 
-== libkgenome.a (1271)
+== libkgenome.a (1289)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -2487,6 +2511,7 @@ kgenome_cfg_isa_pc_fetch
 kgenome_cfg_isa_place
 kgenome_cfg_isa_returns  [exports_kept]
 kgenome_cfg_isa_sp
+kgenome_cfg_isa_sp_all
 kgenome_cfg_isa_trap
 kgenome_cfg_jtab_bound_in
 kgenome_cfg_jtab_find
@@ -2712,8 +2737,10 @@ kgenome_diag_walk_route_mask
 kgenome_diag_walk_routes
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
+kgenome_diag_walk_set_regions
 kgenome_diag_walk_starts_free
 kgenome_diag_walk_tables_for
+kgenome_diag_walk_tables_free
 kgenome_diag_walk_thunk_slot
 kgenome_diag_walk_thunks
 kgenome_diag_walk_trim
@@ -3263,6 +3290,10 @@ kgenome_impsearch_in
 kgenome_impsearch_make
 kgenome_impsearch_name
 kgenome_infect_regions
+kgenome_libcode_arg0
+kgenome_libcode_case_name
+kgenome_libcode_declare
+kgenome_libcode_select
 kgenome_lineage_act
 kgenome_lineage_agg_add
 kgenome_lineage_agg_get
@@ -3430,6 +3461,7 @@ kgenome_pe_tabs_bytes
 kgenome_pe_tabs_need
 kgenome_pe_tls_callbacks
 kgenome_pe_unmap
+kgenome_pe_walk_machine
 kgenome_pe_write_hdr
 kgenome_pe_write_imports
 kgenome_ppc_attr  [no_public_header]
@@ -3441,7 +3473,16 @@ kgenome_ppc_names  [no_public_header]
 kgenome_ppc_prim
 kgenome_ppc_x31  [no_public_header]
 kgenome_range_facts
-kgenome_range_xref_build
+kgenome_regions_check  [exports_kept]
+kgenome_regions_declare  [exports_kept]
+kgenome_regions_free  [exports_kept]
+kgenome_regions_has
+kgenome_regions_has_lib
+kgenome_regions_held  [exports_kept]
+kgenome_regions_init  [exports_kept]
+kgenome_regions_note  [exports_kept]
+kgenome_regions_state  [exports_kept]
+kgenome_regions_status  [exports_kept]
 kgenome_ruby_code_nested
 kgenome_ruby_dvar_len
 kgenome_ruby_gvar_len
@@ -3633,11 +3674,11 @@ kgenome_thumb_src_narrow  [no_public_header]
 kgenome_thumb_src_narrow_n  [no_public_header]
 kgenome_thumb_src_wide  [no_public_header]
 kgenome_thumb_src_wide_n  [no_public_header]
+kgenome_true_declare  [exports_kept]
 kgenome_true_find
 kgenome_true_find_all  [exports_kept]
 kgenome_true_find_object
-kgenome_true_has_addr
-kgenome_true_touches
+kgenome_true_in_regions
 kgenome_use_kind_of  [exports_kept]
 kgenome_use_merge  [exports_kept]
 kgenome_use_sum_add
@@ -3677,6 +3718,7 @@ kgenome_xref_in
 kgenome_xref_new
 kgenome_xref_refs
 kgenome_xref_startup
+kgenome_xref_startups
 
 == libkuncoat.a (39)
 kuncoat_a85_decode
@@ -3719,7 +3761,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2858)
+== header-func (2886)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -3919,6 +3961,7 @@ kgenome_cfg_isa_pc_fetch
 kgenome_cfg_isa_place
 kgenome_cfg_isa_returns
 kgenome_cfg_isa_sp
+kgenome_cfg_isa_sp_all
 kgenome_cfg_isa_trap
 kgenome_cfg_jtab_bound_in
 kgenome_cfg_jtab_find
@@ -4055,6 +4098,7 @@ kgenome_diag_org_set
 kgenome_diag_org_set_sym
 kgenome_diag_org_step
 kgenome_diag_org_sym
+kgenome_diag_pe_foreign
 kgenome_diag_relcalls
 kgenome_diag_relocs
 kgenome_diag_role_of_arg
@@ -4157,9 +4201,11 @@ kgenome_diag_walk_route_mask
 kgenome_diag_walk_routes
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
+kgenome_diag_walk_set_regions
 kgenome_diag_walk_starts_byte
 kgenome_diag_walk_starts_free
 kgenome_diag_walk_tables_for
+kgenome_diag_walk_tables_free
 kgenome_diag_walk_thunk_slot
 kgenome_diag_walk_thunks
 kgenome_diag_walk_trim
@@ -4745,6 +4791,10 @@ kgenome_ledger_note
 kgenome_ledger_release
 kgenome_ledger_room
 kgenome_ledger_try
+kgenome_libcode_arg0
+kgenome_libcode_case_name
+kgenome_libcode_declare
+kgenome_libcode_select
 kgenome_lineage_act
 kgenome_lineage_agg_add
 kgenome_lineage_agg_get
@@ -4912,6 +4962,7 @@ kgenome_pe_tabs_bytes
 kgenome_pe_tabs_need
 kgenome_pe_tls_callbacks
 kgenome_pe_unmap
+kgenome_pe_walk_machine
 kgenome_pe_write_hdr
 kgenome_pe_write_imports
 kgenome_ppc_aa
@@ -4939,7 +4990,17 @@ kgenome_ppc_simm
 kgenome_ppc_spr
 kgenome_ppc_uimm
 kgenome_range_facts
-kgenome_range_xref_build
+kgenome_regions_check
+kgenome_regions_declare
+kgenome_regions_free
+kgenome_regions_has
+kgenome_regions_has_lib
+kgenome_regions_held
+kgenome_regions_init
+kgenome_regions_note
+kgenome_regions_peek
+kgenome_regions_state
+kgenome_regions_status
 kgenome_ruby_code_nested
 kgenome_ruby_dvar_len
 kgenome_ruby_gvar_len
@@ -5173,11 +5234,11 @@ kgenome_thumb_w_s
 kgenome_thumb_w_shift_imm
 kgenome_thumb_w_shift_type
 kgenome_thumb_wide_key
+kgenome_true_declare
 kgenome_true_find
 kgenome_true_find_all
 kgenome_true_find_object
-kgenome_true_has_addr
-kgenome_true_touches
+kgenome_true_in_regions
 kgenome_use_kind_of
 kgenome_use_merge
 kgenome_use_sum_add
@@ -5208,6 +5269,7 @@ kgenome_xref_in
 kgenome_xref_new
 kgenome_xref_refs
 kgenome_xref_startup
+kgenome_xref_startups
 khash_sha256_bytes
 khash_sha256_file
 khash_sha256_final
@@ -5682,6 +5744,7 @@ kof_maltype_from_name
 kof_maltype_from_word
 kof_maltype_ident
 kof_maltype_name
+kof_map_anon_grow
 kof_map_anon_rw
 kof_map_drop
 kof_map_file_ro
@@ -5953,6 +6016,10 @@ kof_scan_trim
 kof_scan_verdict_cat
 kof_scan_walk
 kof_scan_walk_mt
+kof_scratch_dir
+kof_scratch_fd_ram
+kof_scratch_file
+kof_scratch_file_at
 kof_script
 kof_script_anomaly_name
 kof_script_apply
@@ -6015,6 +6082,7 @@ kof_src_file
 kof_src_fixed_of
 kof_src_fmt_of
 kof_src_funcs_of
+kof_src_grow
 kof_src_heap
 kof_src_kind_of
 kof_src_label
@@ -6037,9 +6105,6 @@ kof_src_regions_of
 kof_src_stands_for_parent_of
 kof_src_syms_of
 kof_src_tables_cost
-kof_src_tmpdir
-kof_src_tmpfile
-kof_src_tmpfile_at
 kof_src_unref
 kof_src_window
 kof_src_xf_of
@@ -6334,6 +6399,7 @@ oc_diag_share
 oc_diag_share32
 oc_diag_str
 oc_diag_str32
+oc_diag_tables_drop
 oc_diag_trace_ask
 oc_diag_trace_scan
 oc_diag_trim
@@ -6397,6 +6463,8 @@ oc_kid_replaces
 oc_kid_same
 oc_ledger_account
 oc_lib_allow
+oc_libcode_choose
+oc_libcode_declare
 oc_mc
 oc_meta_drop
 oc_meta_query
@@ -6510,6 +6578,8 @@ oc_unpack_mszip
 oc_unpack_peek
 oc_unpack_textcode
 oc_view_next
+oc_walk_host
+oc_walk_host_done
 oc_walk_routes
 pdf_build_entries
 pdf_claim_xref
@@ -6579,7 +6649,7 @@ wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (971)
+== header-type (983)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -6983,6 +7053,10 @@ kgenome_infect_req
 kgenome_infect_res
 kgenome_infect_row
 kgenome_ledger
+kgenome_libcode_case
+kgenome_libcode_probe
+kgenome_libcode_req
+kgenome_libcode_res
 kgenome_lineage
 kgenome_lineage_abi
 kgenome_lineage_agg
@@ -7041,6 +7115,11 @@ kgenome_ppc_row
 kgenome_range_facts
 kgenome_range_req
 kgenome_range_shape
+kgenome_reg_state
+kgenome_regions
+kgenome_regions_cfg
+kgenome_regions_res
+kgenome_regions_win
 kgenome_ruby_heredoc
 kgenome_ruby_lit
 kgenome_ruby_scan
@@ -7323,6 +7402,9 @@ kof_obj_ctx
 kof_obj_latch
 kof_on_debug
 kof_on_event_detected
+kof_on_insn
+kof_on_insn_done
+kof_on_insn_reset
 kof_on_object
 kof_open
 kof_open_state
@@ -7552,7 +7634,7 @@ pending
 sink_carry
 walk
 
-== header-member (5989)
+== header-member (6054)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -7563,7 +7645,6 @@ dec_out.want
 dec_out.wr
 emu_extra.code
 emu_extra.n
-emu_extra.own
 emu_extra.p
 emu_extra.va
 eps_row.b
@@ -7832,6 +7913,8 @@ kgenome_cfg_obj.e
 kgenome_cfg_obj.fn_made
 kgenome_cfg_obj.fn_over
 kgenome_cfg_obj.fn_status
+kgenome_cfg_obj.lib_probe_cut
+kgenome_cfg_obj.lib_probe_insn
 kgenome_cfg_obj.loose
 kgenome_cfg_obj.n_assumed
 kgenome_cfg_obj.n_b
@@ -7848,6 +7931,7 @@ kgenome_cfg_obj.n_misaligned
 kgenome_cfg_obj.n_noret_call
 kgenome_cfg_obj.n_pointed
 kgenome_cfg_obj.n_round
+kgenome_cfg_obj.n_staticlib
 kgenome_cfg_obj.n_sw
 kgenome_cfg_obj.n_sw_capped
 kgenome_cfg_obj.n_sw_nobound
@@ -7899,6 +7983,7 @@ kgenome_cfg_obj_loose.target
 kgenome_cfg_obj_loose.why
 kgenome_cfg_obj_req.anchor
 kgenome_cfg_obj_req.budget
+kgenome_cfg_obj_req.entry
 kgenome_cfg_obj_req.ext
 kgenome_cfg_obj_req.max_insn
 kgenome_cfg_obj_req.mem
@@ -7906,6 +7991,7 @@ kgenome_cfg_obj_req.n_ext
 kgenome_cfg_obj_req.n_seed
 kgenome_cfg_obj_req.on_insn
 kgenome_cfg_obj_req.on_insn_user
+kgenome_cfg_obj_req.regions
 kgenome_cfg_obj_req.seed
 kgenome_cfg_obj_req.sp
 kgenome_cfg_obj_req.want
@@ -8403,6 +8489,7 @@ kgenome_diag_walk.prod
 kgenome_diag_walk.prod_into
 kgenome_diag_walk.prod_making
 kgenome_diag_walk.reach
+kgenome_diag_walk.regions
 kgenome_diag_walk.rt
 kgenome_diag_walk.rt_keep
 kgenome_diag_walk.runs
@@ -8503,7 +8590,6 @@ kgenome_diag_wrapper_ctx.s
 kgenome_diag_wrapper_ctx.size
 kgenome_diag_wrapper_ctx.sp
 kgenome_diag_wrapper_ctx.steps
-kgenome_diag_wrapper_ctx.tr_need
 kgenome_diag_wrapper_ctx.tseen
 kgenome_diag_wrapper_ctx.ub0
 kgenome_diag_wrapper_ctx.ublk
@@ -9080,6 +9166,7 @@ kgenome_elf_relocs.led
 kgenome_elf_relocs.n
 kgenome_elf_relocs.status
 kgenome_elf_relocs.v
+kgenome_elf_sec.align
 kgenome_elf_sec.claim_len
 kgenome_elf_sec.claim_off
 kgenome_elf_sec.file_off
@@ -9638,7 +9725,7 @@ kgenome_fntab_meta.elf_rel
 kgenome_fntab_meta.format
 kgenome_fntab_meta.pe_clr
 kgenome_fntab_meta.pe_nocode
-kgenome_fntab_meta.pe_x86
+kgenome_fntab_meta.pe_walk
 kgenome_fntab_parts.at
 kgenome_fntab_parts.cap
 kgenome_fntab_parts.n
@@ -9804,6 +9891,28 @@ kgenome_ledger.limit
 kgenome_ledger.peak
 kgenome_ledger.status
 kgenome_ledger.used
+kgenome_libcode_probe.arch_known
+kgenome_libcode_probe.entry_known
+kgenome_libcode_probe.has_finder
+kgenome_libcode_probe.is_static
+kgenome_libcode_probe.symbols_named
+kgenome_libcode_req.entry
+kgenome_libcode_req.g
+kgenome_libcode_req.gap
+kgenome_libcode_req.led
+kgenome_libcode_req.map
+kgenome_libcode_req.sp
+kgenome_libcode_res.analysed
+kgenome_libcode_res.bytes
+kgenome_libcode_res.c_runtime
+kgenome_libcode_res.entry_owned
+kgenome_libcode_res.l0
+kgenome_libcode_res.layout
+kgenome_libcode_res.main_off
+kgenome_libcode_res.n_fn
+kgenome_libcode_res.n_layout
+kgenome_libcode_res.n_seed
+kgenome_libcode_res.status
 kgenome_lineage.abi
 kgenome_lineage.act
 kgenome_lineage.ag
@@ -10165,6 +10274,32 @@ kgenome_range_req.size
 kgenome_range_req.va
 kgenome_range_req.xref
 kgenome_range_req.xref_status
+kgenome_regions.cap
+kgenome_regions.cap_dir
+kgenome_regions.dir
+kgenome_regions.held
+kgenome_regions.led
+kgenome_regions.magic_
+kgenome_regions.mem
+kgenome_regions.n_dir
+kgenome_regions.n_run
+kgenome_regions.n_spare
+kgenome_regions.size
+kgenome_regions.spare
+kgenome_regions.status
+kgenome_regions_cfg.chunk
+kgenome_regions_cfg.led
+kgenome_regions_cfg.mem
+kgenome_regions_cfg.size
+kgenome_regions_res.analysed
+kgenome_regions_res.clipped
+kgenome_regions_res.first_higher
+kgenome_regions_res.higher
+kgenome_regions_res.raised
+kgenome_regions_res.same
+kgenome_regions_win.hi
+kgenome_regions_win.lo
+kgenome_regions_win.st
 kgenome_ruby_heredoc.indent
 kgenome_ruby_heredoc.len
 kgenome_ruby_heredoc.off
@@ -10659,8 +10794,9 @@ kgenome_thumb_insn._pad
 kgenome_thumb_insn.id
 kgenome_thumb_insn.len
 kgenome_thumb_insn.w
+kgenome_true_all.marker
 kgenome_true_all.n
-kgenome_true_all.sorted
+kgenome_true_all.n_marker
 kgenome_true_all.span
 kgenome_true_all.truncated
 kgenome_true_result.n
@@ -12491,8 +12627,6 @@ kof_scan_cur.cell
 kof_scan_cur.derived_by
 kof_scan_cur.heur_lvl
 kof_scan_cur.lang
-kof_scan_cur.lib
-kof_scan_cur.lib_ok
 kof_scan_cur.n_rgn
 kof_scan_cur.present
 kof_scan_cur.prod
@@ -12596,6 +12730,7 @@ kof_scan_obj.obf
 kof_scan_obj.open
 kof_scan_obj.prod_runs
 kof_scan_obj.reader
+kof_scan_obj.regions
 kof_scan_obj.sym
 kof_scan_obj.tables
 kof_scan_obj.text
@@ -12605,6 +12740,13 @@ kof_scan_obj_diag.ask
 kof_scan_obj_diag.author
 kof_scan_obj_diag.gr_n
 kof_scan_obj_diag.graph
+kof_scan_obj_diag.host_arch
+kof_scan_obj_diag.host_done
+kof_scan_obj_diag.host_insn
+kof_scan_obj_diag.host_reset
+kof_scan_obj_diag.host_user
+kof_scan_obj_diag.libcode
+kof_scan_obj_diag.libcode.cs
 kof_scan_obj_diag.meta
 kof_scan_obj_diag.pe_imp
 kof_scan_obj_diag.refused
@@ -12691,6 +12833,7 @@ kof_scan_option.event_user
 kof_scan_option.follow_symlinks
 kof_scan_option.heur_level
 kof_scan_option.heur_off
+kof_scan_option.insn_user
 kof_scan_option.max_children
 kof_scan_option.max_depth
 kof_scan_option.max_emu_insn
@@ -12699,6 +12842,9 @@ kof_scan_option.max_object_depth
 kof_scan_option.max_produced_bytes
 kof_scan_option.max_resident_bytes
 kof_scan_option.on_event_detected
+kof_scan_option.on_insn
+kof_scan_option.on_insn_done
+kof_scan_option.on_insn_reset
 kof_scan_option.reader
 kof_scan_option.recurse_dirs
 kof_scan_option.resident_per_scanner
@@ -12774,6 +12920,7 @@ kof_scan_routine.format
 kof_scan_routine.import_table
 kof_scan_routine.impsearch_req
 kof_scan_routine.inherit
+kof_scan_routine.lib_code_probe
 kof_scan_routine.lib_facts
 kof_scan_routine.map_perm
 kof_scan_routine.nucleo_table

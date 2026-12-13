@@ -174,7 +174,7 @@ static inline struct kof_ext_buf kof_ext_fixed(struct kof_range *buf, uint32_t c
  */
 struct kof_mutation_ctx;
 struct kgenome_func_set;
-struct kgenome_true_all;
+struct kgenome_regions;
 /* One unit of `region`, as kgenome_mutation_units cuts it; non-zero stops the walk. */
 typedef int (*kof_scan_unit_fn)(void *user, uint32_t region, uint64_t off,
 				uint64_t len, uint32_t side,
@@ -188,7 +188,7 @@ typedef int (*kof_scan_unit_fn)(void *user, uint32_t region, uint64_t off,
 struct kof_cfgsign_host;
 struct kof_scan_cut {
 	const struct kgenome_func_set *funcs;
-	const struct kgenome_true_all *lib;
+	const struct kgenome_regions  *lib;
 	const struct kof_range        *fixed;
 	uint32_t                       n_fixed;
 	/* the caller's ledger for the CFG signature of a function unit (cfgsign.h); enabled 2026-12-09 (owner) */

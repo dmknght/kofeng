@@ -243,6 +243,9 @@ struct kgenome_elf_sec {
 	uint64_t flags;
 	uint32_t type;
 	uint32_t name_hash;  /* of the full name, so comparison survives truncation */
+	/* sh_addralign: what the linker aligned this section's contents to (0: not read). The header's claim, untrusted: libcode takes it as the bound of the padding between two
+	 * objects of one section and refuses one that is not a power of two within a page. */
+	uint64_t align;
 	char     name[KGENOME_ELF_SECNAME_MAX];
 
 	/*

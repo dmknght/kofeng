@@ -368,8 +368,11 @@ struct kgenome_diag_wrapper_seg {
 	uint8_t  given_up;      /* the stream is a prefix of the walk */
 };
 
+struct kgenome_regions;
+
 struct kgenome_diag_walk {
 	const uint8_t *base;            /* what it was made from */
+	struct kgenome_regions *regions;        /* the object's map of decided bytes, or NULL (kgenome_diag_walk_set_regions) */
 	uint64_t size;
 	unsigned arch;                  /* KOF_ARCH_* it was decoded as: a record is that mode's */
 	uint32_t runs;                  /* decode passes made, over the walk's life */

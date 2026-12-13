@@ -123,7 +123,7 @@ static uint8_t *php_of(const char *fn, const uint8_t *stream, size_t sn, size_t 
 	n = (size_t)snprintf(php, bl + 128u, "<?php\n$x = %s(base64_decode(\"", fn);
 	memcpy(php + n, b64, bl);
 	n += bl;
-	n += (size_t)snprintf(php + n, 100u, "\"));\neval($x);\n");
+	n += (size_t)snprintf(php + n, bl + 128u - n, "\"));\neval($x);\n");
 	free(b64);
 	*out_n = n;
 	return (uint8_t *)php;

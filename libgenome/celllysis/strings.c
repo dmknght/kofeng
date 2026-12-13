@@ -466,26 +466,45 @@ static void use_path_start(struct kgenome_strings *s, uint64_t at)
 	}
 }
 
-/* KNOWN DEFECT STRINGS-USE-ESCAPES (2026-12-09, M) [sev M]: a register that holds a place loses it when the address is stored anywhere but a slot of the frame pointer, passed in a stack slot addressed from rsp, or copied by any instruction but mov, lea, add, sub, a sign or zero extension; a path the walk starts at a target no branch named (a function entry, a code pointer) starts with nothing; a value reached through a pointer to a pointer is not followed.
- * Trigger: an address spilled across a call, kept in a structure or in a heap object. Effect: the kind of such a place is ADDR, which says nothing; the bytes decide. Reproducer: tests/lib/genome/strings_use.c <file> (the ADDR row).
- * Fix: follow an rsp-addressed slot (the stack pointer moves) and a pointer loaded from a table of the object; measure how many ADDR places become something. Checklist row PIPE-17. */
-static void use_x86(struct kgenome_strings *s, const struct kgenome_cell_insn *in)
-{
-	const struct kgenome_cell_operand *d = &in->o[0], *src = &in->o[1];
-	struct kgenome_strings_ptr p, np;
-	struct mf nm = { 0, 0 };
-	uint64_t nld = 0;
-	uint32_t ncmp = 0, clr;
-	unsigned i, dst = PL_N, mdst = PL_N, ldst = PL_N;
-	int nset = 0, mset = 0, cset = 0, lset = 0, keep = 0;
+/* One instruction's reading of the use state: the operands, and what it will write when the pass is done. The handlers below fill the "new" side and nothing else:
+ * `use_x86` clears what the instruction wrote and commits what a handler set (one place, in the order the state is read in). */
+struct ux {
+	struct kgenome_strings *s;
+	const struct kgenome_cell_insn *in;
+	const struct kgenome_cell_operand *d, *src;
+	struct kgenome_strings_ptr np;          /* the place the destination register will hold (nset) */
+	struct mf nm;                           /* the multiple of a value it will hold (mset) */
+	uint64_t nld;                           /* the place it was loaded from (lset) */
+	uint32_t ncmp;                          /* the bound a compare gave the value (cset) */
+	unsigned dst, mdst, ldst;
+	int nset, mset, cset, lset, keep;
+};
 
-	if (!s->rq.cb->use || s->st != KGENOME_OK)
-		return;
-	memset(&np, 0, sizeof np);
-	/* every access of a place: the operand's own width, whether it reads or writes */
+typedef void (*ux_fn)(struct ux *x);
+
+/* The destination is a multiple `m` of a value, and carries the bound the register `from` was compared with: the one way mov, movzx, movsx, add, sub, imul and shl say it. */
+static void ux_multiple(struct ux *x, struct mf m, unsigned dst, unsigned from)
+{
+	x->nm = m;
+	x->mset = m.root != 0;
+	x->mdst = dst;
+	if (from < PL_N && x->s->cmpc[from]) {
+		x->ncmp = x->s->cmpc[from];
+		x->cset = 1;
+	}
+}
+
+/* every access of a place: the operand's own width, whether it reads or writes; then what a write to a frame slot does to the slot */
+static void ux_access(struct ux *x)
+{
+	struct kgenome_strings *s = x->s;
+	const struct kgenome_cell_insn *in = x->in;
+	unsigned i;
+
 	if (in->op != KGENOME_CELL_LEA)
 		for (i = 0; i < in->n_op && i < 3u; i++) {
 			const struct kgenome_cell_operand *o = &in->o[i];
+			struct kgenome_strings_ptr p;
 
 			if (o->kind != KGENOME_CELL_O_MEM)
 				continue;
@@ -494,10 +513,10 @@ static void use_x86(struct kgenome_strings *s, const struct kgenome_cell_insn *i
 				if (o->reg < PL_N && pl_has(s, o->reg))
 					s->accw[o->reg] = o->size;
 				/* a value loaded from a place, of the pointer's size, into a register: the register may be followed */
-				if (i == 1u && in->op == KGENOME_CELL_MOV && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N && o->size == s->rq.ptr && !(o->flags & KGENOME_CELL_OF_WRITE)) {
-					nld = p.off;
-					ldst = d->reg;
-					lset = 1;
+				if (i == 1u && in->op == KGENOME_CELL_MOV && x->d->kind == KGENOME_CELL_O_REG && x->d->reg < PL_N && o->size == s->rq.ptr && !(o->flags & KGENOME_CELL_OF_WRITE)) {
+					x->nld = p.off;
+					x->ldst = x->d->reg;
+					x->lset = 1;
 				}
 			} else {
 				deref(s, o->reg);                       /* [reg + ...] with a register loaded from a place: the place held a pointer */
@@ -506,253 +525,314 @@ static void use_x86(struct kgenome_strings *s, const struct kgenome_cell_insn *i
 		}
 	/* a write to a frame slot that is not a store of a place forgets the slot; a store of a place remembers it; a load from a remembered slot gives the place back */
 	for (i = 0; i < in->n_op && i < 3u; i++)
-		if (in->o[i].kind == KGENOME_CELL_O_MEM && (in->o[i].flags & KGENOME_CELL_OF_WRITE) && !(in->op == KGENOME_CELL_MOV && i == 0u && src->kind == KGENOME_CELL_O_REG && pl_has(s, src->reg)))
+		if (in->o[i].kind == KGENOME_CELL_O_MEM && (in->o[i].flags & KGENOME_CELL_OF_WRITE) &&
+		    !(in->op == KGENOME_CELL_MOV && i == 0u && x->src->kind == KGENOME_CELL_O_REG && pl_has(s, x->src->reg)))
 			slot_forget(s, &in->o[i]);
-	/* what the instruction makes of its registers */
-	switch (in->op) {
-	case KGENOME_CELL_LEA:
-		if (in->n_op >= 2u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N && src->kind == KGENOME_CELL_O_MEM) {
-			const int k = op_place(s, in, src, &p);
+}
 
-			mdst = d->reg;
-			if (k) {
-				if (k == 1)
-					use_say(s, KGENOME_USE_ADDR, &p, 0);
-				if (k == 2 && !p.stride && src->index != KGENOME_CELL_REG_NONE && src->scale > 1u)
-					p.stride = src->scale;           /* lea d,[place + i*8]: the pointer steps 8 bytes an index, a row of 8 */
-				np = p;
-				nset = 1;
-				dst = d->reg;
-			} else if (src->disp == 0 && (src->index != KGENOME_CELL_REG_NONE || src->reg != KGENOME_CELL_REG_NONE)) {
-				/* the value is a sum of two scaled registers: a + b*k, a + a*k, or b*k alone: a multiple of a value */
-				struct mf a = { 0, 0 }, b = { 0, 0 };
+static void ux_lea(struct ux *x)
+{
+	struct kgenome_strings *s = x->s;
+	const struct kgenome_cell_insn *in = x->in;
+	const struct kgenome_cell_operand *d = x->d, *src = x->src;
+	struct kgenome_strings_ptr p;
+	int k;
 
-				if (src->reg < PL_N)
-					a = mf_get(s, src->reg);
-				if (src->index < PL_N)
-					b = mf_get(s, src->index);
-				if (src->reg < PL_N && src->reg == src->index)
-					a = b = mf_fresh(s, src->reg);
-				else if (src->reg == KGENOME_CELL_REG_NONE && src->index < PL_N)
-					b = mf_fresh(s, src->index);
-				nm = mf_add(a, mf_scale(b, src->scale ? src->scale : 1u));
-				mset = nm.root != 0;
-				if (mset && src->index < PL_N && s->cmpc[src->index]) {
-					ncmp = s->cmpc[src->index];
-					cset = 1;
-				}
-			}
+	if (in->n_op < 2u || d->kind != KGENOME_CELL_O_REG || d->reg >= PL_N || src->kind != KGENOME_CELL_O_MEM)
+		return;
+	k = op_place(s, in, src, &p);
+	x->mdst = d->reg;
+	if (k) {
+		if (k == 1)
+			use_say(s, KGENOME_USE_ADDR, &p, 0);
+		if (k == 2 && !p.stride && src->index != KGENOME_CELL_REG_NONE && src->scale > 1u)
+			p.stride = src->scale;           /* lea d,[place + i*8]: the pointer steps 8 bytes an index, a row of 8 */
+		x->np = p;
+		x->nset = 1;
+		x->dst = d->reg;
+	} else if (src->disp == 0 && (src->index != KGENOME_CELL_REG_NONE || src->reg != KGENOME_CELL_REG_NONE)) {
+		/* the value is a sum of two scaled registers: a + b*k, a + a*k, or b*k alone: a multiple of a value */
+		struct mf a = { 0, 0 }, b = { 0, 0 };
+
+		if (src->reg < PL_N)
+			a = mf_get(s, src->reg);
+		if (src->index < PL_N)
+			b = mf_get(s, src->index);
+		if (src->reg < PL_N && src->reg == src->index)
+			a = b = mf_fresh(s, src->reg);
+		else if (src->reg == KGENOME_CELL_REG_NONE && src->index < PL_N)
+			b = mf_fresh(s, src->index);
+		x->nm = mf_add(a, mf_scale(b, src->scale ? src->scale : 1u));
+		x->mset = x->nm.root != 0;
+		if (x->mset && src->index < PL_N && s->cmpc[src->index]) {      /* (here the bound follows only a value that is a multiple) */
+			x->ncmp = s->cmpc[src->index];
+			x->cset = 1;
 		}
-		break;
-	case KGENOME_CELL_MOV:
-	case KGENOME_CELL_MOVZX:
-	case KGENOME_CELL_MOVSX:
-		if (in->n_op >= 2u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N) {
-			uint64_t off;
-
-			mdst = d->reg;
-			if (in->op == KGENOME_CELL_MOV && src->kind == KGENOME_CELL_O_IMM && place_off(s, src->imm, &off)) {
-				memset(&np, 0, sizeof np);
-				np.off = off;
-				use_say(s, KGENOME_USE_ADDR, &np, 0);
-				nset = 1;
-				dst = d->reg;
-			} else if (src->kind == KGENOME_CELL_O_REG && src->reg < PL_N) {
-				if (in->op == KGENOME_CELL_MOV && pl_has(s, src->reg)) {
-					np = s->pl[src->reg];
-					nset = 1;
-					dst = d->reg;
-				}
-				if (src->reg != d->reg || in->op != KGENOME_CELL_MOV) {
-					nm = mf_fresh(s, src->reg);               /* a copy or an extension keeps the value: the destination is the same multiple of the same value */
-					mset = nm.root != 0;
-					if (s->cmpc[src->reg]) {
-						ncmp = s->cmpc[src->reg];
-						cset = 1;
-					}
-				}
-				if ((s->ld_ok >> src->reg & 1u) && in->op == KGENOME_CELL_MOV) {
-					nld = s->ld[src->reg];
-					ldst = d->reg;
-					lset = 1;
-				}
-			} else if (src->kind == KGENOME_CELL_O_MEM && in->op == KGENOME_CELL_MOV) {
-				const unsigned sl = slot_find(s, src);
-
-				if (sl < KGENOME_STRINGS_SLOTS) {                /* a remembered frame slot: the place comes back */
-					np = s->slot[sl].pl;
-					nset = 1;
-					dst = d->reg;
-				}
-			}
-		}
-		/* a store of a place into a frame slot */
-		if (in->op == KGENOME_CELL_MOV && in->n_op >= 2u && d->kind == KGENOME_CELL_O_MEM && (d->flags & KGENOME_CELL_OF_WRITE) && src->kind == KGENOME_CELL_O_REG && pl_has(s, src->reg))
-			slot_store(s, d, &s->pl[src->reg]);
-		break;
-	case KGENOME_CELL_WIDEN:
-		keep = 1;                                       /* cdqe and cwde: the same value in the same register (rax) */
-		break;
-	case KGENOME_CELL_RET:
-		memset(s->slot, 0, sizeof s->slot);             /* the function is over: its frame is gone */
-		break;
-	case KGENOME_CELL_PUSH:
-		if (in->n_op >= 1u && d->kind == KGENOME_CELL_O_IMM) {
-			uint64_t off;
-
-			if (place_off(s, d->imm, &off)) {
-				memset(&np, 0, sizeof np);
-				np.off = off;
-				use_say(s, KGENOME_USE_ADDR, &np, 0);
-			}
-		} else if (in->n_op >= 1u && d->kind == KGENOME_CELL_O_REG) {
-			if (pl_has(s, d->reg))
-				use_say(s, KGENOME_USE_ARG, &s->pl[d->reg], 0);       /* x86-32: a pushed argument */
-			deref(s, d->reg);
-		}
-		break;
-	case KGENOME_CELL_ADD:
-	case KGENOME_CELL_SUB:
-		if (in->n_op >= 2u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N) {
-			mdst = d->reg;
-			if (src->kind == KGENOME_CELL_O_IMM && pl_has(s, d->reg)) {
-				if (in->op == KGENOME_CELL_ADD && s->accw[d->reg] && src->imm == s->accw[d->reg])
-					use_say(s, KGENOME_USE_STEP, &s->pl[d->reg], s->accw[d->reg]);
-				np = s->pl[d->reg];
-				np.disp += in->op == KGENOME_CELL_ADD ? (int64_t)src->imm : -(int64_t)src->imm;
-				nset = 1;
-				dst = d->reg;
-			} else if (src->kind == KGENOME_CELL_O_IMM) {
-				const struct mf a = mf_get(s, d->reg);        /* x + constant: still a multiple of x for the index (the row's start moves, its stride does not) */
-
-				nm = a;
-				mset = nm.root != 0;
-				if (s->cmpc[d->reg]) {
-					ncmp = s->cmpc[d->reg];
-					cset = 1;
-				}
-			} else if (src->kind == KGENOME_CELL_O_REG && src->reg < PL_N) {
-				const unsigned a = d->reg, b = src->reg;
-
-				if (in->op == KGENOME_CELL_ADD && pl_has(s, a) && !pl_has(s, b)) {
-					struct mf m = mf_get(s, b);
-
-					np = s->pl[a];
-					np.scale = np.scale ? np.scale : 1u;
-					if (m.root && m.coef > 1u)
-						np.stride = m.coef;
-					if (s->cmpc[b])
-						np.bound = s->cmpc[b];
-					nset = 1;
-					dst = a;
-				} else if (in->op == KGENOME_CELL_ADD && pl_has(s, b) && !pl_has(s, a)) {
-					struct mf m = mf_get(s, a);
-
-					np = s->pl[b];
-					np.scale = np.scale ? np.scale : 1u;
-					if (m.root && m.coef > 1u)
-						np.stride = m.coef;
-					if (s->cmpc[a])
-						np.bound = s->cmpc[a];
-					nset = 1;
-					dst = a;
-				} else if (in->op == KGENOME_CELL_ADD) {
-					const struct mf x = a == b ? mf_fresh(s, a) : mf_get(s, a), y = a == b ? x : mf_get(s, b);
-
-					nm = mf_add(x, y);
-					mset = nm.root != 0;
-					if (s->cmpc[a] || s->cmpc[b]) {
-						ncmp = s->cmpc[a] ? s->cmpc[a] : s->cmpc[b];
-						cset = 1;
-					}
-				} else {
-					const struct mf x = mf_get(s, a), y = mf_get(s, b);
-
-					if (x.root && y.root && x.root == y.root && x.coef > y.coef) {
-						nm.root = x.root;
-						nm.coef = x.coef - y.coef;
-						mset = 1;
-					}                                       /* x - y of two different values is not a multiple of either (n - 10 * (n / 10) is the remainder): no multiple is known */
-				}
-			}
-		}
-		break;
-	case KGENOME_CELL_IMUL:
-		if (in->n_op == 3u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N && in->o[2].kind == KGENOME_CELL_O_IMM && in->o[2].imm <= 0xffffffffu) {
-			const unsigned sr = in->o[1].kind == KGENOME_CELL_O_REG && in->o[1].reg < PL_N ? in->o[1].reg : PL_N;
-
-			if (sr < PL_N) {
-				nm = mf_scale(mf_fresh(s, sr), (uint32_t)in->o[2].imm);
-				mset = nm.root != 0;
-				mdst = d->reg;
-				if (s->cmpc[sr]) {
-					ncmp = s->cmpc[sr];
-					cset = 1;
-				}
-			}
-		}
-		break;
-	case KGENOME_CELL_SHL:
-		if (in->n_op >= 2u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N && src->kind == KGENOME_CELL_O_IMM && src->imm >= 1u && src->imm <= 16u) {
-			nm = mf_scale(mf_fresh(s, d->reg), 1u << src->imm);
-			mset = nm.root != 0;
-			mdst = d->reg;
-			if (s->cmpc[d->reg]) {
-				ncmp = s->cmpc[d->reg];
-				cset = 1;
-			}
-		}
-		break;
-	case KGENOME_CELL_INC:
-		if (in->n_op >= 1u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N && pl_has(s, d->reg) && s->accw[d->reg] == 1u)
-			use_say(s, KGENOME_USE_STEP, &s->pl[d->reg], 1u);
-		break;
-	case KGENOME_CELL_CMP:
-		if (in->n_op >= 2u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N && src->kind == KGENOME_CELL_O_IMM && src->imm <= 0xffffffffu)
-			s->cmpc[d->reg] = (uint32_t)src->imm;
-		break;
-	case KGENOME_CELL_CALL:
-		for (i = 0; i < PL_N; i++)
-			if (ARG_REGS >> i & 1u) {
-				if (pl_has(s, i))
-					use_say(s, KGENOME_USE_ARG, &s->pl[i], 0);
-				deref(s, i);
-			}
-		break;
-	case KGENOME_CELL_JMP:
-	case KGENOME_CELL_JCC:
-	case KGENOME_CELL_LOOP:
-		if (in->target != KGENOME_BROKEN)
-			snap_put(s, in->target);
-		break;
-	default:
-		break;
 	}
-	/* what the instruction wrote is no longer what the registers held; a call keeps what the calling convention says (the one table: cell_state.c) */
-	clr = (uint32_t)in->wmask & 0xffffu;
-	if (in->op == KGENOME_CELL_CALL)
+}
+
+static void ux_mov(struct ux *x)
+{
+	struct kgenome_strings *s = x->s;
+	const struct kgenome_cell_insn *in = x->in;
+	const struct kgenome_cell_operand *d = x->d, *src = x->src;
+
+	if (in->n_op >= 2u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N) {
+		uint64_t off;
+
+		x->mdst = d->reg;
+		if (in->op == KGENOME_CELL_MOV && src->kind == KGENOME_CELL_O_IMM && place_off(s, src->imm, &off)) {
+			memset(&x->np, 0, sizeof x->np);
+			x->np.off = off;
+			use_say(s, KGENOME_USE_ADDR, &x->np, 0);
+			x->nset = 1;
+			x->dst = d->reg;
+		} else if (src->kind == KGENOME_CELL_O_REG && src->reg < PL_N) {
+			if (in->op == KGENOME_CELL_MOV && pl_has(s, src->reg)) {
+				x->np = s->pl[src->reg];
+				x->nset = 1;
+				x->dst = d->reg;
+			}
+			if (src->reg != d->reg || in->op != KGENOME_CELL_MOV)
+				ux_multiple(x, mf_fresh(s, src->reg), d->reg, src->reg);   /* a copy or an extension keeps the value: the same multiple of the same value */
+			if ((s->ld_ok >> src->reg & 1u) && in->op == KGENOME_CELL_MOV) {
+				x->nld = s->ld[src->reg];
+				x->ldst = d->reg;
+				x->lset = 1;
+			}
+		} else if (src->kind == KGENOME_CELL_O_MEM && in->op == KGENOME_CELL_MOV) {
+			const unsigned sl = slot_find(s, src);
+
+			if (sl < KGENOME_STRINGS_SLOTS) {                /* a remembered frame slot: the place comes back */
+				x->np = s->slot[sl].pl;
+				x->nset = 1;
+				x->dst = d->reg;
+			}
+		}
+	}
+	/* a store of a place into a frame slot */
+	if (in->op == KGENOME_CELL_MOV && in->n_op >= 2u && d->kind == KGENOME_CELL_O_MEM && (d->flags & KGENOME_CELL_OF_WRITE) && src->kind == KGENOME_CELL_O_REG && pl_has(s, src->reg))
+		slot_store(s, d, &s->pl[src->reg]);
+}
+
+static void ux_widen(struct ux *x)
+{
+	x->keep = 1;                                            /* cdqe and cwde: the same value in the same register (rax) */
+}
+
+static void ux_ret(struct ux *x)
+{
+	memset(x->s->slot, 0, sizeof x->s->slot);               /* the function is over: its frame is gone */
+}
+
+static void ux_push(struct ux *x)
+{
+	struct kgenome_strings *s = x->s;
+	const struct kgenome_cell_operand *d = x->d;
+
+	if (x->in->n_op >= 1u && d->kind == KGENOME_CELL_O_IMM) {
+		uint64_t off;
+
+		if (place_off(s, d->imm, &off)) {
+			memset(&x->np, 0, sizeof x->np);
+			x->np.off = off;
+			use_say(s, KGENOME_USE_ADDR, &x->np, 0);
+		}
+	} else if (x->in->n_op >= 1u && d->kind == KGENOME_CELL_O_REG) {
+		if (pl_has(s, d->reg))
+			use_say(s, KGENOME_USE_ARG, &s->pl[d->reg], 0);       /* x86-32: a pushed argument */
+		deref(s, d->reg);
+	}
+}
+
+/* A place in register `a` plus the index in `b`: the pointer steps by the index's multiple, and what the index was compared with bounds it. */
+static void ux_place_plus_index(struct ux *x, unsigned a, unsigned b)
+{
+	struct kgenome_strings *s = x->s;
+	const struct mf m = mf_get(s, b);
+
+	x->np = s->pl[a];
+	x->np.scale = x->np.scale ? x->np.scale : 1u;
+	if (m.root && m.coef > 1u)
+		x->np.stride = m.coef;
+	if (s->cmpc[b])
+		x->np.bound = s->cmpc[b];
+	x->nset = 1;
+}
+
+static void ux_addsub(struct ux *x)
+{
+	struct kgenome_strings *s = x->s;
+	const struct kgenome_cell_insn *in = x->in;
+	const struct kgenome_cell_operand *d = x->d, *src = x->src;
+	const int add = in->op == KGENOME_CELL_ADD;
+
+	if (in->n_op < 2u || d->kind != KGENOME_CELL_O_REG || d->reg >= PL_N)
+		return;
+	x->mdst = d->reg;
+	if (src->kind == KGENOME_CELL_O_IMM && pl_has(s, d->reg)) {
+		if (add && s->accw[d->reg] && src->imm == s->accw[d->reg])
+			use_say(s, KGENOME_USE_STEP, &s->pl[d->reg], s->accw[d->reg]);
+		x->np = s->pl[d->reg];
+		x->np.disp += add ? (int64_t)src->imm : -(int64_t)src->imm;
+		x->nset = 1;
+		x->dst = d->reg;
+	} else if (src->kind == KGENOME_CELL_O_IMM) {
+		ux_multiple(x, mf_get(s, d->reg), d->reg, d->reg);      /* x + constant: still a multiple of x for the index (the row's start moves, its stride does not) */
+	} else if (src->kind == KGENOME_CELL_O_REG && src->reg < PL_N) {
+		const unsigned a = d->reg, b = src->reg;
+
+		if (add && pl_has(s, a) && !pl_has(s, b)) {
+			ux_place_plus_index(x, a, b);
+			x->dst = a;
+		} else if (add && pl_has(s, b) && !pl_has(s, a)) {
+			ux_place_plus_index(x, b, a);
+			x->dst = a;                             /* (the sum lands in the first operand, whichever held the place) */
+		} else if (add) {
+			const struct mf p = a == b ? mf_fresh(s, a) : mf_get(s, a), q = a == b ? p : mf_get(s, b);
+
+			x->nm = mf_add(p, q);
+			x->mset = x->nm.root != 0;
+			if (s->cmpc[a] || s->cmpc[b]) {
+				x->ncmp = s->cmpc[a] ? s->cmpc[a] : s->cmpc[b];
+				x->cset = 1;
+			}
+		} else {
+			const struct mf p = mf_get(s, a), q = mf_get(s, b);
+
+			if (p.root && q.root && p.root == q.root && p.coef > q.coef) {
+				x->nm.root = p.root;
+				x->nm.coef = p.coef - q.coef;
+				x->mset = 1;
+			}                                       /* x - y of two different values is not a multiple of either (n - 10 * (n / 10) is the remainder): no multiple is known */
+		}
+	}
+}
+
+static void ux_imul(struct ux *x)
+{
+	const struct kgenome_cell_insn *in = x->in;
+
+	if (in->n_op == 3u && x->d->kind == KGENOME_CELL_O_REG && x->d->reg < PL_N && in->o[2].kind == KGENOME_CELL_O_IMM && in->o[2].imm <= 0xffffffffu) {
+		const unsigned sr = in->o[1].kind == KGENOME_CELL_O_REG && in->o[1].reg < PL_N ? in->o[1].reg : PL_N;
+
+		if (sr < PL_N)
+			ux_multiple(x, mf_scale(mf_fresh(x->s, sr), (uint32_t)in->o[2].imm), x->d->reg, sr);
+	}
+}
+
+static void ux_shl(struct ux *x)
+{
+	if (x->in->n_op >= 2u && x->d->kind == KGENOME_CELL_O_REG && x->d->reg < PL_N && x->src->kind == KGENOME_CELL_O_IMM && x->src->imm >= 1u && x->src->imm <= 16u)
+		ux_multiple(x, mf_scale(mf_fresh(x->s, x->d->reg), 1u << x->src->imm), x->d->reg, x->d->reg);
+}
+
+static void ux_inc(struct ux *x)
+{
+	const struct kgenome_cell_operand *d = x->d;
+
+	if (x->in->n_op >= 1u && d->kind == KGENOME_CELL_O_REG && d->reg < PL_N && pl_has(x->s, d->reg) && x->s->accw[d->reg] == 1u)
+		use_say(x->s, KGENOME_USE_STEP, &x->s->pl[d->reg], 1u);
+}
+
+static void ux_cmp(struct ux *x)
+{
+	if (x->in->n_op >= 2u && x->d->kind == KGENOME_CELL_O_REG && x->d->reg < PL_N && x->src->kind == KGENOME_CELL_O_IMM && x->src->imm <= 0xffffffffu)
+		x->s->cmpc[x->d->reg] = (uint32_t)x->src->imm;
+}
+
+static void ux_call(struct ux *x)
+{
+	unsigned i;
+
+	for (i = 0; i < PL_N; i++)
+		if (ARG_REGS >> i & 1u) {
+			if (pl_has(x->s, i))
+				use_say(x->s, KGENOME_USE_ARG, &x->s->pl[i], 0);
+			deref(x->s, i);
+		}
+}
+
+static void ux_jump(struct ux *x)
+{
+	if (x->in->target != KGENOME_BROKEN)
+		snap_put(x->s, x->in->target);
+}
+
+/* The handler of an instruction: the one table of what it does to the state (NULL: nothing). */
+static ux_fn ux_for(unsigned op)
+{
+	switch (op) {
+	case KGENOME_CELL_LEA:                                         return ux_lea;
+	case KGENOME_CELL_MOV: case KGENOME_CELL_MOVZX: case KGENOME_CELL_MOVSX: return ux_mov;
+	case KGENOME_CELL_WIDEN:                                       return ux_widen;
+	case KGENOME_CELL_RET:                                         return ux_ret;
+	case KGENOME_CELL_PUSH:                                        return ux_push;
+	case KGENOME_CELL_ADD: case KGENOME_CELL_SUB:                  return ux_addsub;
+	case KGENOME_CELL_IMUL:                                        return ux_imul;
+	case KGENOME_CELL_SHL:                                         return ux_shl;
+	case KGENOME_CELL_INC:                                         return ux_inc;
+	case KGENOME_CELL_CMP:                                         return ux_cmp;
+	case KGENOME_CELL_CALL:                                        return ux_call;
+	case KGENOME_CELL_JMP: case KGENOME_CELL_JCC: case KGENOME_CELL_LOOP: return ux_jump;
+	default:                                                       return NULL;
+	}
+}
+
+/* What the instruction wrote is no longer what the registers held; a call keeps what the calling convention says (the one table: cell_state.c); then what a handler
+ * made of its destination is set. */
+static void ux_commit(struct ux *x)
+{
+	struct kgenome_strings *s = x->s;
+	uint32_t clr = (uint32_t)x->in->wmask & 0xffffu;
+	unsigned i;
+
+	if (x->in->op == KGENOME_CELL_CALL)
 		clr |= 0xffffu & ~(uint32_t)kgenome_cell_call_keeps(s->row->arch);
-	if (keep)
+	if (x->keep)
 		clr &= ~1u;
 	s->pl_ok &= (uint16_t)~clr;
 	s->ld_ok &= (uint16_t)~clr;
 	for (i = 0; i < PL_N; i++)
 		if (clr >> i & 1u)
 			s->mulc[i] = s->mroot[i] = s->cmpc[i] = s->accw[i] = 0;
-	if (nset && dst < PL_N) {
-		s->pl[dst] = np;
-		s->pl_ok |= (uint16_t)(1u << dst);
+	if (x->nset && x->dst < PL_N) {
+		s->pl[x->dst] = x->np;
+		s->pl_ok |= (uint16_t)(1u << x->dst);
 	}
-	if (mset && mdst < PL_N) {
-		s->mroot[mdst] = nm.root;
-		s->mulc[mdst] = nm.coef;
+	if (x->mset && x->mdst < PL_N) {
+		s->mroot[x->mdst] = x->nm.root;
+		s->mulc[x->mdst] = x->nm.coef;
 	}
-	if (cset && mdst < PL_N)
-		s->cmpc[mdst] = ncmp;
-	if (lset && ldst < PL_N) {
-		s->ld[ldst] = nld;
-		s->ld_ok |= (uint16_t)(1u << ldst);
+	if (x->cset && x->mdst < PL_N)
+		s->cmpc[x->mdst] = x->ncmp;
+	if (x->lset && x->ldst < PL_N) {
+		s->ld[x->ldst] = x->nld;
+		s->ld_ok |= (uint16_t)(1u << x->ldst);
 	}
+}
+
+/* KNOWN DEFECT STRINGS-USE-ESCAPES (2026-12-09, M) [sev M]: a register that holds a place loses it when the address is stored anywhere but a slot of the frame pointer, passed in a stack slot addressed from rsp, or copied by any instruction but mov, lea, add, sub, a sign or zero extension; a path the walk starts at a target no branch named (a function entry, a code pointer) starts with nothing; a value reached through a pointer to a pointer is not followed.
+ * Trigger: an address spilled across a call, kept in a structure or in a heap object. Effect: the kind of such a place is ADDR, which says nothing; the bytes decide. Reproducer: tests/lib/genome/strings_use.c <file> (the ADDR row).
+ * Fix: follow an rsp-addressed slot (the stack pointer moves) and a pointer loaded from a table of the object; measure how many ADDR places become something. Checklist row PIPE-17. */
+static void use_x86(struct kgenome_strings *s, const struct kgenome_cell_insn *in)
+{
+	struct ux x;
+	ux_fn fn;
+
+	if (!s->rq.cb->use || s->st != KGENOME_OK)
+		return;
+	memset(&x, 0, sizeof x);
+	x.s = s;
+	x.in = in;
+	x.d = &in->o[0];
+	x.src = &in->o[1];
+	x.dst = x.mdst = x.ldst = PL_N;
+	ux_access(&x);
+	fn = ux_for(in->op);
+	if (fn)
+		fn(&x);
+	ux_commit(&x);
 }
 
 /* KNOWN DEFECT STRINGS-USE-X86-ONLY (2026-12-09, M) [sev M]: how a place is used is read for x86 and x86-64 only; AArch64, ARM, MIPS and PowerPC objects get places and built strings but no `use` record (gdb, an AArch64 PIE, probes as "no use rows").

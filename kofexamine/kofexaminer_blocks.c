@@ -198,7 +198,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 	static struct kof_range ext[KOF_SCAN_MAX_EXTENTS];
 	static uint8_t blk[KOF_SYM_MAX_BYTES];
 	struct kgenome_func_set fs, parent;
-	struct kgenome_true_all lib;
+	struct kgenome_regions lib;     /* the object's library, declared (regions.h): the scan's own carrier */
 	struct blk_ctx c;
 	struct kgenome_diag_walk *wk = NULL;
 	int have_lib = 0;
@@ -279,8 +279,13 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 		kgenome_diag_funcs_with_walk(gobj, buf.p, buf.n, wk, &fs);
 	}
 	if (kex_g_decl_level != KOF_LEVEL_NORMALIZE && ctx->format == KOF_FMT_ELF && ctx->file_header) {
-		kgenome_true_find_object(buf, ctx->file_header, ctx->obj.tables, &lib);
-		have_lib = 1;
+		struct kgenome_true_all spans;
+		struct kgenome_regions_cfg rc;
+
+		memset(&rc, 0, sizeof rc);
+		rc.size = buf.n;
+		kgenome_true_find_object(buf, ctx->file_header, ctx->obj.tables, &spans);
+		have_lib = kgenome_regions_init(&lib, &rc) == KGENOME_OK && kgenome_true_declare(&spans, &lib, NULL) != KGENOME_BAD_INPUT;
 	}
 	/* The names are the symbol table's, or what the engine said they are. */
 	if (kex_g_decl_syms && kex_g_decl_syms_n) {
@@ -323,6 +328,7 @@ void kex_print_blocks(kof_buf buf, const struct kof_obj_ctx *ctx)
 	kgenome_funcs_free(&fs);
 	kgenome_funcs_free(&parent);
 	kgenome_diag_walk_free(wk);
+	kgenome_regions_free(&lib);
 }
 
 /*

@@ -43,6 +43,7 @@
 #include "../../unit/known_miss.h"
 #include "../../info_itab.h"
 #include "../../tabs_hold.h"
+#include "../../regions_lib.h"
 
 static struct hk_gb G;
 static volatile uint64_t *shared_seed;
@@ -446,7 +447,7 @@ static int fam_units(void *arg)
 		rq.ext = n_ext ? ext : NULL;
 		rq.n_ext = n_ext;
 		rq.funcs = hk_below(&r, 4) ? &fs : NULL;
-		rq.lib = hk_below(&r, 3) ? &lib : NULL;
+		rq.lib = hk_below(&r, 3) ? t_lib_map(&lib) : NULL;
 		rq.fn = unit_cb;
 		rq.user = &ul;
 		memset(&ul, 0, sizeof ul);
@@ -709,9 +710,9 @@ static void walk_spans(const uint8_t *p, size_t n, const struct kgenome_elf_info
 			}
 			if (all.n > KGENOME_TRUE_MAX_SPANS_ALL)
 				bad("library spans past their array", all.n);
-			(void)kgenome_true_touches(&all, 0, n);
-			(void)kgenome_true_touches(&all, n / 2u, 3);
-			(void)kgenome_true_has_addr(e, &all, 0x400000, 8);
+			(void)t_true_touches(&all, 0, n);
+			(void)t_true_touches(&all, n / 2u, 3);
+			(void)t_true_has_addr(e, &all, 0x400000, 8);
 		}
 	}
 }

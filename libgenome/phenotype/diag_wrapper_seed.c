@@ -503,7 +503,7 @@ static void seeds_pe_reloc(const struct kgenome_diag_wrapper_ctx *c, const struc
 
 /* x64: the language handler every UNWIND_INFO of the exception table names (flags EHANDLER / UHANDLER, not a chained entry) and, read as a C scope table
  * (count, then {begin, end, filter, target} records), each scope's filter (a value above 1: 1 is EXCEPTION_EXECUTE_HANDLER) and target. A handler of another
- * language reads its own data there: a scope table is taken only while its records are ranges (end above begin) and its count is at most SCOPE_MAX, and every
+ * language reads its own data there: a scope table is taken only while its records are ranges (end above begin) and its first SCOPE_MAX records are read, and every
  * value must still be the address of code (code_at). No function is taken from the table's own entries (owner 2026-11-30: the walk, not the metadata, finds
  * the functions); these are code the loader's unwinder calls, which no instruction names. */
 #define SCOPE_MAX 64u
@@ -521,6 +521,7 @@ static void seeds_pe_unwind(const struct kgenome_diag_wrapper_ctx *c, const stru
 	n = d->size / 12u;
 	for (i = 0; i < n && c->size - po >= 12u * (i + 1u); i++) {
 		uint32_t ur, h, cnt, k;
+		int cut;
 		uint8_t fl, nc;
 		uint64_t uo, ho;
 
@@ -534,12 +535,13 @@ static void seeds_pe_unwind(const struct kgenome_diag_wrapper_ctx *c, const stru
 		if (!kof_rd_u32(f, ho, 0, &h))
 			continue;
 		seed_rva(c, p, cs, h, KGENOME_FN_S_PDATA, s);
-		/* KNOWN DEFECT F1-SCOPE-MAX (2026-12-08, R) [sev M]: seeds_pe_unwind drops a WHOLE scope table whose count is above SCOPE_MAX, and says nothing
-		 * (rule 4: a cap deleted the evidence of every scope's handler and filter). Trigger: a C-specific handler with more than 64 scope records.
-		 * Effect: none of its filters or handlers seeds the walk; no status. Reproducer: none (read, coordinator review of 855c561).
-		 * Fix: bound the WORK (read at most SCOPE_MAX records), keep the records read, and say the cut (KGENOME_TRUNCATED on the walk's seeds). */
-		if (!kof_rd_u32(f, ho + 4u, 0, &cnt) || !cnt || cnt > SCOPE_MAX)
+		/* A count above SCOPE_MAX bounds the WORK, not the evidence: the first SCOPE_MAX records are read (each must still be a range and code, so another
+		 * language's data stops it at once) and, when they all were, the cut is said through `over` (the walk answers OVER_BUDGET). It was the whole table dropped, silently. */
+		if (!kof_rd_u32(f, ho + 4u, 0, &cnt) || !cnt)
 			continue;
+		cut = cnt > SCOPE_MAX;
+		if (cut)
+			cnt = SCOPE_MAX;
 		for (k = 0; k < cnt; k++) {
 			uint32_t b, e, fi, t;
 
@@ -550,6 +552,8 @@ static void seeds_pe_unwind(const struct kgenome_diag_wrapper_ctx *c, const stru
 				seed_rva(c, p, cs, fi, KGENOME_FN_S_PDATA, s);
 			seed_rva(c, p, cs, t, KGENOME_FN_S_PDATA, s);
 		}
+		if (cut && k == cnt)
+			s->over = 1;
 	}
 }
 

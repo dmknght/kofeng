@@ -186,6 +186,11 @@ const struct kgenome_pe_sec *kgenome_pe_sec_at_off(const struct kgenome_pe_info 
 	return NULL;
 }
 
+int kgenome_pe_walk_machine(uint16_t machine)
+{
+	return machine == 0x014c || machine == 0x8664 || machine == 0xaa64;
+}
+
 /* The declared raw bytes, clipped. See pe.h for why this is not the claim. */
 uint64_t kgenome_pe_sec_extent(const struct kgenome_pe_sec *s, uint64_t obj_size,
 			   uint64_t *off)

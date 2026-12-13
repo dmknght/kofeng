@@ -54,11 +54,13 @@ static void pdata_join(struct kgenome_fntab_list *out, uint32_t from)
 
 	for (i = from; i < out->n; i++)
 		n += out->v[i].kind == KGENOME_FN_FRAGMENT;
-	/* KNOWN DEFECT AUD-PDATA-SILENT (2026-12-10, R) [sev M]: pdata_join returns without a word when `fr` cannot be allocated, and skips the root resolution when `path` or `state` cannot: the chained parts stay masks and the function table still says COMPLETE.
-	 * Trigger: no memory in kgenome_fntab_pdata of an x64 PE with chained .pdata entries. Effect: functions stop short at their first part, unsaid (the table's status never says PARTIAL for it).
-	 * Reproducer: none. Fix: pdata_join returns a status that kgenome_fntab_pdata merges into the list's (NOMEM -> PARTIAL with what is missing). */
-	if (!n || !(fr = malloc((size_t)n * sizeof *fr)))
-		return;                 /* no fragment, or no memory: the parts stay masks (the old answer) */
+	/* No memory is said, not answered as complete: the list's status (NOMEM) is what the merge carries to the function table, so the chained parts that stay masks are a short list and not a finished one. */
+	if (!n)
+		return;
+	if (!(fr = malloc((size_t)n * sizeof *fr))) {
+		out->status = KGENOME_NOMEM;
+		return;                 /* the parts stay masks (the old answer), said */
+	}
 	n = 0;
 	for (i = from; i < out->n; i++)
 		if (out->v[i].kind == KGENOME_FN_FRAGMENT)
@@ -74,6 +76,8 @@ static void pdata_join(struct kgenome_fntab_list *out, uint32_t from)
 		uint32_t *path = malloc((size_t)n * sizeof *path);
 		uint8_t *state = calloc(n, 1);          /* 0 not seen, 1 on the path in hand, 2 resolved */
 
+		if (!path || !state)
+			out->status = KGENOME_NOMEM;    /* the roots are not resolved: a chained part keeps the value it was read with */
 		if (path && state)
 			for (i = 0; i < n; i++) {
 				uint32_t np = 0, j = i, q;

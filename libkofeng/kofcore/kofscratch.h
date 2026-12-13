@@ -29,4 +29,8 @@ int kof_scratch_file_at(const char *dir);
  */
 const char *kof_scratch_dir(void);
 
+/* 1 when `fd` is on a filesystem that lives in memory (tmpfs, ramfs): a file spilled there is RAM that is not in the allowance. 0 when it is not, or when the platform cannot say.
+ * The ONE test: the engine's spill (objctx_spill.c) asks it of a descriptor it was given, and the search below asks it to prefer a disk directory. */
+int kof_scratch_fd_ram(int fd);
+
 #endif /* KOF_KOFSCRATCH_H */

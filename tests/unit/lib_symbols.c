@@ -28,6 +28,7 @@
 #include "../../libkofeng/kofcore/kofmod/elf.h"
 #include "../info_itab.h"
 #include "../tabs_hold.h"
+#include "../regions_lib.h"
 
 static int fails;
 
@@ -286,18 +287,18 @@ static void the_symbol_half_agrees_with_the_byte_half(void)
 
 	/*
 	 * The three functions the fixture lays out, asked the way norm_syms
-	 * asks - by address, through kgenome_true_has_addr, which is the one place
+	 * asks - by address, through the map (kgenome_true_in_regions), which is the one place
 	 * the translation lives.
 	 */
-	if (kgenome_true_has_addr(&e, &lib, VBASE + LIB_A_OFF, FN_LEN))
+	if (t_true_has_addr(&e, &lib, VBASE + LIB_A_OFF, FN_LEN))
 		ok("syms: the library function's record would be dropped");
 	else
 		bad("syms: a cut function's record would have been kept");
-	if (kgenome_true_has_addr(&e, &lib, VBASE + LIB_B_OFF, FN_LEN))
+	if (t_true_has_addr(&e, &lib, VBASE + LIB_B_OFF, FN_LEN))
 		ok("syms: and so would its plainly named neighbour's");
 	else
 		bad("syms: a cut function's record would have been kept");
-	if (!kgenome_true_has_addr(&e, &lib, VBASE + AUTHOR_OFF, FN_LEN))
+	if (!t_true_has_addr(&e, &lib, VBASE + AUTHOR_OFF, FN_LEN))
 		ok("syms: the author's record is kept, as its bytes are");
 	else
 		bad("syms: the author's record would be dropped though its "
@@ -310,7 +311,7 @@ static void the_symbol_half_agrees_with_the_byte_half(void)
 	 * point at are still in the view. This is the case a name test got
 	 * wrong.
 	 */
-	if (!kgenome_true_has_addr(&e, &lib, VBASE + LIB_A_OFF, 0))
+	if (!t_true_has_addr(&e, &lib, VBASE + LIB_A_OFF, 0))
 		ok("syms: a size-less record is not claimed by any span");
 	else
 		bad("syms: a record covering no bytes was taken for the "

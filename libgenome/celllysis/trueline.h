@@ -29,6 +29,7 @@
 
 #include <stdint.h>
 #include <range.h>   /* struct kof_range - core */
+#include "regions.h"
 #include <kofcore.h>
 
 struct kgenome_elf_tables;   /* the object's symbol records, genotype/image/elf_image.h */
@@ -61,22 +62,19 @@ struct kgenome_true_all {
 	struct kof_range span[KGENOME_TRUE_MAX_SPANS_ALL];
 	uint32_t n;
 	/*
-	 * 1 WHEN span[0..n) IS SORTED BY OFFSET WITH THE ENDS NON-DECREASING - what
-	 * kof_rl_normalise leaves, and every producer below ends in it. The question
-	 * kgenome_true_touches is asked once per RECORD of a symbol block (531 717
-	 * times over 234 dynamic ELF, 22 500 instructions each, 19 % of the whole
-	 * scan) and a sorted list answers it by a binary search. A list a caller
-	 * filled by hand leaves this 0 and is read the long way, which is the same
-	 * answer. Appended: no field above moved.
-	 */
-	uint8_t  sorted;
-	/*
 	 * 1 WHEN THE SPANS ARE NOT THE WHOLE CUT (PIPE-37/38, 2026-12-06): a list filled (the marker tier's
 	 * KGENOME_TRUE_MAX_SPANS, the symbol tier's KGENOME_TRUE_MAX_SPANS_ALL) or the author extents that guard the
 	 * gaps were not whole, so no gap was closed. Library bytes are then left in, never author bytes cut; the
-	 * engine reports it as a limit (scan_routine_elf: oc_scan_limit). Appended: it sits in the padding after `sorted`.
+	 * engine reports it as a limit (scan_routine_elf: oc_scan_limit). Appended: it sits in the padding after `n`.
 	 */
 	uint8_t  truncated;
+	/*
+	 * THE MARKER TIER'S OWN SPANS (a copy of what it contributed to span[], appended 2026-12-13): the one source of HEURISTIC evidence - the stretch between a segment's first and last
+	 * library string, "deliberately biased towards cutting too much" - so that kgenome_true_declare can say which bytes are a guess (KGENOME_REG_LIBGUESS) and which the file's own symbols
+	 * name (KGENOME_REG_STATICLIB). Zero when the symbol tier ran alone (an object with an interpreter).
+	 */
+	uint32_t n_marker;
+	struct kof_range marker[KGENOME_TRUE_MAX_SPANS];
 };
 
 /*
@@ -134,23 +132,10 @@ void kgenome_true_find_all(kof_buf file, const struct kgenome_elf_info *e, const
 void kgenome_true_find_object(kof_buf file, const struct kgenome_elf_info *e, const struct kgenome_elf_tables *tabs,
 			 struct kgenome_true_all *out);
 
-/*
- * Whether the [va, va+size) a SYMBOL covers falls in what was found.
- *
- * For a caller holding symbols rather than file offsets, so that translating an
- * address through the segments happens in one place and cannot drift from the
- * translation the spans themselves were built with. What the segments cannot
- * place is not the library's - see the note on the definition.
- */
-/*
- * Does [off, off+len) touch any span - ANY overlap, not a majority: a piece of
- * the library is still something every binary built against it can produce.
- * File offsets; the one test, shared by the address form below and by whoever
- * holds offsets already.
- */
-int kgenome_true_touches(const struct kgenome_true_all *lib, uint64_t off, uint64_t len);
+/* The spans declared into `r` (a declaration only: nothing is searched): every byte as KGENOME_REG_LIBGUESS, and the bytes no marker span covers as KGENOME_REG_STATICLIB (exact: symbols). The worst status; TRUNCATED when the list itself was not whole. *analysed (may be NULL): bytes already decoded or failed before this. */
+enum kgenome_status kgenome_true_declare(const struct kgenome_true_all *lib, struct kgenome_regions *r, uint64_t *analysed);
 
-int kgenome_true_has_addr(const struct kgenome_elf_info *e,
-		     const struct kgenome_true_all *lib, uint64_t va, uint64_t size);
+/* [va, va + size) touches a byte the map holds as a library (either evidence): the question the engine asks of an address. */
+int kgenome_true_in_regions(const struct kgenome_elf_info *e, const struct kgenome_regions *map, uint64_t va, uint64_t size);
 
 #endif /* KGENOME_TRUELINE_H */

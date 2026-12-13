@@ -734,6 +734,10 @@ int kgenome_pe_sec_is_code(const struct kgenome_pe_info *p, const struct kgenome
  * KGENOME_PE_PERM_*. The one translation: the parser and the rebuild's section
  * reader both used to spell it. */
 uint32_t kgenome_pe_sec_perm(uint32_t characteristics);
+/* THE (format, arch) ROW OF A PE: 1 when the whole-object walk reads an image of this Machine - an architecture celllysis has control-flow rules for and whose decode the
+ * walk was measured on: x86, x64 and ARM64. The ONE answer: the function-table selector and kgenome_diag_walkable both ask it. A Thumb-2 PE (ARMNT, 0x1c4) is not a row:
+ * the walk reads ARM as ARM state, a PE of that machine is Thumb, and it would cut blocks at the wrong places. */
+int kgenome_pe_walk_machine(uint16_t machine);
 uint64_t kgenome_pe_sec_extent(const struct kgenome_pe_sec *s, uint64_t obj_size,
 			   uint64_t *off);
 /* The section whose RAW bytes hold file offset `off` (the first in table

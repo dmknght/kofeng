@@ -11,6 +11,8 @@
 #include "scan_types.h"
 #include "../detectors/linkage/kofmeta.h"
 #include <celllysis/strings.h>
+#include <celllysis/regions.h>
+#include <celllysis/libcode.h>
 
 /*
  * sc->obj.sym
@@ -177,6 +179,11 @@ struct kof_scan_obj_diag {
 		int ready;
 		void *rd;               /* the reader (struct strs_rd, objctx_strings.c): its buffer is reused by every datum and given back with the table */
 	} strs_pl;
+	/* THE STATIC LIBRARY'S CODE (celllysis/libcode.h; objctx_libcode.c): the case the object is (chosen when the walk is made, KGENOME_LIBCODE_*; one carrier, read by the
+	 * declaration). It holds nothing else: the rule reads the walk's blocks, the entry routine's call and the section's alignment (2026-12-14). */
+	struct oc_libcode {
+		uint8_t cs;                     /* enum kgenome_libcode_case */
+	} libcode;
 	/* THE ENTROPY OF EACH OF THE OBJECT'S SECTIONS AND SEGMENTS, made the first time a metadata query asks for one and read by every
 	 * query after (kof_meta_query, objctx_diag_form.c's meta_ask): once per object, wiped with it. */
 	struct kof_meta_cache meta;
@@ -506,6 +513,10 @@ struct kof_scan_obj {
 	 * A view adopts its parent's (oc_impsearch, the product): `impsearch` then points into the product and is not freed here (sc->cur.prod_borrowed).
 	 * NULL until made. */
 	struct kgenome_impsearch *impsearch;
+	/* WHICH BYTES OF THE OBJECT HAVE BEEN DECIDED (celllysis/regions.h): the static library's, declared once by sx_lib_facts at step 2 (latch KOF_OL_LIB), and what
+	 * the walk decoded. Charged to the scanner's ceiling through `led`; given back with the object (sx_obj_begin, the scanner's free). Zero = never made: it answers
+	 * as an empty map. */
+	struct kgenome_regions regions;
 	/* THE OBJECT'S TABLES (fix_pipe package 8, PIPE-5): an ELF's symbol records parsed once (kgenome_elf_tables), gathered by oc_tables at
 	 * step 2 after OPEN (oc_contents, the CONTENTS row) and handed to every reader on the object's descriptor (ctx->obj.tables). Charged to the scanner's ledger; freed with the
 	 * object (oc_tables_drop). Made for every object, a view included (a view's tables are located through its own description). */

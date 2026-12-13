@@ -86,7 +86,12 @@ static __attribute__((unused)) void mat_make(struct mat *m, uint32_t nb, uint64_
 /* One module that declares the blocks, and a second with none (a pack with blocks is rarely only blocks). */
 static __attribute__((unused)) uint8_t *build_pack(const struct mat *m, uint32_t first, uint32_t count, size_t *len)
 {
+	/* the module is run by the host: its `ret` is the host's (x86 c3 SIGILLed on aarch64 as soon as an object was scanned) */
+#if defined(__aarch64__)
+	static const uint8_t code[] = { 0xc0, 0x03, 0x5f, 0xd6 };
+#else
 	static const uint8_t code[] = { 0xc3 };
+#endif
 	struct kof_pw_mod mod[2];
 	struct kof_mutation_block *b = calloc(count ? count : 1u, sizeof *b);
 	uint32_t i, p0 = m->b[first].first_hash, np = 0;
@@ -98,10 +103,10 @@ static __attribute__((unused)) uint8_t *build_pack(const struct mat *m, uint32_t
 		np += b[i].n_hash;
 	}
 	memset(mod, 0, sizeof mod);
-	mod[0].code = code; mod[0].code_len = 1; mod[0].n_target = 1; mod[0].target[0] = KOF_FMT_UNKNOWN;
+	mod[0].code = code; mod[0].code_len = (uint32_t)sizeof code; mod[0].n_target = 1; mod[0].target[0] = KOF_FMT_UNKNOWN;
 	mod[0].scan_mask = 1u;
 	mod[0].blk = b; mod[0].n_blk = count; mod[0].pool = m->pool + p0; mod[0].n_pool = np;
-	mod[1].code = code; mod[1].code_len = 1; mod[1].n_target = 1; mod[1].target[0] = KOF_FMT_UNKNOWN;
+	mod[1].code = code; mod[1].code_len = (uint32_t)sizeof code; mod[1].n_target = 1; mod[1].target[0] = KOF_FMT_UNKNOWN;
 	mod[1].scan_mask = 1u;
 	img = kof_pack_build(KOF_PACK_DETECT, mod, 2, len);
 	free(b);

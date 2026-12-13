@@ -1078,6 +1078,8 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	}
 	rq.on_insn = on_insn;
 	rq.on_insn_user = &z;
+	rq.regions = c->wk->regions;
+	rq.entry = obj->entry_off;
 	/* THE DESCENT'S MEMORY IS THE SCAN'S (T1-D1, fixed 2026-11-30: it was plain malloc under the constant KGENOME_FNTAB_DERIVE_BYTES alone, charged to nothing):
 	 * every byte goes through the walk's allocator, charged to the ledger that holds the walk, and its allowance is the smaller of that constant (the DoS bound
 	 * of one walk) and what the ledger has left, so the ledger's limit cuts it OVER_BUDGET with what it read (P_DERIVE_CAP), never a refused allocation. */

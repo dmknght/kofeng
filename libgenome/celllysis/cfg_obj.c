@@ -27,6 +27,8 @@
  */
 #include "cfg_private.h"
 #include "celllysis.h"
+#include "regions.h"
+#include <kofdebug.h>
 
 #include <string.h>
 
@@ -129,6 +131,8 @@ struct badw {
 	uint8_t  pad_[3];
 };
 
+#define REFUSED_N 4096u         /* a power of two (REFUSED_SH is its shift from 64): a miss only decodes the place once more, the answer is the same */
+#define REFUSED_SH 52u
 struct ctx {
 	const struct kgenome_cfg_obj_req *rq;
 	struct kgenome_cfg_obj *out;
@@ -144,6 +148,10 @@ struct ctx {
 	 * is PG_N map bytes then PG_N index words (per place: the record that starts there (M_START), else the first edge waiting for the place, else NIL);
 	 * a page never made reads as all zero / NIL. The directory is a pointer a page. A page the allowance refuses answers the spare cell (said: `over`). */
 	struct kgenome_cfg_pdir dir;    /* the pages (struct pg), cfg_private.h: only the blocks of pages a place was asked on exist */
+	struct pg_slab *slabs;  /* the blocks the pages are cut from (page_of), newest first; given back whole at the end of the build */
+	uint8_t *slab_at;       /* where the next page starts in the newest slab */
+	size_t slab_left;       /* what is left of it */
+	size_t slab_next;       /* the size of the next slab (it doubles, to PG_SLAB_MAX) */
 	struct ctx *self;       /* this context, writable: a reader that asks a place makes its page (page_of) */
 	uint8_t spare_m;
 	uint32_t spare_ix;
@@ -174,10 +182,17 @@ struct ctx {
 	int wide;               /* an address is 8 bytes */
 	uint64_t limit;         /* a valid anchor: no target at or above it is entered; UINT64_MAX */
 	int phase1;             /* the anchor search: callees and code pointers are deferred */
+	/* THE MAP'S LIBRARY GATE (cfg.h, `regions`): `lib_gate` 1 when the request's map holds a STATICLIB run; a target inside one is refused by push() like a target above the
+	 * anchor (the same refusal, the one notion of "a library's code is not entered"). `lib_open` 1 only while the entry routine is read (lib_probe): the one case where a
+	 * library's bytes are read, because the program's `main` is a pointer that routine hands to the library's start function. The answer for the last two offsets asked
+	 * (a run of the map is long): `win` keeps the last answer (kgenome_regions_peek). */
+	int lib_gate, lib_open;
+	struct kgenome_regions_win win;
 	uint64_t *def, *def2;   /* deferred callees, deferred code pointers */
 	uint32_t n_def, cap_def, n_def2, cap_def2;
 	struct p1 *p1;
 	uint32_t n_p1, cap_p1;
+	uint64_t refused[REFUSED_N];    /* places a path decoded and the budget would not give a record for (direct-mapped, the place + 1; 0 empty): see run(). Inside the call, 32 KiB, so the allowance is not asked for it */
 	struct kgenome_cell_insn *pin;  /* the path's instructions, for the jump-table reader (want Q_SWITCH) */
 	uint32_t n_pin, cap_pin;
 	struct swj *swj;
@@ -325,6 +340,21 @@ static uint64_t pg_bytes(const struct ctx *c, uint64_t p)
 	return sizeof(struct pg) + (uint64_t)pg_ix_n(c, p) * sizeof(uint32_t) + pg_places(c, p);
 }
 
+/* PAGES ARE CUT FROM SLABS, NOT MALLOC'D ONE BY ONE (2026-12-13). A page is 8 KB on a fixed-width ISA and 20 KB on x86; thousands of them, freed together at the
+ * end of the build among the blocks that outlive it, left the C library a heap full of small holes that it keeps (gdb aarch64, retained after the scan: 41.5 MB,
+ * 29.7 MB after malloc_trim; the pages are 13.2 MB at the walk's peak). A slab is one block through the caller's allocator, large enough to be a mapping there, and
+ * goes back whole. The first slab is one page, so an object that makes one page pays for one (the 4 GiB extent with one instruction, t_budget); each next one is
+ * double the last, to PG_SLAB_MAX, and what a slab holds but no page uses is charged: at most PG_SLAB_MAX per object. Measured (gdb aarch64, retained after the scan):
+ * 51.2 MB with a malloc a page, 31.6 MB with these slabs and the walk's large blocks mapped (diag_wrapper_walk.c), the same at a slab of 64 KiB, 128 KiB or 256 KiB.
+ * The slack is not free: a budget-cut object (mshtml.dll, OVER_BUDGET both ways) reads 2767812 instructions at a slab of 16 KiB and 2423314 at 64 KiB or more,
+ * because which table the ledger refuses first moves with what is already charged. */
+#define PG_SLAB_MAX ((size_t)65536u)
+
+struct pg_slab {
+	struct pg_slab *next;
+	size_t bytes;           /* of the whole block, this header included (what is given back); 16 bytes, so the first page starts 8-aligned */
+};
+
 /* The page of map place `mo`, made on the first ask and charged to the allowance; NULL when refused (`over`) or not made (`nomem`). A reader that asks a
  * place makes its page like a writer does: through `self`, the context kgenome_cfg_obj owns. The slow path of map_at / ix_at, out of line: a place on
  * a page already made is the inline lookup (measured: the page lookup in a call per place cost 7-12% of a whole scan, corp300 / capped). */
@@ -337,22 +367,48 @@ static __attribute__((noinline)) struct pg *page_of(const struct ctx *cc, uint64
 	const uint64_t p = mo >> PG_BITS;
 	const uint32_t n = pg_places(c, p);
 	const uint64_t bytes = pg_bytes(c, p), more = kgenome_cfg_pdir_cost(&c->dir, p);
+	const size_t need = (size_t)((bytes + 7u) & ~(uint64_t)7u);
 	struct pg *g = kgenome_cfg_pdir_get(&c->dir, p);
 	void **slot;
+	uint64_t slab_cost = 0;
 
 	if (g)
 		return g;
-	if (kgenome_cfg_over(c->rq->budget, c->held + bytes + more)) {
-		c->over = 1;
+	if (c->slab_left < need) {
+		/* a new slab: the doubled size when the allowance has it, else just this page (what the page cost before slabs) */
+		size_t sz = c->slab_next > need ? c->slab_next : need;
+		struct pg_slab *sb;
+
+		if (kgenome_cfg_over(c->rq->budget, c->held + sizeof *sb + sz + more))
+			sz = need;
+		if (kgenome_cfg_over(c->rq->budget, c->held + sizeof *sb + sz + more)) {
+			c->over = 1;
+			return NULL;
+		}
+		if (!(slot = kgenome_cfg_pdir_slot(&c->dir, p, &c->rq->mem)) || !(sb = kgenome_cfg_alloc(&c->rq->mem, sizeof *sb + sz))) {
+			if (slot)
+				c->held += more;        /* a block made stays the directory's (dir.bytes), given back with it */
+			c->nomem = 1;
+			return NULL;
+		}
+		sb->next = c->slabs;
+		sb->bytes = sizeof *sb + sz;
+		c->slabs = sb;
+		c->slab_at = (uint8_t *)(sb + 1);
+		c->slab_left = sz;
+		c->slab_next = sz < PG_SLAB_MAX ? sz * 2u : PG_SLAB_MAX;
+		slab_cost = sizeof *sb + sz;
+	} else if (kgenome_cfg_over(c->rq->budget, c->held + more)) {
+		c->over = 1;    /* (a page of the slab in hand costs the allowance nothing more; its directory block may) */
+		return NULL;
+	} else if (!(slot = kgenome_cfg_pdir_slot(&c->dir, p, &c->rq->mem))) {
+		c->nomem = 1;
 		return NULL;
 	}
-	if (!(slot = kgenome_cfg_pdir_slot(&c->dir, p, &c->rq->mem)) || !(g = kgenome_cfg_alloc(&c->rq->mem, (size_t)bytes))) {
-		if (slot)
-			c->held += more;        /* a block made stays the directory's (dir.bytes), given back with it */
-		c->nomem = 1;   /* as every other allocation here (grow_slow): the allowance was asked first, so a NULL is the allocator's own failure */
-		return NULL;
-	}
-	c->held += bytes + more;
+	g = (struct pg *)(void *)c->slab_at;
+	c->slab_at += need;
+	c->slab_left -= need;
+	c->held += slab_cost + more;
 	g->m = (uint8_t *)(g->x + pg_ix_n(c, p));
 	memset(g->m, 0, n);
 	memset(g->x, 0xff, (size_t)pg_ix_n(c, p) * sizeof(uint32_t));
@@ -486,6 +542,12 @@ static void edge_in(struct ctx *c, uint32_t *head, uint32_t src, uint8_t call)
 	*head = e;
 }
 
+/* Does the request's map hold `off` as STATICLIB (cfg.h, `regions`)? Asked once per place the flow names; the last run is kept (regions.h, kgenome_regions_peek). */
+static int in_lib(struct ctx *c, uint64_t off)
+{
+	return kgenome_regions_peek(c->rq->regions, &c->win, off) == KGENOME_REG_STATICLIB;
+}
+
 /* A place the flow names: a leader with the fact `flag`, read later when no path has read it yet. The extent that holds it, or -1 when it cannot be read
  * (off the ISA's instruction alignment or its interworking bit set, outside every extent, inside another instruction: LOOSE, said; or the worklist could
  * not grow). Every seed, target and code pointer comes through here, so the alignment rule (kgenome_cfg_isa_place, the row's) is asked once, here: a
@@ -501,8 +563,10 @@ static int push(struct ctx *c, uint64_t off, uint64_t from, uint8_t flag)
 		loose(c, from, off, (uint8_t)why);      /* a seed: its entry says why (entries) */
 		return -1;
 	}
-	if (off != KGENOME_BROKEN && off >= c->limit) {
-		c->out->n_beyond++;             /* at or above the library anchor: a deeper analysis's code, not entered (said, not LOOSE) */
+	if (off != KGENOME_BROKEN && (off >= c->limit || (c->lib_gate && !c->lib_open && in_lib(c, off)))) {
+		c->out->n_beyond++;             /* at or above the library anchor, or in a run the map holds as STATICLIB: a deeper analysis's code, not entered (said, not LOOSE) */
+		if (off < c->limit)
+			c->out->n_staticlib++;  /* (the map's share) */
 		if (flag == M_CALLED && ext_of(c, off) >= 0 && grow(c, (void **)&c->late, &c->cap_late, c->n_late + 1u, sizeof *c->late))
 			c->late[c->n_late++] = off;     /* still a call's target: a leader if another path reads it (blocks) */
 		return -1;
@@ -1075,6 +1139,97 @@ static int switch_at(struct ctx *c, uint32_t i)
 	return 1;
 }
 
+/* WHERE A PATH IS IN ITS BLOCK: the branch or call whose delay slots are being read (`head`, `slots` of them still to come), whether the path goes on after its
+ * terminal (`falls_on`) and whether one was met (`branched`: its block ends once the slots are read). */
+struct pst {
+	uint32_t head, slots;
+	int falls_on, branched;
+};
+
+/* What a call, or a pointer into code, adds to the record `i` of instruction `in` at `at` (`slots`: it is in a delay slot). */
+static void run_call(struct ctx *c, uint32_t i, const struct kgenome_cell_insn *in, uint64_t at, int call, int linked, uint32_t slots, uint32_t p1)
+{
+	/* a call: the decoder's CALL or a branch that links (MIPS `bal`: kgenome_cfg_isa_call, T1T-5 fixed 2026-11-30 - it was neither a call nor a branch here, its
+	 * target not read), or the ARM linked pair (`call` and `linked`, above) */
+	if (p1 != NIL) {
+		c->p1[p1].n++;
+		c->p1[p1].calls += call ? 1u : 0u;
+	}
+	if (call) {
+		REC(c, i)->flags |= R_CALL;
+		if (linked)
+			REC(c, i)->flags |= R_LINKED;
+		if ((in->flags & KGENOME_CELL_F_INDIRECT) || linked) {
+			REC(c, i)->flags |= R_INDIRECT;
+			c->out->n_indirect_call++;
+		} else {
+			REC(c, i)->target = in->target;
+			if (slots)      /* a call in a delay slot (UNPREDICTABLE on MIPS): its target is read, the call is assumed to return */
+				(void)push(c, in->target, at, M_CALLED);
+			else
+				call_to(c, i, in);
+		}
+	} else if ((c->rq->want & KGENOME_CFG_OBJ_Q_CODEPTR) && !kgenome_cfg_op_is_flow(in->op)) {
+		code_ptrs(c, in);
+	}
+}
+
+/* The terminal of record `i`: how the path ends or branches here (term_of's answer `t0`), its edges, and the delay slots that follow. */
+static void run_flow(struct ctx *c, uint32_t i, const struct kgenome_cell_insn *in, uint8_t t0, int call, struct pst *ps)
+{
+	const int sw = (c->rq->want & KGENOME_CFG_OBJ_Q_SWITCH) != 0;
+	uint8_t t;
+
+	/* The block ends after the flow instruction, or after its delay slots (cfg_isa.c: MIPS 1). A call ends neither the block nor the path. */
+	/* KNOWN DEFECT ADV-POOL (2026-12-01, M) [sev M]: run() reads the bytes after every call as code (owner Q1) and a pc-relative load does not mark its target as data first, so a literal pool behind `bl abort` is decoded.
+	 * Trigger: ldr r0,[pc,#n] / AArch64 ldr literal / MIPS bal over a word, the pool behind a noreturn call. Effect: the pool word is read as an instruction and the branch it looks like makes a function.
+	 * Reproducer: tests/lib/genome/adv_codedata.c rows ADV-C2a..c. Fix: record the target of a pc-relative load (and of `bal` over a word) as data in the map before the walk passes it. */
+	t = t0;
+	/* KNOWN DEFECT E19-TRAP-MID (2026-12-08, M) [sev M]: run_flow() ends a path at EVERY one-byte int3/hlt, also mid-body (instrumented or obfuscated code), so the code behind it is not read.
+	 * Trigger: `nop; int3; nop; ret`. Effect: one block of 2 instructions, the rest no block (FNR-1, 2026-11-04, fixed this in the deleted per-function cutter: a trap ends a path only right after a call).
+	 * Reproducer: tests/lib/genome/cfg_build.c fnr1_trap_exits, cfg_isa.c x86_no_split "E19-TRAP-MID". Fix: NOT 'a trap ends a path only right after a call' - tried and measured 2026-12-10 (191 objects): all 8 mid-body traps were an `hlt` that does not fall through (6 `hlt; jmp .-3`, 2 `syscall; hlt` before another block), the rule would give those blocks a false fall-through edge. Next: read through, but end the BLOCK when the next instruction is a leader. */
+	if (t == KGENOME_CFG_OBJ_T_FALL && !call && (REC(c, i)->flags & R_TRAP))
+		t = KGENOME_CFG_OBJ_T_EXIT;     /* a trap (hlt, int3, ...: kgenome_cfg_isa_trap) runs on into nothing: the path ends there */
+	if (t != KGENOME_CFG_OBJ_T_FALL) {
+		REC(c, i)->flags |= R_FLOW;
+		REC(c, i)->term = t;
+		if (t == KGENOME_CFG_OBJ_T_COND || t == KGENOME_CFG_OBJ_T_JUMP) {
+			REC(c, i)->target = in->target;
+			branch_to(c, i, in->target);
+		}
+		/* KNOWN DEFECT ADV-SLICE (2026-12-01, M) [sev M]: run_flow() resolves an indirect jump or call only as a jump table (switch_at); a target computed from constants in the path (xor of two immediates, a state register) is not sliced.
+		 * Trigger: mov eax, ENC; xor eax, KEY; call eax / control-flow flattening with an XOR-encoded state. Effect: the target and every block reached only through it are not read, their callees are no functions.
+		 * Reproducer: tests/lib/genome/adv_flow.c rows ADV-B3c, ADV-B4. Fix: backward slicing of the register in the path (and across the dispatcher loop), with the unresolved case still counted. */
+		if (t == KGENOME_CFG_OBJ_T_INDIRECT) {
+			/* an import slot (`jmp [slot]`) is a call of another object, not a table */
+			if (sw && kgenome_cell_slot_of(in, c->wide, 0) == KGENOME_BROKEN && switch_at(c, i))
+				REC(c, i)->term = KGENOME_CFG_OBJ_T_SWITCH;
+			else
+				c->out->n_indirect_jmp++;
+		}
+		/* KNOWN DEFECT ADV-NORETNAME (2026-12-01, M) [sev M]: run_flow() marks an indirect jump as reaching a return (set_ret): a PLT-shaped `exit` (jmp [GOT]) is answered as returning, no table of noreturn names exists.
+		 * Trigger: call exit where exit is a FUNC symbol over `jmp [slot]`, junk behind the call. Effect: the caller's derived function holds the junk behind the call.
+		 * Reproducer: tests/lib/genome/adv_flow.c row ADV-B7b. Fix: a noreturn table built once from symbol names (exit, abort, __stack_chk_fail, ExitProcess ...) read by the proof. */
+		if (t == KGENOME_CFG_OBJ_T_RET || t == KGENOME_CFG_OBJ_T_COND_EXIT || t == KGENOME_CFG_OBJ_T_INDIRECT)
+			set_ret(c, i);
+		/* KNOWN DEFECT ADV-CONSTFLAG (2026-12-01, M) [sev M]: run_flow() follows both edges of every conditional branch; no flag value is carried within the block, so a branch whose condition is a constant is still two-way.
+		 * Trigger: xor eax,eax; jz L / stc; jc L / jz L; jnz L / opaque x*(x+1), a read-only cell, a known non-null pointer, then junk. Effect: the junk is read and the call target it names becomes a function.
+		 * Reproducer: tests/lib/genome/adv_decode.c rows ADV-A2a..c, adv_flow.c rows ADV-B1a..c. Fix: propagate constant flags and register constants inside the block (term_of / the branch record) and drop the edge that cannot be taken. */
+		ps->falls_on = t == KGENOME_CFG_OBJ_T_COND || t == KGENOME_CFG_OBJ_T_COND_EXIT;
+		ps->branched = 1;
+	}
+	if (t != KGENOME_CFG_OBJ_T_FALL || call) {
+		ps->head = i;
+		ps->slots = c->isa->delay_slots;
+	}
+}
+
+/* The place `at` was decoded and the budget would not give it a record: remembered, so the worklist entries that still name it do not decode it again (run()). */
+static void refused_note(struct ctx *c, uint64_t at)
+{
+	c->refused[(at * 0x9E3779B97F4A7C15ull) >> REFUSED_SH] = at + 1u;
+}
+
 /* Read one path from the worklist's entry `w`. A call does not end the path: the bytes after it are read at once (the callee's answer is a label). */
 static void run(struct ctx *c, const struct wl *w)
 {
@@ -1085,8 +1240,9 @@ static void run(struct ctx *c, const struct wl *w)
 	const struct kgenome_cell_insn *prev_tb = NULL;
 	uint64_t at = w->off;
 	const int sw = (c->rq->want & KGENOME_CFG_OBJ_Q_SWITCH) != 0;
-	int k = ext_of(c, at), falls_on = 1, branched = 0;
-	uint32_t first = c->n_r, head = NIL, slots = 0, p1 = NIL, prev_pin = NIL, open = NIL, nread = 0;
+	int k = ext_of(c, at);
+	struct pst ps = { NIL, 0, 1, 0 };
+	uint32_t first = c->n_r, p1 = NIL, prev_pin = NIL, open = NIL, nread = 0;
 	unsigned flip = 0;
 	uint8_t why;
 
@@ -1101,7 +1257,7 @@ static void run(struct ctx *c, const struct wl *w)
 		c->p1[p1].n = c->p1[p1].calls = 0;
 	}
 	for (;;) {
-		uint8_t *m, t, t0 = KGENOME_CFG_OBJ_T_FALL;
+		uint8_t *m, t0 = KGENOME_CFG_OBJ_T_FALL;
 		uint64_t served0;
 		uint32_t i;
 		int call, linked, in_pin, trap, plain;
@@ -1140,6 +1296,12 @@ static void run(struct ctx *c, const struct wl *w)
 		served0 = c->served;
 		if (cur.at != at)
 			(void)kgenome_cell_seek(&cur, at, 0);
+		/* A PLACE THE BUDGET REFUSED A RECORD FOR IS NOT DECODED AGAIN (2026-12-13; measured, mshtml.dll i386, string-forced run, cut by the ledger: 39286 places decoded again, 180579 of
+		 * 2669804 decodes, 6.8%, once for every worklist entry that named the place). Once the chunk that is full is refused (over) nothing is changed by such a path: no record, no mark,
+		 * no count, so the next entry at the same place would answer the same. The first one is read as before (room_for may still say OVERLAP: an early return before any decode moved 9 entries'
+		 * `why` to BUDGET, dumped byte by byte), the place is remembered below. */
+		if (open == NIL && c->over && c->refused[(at * 0x9E3779B97F4A7C15ull) >> REFUSED_SH] == at + 1u)
+			return;
 		in_pin = sw && c->n_pin < c->cap_pin;
 		in = in_pin ? &c->pin[c->n_pin] : &tb[flip ^= 1u];
 		if (!kgenome_cell_step(&cur, &c->sp, in) || !in->len || in->at != at) {
@@ -1161,12 +1323,15 @@ static void run(struct ctx *c, const struct wl *w)
 		spc = kgenome_cfg_isa_sp(c->isa, in, c->sp.base, c->sp.size);
 		linked = 0;
 		call = kgenome_cfg_isa_call(c->isa, in) || (linked = kgenome_cfg_isa_linked(c->isa, prev_pin != NIL ? &c->pin[prev_pin] : prev_tb, in));
-		if (!slots && !call)
+		if (!ps.slots && !call)
 			t0 = term_of(c, in);
-		plain = c->collapse && !slots && !call && t0 == KGENOME_CFG_OBJ_T_FALL && !trap && (c->sp_all || spc == KGENOME_CFG_SP_NONE) && c->served == served0;
+		plain = c->collapse && !ps.slots && !call && t0 == KGENOME_CFG_OBJ_T_FALL && !trap && (c->sp_all || spc == KGENOME_CFG_SP_NONE) && c->served == served0;
 		if (open == NIL) {
-			if ((i = rec_new(c, k, in, served0)) == NIL)
+			if ((i = rec_new(c, k, in, served0)) == NIL) {
+				if (c->over)
+					refused_note(c, at);
 				return;
+			}
 			open = i;
 		} else {
 			i = open;
@@ -1201,93 +1366,30 @@ static void run(struct ctx *c, const struct wl *w)
 			default: break;
 			}
 		}
-		/* a call: the decoder's CALL or a branch that links (MIPS `bal`: kgenome_cfg_isa_call, T1T-5 fixed 2026-11-30 - it was neither a call nor a branch here, its
-		 * target not read), or the ARM linked pair (`call` and `linked`, above) */
-		if (p1 != NIL) {
-			c->p1[p1].n++;
-			c->p1[p1].calls += call ? 1u : 0u;
-		}
-		if (call) {
-			REC(c, i)->flags |= R_CALL;
-			if (linked)
-				REC(c, i)->flags |= R_LINKED;
-			if ((in->flags & KGENOME_CELL_F_INDIRECT) || linked) {
-				REC(c, i)->flags |= R_INDIRECT;
-				c->out->n_indirect_call++;
-			} else {
-				REC(c, i)->target = in->target;
-				if (slots)      /* a call in a delay slot (UNPREDICTABLE on MIPS): its target is read, the call is assumed to return */
-					(void)push(c, in->target, at, M_CALLED);
-				else
-					call_to(c, i, in);
-			}
-		} else if ((c->rq->want & KGENOME_CFG_OBJ_Q_CODEPTR) && !kgenome_cfg_op_is_flow(in->op)) {
-			code_ptrs(c, in);
-		}
+		run_call(c, i, in, at, call, linked, ps.slots, p1);
 		/* KNOWN DEFECT E19-ANNUL (2026-12-08, M) [sev L]: the slot of a MIPS branch-likely (KGENOME_CELL_F_ANNUL) is kept in the branch's block, as if it ran on both paths; it runs only when taken.
 		 * Trigger: `beql $1,$2,T; addiu (slot); addiu`. Effect: 3 blocks where the shape has 4 (CL-3, fixed in the deleted per-function cutter: the slot is a block of its own on the taken edge).
 		 * Reproducer: tests/lib/genome/cfg_isa.c mips_annul "E19-ANNUL". Fix: end the block before an annulled slot; the slot is a block reached only by the taken edge, falling to the target. */
-		if (slots) {
+		if (ps.slots) {
 			/* a delay slot: it runs with its branch or call and belongs to its block; a flow instruction there is not followed (UNPREDICTABLE). A branch
 			 * elsewhere that named this place as its target goes into a delay slot: what follows is not modelled, so it may return. */
 			const uint32_t e = REC(c, i)->in;
 
-			REC(c, i)->back = (uint8_t)(i - head);
+			REC(c, i)->back = (uint8_t)(i - ps.head);
 			REC(c, i)->in = NIL;
 			unknown_edges(c, e);
-			slots--;
+			ps.slots--;
 		} else {
-			/* The block ends after the flow instruction, or after its delay slots (cfg_isa.c: MIPS 1). A call ends neither the block nor the path. */
-			/* KNOWN DEFECT ADV-POOL (2026-12-01, M) [sev M]: run() reads the bytes after every call as code (owner Q1) and a pc-relative load does not mark its target as data first, so a literal pool behind `bl abort` is decoded.
-			 * Trigger: ldr r0,[pc,#n] / AArch64 ldr literal / MIPS bal over a word, the pool behind a noreturn call. Effect: the pool word is read as an instruction and the branch it looks like makes a function.
-			 * Reproducer: tests/lib/genome/adv_codedata.c rows ADV-C2a..c. Fix: record the target of a pc-relative load (and of `bal` over a word) as data in the map before the walk passes it. */
-			t = t0;
-			/* KNOWN DEFECT E19-TRAP-MID (2026-12-08, M) [sev M]: run() ends a path at EVERY one-byte int3/hlt, also mid-body (instrumented or obfuscated code), so the code behind it is not read.
-			 * Trigger: `nop; int3; nop; ret`. Effect: one block of 2 instructions, the rest no block (FNR-1, 2026-11-04, fixed this in the deleted per-function cutter: a trap ends a path only right after a call).
-			 * Reproducer: tests/lib/genome/cfg_build.c fnr1_trap_exits, cfg_isa.c x86_no_split "E19-TRAP-MID". Fix: NOT 'a trap ends a path only right after a call' - tried and measured 2026-12-10 (191 objects): all 8 mid-body traps were an `hlt` that does not fall through (6 `hlt; jmp .-3`, 2 `syscall; hlt` before another block), the rule would give those blocks a false fall-through edge. Next: read through, but end the BLOCK when the next instruction is a leader. */
-			if (t == KGENOME_CFG_OBJ_T_FALL && !call && (REC(c, i)->flags & R_TRAP))
-				t = KGENOME_CFG_OBJ_T_EXIT;     /* a trap (hlt, int3, ...: kgenome_cfg_isa_trap) runs on into nothing: the path ends there */
-			if (t != KGENOME_CFG_OBJ_T_FALL) {
-				REC(c, i)->flags |= R_FLOW;
-				REC(c, i)->term = t;
-				if (t == KGENOME_CFG_OBJ_T_COND || t == KGENOME_CFG_OBJ_T_JUMP) {
-					REC(c, i)->target = in->target;
-					branch_to(c, i, in->target);
-				}
-				/* KNOWN DEFECT ADV-SLICE (2026-12-01, M) [sev M]: run() resolves an indirect jump or call only as a jump table (switch_at); a target computed from constants in the path (xor of two immediates, a state register) is not sliced.
-				 * Trigger: mov eax, ENC; xor eax, KEY; call eax / control-flow flattening with an XOR-encoded state. Effect: the target and every block reached only through it are not read, their callees are no functions.
-				 * Reproducer: tests/lib/genome/adv_flow.c rows ADV-B3c, ADV-B4. Fix: backward slicing of the register in the path (and across the dispatcher loop), with the unresolved case still counted. */
-				if (t == KGENOME_CFG_OBJ_T_INDIRECT) {
-					/* an import slot (`jmp [slot]`) is a call of another object, not a table */
-					if (sw && kgenome_cell_slot_of(in, c->wide, 0) == KGENOME_BROKEN && switch_at(c, i))
-						REC(c, i)->term = KGENOME_CFG_OBJ_T_SWITCH;
-					else
-						c->out->n_indirect_jmp++;
-				}
-				/* KNOWN DEFECT ADV-NORETNAME (2026-12-01, M) [sev M]: run() marks an indirect jump as reaching a return (set_ret): a PLT-shaped `exit` (jmp [GOT]) is answered as returning, no table of noreturn names exists.
-				 * Trigger: call exit where exit is a FUNC symbol over `jmp [slot]`, junk behind the call. Effect: the caller's derived function holds the junk behind the call.
-				 * Reproducer: tests/lib/genome/adv_flow.c row ADV-B7b. Fix: a noreturn table built once from symbol names (exit, abort, __stack_chk_fail, ExitProcess ...) read by the proof. */
-				if (t == KGENOME_CFG_OBJ_T_RET || t == KGENOME_CFG_OBJ_T_COND_EXIT || t == KGENOME_CFG_OBJ_T_INDIRECT)
-					set_ret(c, i);
-				/* KNOWN DEFECT ADV-CONSTFLAG (2026-12-01, M) [sev M]: run() follows both edges of every conditional branch; no flag value is carried within the block, so a branch whose condition is a constant is still two-way.
-				 * Trigger: xor eax,eax; jz L / stc; jc L / jz L; jnz L / opaque x*(x+1), a read-only cell, a known non-null pointer, then junk. Effect: the junk is read and the call target it names becomes a function.
-				 * Reproducer: tests/lib/genome/adv_decode.c rows ADV-A2a..c, adv_flow.c rows ADV-B1a..c. Fix: propagate constant flags and register constants inside the block (term_of / the branch record) and drop the edge that cannot be taken. */
-				falls_on = t == KGENOME_CFG_OBJ_T_COND || t == KGENOME_CFG_OBJ_T_COND_EXIT;
-				branched = 1;
-			}
-			if (t != KGENOME_CFG_OBJ_T_FALL || call) {
-				head = i;
-				slots = c->isa->delay_slots;
-			}
+			run_flow(c, i, in, t0, call, &ps);
 		}
 		at += in->len;
 		prev_pin = in_pin ? c->n_pin - 1u : NIL;
 		prev_tb = in_pin ? NULL : in;
-		if (!slots && branched) {
-			branched = 0;
-			if (!falls_on)
+		if (!ps.slots && ps.branched) {
+			ps.branched = 0;
+			if (!ps.falls_on)
 				return;
-			falls_on = 1;
+			ps.falls_on = 1;
 			if (at - c->ext[k].off < c->ext[k].len)
 				*map_at(c, k, at) |= M_LEAD;    /* the instruction after a block end starts one */
 		}
@@ -1883,6 +1985,55 @@ void kgenome_cfg_obj_free(struct kgenome_cfg_obj *g, const struct kgenome_cfg_me
 	memset(g, 0, sizeof *g);
 }
 
+/* Why a place is M_BAD, as the map says it: the reason room_for recorded (c->bad), else the bytes decode as nothing. */
+static enum kgenome_reg_state bad_state(const struct ctx *c, uint32_t mp)
+{
+	switch (bad_why(c, mp)) {
+	case KGENOME_CFG_OBJ_W_OUTSIDE: return KGENOME_REG_FAILED_OUTSIDE;
+	case KGENOME_CFG_OBJ_W_OVERLAP: return KGENOME_REG_FAILED_OVERLAP;
+	default:                        return KGENOME_REG_FAILED_NODECODE;
+	}
+}
+
+/* THE WALK'S ANSWER TO THE MAP (regions.h): the bytes of every extent in address order, a run of one state at a time. M_START and M_BODY are an instruction that
+ * decoded, M_BAD a place where none did, a byte no path reached (or a page never made) is left UNDECODED. The map's own answers are not read back into the walk: they
+ * are said (its status) and the walk's result does not change with them. */
+
+static void declare_map(struct ctx *c)
+{
+	struct kgenome_regions *m = c->rq->regions;
+	uint32_t e;
+
+	if (!m)
+		return;
+	if (c->n_bad > 1u)
+		qsort(c->bad, c->n_bad, sizeof *c->bad, bad_cmp);      /* entries() sorts it when there are seeds; the reasons are read by place */
+	for (e = 0; e < c->n_ext; e++) {
+		const uint64_t lo = c->ext[e].map, hi = lo + c->ext[e].len;
+		enum kgenome_reg_state cur = KGENOME_REG_UNDECODED;
+		uint64_t mo = lo, start = lo;
+
+		while (mo < hi) {
+			const struct pg *g = kgenome_cfg_pdir_get(&c->dir, mo >> PG_BITS);
+			const uint64_t stop = (mo | (PG_N - 1u)) + 1u < hi ? (mo | (PG_N - 1u)) + 1u : hi;
+
+			for (; mo < stop; mo++) {
+				const uint8_t s = g ? (uint8_t)(g->m[mo & (PG_N - 1u)] & M_STATE) : 0u;
+				const enum kgenome_reg_state to = s == M_BAD ? bad_state(c, (uint32_t)mo) : s ? KGENOME_REG_DECODED : KGENOME_REG_UNDECODED;
+
+				if (to == cur)
+					continue;
+				if (cur != KGENOME_REG_UNDECODED)
+					(void)kgenome_regions_declare(m, c->ext[e].off + (start - lo), mo - start, cur, NULL);
+				cur = to;
+				start = mo;
+			}
+		}
+		if (cur != KGENOME_REG_UNDECODED)
+			(void)kgenome_regions_declare(m, c->ext[e].off + (start - lo), hi - start, cur, NULL);
+	}
+}
+
 /* The extents, sorted, clipped to the object, and their place in the map; the map and its index. 0: refused (`over` / `nomem`). */
 static int extents(struct ctx *c, const struct kgenome_cfg_obj_req *req)
 {
@@ -1983,29 +2134,51 @@ static void descend(struct ctx *c)
 		}
 }
 
-/* THE ANCHOR SEARCH (cfg.h, THE LIBRARY ANCHOR): the start routine's call closure, depth by depth (a depth's callees are deferred and entered as the next
- * depth), then the anchor, then what was deferred below it. Measured design: exp/mw.c run_new (A3), whose numbers the tier-1 report quotes. */
-static void anchor_find(struct ctx *c, const struct kgenome_cfg_obj_anchor *a)
+/* THE START ROUTINE'S CALL CLOSURE, read in the search's mode (phase1): callees and code pointers are deferred, not entered. Depth by depth (a depth's callees are
+ * entered as the next); `depth` 0 reads the root's own flow only. Returns where the callees deferred past the last depth begin in c->def. One reader for the anchor
+ * search and for the library probe: they differ in what they do with the closure, not in how it is read. */
+static uint32_t closure_read(struct ctx *c, uint64_t root, uint32_t depth)
 {
 	uint32_t d, d0 = 0, d1, i;
-	uint64_t best = a->root;
-	int k;
 
-	c->out->anchor = KGENOME_BROKEN;
-	if ((k = ext_of(c, a->root)) < 0)
-		return;
 	c->phase1 = 1;
-	(void)push(c, a->root, KGENOME_BROKEN, M_CALLED);
+	(void)push(c, root, KGENOME_BROKEN, M_CALLED);
 	for (d = 0;; d++) {
 		read_all(c);
 		d1 = c->n_def;
-		if (d == KGENOME_CFG_OBJ_ANCHOR_DEPTH)
+		if (d == depth)
 			break;
 		for (i = d0; i < d1; i++)
 			(void)push(c, c->def[i], KGENOME_BROKEN, M_CALLED);
 		d0 = d1;
 	}
 	c->phase1 = 0;
+	return d0;
+}
+
+/* What the search deferred past its last depth, entered now in the ordinary mode: a callee, then a code pointer. */
+static void closure_enter(struct ctx *c, uint32_t d0)
+{
+	uint32_t i;
+
+	for (i = d0; i < c->n_def; i++)
+		(void)push(c, c->def[i], KGENOME_BROKEN, M_CALLED);
+	for (i = 0; i < c->n_def2; i++)
+		pointer_to(c, c->def2[i], KGENOME_BROKEN);
+}
+
+/* THE ANCHOR SEARCH (cfg.h, THE LIBRARY ANCHOR): the start routine's call closure, then the anchor, then what was deferred below it. Measured design: exp/mw.c
+ * run_new (A3), whose numbers the tier-1 report quotes. It is the search for a library the object's map does not know: with a map that holds one it does not run. */
+static void anchor_find(struct ctx *c, const struct kgenome_cfg_obj_anchor *a)
+{
+	uint32_t d0, i;
+	uint64_t best = a->root;
+	int k;
+
+	c->out->anchor = KGENOME_BROKEN;
+	if ((k = ext_of(c, a->root)) < 0)
+		return;
+	d0 = closure_read(c, a->root, KGENOME_CFG_OBJ_ANCHOR_DEPTH);
 	/* the lowest call target of the closure above the entry point whose own path read more than two instructions or a call */
 	for (i = 0; i < c->n_p1; i++) {
 		const uint64_t f = c->p1[i].at;
@@ -2020,10 +2193,34 @@ static void anchor_find(struct ctx *c, const struct kgenome_cfg_obj_anchor *a)
 		c->limit = best;
 	}
 	c->out->n_deferred = (c->n_def - d0) + c->n_def2;
-	for (i = d0; i < c->n_def; i++)
-		(void)push(c, c->def[i], KGENOME_BROKEN, M_CALLED);
-	for (i = 0; i < c->n_def2; i++)
-		pointer_to(c, c->def2[i], KGENOME_BROKEN);
+	closure_enter(c, d0);
+}
+
+/* THE LIBRARY PROBE (cfg.h, `regions`): the one case where the descent reads bytes the map holds as STATICLIB. A program's `main` is reached by no call: the entry routine
+ * (`_start`, a library's own) passes its address to the library's start function, so with the library not read `main` and everything it calls are lost (measured on an
+ * aarch64 static ELF: 23 blocks against 15664, `main` gone). The flag is raised for that routine's own flow only (its callees and pointers are deferred, then entered
+ * with the gate shut again, so a callee in the library is refused and `main` is entered), bounded by KGENOME_CFG_OBJ_PROBE_INSN, and lowered before anything else
+ * is read; both ends are said (KOF_TRACE) and what it read is in the result (lib_probe_insn, lib_probe_cut). */
+static void lib_probe(struct ctx *c, uint64_t entry)
+{
+	const uint64_t n0 = c->out->n_insn, max0 = c->max_insn;
+	const int over0 = c->over;
+	uint32_t d0;
+
+	c->lib_open = 1;
+	c->max_insn = n0 + KGENOME_CFG_OBJ_PROBE_INSN < max0 ? n0 + KGENOME_CFG_OBJ_PROBE_INSN : max0;
+	KOF_TRACE("[cfg] lib probe open at %llu (the entry routine is in a STATICLIB run), at most %u instructions\n", (unsigned long long)entry, (unsigned)KGENOME_CFG_OBJ_PROBE_INSN);
+	d0 = closure_read(c, entry, 0);
+	if (c->over && !over0 && c->max_insn < max0) {
+		c->out->lib_probe_cut = 1;      /* the probe's bound fired and not the call's: said, and the call's own bound is whole again */
+		c->over = over0;
+	}
+	c->max_insn = max0;
+	c->lib_open = 0;
+	c->out->lib_probe_insn = c->out->n_insn - n0;
+	KOF_TRACE("[cfg] lib probe closed: %llu instructions read%s, %u callees and %u pointers deferred\n", (unsigned long long)c->out->lib_probe_insn,
+		  c->out->lib_probe_cut ? " (CUT at the bound)" : "", (unsigned)(c->n_def - d0), (unsigned)c->n_def2);
+	closure_enter(c, d0);
 }
 
 enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *out)
@@ -2072,8 +2269,17 @@ enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req,
 		memcpy(sd, req->seed, (size_t)req->n_seed * sizeof *sd);
 		c.held += (uint64_t)req->n_seed * sizeof *sd;
 	}
-	if (req->anchor.root != KGENOME_BROKEN && req->anchor.root)
+	/* ONE NOTION OF "A LIBRARY IS NOT ENTERED": the object's map when it holds one (a target in a STATICLIB run is refused by push, the entry routine is probed when it
+	 * is in one), else the anchor heuristic. Both on one object would be two answers to one question. */
+	c.lib_gate = req->regions && req->sp->size && kgenome_regions_has(req->regions, 0, req->sp->size, KGENOME_REG_STATICLIB);
+	if (c.lib_gate) {
+		if (req->entry != KGENOME_BROKEN && ext_of(&c, req->entry) >= 0 && in_lib(&c, req->entry))
+			lib_probe(&c, req->entry);
+		else
+			KOF_TRACE("[cfg] library gate on, no probe (entry %llu %s)\n", (unsigned long long)req->entry, req->entry != KGENOME_BROKEN ? "not in a library run" : "unknown");
+	} else if (req->anchor.root != KGENOME_BROKEN && req->anchor.root) {
 		anchor_find(&c, &req->anchor);
+	}
 	for (i = 0; i < req->n_seed; i++) {
 		const int k = ext_of(&c, sd[i].off);
 
@@ -2120,16 +2326,18 @@ enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req,
 		blocks(&c);
 	if (!c.nomem && sd)
 		entries(&c, sd, req->n_seed);
+	if (!c.nomem)
+		declare_map(&c);
 done:
 	if (sd)
 		kgenome_cfg_release(&req->mem, sd, (size_t)req->n_seed * sizeof *sd);
-	if (c.dir.blk) {
-		uint64_t p;
-
-		for (p = kgenome_cfg_pdir_next(&c.dir, 0); p < c.dir.n_pages; p = kgenome_cfg_pdir_next(&c.dir, p + 1u))
-			kgenome_cfg_release(&req->mem, kgenome_cfg_pdir_get(&c.dir, p),
-					    (size_t)pg_bytes(&c, p));
+	if (c.dir.blk)
 		kgenome_cfg_pdir_free(&c.dir, &req->mem);
+	while (c.slabs) {
+		struct pg_slab *sb = c.slabs;
+
+		c.slabs = sb->next;
+		kgenome_cfg_release(&req->mem, sb, sb->bytes);
 	}
 	for (i = 0; i < c.n_rc; i++)
 		if (c.rc[i])

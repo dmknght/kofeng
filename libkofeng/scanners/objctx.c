@@ -173,7 +173,7 @@ static uint32_t c_data_xref(const struct kof_obj_ctx *ctx, uint64_t va,
  * THE TOOLCHAIN'S SYMBOLS ARE NOT SEARCHED (owner 2026-12-10: "Symbol cũng phải giữ lại"; the whole-object view that used to carry a block without
  * them, elf_norm_syms, is gone). Two unrelated static binaries export the same hundreds of libc names, so a rule on SYM_EXP/SYM_IMP would be
  * answered by the toolchain. The block is the object's, whole, and is not copied: a record whose address lies in the library spans sx_lib_facts
- * worked out (kgenome_true_has_addr, the one classification) is left out of the extents of its half. An ELF only: a PE's block is carried whole,
+ * worked out (kgenome_true_in_regions, the one classification) is left out of the extents of its half. An ELF only: a PE's block is carried whole,
  * as it was in the view. A symbol that covers nothing (size 0, no address in a span) stays, as it did in the view.
  */
 static int sym_not_library(const void *user, const uint8_t *rec)
@@ -181,9 +181,9 @@ static int sym_not_library(const void *user, const uint8_t *rec)
 	const struct kof_obj_ctx *ctx = user;
 	const struct kof_scanner *sc = kof_scan_of(ctx);
 
-	if (ctx->format != KOF_FMT_ELF || !sc->cur.lib_ok || !ctx->file_header)
+	if (ctx->format != KOF_FMT_ELF || !ctx->file_header)
 		return 1;
-	return !kgenome_true_has_addr(kof_elf(ctx), &sc->cur.lib, kof_sym_u64(rec, KOF_SYM_R_VALUE), kof_sym_u64(rec, KOF_SYM_R_SIZE));
+	return !kgenome_true_in_regions(kof_elf(ctx), &sc->obj.regions, kof_sym_u64(rec, KOF_SYM_R_VALUE), kof_sym_u64(rec, KOF_SYM_R_SIZE));
 }
 
 static int c_find_str_sym(const struct kof_obj_ctx *ctx, uint32_t mask,

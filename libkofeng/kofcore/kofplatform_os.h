@@ -391,6 +391,19 @@ static inline void kof_unmap_anon(void *p, uint64_t len)
 		VirtualFree(p, 0, MEM_RELEASE);
 }
 
+/* An anonymous block of `old` bytes made `len` (the contents kept, the block may move); NULL when refused, and `p` is then unchanged. No remap here: a new
+ * block, a copy, the old one given back. */
+static inline void *kof_map_anon_grow(void *p, uint64_t old, uint64_t len)
+{
+	void *q = VirtualAlloc(NULL, (SIZE_T)len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
+	if (!q)
+		return NULL;
+	memcpy(q, p, (size_t)(old < len ? old : len));
+	VirtualFree(p, 0, MEM_RELEASE);
+	return q;
+}
+
 /*
  * Knuth-Morris-Pratt, worst case O(hlen + nlen), needle bytes matched at most
  * twice each (once forward, at most once again via the failure link) - the
@@ -676,6 +689,25 @@ static inline void kof_unmap_anon(void *p, uint64_t len)
 {
 	if (p)
 		munmap(p, (size_t)len);
+}
+
+/* An anonymous block of `old` bytes made `len` (the contents kept, the block may move); NULL when refused, and `p` is then unchanged. Linux remaps it, so a
+ * table that doubles never holds its old and new size at once and copies nothing; elsewhere it is a new block, a copy, the old one given back. */
+static inline void *kof_map_anon_grow(void *p, uint64_t old, uint64_t len)
+{
+#ifdef __linux__
+	void *q = mremap(p, (size_t)old, (size_t)len, MREMAP_MAYMOVE);
+
+	return q == MAP_FAILED ? NULL : q;
+#else
+	void *q = kof_map_anon_rw(len);
+
+	if (!q)
+		return NULL;
+	memcpy(q, p, (size_t)(old < len ? old : len));
+	munmap(p, (size_t)old);
+	return q;
+#endif
 }
 
 #endif

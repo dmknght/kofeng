@@ -266,7 +266,7 @@ struct kgenome_mutation_req {
 	uint32_t                       n_ext;
 	/* what is known about the object; both may be NULL */
 	const struct kgenome_func_set *funcs;
-	const struct kgenome_true_all *lib;
+	const struct kgenome_regions  *lib;     /* the static library bytes, declared as KGENOME_REG_STATICLIB (regions.h); NULL: none */
 	/*
 	 * Extents that are each ONE unit, sorted and apart, or NULL: what the cut must not
 	 * find again for itself. The strings and pieces of the region are cut around them.

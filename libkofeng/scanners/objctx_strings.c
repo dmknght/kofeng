@@ -149,8 +149,9 @@ static int strs_place(void *user, uint64_t off)
 {
 	struct kof_obj_ctx *ctx = user;
 	struct kof_scanner *sc = kof_scan_of(ctx);
-	struct oc_pl *e = pl_get(sc, off);
+	struct oc_pl *e;
 
+	e = pl_get(sc, off);
 	if (!e)
 		return 0;
 	if (sc->obj.diag.strs.at < e->first_at)
@@ -414,6 +415,9 @@ static int strs_prepare(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 			continue;
 		for (j = i + 1u; j < n && t->v[j].off == ~0ull; j++)
 			;
+		/* KNOWN DEFECT STRS-EXTENT-NEXT-PLACE (2026-12-13, Inference) [sev M]: a datum extent is "up to the next place" (t->v[j].off or data.n), not up to its own end, so bytes after the string are offered to strs_datum as its own.
+		 * Trigger: one instruction names a string in a pool and the next place lies far on. Effect: p1_O2 (aarch64 static) declares 1665 items, 1633 in library ranges, where the sized OBJECT symbols name 476; only 22% of the bytes coincide (inferred from counts, no item read).
+		 * Reproducer: none yet (read ten items of p1_O2 whose extent crosses a symbol or a section end). Fix: take the smallest of the section end, the covering STT_OBJECT size (kgenome_elf_tables_of) and, for TEXT, the NUL (nul_end). Checklist row STRS-EXTENT-NEXT-PLACE. */
 		t->v[i].limit = j < n ? t->v[j].off : r->data.n;
 		t->order[live++] = i;
 	}
@@ -552,7 +556,15 @@ static void strs_reset(void *user)
 	strs_begin(user);
 }
 
-/* Registered before the walk is made, for an architecture the observer reads; a walk made already without it is not read again (rule 10). */
+/* Registered before the walk is made, for an architecture the observer reads; a walk made already without it is not read again (rule 10).
+ *
+ * TRIED AND REJECTED (2026-12-13, measured on 16 aarch64 static samples): taking the strings from METADATA (sized STT_OBJECT symbols, SHF_STRINGS sections) so that no instruction is decoded for them.
+ *   - a linked .rodata has no SHF_STRINGS (flags `A` only; only .comment, 37 bytes): stripped, 1 item against about 1200 from the code. The author literals have no symbol (.LC labels are local): 0 of 19..44.
+ *   - the sets differ (p1_O2: code 1665 items, metadata 476, 437 inside the code ranges); the saving on a file with symbols was 5.2M against 6.27M Ir (1.6%), and the walk runs for the other readers anyway.
+ *   Do not try it as a replacement; metadata CAN bound a datum extent (STRS-EXTENT-NEXT-PLACE), not do the decode. */
+/* KNOWN DEFECT STRS-OBSERVER-IDLE (2026-12-13, M) [sev L]: oc_strings_register registers the observer when nothing reads a string (rd == 0), so kgenome_strings_feed runs on every decoded instruction for nothing.
+ * Trigger: no string pattern table or similarity block loaded. Effect: 11.7M of 196.7M Ir (p1_O2_s, 6.0%) and 14.1M of 230.6M (p3_O2_s, 6.1%); wall clock inside the noise.
+ * Reproducer: callgrind on ~/stt/ro/p1_O2_s with sx_string_readers 0. Fix: return before kgenome_strings_begin when !rd, after the frozen-corpus comparison and a check that strs_built has no other reader. Checklist row STRS-OBSERVER-IDLE. */
 void oc_strings_register(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 {
 	struct kgenome_strings_req rq;
@@ -563,7 +575,8 @@ void oc_strings_register(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 	{
 		const unsigned rd = sx_string_readers(sc);
 
-		sc->obj.diag.strs_cb = (struct kgenome_strings_cb){ rd ? strs_place : strs_place_nop, strs_built, (void *)(uintptr_t)ctx,
+		sc->obj.diag.strs_cb = (struct kgenome_strings_cb){ rd ? strs_place : strs_place_nop,
+								    strs_built, (void *)(uintptr_t)ctx,
 								    rd && kgenome_strings_use_supported(ctx->arch) ? strs_use : NULL };
 	}
 	memset(&rq, 0, sizeof rq);
