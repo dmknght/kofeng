@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 199309L
 
 #include "emu_private.h"
+#include "emu_sig_private.h"
 
 /* ---- construction --------------------------------------------------------- */
 
@@ -178,6 +179,7 @@ struct kgenome_emu *kgenome_emu_new(const struct kgenome_emu_cfg *cfg)
 	e->insn_spent = cfg ? cfg->insn_spent : NULL;
 	e->idle = KGENOME_EMU_IDLE;
 	e->stop_on_written_jump = cfg ? cfg->stop_on_written_jump : 0;
+	e->null_zero = cfg ? (uint32_t)(cfg->null_read_zero != 0) : 0u;
 	/* 0 means 64: a caller written before the field existed asks for what
 	 * it always got. */
 	e->bits = (cfg && cfg->bits == 32) ? 32u : 64u;
@@ -224,6 +226,7 @@ void kgenome_emu_free(struct kgenome_emu *e)
 	/* The caller's account of instructions, told once what this machine executed. */
 	if (e->insn_spent)
 		*e->insn_spent += e->insn;
+	kgenome_emu_sig_free(e);
 	free(e->wev);
 	free(e->wev_tab);
 	free(e->hblk);
@@ -718,31 +721,14 @@ int kgenome_emu_read(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n)
  */
 int kgenome_emu_write(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n)
 {
-	uint64_t pg, last;
-
 	if (!e || (!src && n))
 		return 0;
 	if (!n)
 		return 1;
 	if (va + n < va)                        /* the span wraps */
 		return 0;
-	/*
-	 * THE PAGES ARE CHECKED BEFORE ANY BYTE LANDS, as kgenome_emu_read does: mem_wr copies
-	 * byte by byte and stops at the first page the guest does not have, which leaves the
-	 * bytes before the hole written. A write that is refused is a write that did not
-	 * happen.
-	 */
-	last = (va + n - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
-	for (pg = va & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);; pg += KGENOME_EMU_PAGE) {
-		if (!kgenome_emu_page_lookup(e, pg)) {
-			e->fault_va = pg < va ? va : pg;
-			memcpy(e->fault_kind, "write", 6);
-			return 0;
-		}
-		if (pg == last)
-			break;
-	}
-	return kgenome_emu_mem_wr(e, va, src, n);
+	/* The host needs no permission, only the pages (mem_wr_as checks them all before a byte lands). */
+	return kgenome_emu_mem_wr_as(e, va, src, n, 0u);
 }
 
 

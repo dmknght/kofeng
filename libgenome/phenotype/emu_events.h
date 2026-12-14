@@ -44,10 +44,23 @@ struct kgenome_emu_event_info {
 	uint64_t insn;
 };
 struct kgenome_emu;
+/*
+ * A DECOMPRESSION THE GUEST ASKED FOR (RtlDecompressBuffer): the caller decodes it with an algorithm it already has and
+ * writes the result into the guest, so the run does not spend instructions on what a library call does. `format` is the
+ * guest's own format word. The caller answers 1 (done: `produced` bytes written at `dst`), 0 (no algorithm for that
+ * format) or -1 (the stream is corrupt or does not fit `dst_cap`). Without a callback the call is answered as before.
+ */
+struct kgenome_emu_decomp_req {
+	uint32_t format;
+	uint64_t src, src_n, dst, dst_cap;
+	uint64_t produced;
+};
+typedef int (*kgenome_emu_decomp_fn)(void *user, struct kgenome_emu *e, struct kgenome_emu_decomp_req *rq);
 typedef uint32_t (*kgenome_emu_event_fn)(void *user, struct kgenome_emu *e, const struct kgenome_emu_event_info *ev);
 struct kgenome_emu_rng { uint64_t lo, hi; };
 struct kgenome_emu_events {
 	kgenome_emu_event_fn fn;
+	kgenome_emu_decomp_fn decomp;           /* NULL: none */
 	void *user;
 	const struct kgenome_emu_rng *layout;   /* the parent's ranges, relative to `base` */
 	uint32_t n_layout;

@@ -376,23 +376,13 @@ static void g8_vdso(void)
 	ROW_END();
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-TLSRUN (2026-12-01, M): row EMU-H2 pins it */
-	{ "EMU-H2", "EMU-TLSRUN" },
-	/* KNOWN DEFECT EMU-INITARRAY (2026-12-01, M): row EMU-H3 pins it */
-	{ "EMU-H3", "EMU-INITARRAY" },
-	/* KNOWN DEFECT EMU-AUXV (2026-12-01, M): row EMU-H4 pins it */
-	{ "EMU-H4", "EMU-AUXV" },
-	/* KNOWN DEFECT EMU-AUXV (2026-12-01, M): row EMU-G8 pins it */
-	{ "EMU-G8", "EMU-AUXV" },
-};
+/* No row fails today. */
 
 int main(void)
 {
 	int c64;
 
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	h1();
 	for (c64 = 0; c64 < 2; c64++) {
 		h2(c64);

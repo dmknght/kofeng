@@ -325,6 +325,17 @@ void kgenome_emu_fault_priv(struct kgenome_emu *e)
 	e->fault_va = e->rip;
 }
 
+/*
+ * A TRAP: int3, int 2d, icebp. Unlike a fault the machine has finished the instruction, so the context the handler
+ * sees (and resumes at) is the next one; `kind` says which status it is delivered as (win_exc_code_of).
+ */
+void kgenome_emu_fault_trap(struct kgenome_emu *e, const char *kind, unsigned len)
+{
+	snprintf(e->fault_kind, sizeof e->fault_kind, "%s", kind);
+	e->fault_va = e->rip;
+	e->rip += len;
+}
+
 /* The xmm register an operand names, or NULL when it is anything else: a merging write goes to its bytes. */
 uint8_t *kgenome_emu_xmm_of(struct kgenome_emu *e, const struct kgenome_x86_op *op)
 {

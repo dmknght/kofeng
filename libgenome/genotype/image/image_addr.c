@@ -30,15 +30,45 @@ uint64_t kgenome_image_off_to_addr(const struct kgenome_obj *obj, uint64_t off)
 	return off + (uint64_t)g.delta;            /* modular: a delta is a signed offset in two's complement */
 }
 
+/* THE RUN OF A PAYLOAD'S TABLE THAT HOLDS AN OFFSET (RAWDUMP-ADDR-IDENTITY, closed 2026-12-15): the producer's table is in the order of the offsets, so a binary search.
+ * With no table an address is its offset (identity, as before); with one, an address in no run is KGENOME_BROKEN. The address side is a scan of the table:
+ * its runs are in offset order, not address order, and a table is the producer's regions (the emulator's are bounded by its own page budget). */
+static const struct kgenome_vseg *raw_vseg_off(const struct kgenome_obj *obj, uint64_t off)
+{
+	uint32_t lo = 0, hi = obj->n_vseg;
+
+	while (lo < hi) {
+		uint32_t m = lo + (hi - lo) / 2u;
+
+		if (off < obj->vseg[m].off)
+			hi = m;
+		else if (off - obj->vseg[m].off >= obj->vseg[m].len)
+			lo = m + 1u;
+		else
+			return &obj->vseg[m];
+	}
+	return NULL;
+}
+
 int kgenome_image_seg_at(const struct kgenome_obj *obj, uint64_t off,
 			 struct kgenome_image_seg *out)
 {
 	/* A PAYLOAD WITH NO FORMAT is code from its first byte, and its addresses are its offsets (E15): the walk of a raw payload (E14) asked this and
 	 * the next function, had KGENOME_BROKEN for every target and descended no branch (code_notes t_request: jnz, call unresolved). */
 	if (obj && obj->format == KGENOME_FMT_NONE) {
-		out->lo = 0;
-		out->hi = (uint64_t)-1;
-		out->delta = 0;
+		const struct kgenome_vseg *v = raw_vseg_off(obj, off);
+
+		if (!obj->n_vseg) {
+			out->lo = 0;
+			out->hi = (uint64_t)-1;
+			out->delta = 0;
+			return 1;
+		}
+		if (!v)
+			return 0;
+		out->lo = v->off;
+		out->hi = v->off + v->len;
+		out->delta = (int64_t)(v->va - v->off);        /* modular: a delta is a signed offset in two's complement */
 		return 1;
 	}
 	if (!obj || !obj->file_header)
@@ -72,8 +102,16 @@ int kgenome_image_seg_at(const struct kgenome_obj *obj, uint64_t off,
 
 uint64_t kgenome_image_addr_to_off(const struct kgenome_obj *obj, uint64_t addr)
 {
-	if (obj && obj->format == KGENOME_FMT_NONE)
-		return addr;            /* (see kgenome_image_seg_at) */
+	if (obj && obj->format == KGENOME_FMT_NONE) {
+		uint32_t i;
+
+		if (!obj->n_vseg)
+			return addr;            /* (see kgenome_image_seg_at) */
+		for (i = 0; i < obj->n_vseg; i++)
+			if (addr >= obj->vseg[i].va && addr - obj->vseg[i].va < obj->vseg[i].len)
+				return obj->vseg[i].off + (addr - obj->vseg[i].va);
+		return KGENOME_BROKEN;
+	}
 	if (!obj || !obj->file_header)
 		return KGENOME_BROKEN;
 	if (obj->format == KGENOME_FMT_PE) {

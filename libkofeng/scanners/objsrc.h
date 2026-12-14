@@ -254,6 +254,7 @@ int     kof_src_lang_of(const struct kof_objsrc *, uint8_t *subtype,
 struct kof_src_region {
 	uint32_t mask;      /* the region bit, in the PARENT's vocabulary */
 	uint64_t off, len;  /* where it landed in this object */
+	uint64_t va;        /* the guest address of byte `off` for a raw dump (0: none declared, RAWDUMP-EMU-LOSS) */
 };
 
 /*
@@ -340,6 +341,9 @@ struct kof_src_desc {
 	uint32_t    info_len;
 };
 void kof_src_declare_desc(struct kof_objsrc *, struct kof_src_desc *take);
+/* A raw object's table of guest addresses (struct kgenome_vseg), malloc'd for kof_src_declare_desc to take: one run for every region that carries a
+ * `va`, or, when none does and `base` is not 0, one run over the whole `size` bytes. NULL with *bytes 0 when nothing was declared (its addresses are its offsets). */
+void *kof_src_vsegs(const struct kof_src_region *r, uint32_t n, uint64_t base, uint64_t size, uint32_t *bytes);
 const struct kof_src_desc *kof_src_desc_of(const struct kof_objsrc *);
 
 /* The parent's analysis, shared with the rendering - see objprod.h. The source

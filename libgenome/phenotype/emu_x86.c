@@ -577,6 +577,7 @@ KGENOME_EMU_INLINE int x86_exec(struct kgenome_emu *e, const struct kgenome_emu_
 			return KGENOME_EMU_RUN_FAULT;
 		e->flags = (e->flags & ~(uint64_t)FL_MODELLED) |
 			   (a & (uint64_t)FL_MODELLED);
+		e->step = (a & 0x100u) ? 2u : 0u;       /* TF: a single-step trap after the instruction that follows this one */
 		break;
 
 	/*

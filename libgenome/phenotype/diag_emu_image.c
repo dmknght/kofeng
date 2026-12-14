@@ -300,6 +300,7 @@ struct kgenome_emu *kgenome_diag_emu_build_rel_image(struct kgenome_diag_scan *s
 	cfg.account_user = s;
 	cfg.insn_spent = s->bud.insn_spent;
 	cfg.bits = obj->arch == KGENOME_ARCH_X86_64 ? 64u : 32u;
+	cfg.null_read_zero = 1;
 	em = kgenome_emu_new(&cfg);
 	if (!em) {
 		kgenome_diag_emu_build_failed(s, KGENOME_EMU_UNP_RAN);

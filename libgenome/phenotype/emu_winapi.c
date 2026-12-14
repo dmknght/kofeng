@@ -482,20 +482,19 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 				return 0;
 			}
 		/*
-		 * THIS IS THE ONE THAT MATTERS TO A SCAN, and it does exactly
-		 * what EMU_SYS_MPROTECT does a few cases down - takes a
-		 * snapshot and reports success, without moving any permission.
+		 * THIS IS THE ONE THAT MATTERS TO A SCAN, and it does what
+		 * EMU_SYS_MPROTECT does (sys_mprotect): takes a snapshot of a range
+		 * made executable and moves the permission, one model for both.
 		 *
 		 * The snapshot is the point: a program saying "this is code
 		 * now" about memory it just wrote is a payload saying so about
-		 * itself, and that is what the harvest collects. Not moving the
-		 * permission is the Linux side's decision and is kept here
-		 * rather than diverged from - a run is short, nothing in it
-		 * benefits from being denied access it asked for, and two
-		 * protection models in one interpreter is how they drift.
+		 * itself, and that is what the harvest collects. The permission
+		 * moves too, because a store to a page the guest made read-only
+		 * faults as it does on the machine (kgenome_emu_mem_wr).
 		 */
 		if (kgenome_emu_win_prot(pr) & KGENOME_EMU_X)
 			kgenome_emu_snap_take(e, at, sz);
+		kgenome_emu_mem_protect(e, at, sz, kgenome_emu_win_prot(pr));
 		if (old)
 			kgenome_emu_mem_wr(e, old, &four, 4u);
 		return 1;
@@ -520,14 +519,13 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
  * One arm of the dispatch in kgenome_emu_winapi_do, moved out so the dispatch stays readable.
  * Sets *mine to 0 for an id that is not one of its own.
  */
-/* KNOWN DEFECT EMU-STOPS (2026-12-01, M) [sev L]: win_process ends ExitProcess as STOP_EXIT with no detail, the same stop as exit_group, an unhandled exception and an exception loop.
- * Trigger: each of the four endings. Effect: four reasons to stop read as one ("exit", ""): a rule or a report cannot tell them apart.
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_run.c row EMU-I2. Fix: a detail per reason (ExitProcess, exit_group, unhandled exception, exception loop), or stops of their own */
+/* One stop reason each: ExitProcess, TerminateProcess and exit_group name themselves in the detail (emu_sys.c), as an unhandled exception and an exception loop do. */
 static uint64_t win_process(struct kgenome_emu *e, unsigned id, int *stop_out, int *mine)
 {
 	*mine = 1;
 	switch (id) {
 	case KGENOME_EMU_WIN_ExitProcess:
+		snprintf(e->detail, sizeof e->detail, "ExitProcess");
 		*stop_out = KGENOME_EMU_STOP_EXIT + 1;
 		return 0;
 	case KGENOME_EMU_WIN_CorExeMain:
@@ -730,17 +728,14 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 					  &w32, 4u);               /* one CPU */
 		return 0;
 	}
-	/* KNOWN DEFECT EMU-SLEEP (2026-12-01, M) [sev L]: win_heap_time returns from Sleep at once and GetTickCount follows the instruction count only, so a sleep moves no virtual clock.
-	 * Trigger: GetTickCount; Sleep(10000); GetTickCount. Effect: a delta of 0 across a 10 s sleep: an emulator check that times Sleep sees it.
-	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_time.c row EMU-D2. Fix: a virtual clock offset that Sleep / nanosleep advance and every clock read adds */
 	case KGENOME_EMU_WIN_Sleep:
-		/* See the Linux side's note on sleeping: it is the cheapest
-		 * anti-emulation trick there is, and the answer is to return
-		 * at once rather than to refuse. */
+		/* See the Linux side's note on sleeping: the answer is to return at once and add the interval to the one virtual clock
+		 * (tsc_skew, nanoseconds) that every clock read below and the TSC carry (EMU-D2). */
+		e->tsc_skew += (kgenome_emu_win_arg(e, 0) & 0xffffffffu) * 1000000ull;
 		return 0;
 	case KGENOME_EMU_WIN_QueryPerformanceCounter: {
 		uint64_t out = kgenome_emu_win_arg(e, 0);
-		uint64_t v = e->insn;      /* monotonic, and it is the clock */
+		uint64_t v = e->insn + e->tsc_skew / 1000u;   /* monotonic, and it is the clock (1 MHz) */
 
 		if (out)
 			kgenome_emu_mem_wr(e, out, &v, 8u);
@@ -758,7 +753,7 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 		uint64_t out = kgenome_emu_win_arg(e, 0);
 		/* A fixed date plus the instruction count, so it is plausible,
 		 * monotonic, and the same on every run of the same file. */
-		uint64_t v = 0x01d80000ull * 0x100000000ull + e->insn;
+		uint64_t v = 0x01d80000ull * 0x100000000ull + e->insn + e->tsc_skew / 100u;   /* 100 ns units */
 
 		if (out)
 			kgenome_emu_mem_wr(e, out, &v, 8u);
@@ -1106,10 +1101,8 @@ static uint64_t win_second(struct kgenome_emu *e, unsigned id, int *stop_out, in
 	}
 	case KGENOME_EMU_WIN_GetFileAttributesA:
 		return kgenome_emu_win_file_attr(e, 0);  /* the machine GetFileAttributesExA asks (emu_win_query.c) */
-	/* KNOWN DEFECT EMU-LASTERR (2026-12-01, M) [sev L]: win_second answers CreateFileA INVALID_HANDLE_VALUE and leaves win_last_error as it was.
-	 * Trigger: CreateFileA of a missing file, then GetLastError. Effect: 0 where Windows says 2 (ERROR_FILE_NOT_FOUND).
-	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_api.c row EMU-G4. Fix: set e->win_last_error = 2 with the refusal */
 	case KGENOME_EMU_WIN_CreateFileA:
+		e->win_last_error = 2;          /* ERROR_FILE_NOT_FOUND: no file is there */
 		return (uint64_t)-1;            /* INVALID_HANDLE_VALUE */
 	case KGENOME_EMU_WIN_WriteFile:
 		/* A forced run's EXPORT_CALL (kgenome_emu_set_events); the answer is unchanged. */
@@ -1136,6 +1129,7 @@ static uint64_t win_second(struct kgenome_emu *e, unsigned id, int *stop_out, in
 	case KGENOME_EMU_WIN_WaitForSingleObject:
 		return 0;                       /* WAIT_OBJECT_0 */
 	case KGENOME_EMU_WIN_TerminateProcess:
+		snprintf(e->detail, sizeof e->detail, "TerminateProcess");
 		*stop_out = KGENOME_EMU_STOP_EXIT + 1;
 		return 1;
 	case KGENOME_EMU_WIN_RaiseException:
@@ -1426,6 +1420,8 @@ static uint64_t win_crt(struct kgenome_emu *e, unsigned id, int *mine)
 		v = 19045u; kgenome_emu_mem_wr(e, out + 12u, &v, 4u);/* BuildNumber */
 		return 0;
 	}
+	case KGENOME_EMU_WIN_RtlDecompressBuffer:
+		return kgenome_emu_win_rtl_decompress(e);
 	case KGENOME_EMU_WIN_LdrLoadDll:
 		return 0xc0000135ull;           /* DLL_NOT_FOUND */
 	case KGENOME_EMU_WIN_LdrGetProcedureAddress:
@@ -1438,7 +1434,7 @@ static uint64_t win_crt(struct kgenome_emu *e, unsigned id, int *mine)
 		 * emulated; one that sees the clock go backwards can conclude
 		 * the same. This moves forward, slowly, and only forward.
 		 */
-		return (e->insn >> 16) & 0xffffffffu;
+		return ((e->insn >> 16) + e->tsc_skew / 1000000u) & 0xffffffffu;
 	default:
 		*mine = 0;
 		return 0;

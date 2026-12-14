@@ -65,6 +65,8 @@ static unsigned vprot(uint8_t *c, uint64_t vp, uint64_t at, uint32_t len, uint32
 	return i;
 }
 
+static uint64_t vp_addr(void);
+
 static uint8_t *build(size_t *n, uint64_t vp, uint64_t k32_page, int clr)
 {
 	size_t len = HDR + SECLEN;
@@ -83,6 +85,11 @@ static uint8_t *build(size_t *n, uint64_t vp, uint64_t k32_page, int clr)
 	memcpy(s, ".text\0\0", 8); w32(s + 8, SECLEN); w32(s + 12, SEC); w32(s + 16, SECLEN);
 	w32(s + 20, HDR); w32(s + 36, 0xE0000020u);
 	c = f + HDR;
+	if (clr) {
+		/* the header is READONLY: a loader makes it writable before it writes a directory into it */
+		c[i++] = 0x48; c[i++] = 0x83; c[i++] = 0xEC; c[i++] = 0x28;       /* sub rsp, 0x28 */
+		i += vprot(c + i, vp_addr(), BASE, 0x1000, 0x04);
+	}
 	if (clr == 2) {
 		/* hostile: a CLR directory past the image, a security directory (a file offset), and
 		 * the MZ of the header clobbered last - none of it may be carried */
@@ -115,10 +122,11 @@ static uint8_t *build(size_t *n, uint64_t vp, uint64_t k32_page, int clr)
 		c[i++] = 0xF3; c[i++] = 0xAA;                                   /* rep stosb */
 	}
 	if (vp) {
-		/* patch the environment's stub page, then say it is code */
+		/* make the environment's stub page writable, patch it, then say it is code */
+		c[i++] = 0x48; c[i++] = 0x83; c[i++] = 0xEC; c[i++] = 0x28;   /* sub rsp, 0x28 */
+		i += vprot(c + i, vp, k32_page, 5, 0x40);
 		i += mov_rax(c + i, k32_page);
 		c[i++] = 0xC6; c[i++] = 0x00; c[i++] = 0x90;                  /* mov byte [rax], 0x90 */
-		c[i++] = 0x48; c[i++] = 0x83; c[i++] = 0xEC; c[i++] = 0x28;   /* sub rsp, 0x28 */
 		i += vprot(c + i, vp, k32_page, 5, 0x40);
 		/* write the program's own page, then say it is code */
 		i += mov_rax(c + i, BASE + SEC + 0x2000u);
@@ -149,6 +157,22 @@ static struct kgenome_emu *run(uint8_t *f, size_t n, struct kgenome_pe_info *pi,
 		.file = f, .n = n, .info = pi, .imports = &it, .bud = &bud, .rep = &rep });
 	kgenome_pe_imptab_free(&it);
 	return e;
+}
+
+/* Where the environment's VirtualProtect is: a run of ten instructions of an empty image is enough to resolve it. */
+static uint64_t vp_addr(void)
+{
+	static struct kgenome_pe_info pi;
+	itab_pe(&pi);
+	size_t n = 0;
+	uint8_t *f = build(&n, 0, 0, 0);
+	struct kgenome_emu *e = f ? run(f, n, &pi, 10) : NULL;
+	uint64_t vp = e ? kgenome_emu_win_addr_of(e, "VirtualProtect") : 0;
+
+	if (e)
+		kgenome_emu_free(e);
+	free(f);
+	return vp;
 }
 
 /* THM-1: the environment's library pages are not snapshots of the program. */

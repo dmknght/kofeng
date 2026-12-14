@@ -44,6 +44,11 @@ enum kgenome_fmt {
 	KGENOME_FMT_SCRIPT = 4         /* KOF_FMT_SCRIPT; `file_header` is then the engine's opaque struct kof_script_info, not a type kgenome defines - see celllysis/script_funcs.h for the one place inside the lib that reads a script's bytes */
 };
 
+/* One run of a payload's bytes and the guest address it was read from. */
+struct kgenome_vseg {
+	uint64_t off, len, va;
+};
+
 struct kgenome_obj {
 	uint8_t  format;        /* enum kgenome_fmt */
 	uint8_t  arch;          /* enum kgenome_arch */
@@ -56,6 +61,11 @@ struct kgenome_obj {
 	 * (kgenome_elf_tables_make, elf_image.h). Made and owned by the caller (the engine: oc_tables), borrowed by every reader in the lib;
 	 * NULL until made, and a reader handed none answers nothing for the table and says so. Not written by a parse. */
 	const struct kgenome_elf_tables *tables;
+	/* WHERE THE BYTES OF A PAYLOAD WITH NO FORMAT (KGENOME_FMT_NONE) WERE IN THE GUEST: its producer's table of [off, off+len) -> va, in the order of
+	 * the offsets, borrowed from the object's description. NULL and 0 for every other format and for a payload that declared none, where an address
+	 * is its offset (kgenome_image_seg_at). */
+	const struct kgenome_vseg *vseg;
+	uint32_t n_vseg;
 };
 
 static inline const struct kgenome_elf_info *

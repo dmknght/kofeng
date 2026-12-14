@@ -106,6 +106,7 @@ enum {
 	KGENOME_EMU_WIN_NtProtectVirtualMemory,
 	KGENOME_EMU_WIN_NtAllocateVirtualMemory,
 	KGENOME_EMU_WIN_RtlGetVersion,
+	KGENOME_EMU_WIN_RtlDecompressBuffer,
 	KGENOME_EMU_WIN_LdrLoadDll,
 	KGENOME_EMU_WIN_LdrGetProcedureAddress,
 	KGENOME_EMU_WIN_InitializeCriticalSectionAndSpinCount,
@@ -207,6 +208,9 @@ uint64_t kgenome_emu_win_mod_of(struct kgenome_emu *e, const char *name);
 uint64_t kgenome_emu_win_mod_load(struct kgenome_emu *e, const char *name);
 
 uint64_t kgenome_emu_win_arg(struct kgenome_emu *e, unsigned i);
+int kgenome_emu_lay_decomp(struct kgenome_emu *e, struct kgenome_emu_decomp_req *rq);
+int kgenome_emu_win_direct_syscall(struct kgenome_emu *e);          /* emu_win_names.c */
+uint64_t kgenome_emu_win_rtl_decompress(struct kgenome_emu *e);   /* emu_win_decomp.c */
 void kgenome_emu_win_str(struct kgenome_emu *e, uint64_t va, char *out, unsigned cap,
 		int wide);
 uint64_t kgenome_emu_win_alloc(struct kgenome_emu *e, uint64_t want, unsigned prot);
@@ -214,6 +218,8 @@ uint64_t kgenome_emu_win_alloc32(struct kgenome_emu *e, uint64_t want, unsigned 
 unsigned kgenome_emu_win_prot(uint64_t p);
 uint64_t kgenome_emu_win_ret_magic(const struct kgenome_emu *e);
 int kgenome_emu_win_exc_begin(struct kgenome_emu *e);
+int kgenome_emu_win_exc_armed(struct kgenome_emu *e);
+int kgenome_emu_exc_repeats(struct kgenome_emu *e);   /* the same fault in the same machine state, WIN_EXC_REPEAT_MAX times running */
 int kgenome_emu_win_exc_return(struct kgenome_emu *e);
 void kgenome_emu_win_trace(struct kgenome_emu *e, const char *api, const char *arg,
 		uint64_t ret);

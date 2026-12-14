@@ -126,17 +126,31 @@ static void ovba_seeds(struct fz_corpus *c)
 
 static const char *const ovba_dict[] = { "\x01", "\x01\x2f\xb0", "\x01\x00\x30", NULL };
 
+static int lznt1_count(void *user, const uint8_t *p, uint32_t n)
+{
+	(void)p;
+	*(uint64_t *)user += n;
+	return 1;
+}
+
 static int ovba_run(struct fz_ctx *c, const uint8_t *in, size_t n)
 {
 	uint64_t produced = 0;
 	int pl = kuncoat_ovba_plausible(in, n);
 	enum kuncoat_status r = kuncoat_ovba_decode(in, n, c->sink_fn, c->sink_user, &produced);
 
+	/* the same chunks without the signature byte: what the one decoder says of the bytes after it must be what LZNT1 says of them */
+	if (n > 1 && in[0] == 0x01) {
+		uint64_t lz2 = 0;
+		enum kuncoat_status r2 = kuncoat_lznt1_decode(in + 1, n - 1, lznt1_count, &lz2, &(uint64_t){ 0 });
+
+		FZ_CHECK(c, r2 == r && lz2 == produced, "LZNT1 over the bytes after the signature disagrees with the OVBA decode");
+	}
 	if (r == KUNCOAT_OK && produced)
 		FZ_CHECK(c, pl, "the plausibility pre-test refuses a container the decoder decodes whole");
 	fz_digest(c, (uint64_t)pl << 56);
 	return sink_checks(c, r, produced, pl_ovba, n_ovba);
 }
 
-FZ_ADAPTER(ovba, .name = "kuncoat/ovba", .covers = "kuncoat_ovba_decode kuncoat_ovba_plausible", .shape = FZ_BYTES, .seeds = ovba_seeds, .dict = ovba_dict,
+FZ_ADAPTER(ovba, .name = "kuncoat/ovba", .covers = "kuncoat_ovba_decode kuncoat_ovba_plausible kuncoat_lznt1_decode", .shape = FZ_BYTES, .seeds = ovba_seeds, .dict = ovba_dict,
 	   .run = ovba_run);

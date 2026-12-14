@@ -194,6 +194,10 @@ struct kgenome_emu_cfg {
 	 */
 	int stop_on_written_jump;
 
+	/* 1: a read of the unmapped null page answers zeros and is counted (kgenome_emu_null_reads); 0 (default): it faults, as in a real process.
+	 * The unpack and diagnose runs set it: what they are FOR is the plaintext a guest writes after an environment it cannot answer gave it a null (emu_mem.c). */
+	int null_read_zero;
+
 	/*
 	 * 32 or 64, and 0 means 64 - so a caller written before this existed
 	 * still asks for what it used to get.
@@ -239,10 +243,12 @@ struct kgenome_emu_cfg {
 	uint64_t *insn_spent;
 };
 
-/* Page protection, as PT_LOAD's p_flags spells it. */
-#define KGENOME_EMU_X   1u
-#define KGENOME_EMU_W   2u
-#define KGENOME_EMU_R   4u
+/* Page protection, as PT_LOAD's p_flags spells it: a mask of these. */
+enum kgenome_emu_prot {
+	KGENOME_EMU_X = 1,
+	KGENOME_EMU_W = 2,
+	KGENOME_EMU_R = 4
+};
 
 struct kgenome_emu *kgenome_emu_new(const struct kgenome_emu_cfg *cfg);
 void            kgenome_emu_free(struct kgenome_emu *e);

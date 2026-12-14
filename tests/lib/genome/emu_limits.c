@@ -55,14 +55,14 @@ static uint8_t mmap_loop[] = {
 };
 
 /*
- * Write a byte into the scratch page, then mprotect it PROT_READ|PROT_EXEC,
+ * Write a byte into the scratch page, then mprotect it PROT_READ|PROT_WRITE|PROT_EXEC (a page that stays writable, so the next store is legal),
  * forever: each call is a snapshot of memory the run has written.
  */
 static uint8_t snap_loop[] = {
 	0x48,0xBF, 0,0,0,0,0,0,0,0,              /*  0 movabs rdi, SCRATCH */
 	0xC6,0x07,0x41,                          /* 10 mov byte [rdi], 'A' */
 	0x48,0xC7,0xC6, 0x00,0x10,0x00,0x00,     /* 13 mov rsi, 0x1000     */
-	0x48,0xC7,0xC2, 0x05,0x00,0x00,0x00,     /* 20 mov rdx, 5          */
+	0x48,0xC7,0xC2, 0x07,0x00,0x00,0x00,     /* 20 mov rdx, 7          */
 	0x48,0xC7,0xC0, 0x0A,0x00,0x00,0x00,     /* 27 mov rax, 10         */
 	0x0F,0x05,                               /* 34 syscall             */
 	0xEB,0xDA                                /* 36 jmp -38             */

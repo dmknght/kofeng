@@ -822,6 +822,9 @@ static void emu_gather_charge(struct kof_scanner *sc, uint64_t img_n)
 }
 
 /* The scanner's region table, from the image and the extras. */
+/* KNOWN DEFECT EMU-STRING-BUILD (2026-12-14, R) [sev M]: the emulator hands over memory only (the regions gathered here); it has no mechanism to recognise that the guest is BUILDING a string, so the strings of a run are whatever the dump holds when it is taken. Requirement from the owner: detect string handling in the emulator beside the dump, and detect the LOOP that builds a value (h -> he -> hel -> hello) so the scan reads the final result once, not once per change.
+ * Trigger: a guest that concatenates or decodes a string one character at a time. Effect: a scan after each write costs one pass per character (measured: not yet), or the intermediate values are scanned as strings; a dump taken early holds only a prefix.
+ * Reproducer: none yet. Fix: the emulator reports a built value when its loop ends (the writes to one destination, the loop's exit), with its address and length; the string stage reads that one value. Needs a loop-exit signal from kgenome_emu (not verified to exist). */
 static void emu_gather_regions(struct kof_scanner *sc,
 			       const struct emu_gather *g)
 {
@@ -886,9 +889,6 @@ static void emu_gather_regions(struct kof_scanner *sc,
  * here exactly as it would have been without the pause. Two copies of this
  * would be two answers to "what did the run produce".
  */
-/* KNOWN DEFECT EMU-GATHER (2026-12-01, Inference) [sev M]: an emulated run's products do not come back as children in rows J4-J6 (measured M); the sink is not traced, oc_emu_gather is where they would be made.
- * Trigger: an ELF that decrypts a PE into the heap and exits; one payload written to 10 regions; a UPX-shaped decode-in-place stub (KOF_EMU_ONLY). Effect: no UNPACK child starting MZ; 0 children for 10 copies (no limit said); 0 images whose entry is the OEP.
- * Reproducer: tests/unit/emu_adv/emu_adv_tree.c rows EMU-J4, EMU-J5, EMU-J6. Fix: trace one row through emu_gather_written / emu_gather_pe_image first, then decide */
 uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx,
 			   struct kof_scanner *sc, struct kgenome_emu *e,
 			   struct kgenome_emu_unp_report rep)

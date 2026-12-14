@@ -143,9 +143,6 @@ static int pe_map_image(struct kgenome_emu *e, const uint8_t *img, uint64_t n,
 }
 
 /* Step 2: the entry point, or the reason there is none (rep->refused). 0: refuse. */
-/* KNOWN DEFECT EMU-TLSRUN (2026-12-01, M) [sev M]: pe_entry_point starts the run at the image's first start point; the loader does not call the TLS callbacks before the entry.
- * Trigger: a PE whose TLS callback sets a marker the entry reads. Effect: marker 0: code a real loader runs first is never run.
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_loader.c row EMU-H2. Fix: run the declared TLS callbacks (DLL_PROCESS_ATTACH) as calls before the entry, each bounded by the run */
 static int pe_entry_point(const struct kgenome_pe_info *info, uint64_t base,
 			  struct kgenome_emu_unp_map *m, struct kgenome_emu_unp_report *rep,
 			  uint64_t *out)
@@ -155,6 +152,52 @@ static int pe_entry_point(const struct kgenome_pe_info *info, uint64_t base,
 	 * mapped, which an ELF's is not. Where: the image's first start point
 	 * (info->starts, pe_kind.c: the entry, else a TLS callback). */
 	return kgenome_emu_unp_map_entry(m, info->starts.n ? base + info->starts.v[0].at : 0, 0, rep, out);
+}
+
+/* Where a TLS thunk goes: the page after the image, when nothing is mapped there (else the callbacks are not run, and the run starts at the entry). */
+enum { PE_THUNK_MAX = 0x400 };
+
+/* The loader runs every TLS callback (DLL_PROCESS_ATTACH) before the entry, and so does the run: a small guest routine calls each one
+ * with (base, 1, 0), restores the stack a cdecl callback left behind, and jumps to the entry. Not with an OEP declared: a protector's
+ * callbacks are what the OEP gate looks past (pe_tls_skip). */
+static void pe_tls_thunk(struct kgenome_emu *e, const struct kgenome_pe_info *info, uint64_t base, unsigned bits,
+			 uint64_t entry)
+{
+	static const uint8_t pro32[] = { 0x55, 0x89, 0xe5 }, pro64[] = { 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xe4, 0xf0, 0x48, 0x83, 0xec, 0x20 };
+	static const uint8_t epi32[] = { 0x89, 0xec, 0x5d, 0xb8 }, epi64[] = { 0x48, 0x89, 0xec, 0x5d, 0x48, 0xb8 };
+	const int w = bits == 64;
+	const uint64_t at = base + ((info->size_of_image + KGENOME_EMU_PAGE - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u));
+	uint8_t c[PE_THUNK_MAX];
+	unsigned o = 0, k, calls = 0;
+
+	if (!info->starts.n || info->starts.v[0].src != KGENOME_START_ENTRY || (!w && at + KGENOME_EMU_PAGE > 0xffffffffull))
+		return;
+	memcpy(c, w ? pro64 : pro32, w ? sizeof pro64 : sizeof pro32);
+	o = w ? sizeof pro64 : sizeof pro32;
+	for (k = 1; k < info->starts.n; k++) {
+		if (info->starts.v[k].src != KGENOME_START_TLS)
+			continue;
+		if (w) {
+			c[o++] = 0x48; c[o++] = 0xb9; o = kgenome_emu_unp_thunk_put(c, o, base, 8);                 /* mov rcx, base */
+			c[o++] = 0xba; o = kgenome_emu_unp_thunk_put(c, o, 1, 4);                                   /* mov edx, 1 */
+			c[o++] = 0x45; c[o++] = 0x31; c[o++] = 0xc0;                                   /* xor r8d, r8d */
+			c[o++] = 0x48; c[o++] = 0xb8; o = kgenome_emu_unp_thunk_put(c, o, base + info->starts.v[k].at, 8);
+		} else {
+			c[o++] = 0x6a; c[o++] = 0x00; c[o++] = 0x6a; c[o++] = 0x01;                    /* push 0; push 1 */
+			c[o++] = 0x68; o = kgenome_emu_unp_thunk_put(c, o, base, 4);                                /* push base */
+			c[o++] = 0xb8; o = kgenome_emu_unp_thunk_put(c, o, base + info->starts.v[k].at, 4);
+		}
+		c[o++] = 0xff; c[o++] = 0xd0;                                                          /* call eax / rax */
+		calls++;
+	}
+	if (!calls)
+		return;
+	memcpy(c + o, w ? epi64 : epi32, w ? sizeof epi64 : sizeof epi32);
+	o += w ? (unsigned)sizeof epi64 : (unsigned)sizeof epi32;
+	o = kgenome_emu_unp_thunk_put(c, o, entry, w ? 8u : 4u);
+	c[o++] = 0xff; c[o++] = 0xe0;                                                                  /* jmp eax / rax */
+	if (kgenome_emu_map(e, at, c, o, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_X))
+		kgenome_emu_set_rip(e, at);
 }
 
 /* Step 3: the stack, the thread block, the libraries and the import table. 0: the run is not worth starting. */
@@ -835,6 +878,7 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 	 * decided which magic this carries.
 	 */
 	cfg.bits = info->pe32_plus ? 64u : 32u;
+	cfg.null_read_zero = 1;
 	if (rq->resume) {
 		e = pe_resume(rq, &cfg);
 		if (e)
@@ -904,6 +948,8 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 	pe_set_run_state(e, &(const struct pe_run_req){ .file = file, .n = n, .info = info, .base = base,
 			 .bits = cfg.bits, .idle = idle, .entry = entry, .n_oep = n_oep });
 	pe_declare_watches(e, decl, rep);
+	if (!n_oep)
+		pe_tls_thunk(e, info, base, cfg.bits, entry);
 	{
 		struct pe_tls tls;
 		enum kgenome_emu_stop st;

@@ -5,6 +5,8 @@
 #define _POSIX_C_SOURCE 199309L
 
 #include "emu_win_private.h"
+#include "emu_sig_private.h"
+#include "emu_sys_proc_private.h"
 
 
 /*
@@ -94,6 +96,12 @@ uint64_t kgenome_emu_do_syscall(struct kgenome_emu *e, int *stop_out)
 	for (k = 0; k < 6u; k++)
 		s->arg[k] = kgenome_emu_sys_arg(e, k);
 	ret = syscall_do(e, stop_out);
+	/* A call the system answered is progress, within the credit a store to a new cache line earns from (emu_mem.c; restored only by a new page): a
+	 * guest that asks the clock or the kernel a million times is waiting on an answer, not stuck. Past the credit the stall test is the old one. */
+	if (e->idle_credit < KGENOME_EMU_IDLE_CREDIT_MAX) {
+		e->idle_credit++;
+		e->last_new_page = e->insn;
+	}
 	s->ret = ret;
 	e->n_syslog++;
 	return ret;
@@ -170,7 +178,7 @@ enum {
 	EMU_SYS_FUTEX = 202, EMU_SYS_SCHED_GETAFFINITY = 204, EMU_SYS_SET_TID_ADDRESS = 218,
 	EMU_SYS_CLOCK_GETTIME = 228, EMU_SYS_SET_ROBUST_LIST = 273, EMU_SYS_PRLIMIT64 = 302,
 	EMU_SYS_GETRANDOM = 318, EMU_SYS_MADVISE = 28, EMU_SYS_TGKILL = 234,
-	EMU_SYS_RSEQ = 334, EMU_SYS_SIGRETURN = 15,
+	EMU_SYS_RSEQ = 334, EMU_SYS_SIGRETURN = 15, EMU_SYS_PROCESS_VM_WRITEV = 311,
 	EMU_SYS_GETTIMEOFDAY = 96, EMU_SYS_TIME = 201, EMU_SYS_GETCPU = 309,
 	EMU_SYS_CLOCK_NANOSLEEP = 230, EMU_SYS_ALARM = 37, EMU_SYS_SETITIMER = 38,
 	EMU_SYS_TIMER_CREATE = 222, EMU_SYS_TIMER_SETTIME = 223, EMU_SYS_PTRACE = 101,
@@ -430,6 +438,7 @@ uint64_t kgenome_emu_sys_i386_nr(uint64_t nr)
 	case 162: return EMU_SYS_NANOSLEEP;
 	case 192: return EMU_SYS_MMAP;          /* mmap2 */
 	case 174: return EMU_SYS_RT_SIGACTION;
+	case 173: return EMU_SYS_SIGRETURN;
 	case 175: return EMU_SYS_RT_SIGPROCMASK;
 	case 180: return EMU_SYS_PREAD64;
 	case 197: return EMU_SYS_FSTAT;        /* fstat64; only st_size is read */
@@ -443,6 +452,7 @@ uint64_t kgenome_emu_sys_i386_nr(uint64_t nr)
 	case 295: return EMU_SYS_OPENAT;
 	case 26:  return EMU_SYS_PTRACE;
 	case 252: return EMU_SYS_EXIT_GROUP;
+	case 348: return EMU_SYS_PROCESS_VM_WRITEV;
 	case 355: return EMU_SYS_GETRANDOM;
 	case 356: return EMU_SYS_MEMFD_CREATE;
 	default:  return nr | (1ull << 32);  /* no such i386 call: cannot collide */
@@ -451,23 +461,87 @@ uint64_t kgenome_emu_sys_i386_nr(uint64_t nr)
 
 
 
+/* The Linux ABI's protection bits, which are not the emulator's (kgenome_emu_prot is X 1, W 2, R 4). */
+enum sys_prot_bit { SYS_PROT_READ = 1, SYS_PROT_WRITE = 2, SYS_PROT_EXEC = 4 };
+
+static unsigned sys_prot(uint64_t p)
+{
+	return ((p & SYS_PROT_READ) ? KGENOME_EMU_R : 0u) | ((p & SYS_PROT_WRITE) ? KGENOME_EMU_W : 0u) |
+	       ((p & SYS_PROT_EXEC) ? KGENOME_EMU_X : 0u);
+}
+
+/*
+ * mprotect: the permission moves, and a range made executable is a program saying "this is code now" about memory it
+ * may have just written, which a harvest takes as a snapshot.
+ */
+static uint64_t sys_mprotect(struct kgenome_emu *e, uint64_t at, uint64_t len, uint64_t prot)
+{
+	if (sys_prot(prot) & KGENOME_EMU_X)
+		kgenome_emu_snap_take(e, at, len);
+	return kgenome_emu_mem_protect(e, at, len, sys_prot(prot)) ? 0 : (uint64_t)-12;     /* ENOMEM: the mapping table is full */
+}
+
+/* One struct iovec of the guest (two words) at index i of the array at `v`; 0 when it cannot be read. */
+static int sys_iov_at(struct kgenome_emu *e, uint64_t v, uint64_t i, uint64_t *base, uint64_t *len)
+{
+	const unsigned w = e->bits == 32 ? 4u : 8u;  uint8_t raw[16];
+
+	*base = *len = 0;
+	if (!kgenome_emu_mem_rd(e, v + i * 2u * w, raw, 2u * w))
+		return 0;
+	memcpy(base, raw, w);
+	memcpy(len, raw + w, w);
+	return 1;
+}
+
+/* process_vm_writev into the guest's own process (the only pid: getpid answers 1): the local iovecs are one stream of bytes, the remote ones another,
+ * copied until either ends. -ESRCH for another pid, -EINVAL past IOV_MAX, else the bytes copied (-EFAULT when none could be). */
+static uint64_t sys_vm_writev(struct kgenome_emu *e, uint64_t pid, uint64_t lv, uint64_t ln, uint64_t rv, uint64_t rn)
+{
+	enum { IOV_MAX_N = 1024 };
+	uint64_t li = 0, ri = 0, lo = 0, ro = 0, total = 0, lb = 0, ll = 0, rb = 0, rl = 0;
+
+	if (pid != 1u) return (uint64_t)-3;
+	if (ln > IOV_MAX_N || rn > IOV_MAX_N) return (uint64_t)-22;
+	for (;;) {
+		uint64_t m, got;
+
+		if (lo >= ll || ro >= rl) {
+			const int local = lo >= ll;
+
+			if (local ? li >= ln : ri >= rn)
+				break;
+			if (!(local ? sys_iov_at(e, lv, li++, &lb, &ll) : sys_iov_at(e, rv, ri++, &rb, &rl)))
+				return total ? total : (uint64_t)-14;
+			lo = local ? 0 : lo;
+			ro = local ? ro : 0;
+			continue;
+		}
+		m = ll - lo < rl - ro ? ll - lo : rl - ro;
+		got = kgenome_emu_mem_copy(e, rb + ro, lb + lo, m);
+		total += got;
+		if (got < m)
+			return total ? total : (uint64_t)-14;
+		lo += m;
+		ro += m;
+	}
+	return total;
+}
+
 /*
  * exit, execve and the memory calls.
  *
  * One arm of the dispatch in syscall_do, moved out so the dispatch stays readable.
  * Sets *mine to 0 for an id that is not one of its own.
  */
-/* KNOWN DEFECT EMU-MMAP (2026-12-01, M) [sev M]: sys_proc_mem's EMU_SYS_MMAP grants a 1 GiB anonymous mapping to the guest (x86-64) and a length of -1 is not refused.
- * Trigger: mmap(0, 1 GiB) / mmap(0, -1). Effect: an address answered (0x7f0000000000) where a bound or -ENOMEM is expected; the guest is not told the cost was refused.
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B5, emu_adv_api.c row EMU-G9. Fix: refuse a length past the run's memory allowance with -ENOMEM and a length that wraps with -EINVAL */
 static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t a1, int *stop_out, int *mine)
 {
 	*mine = 1;
 	switch (nr) {
 	case EMU_SYS_EXIT:
 	case EMU_SYS_EXIT_GROUP:
-		*stop_out = KGENOME_EMU_STOP_EXIT + 1;
-		return 0;
+		snprintf(e->detail, sizeof e->detail, "%s", nr == EMU_SYS_EXIT ? "exit" : "exit_group");
+		*stop_out = KGENOME_EMU_STOP_EXIT + 1; return 0;
 	case EMU_SYS_EXECVE:
 		/* The stub is done and is handing control to what it produced.
 		 * Everything worth dumping has already been written. */
@@ -509,6 +583,16 @@ static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, ui
 		if (!(prot & (KGENOME_EMU_R | KGENOME_EMU_W | KGENOME_EMU_X)))
 			return at;
 		/*
+		 * A MAPPING THE RUN'S MEMORY COULD NEVER HOLD IS REFUSED, and the refusal is said (KGENOME_EMU_HIT_MEM): its length in pages is past the
+		 * allowance the machine was made with (cfg.max_pages, the caller's ledger share), so touching it would end the run in a fault far from
+		 * the call. -ENOMEM is the honest answer, as for a process at its address-space limit. Not a PROT_NONE reservation (above): that never
+		 * becomes memory. The count of live mappings has its own ceiling (kgenome_emu_vma_add).
+		 */
+		if (len / KGENOME_EMU_PAGE > e->max_pages) {
+			KGENOME_EMU_REFUSED(e, KGENOME_EMU_HIT_MEM, "mmap longer than the page allowance");
+			return (uint64_t)-12;
+		}
+		/*
 		 * A FILE-BACKED MAPPING IS HOW A STUB READS ITSELF.
 		 *
 		 * UPX never calls read(): it opens /proc/self/exe and maps the
@@ -520,15 +604,15 @@ static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, ui
 		 * this emulator hands out refers to the scanned file, so any
 		 * mapping of one is a window onto its bytes.
 		 */
-		if (!kgenome_emu_vma_add(e, at, len, off, (unsigned)prot & 7u,
+		if (!kgenome_emu_vma_add(e, at, len, off, sys_prot(prot),
 			     fd >= 0 && !(flags & 0x20u) && e->self != NULL))
 			return (uint64_t)-12;
 		return at;
 	}
 	case EMU_SYS_MPROTECT:
-		if (kgenome_emu_sys_arg(e, 2) & KGENOME_EMU_X)
-			kgenome_emu_snap_take(e, a0, a1);
-		return 0;
+		return sys_mprotect(e, a0, a1, kgenome_emu_sys_arg(e, 2));
+	case EMU_SYS_PROCESS_VM_WRITEV:
+		return sys_vm_writev(e, a0, a1, kgenome_emu_sys_arg(e, 2), kgenome_emu_sys_arg(e, 3), kgenome_emu_sys_arg(e, 4));
 	case EMU_SYS_MUNMAP:
 		if (e->lay)
 			kgenome_emu_lay_unmap(e, a0, a1);       /* a forced run's labels: the allocation is gone */
@@ -667,6 +751,9 @@ static uint64_t sys_runtime(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uin
 		e->next_tid++;
 		return e->next_tid;
 	case EMU_SYS_RT_SIGACTION:
+		return (uint64_t)(int64_t)kgenome_emu_sig_action(e, a0, kgenome_emu_sys_arg(e, 1), kgenome_emu_sys_arg(e, 2));
+	case EMU_SYS_SIGRETURN:
+		return kgenome_emu_sig_return(e);
 	case EMU_SYS_RT_SIGPROCMASK: {
 		/* The old value, if asked for, is "nothing was set". */
 		uint64_t old = (nr == EMU_SYS_RT_SIGACTION) ? kgenome_emu_sys_arg(e, 2) : a1;
@@ -784,16 +871,17 @@ static uint64_t sys_runtime(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uin
  * One arm of the dispatch in syscall_do, moved out so the dispatch stays readable.
  * Sets *mine to 0 for an id that is not one of its own.
  */
-/* KNOWN DEFECT EMU-PROCFS (2026-12-01, M) [sev L]: sys_files answers every open with EMU_SELF_FD, so /proc/self/status reads the scanned file's own bytes (or nothing).
- * Trigger: open("/proc/self/status") then read. Effect: no "TracerPid:\t0" line: a debugger check that reads it sees a malformed file.
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_anti.c row EMU-E6. Fix: a small table of synthetic /proc/self files (status with TracerPid 0) served for those paths */
 static uint64_t sys_files(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t a1, int *mine)
 {
 	*mine = 1;
 	switch (nr) {
-	case EMU_SYS_MEMFD_CREATE:
 	case EMU_SYS_OPEN:
-	case EMU_SYS_OPENAT:
+	case EMU_SYS_OPENAT: {
+		const uint64_t fd = kgenome_emu_sys_proc_open(e, nr == EMU_SYS_OPEN ? a0 : a1);
+
+		return fd ? fd : EMU_SELF_FD;
+	}
+	case EMU_SYS_MEMFD_CREATE:
 		return EMU_SELF_FD;
 	/*
 	 * EVERY PATH EXISTS AND IS READABLE, which is the same lie open()
@@ -1223,13 +1311,9 @@ static uint64_t sys_io(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t
 		 * feeds a stub the packed image one byte at a time and never
 		 * reaches an end, so a stub that waits for input waits forever.
 		 *
-		 * Measured on midgetpack, which asks for a password: 61 reads of
-		 * stdin answered with file bytes, then four million instructions
-		 * of nothing, 0.47 s per object and 75 s over 200 of them, with
-		 * no payload recovered because there was never a password to
-		 * recover it with. Answering 0 ends the prompt on its first
-		 * read, the stub gives up the way it would on a closed pipe, and
-		 * the run stops in milliseconds.
+		 * Measured on midgetpack, which asks for a password: 61 reads of stdin answered with file bytes, then four million
+		 * instructions of nothing (0.47 s an object, 75 s over 200), no payload recovered. Answering 0 ends the prompt on its
+		 * first read, the stub gives up as on a closed pipe, and the run stops in milliseconds.
 		 *
 		 * EOF rather than EAGAIN or EIO: a closed input is an ordinary
 		 * thing a program is written to handle, and an error is not.
@@ -1245,9 +1329,11 @@ static uint64_t sys_io(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t
 		 * from a program that legitimately probes stdin once or twice
 		 * before giving up on its own.
 		 */
-		/* KNOWN DEFECT EMU-EFAULT (2026-12-01, M) [sev L]: the EMU_SYS_READ arm of sys_io answers 0 before it looks at the buffer, so a read into unmapped memory is not -EFAULT.
-		 * Trigger: read(fd, unmapped, n). Effect: 0 (end of file) where Linux answers -14; a probe for an emulator by an EFAULT check passes.
-		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_api.c row EMU-G9. Fix: check the buffer range is mapped and writable before either answer and return -14 when not */
+		/* a buffer the guest did not map is -EFAULT before either answer (EMU-G9) */
+		if (kgenome_emu_sys_arg(e, 2) && !(kgenome_emu_mem_rd(e, a1, &(uint8_t){ 0 }, 1u) && kgenome_emu_mem_rd(e, a1 + kgenome_emu_sys_arg(e, 2) - 1u, &(uint8_t){ 0 }, 1u)))
+			return (uint64_t)-14;
+		if (a0 == KGENOME_EMU_PROC_FD && e->proc_pos)
+			return kgenome_emu_sys_proc_read(e, a1, kgenome_emu_sys_arg(e, 2));
 		if ((int64_t)a0 >= 0 && a0 <= 2) {
 			if (++e->stdin_eof > 8u) {
 				*stop_out = KGENOME_EMU_STOP_STALLED + 1;

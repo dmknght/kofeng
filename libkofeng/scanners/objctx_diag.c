@@ -531,10 +531,10 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct ko
 	return sc->obj.diag.walk;
 }
 
+/* Without file_header or inherited functions a dump yields an empty table here, even when its bytes contain code. */
 /* KNOWN DEFECT PIPE-11 (2026-12-06, R) [sev L]: stage timings charge the shared walk to its first reader.
  * Trigger: an early function request on PE or ELF. Effect: the apparent cost of STRING or CFG varies with reader order.
  * Reproducer: none (code review). Fix: measure the shared walk separately while keeping it on demand. */
-/* Without file_header or inherited functions a dump yields an empty table here, even when its bytes contain code. */
 static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);

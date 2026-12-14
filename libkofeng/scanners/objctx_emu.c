@@ -131,7 +131,8 @@ static uint64_t emu_insn(uint64_t obj_size)
  * once. 64 Mi is four floors (EMU_INSN_MIN), what a file too small to scale gets. 4 Gi is
  * about a minute at the 70 million instructions a second this interpreter runs (a spin
  * loop, release build), the DoS bound for a root of any size. A host sets its own with
- * kof_scan_option.max_emu_insn.
+ * kof_scan_option.max_emu_insn, and that one is HARD: the floor runs below protect only the default allowance (measured, row EMU-I1: five
+ * floors under a 5 Mi bound were 83886080 instructions).
  *
  * WHAT A RUN GETS is the smaller of its per-object limit and what is left. Degradation
  * is in the order of rule 4: the emulating routes of the diagnose scan and the
@@ -299,15 +300,14 @@ void oc_emu_kept_drop(struct kof_scanner *sc)
  * `commit` says the run is starting (the run counts toward the floor runs); a probe
  * (oc_emu_run, before it counts the ask) does not.
  */
-/* KNOWN DEFECT EMU-FLOOR (2026-12-01, M) [sev M]: emu_grant gives each of the tree's first KOF_SCAN_EMU_FLOOR_RUNS runs the floor (EMU_INSN_MIN) even past the host's max_emu_insn.
- * Trigger: kof_scan_option.max_emu_insn 5000000, a zip of 100 spinning PEs. Effect: the tree runs 83886080 instructions (5 floors), 16x the host's bound.
- * Reproducer: tests/unit/emu_adv/emu_adv_tree.c row EMU-I1. Fix: the floor never above what the host set (min(floor, host max)), or the owner decides the floor wins */
 static uint64_t emu_grant(struct kof_scanner *sc, uint64_t own, int commit)
 {
 	const uint64_t left = sc->ledger.emu_insn_left;
-	const uint64_t floor = own < EMU_INSN_MIN ? own : EMU_INSN_MIN;
+	uint64_t floor = own < EMU_INSN_MIN ? own : EMU_INSN_MIN;
 	const int protect = sc->ledger.emu_floor_left != 0;
 
+	if (floor > sc->ledger.emu_insn_cap)
+		floor = sc->ledger.emu_insn_cap;
 	if (commit && protect)
 		sc->ledger.emu_floor_left--;
 	if (left >= own)
@@ -878,6 +878,9 @@ static int emu_adopt(struct kof_scanner *sc, struct kof_emu_rgn *r)
 }
 
 /* One region into the child being built, at the cursor. */
+/* KNOWN DEFECT RAWDUMP-EMU-PERMS (2026-12-15, R) [sev L]: the raw child now keeps each emulator region's guest VA (RAWDUMP-EMU-LOSS, closed) but still not its page permissions or the addresses the guest read.
+ * Trigger: an emulator run whose regions are handed to a raw-declaring module. Effect: an EXEC mapping is taken for code (mask CODE) without evidence that its first byte ran; a data page that held a pointer table is not told from a string.
+ * Reproducer: none yet. Fix: carry the permission and a per-region read/exec observation with the region; first check what the emulator exports at what memory cost (not verified). */
 int oc_rebuild_take(const struct kof_obj_ctx *ctx, uint32_t i)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -890,20 +893,14 @@ int oc_rebuild_take(const struct kof_obj_ctx *ctx, uint32_t i)
 		const uint64_t off = sc->sink.spilled + sc->sink.len;
 		uint32_t mask = r->kind == KOF_EMU_RGN_EXEC ? KOF_SCAN_CODE : KOF_SCAN_DATA;
 
-		/* The child retains dump offsets and lengths. It loses the guest VA
-		 * of each region and has no per-region execution seed. Two adjacent
-		 * slices here can be far apart in guest memory. A reference from
-		 * one to the other cannot be resolved from their dump offsets alone.
-		 * For a paired comparison, record guest ranges and observed execution
-		 * addresses with each snapshot before this conversion. An executable
-		 * mapping alone does not establish that its first byte ran. */
+		/* Each region keeps its guest VA (kof_src_region.va): two slices adjacent in the dump can be far apart in the guest, and a reference from one to the other is resolved through the child's table of runs (kof_src_vsegs), not through the dump offsets. */
 		if (!oc_pend_regions(sc, sc->pend.n_rgn + 1u)) {
 			OC_LIMIT(sc, "no room for emulator dump regions");
 			return 0;
 		}
 		if (!oc_rebuild_write_exact(ctx, r->p, r->n))
 			return 0;
-		sc->pend.rgn[sc->pend.n_rgn++] = (struct kof_src_region){ mask, off, r->n };
+		sc->pend.rgn[sc->pend.n_rgn++] = (struct kof_src_region){ mask, off, r->n, r->va };
 		sc->pend.rgn_fmt = KOF_FMT_UNKNOWN;
 		return 1;
 	}

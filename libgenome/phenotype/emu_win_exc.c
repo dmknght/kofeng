@@ -56,11 +56,16 @@
 #define EXC_PTR_OFF      0xf00u   /* EXCEPTION_POINTERS, for a VEH */
 #define WIN_RET_MAGIC    0x2ff00000ull
 #define WIN_EXC_MAX_DEPTH 4u
+/* A DoS bound, not a measurement: a handler that continues with the machine exactly as it was gets this many tries
+ * (it may have changed memory the retry reads) before the run is ended as an exception loop. */
+#define WIN_EXC_REPEAT_MAX 64u
 
 #define EXC_ACCESS_VIOLATION 0xc0000005u
 #define EXC_INT_DIVIDE_BY_ZERO 0xc0000094u      /* DIV, IDIV: a zero divisor              */
 #define EXC_INT_OVERFLOW       0xc0000095u
 #define EXC_PRIVILEGED_INSTRUCTION 0xc0000096u  /* IN, OUT, CLI, STI at ring 3 */      /* DIV, IDIV: a quotient that does not fit */
+#define EXC_BREAKPOINT         0x80000003u      /* int3, int 2d */
+#define EXC_SINGLE_STEP        0x80000004u      /* icebp (int1), the trap flag */
 /* A handle for the process heap: distinct, non-zero, and never dereferenced. */
 /* The process heap handle IS its address: Windows hands back a pointer to the
  * HEAP structure, and a guest that reads Flags through it is reading memory
@@ -231,6 +236,124 @@ static int win_call(struct kgenome_emu *e, uint64_t fn, const uint64_t *arg,
 	return 1;
 }
 
+/* ---- table SEH (x64): the handler the faulting function's unwind record names ---- */
+#define EXC_DISP_OFF       0xe00u   /* DISPATCHER_CONTEXT, in the scratch region */
+#define UNW_EHANDLER       0x1u
+#define UNW_UHANDLER       0x2u
+#define UNW_CHAININFO      0x4u
+#define WIN_UNW_CHAIN_MAX  8u       /* a DoS bound: the chain is the guest's data and may loop */
+
+static int rd32g(struct kgenome_emu *e, uint64_t va, uint32_t *v)
+{
+	uint64_t t = 0;
+
+	if (!kgenome_emu_mem_rd(e, va, &t, 4u))
+		return 0;
+	*v = (uint32_t)t;
+	return 1;
+}
+
+/* The exception directory of the main image: its RVA and size, from the headers in guest memory. */
+static int pdata_dir(struct kgenome_emu *e, uint64_t base, uint32_t *rva, uint32_t *size)
+{
+	uint32_t lfanew, sig;
+	uint64_t nt, magic = 0;
+
+	if (!rd32g(e, base + 0x3cu, &lfanew))
+		return 0;
+	nt = base + lfanew;
+	if (!rd32g(e, nt, &sig) || sig != 0x4550u || !kgenome_emu_mem_rd(e, nt + 24u, &magic, 2u) || magic != 0x20bu)
+		return 0;
+	return rd32g(e, nt + 24u + 112u + 3u * 8u, rva) && rd32g(e, nt + 24u + 112u + 3u * 8u + 4u, size);
+}
+
+/* The RUNTIME_FUNCTION (begin, end, unwind) that holds `rip`: a binary search of the sorted table. */
+static int pdata_find(struct kgenome_emu *e, uint64_t base, uint64_t rip, uint64_t *entry)
+{
+	uint32_t rva, size, lo = 0, hi, begin, end;
+
+	if (!pdata_dir(e, base, &rva, &size) || !rva)
+		return 0;
+	for (hi = size / 12u; lo < hi;) {
+		uint32_t mid = lo + (hi - lo) / 2u;
+		uint64_t at = base + rva + 12ull * mid;
+
+		if (!rd32g(e, at, &begin) || !rd32g(e, at + 4u, &end))
+			return 0;
+		if (rip - base < begin)
+			hi = mid;
+		else if (rip - base >= end)
+			lo = mid + 1u;
+		else {
+			*entry = at;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* The language handler of an unwind record (following chained records), and where its data starts. */
+static int unwind_handler(struct kgenome_emu *e, uint64_t base, uint64_t entry, uint64_t *handler, uint64_t *data)
+{
+	unsigned depth;
+
+	for (depth = 0; depth < WIN_UNW_CHAIN_MAX; depth++) {
+		uint32_t uw, head, h;
+		uint64_t at, codes;
+
+		if (!rd32g(e, entry + 8u, &uw) || (uw & 1u) || !rd32g(e, base + uw, &head))
+			return 0;
+		codes = ((((head >> 16) & 0xffu) + 1u) & ~1u) * 2u;     /* CountOfCodes, rounded up to an even number of 2-byte slots */
+		at = base + uw + 4u + codes;
+		if (((head & 0xffu) >> 3) & UNW_CHAININFO) {
+			entry = at;
+			continue;
+		}
+		if (!(((head & 0xffu) >> 3) & (UNW_EHANDLER | UNW_UHANDLER)) || !rd32g(e, at, &h) || !h)
+			return 0;
+		*handler = base + h;
+		*data = at + 4u;
+		return 1;
+	}
+	return 0;
+}
+
+/* The handler the function that holds rip names. The lookup reads guest memory and a read that fails is not the guest's fault: the fault in hand is kept. */
+static int table_handler(struct kgenome_emu *e, uint64_t *entry, uint64_t *handler, uint64_t *data)
+{
+	char kind[sizeof e->fault_kind];
+	const uint64_t va = e->fault_va;
+	int found;
+
+	memcpy(kind, e->fault_kind, sizeof kind);
+	found = e->win_image_base && pdata_find(e, e->win_image_base, e->rip, entry) &&
+		unwind_handler(e, e->win_image_base, *entry, handler, data);
+	memcpy(e->fault_kind, kind, sizeof kind);
+	e->fault_va = va;
+	return found;
+}
+
+/*
+ * Offer the fault to the handler the unwind record of the faulting function names (EHANDLER). Only that function's
+ * own: the caller's frames are not unwound, so a handler that declines ends the search here (the registers are not
+ * virtually unwound either, so the establisher frame it is given is the stack pointer at the fault).
+ */
+static int win_exc_table_call(struct kgenome_emu *e, uint64_t rec, uint64_t ctx)
+{
+	const uint64_t base = e->win_image_base, disp = e->exc_base + EXC_DISP_OFF;
+	uint64_t entry, handler, data, arg[4], fill[8];
+	unsigned i;
+
+	if (!table_handler(e, &entry, &handler, &data))
+		return 0;
+	fill[0] = e->rip; fill[1] = base; fill[2] = entry; fill[3] = e->gpr[KGENOME_EMU_RSP];
+	fill[4] = 0; fill[5] = ctx; fill[6] = handler; fill[7] = data;
+	for (i = 0; i < 8u; i++)
+		kgenome_emu_mem_wr(e, disp + 8u * i, &fill[i], 8u);
+	arg[0] = rec; arg[1] = e->gpr[KGENOME_EMU_RSP]; arg[2] = ctx; arg[3] = disp;
+	return win_call(e, handler, arg, 4u);
+}
+
 /* Hand the current exception to handler number `i` of the current phase, or
  * report that there is none left to try. */
 static int win_exc_dispatch(struct kgenome_emu *e)
@@ -269,8 +392,13 @@ static int win_exc_dispatch(struct kgenome_emu *e)
 			else
 				e->exc_seh_frame = 0xffffffffu;
 		} else {
-			e->exc_seh_frame = 0xffffffffu;   /* table SEH: absent */
+			e->exc_seh_frame = 0;             /* table SEH: not read yet for this exception */
 		}
+	}
+	if (e->exc_phase == 2u && e->bits == 64 && e->exc_seh_frame == 0) {
+		e->exc_seh_frame = 0xffffffffu;       /* read once per exception */
+		if (win_exc_table_call(e, rec, ctx))
+			return 1;
 	}
 
 	/*
@@ -337,12 +465,85 @@ static int win_exc_dispatch(struct kgenome_emu *e)
 }
 
 /*
+ * Would a fault now find a handler: a vectored one, the top level filter, a registration on the SEH chain, or (x64)
+ * the handler of the unwind record of the function that holds rip.
+ * A guest that armed one expects the fault (a protector probes with it); a guest that armed none has no use for it.
+ */
+/* The question reads guest memory (the SEH head, the headers, the unwind table): a read that fails is not the guest's fault. */
+static int win_exc_armed_probe(struct kgenome_emu *e)
+{
+	uint64_t head = 0xffffffffu;
+
+	if (!e->win_k32_base)
+		return 0;
+	if (e->n_veh || e->win_top_filter)
+		return 1;
+	if (e->bits == 64) {                    /* the faulting function's own unwind record names a handler */
+		uint64_t entry, handler, data;
+
+		return table_handler(e, &entry, &handler, &data);
+	}
+	/* a thread block in the first page is none (and the read of it would ask this again) */
+	return e->fs_base >= KGENOME_EMU_PAGE && kgenome_emu_mem_rd(e, e->fs_base, &head, 4u) &&
+	       (head & 0xffffffffu) != 0xffffffffu && (head & 0xffffffffu) != 0;
+}
+
+int kgenome_emu_win_exc_armed(struct kgenome_emu *e)
+{
+	char kind[sizeof e->fault_kind];
+	const uint64_t va = e->fault_va;
+	int armed;
+
+	if (e->exc_probing)
+		return 0;                       /* the probe's own reads (a page-zero read asks again): no answer, no recursion */
+	e->exc_probing = 1;
+	memcpy(kind, e->fault_kind, sizeof kind);
+	armed = win_exc_armed_probe(e);
+	e->exc_probing = 0;
+	memcpy(e->fault_kind, kind, sizeof kind);
+	e->fault_va = va;
+	return armed;
+}
+
+/* The status a fault kind is delivered as; every kind not listed is an access violation. */
+static uint32_t win_exc_code_of(const char *kind)
+{
+	static const struct { const char *kind; uint32_t code; } tab[] = {
+		{ "divzero", EXC_INT_DIVIDE_BY_ZERO }, { "divovf", EXC_INT_OVERFLOW }, { "priv", EXC_PRIVILEGED_INSTRUCTION },
+		{ "int3", EXC_BREAKPOINT }, { "step", EXC_SINGLE_STEP }
+	};
+	unsigned i;
+
+	for (i = 0; i < sizeof tab / sizeof *tab; i++)
+		if (!strcmp(kind, tab[i].kind))
+			return tab[i].code;
+	return EXC_ACCESS_VIOLATION;
+}
+
+/* The same fault in the same machine state as the last one offered: registers, instruction pointer, address. */
+int kgenome_emu_exc_repeats(struct kgenome_emu *e)
+{
+	uint64_t sig = e->fault_va ^ e->rip;
+	unsigned i;
+
+	for (i = 0; i < 16u; i++)
+		sig = (sig ^ e->gpr[i]) * 0x100000001b3ull;
+	if (sig == e->exc_sig && e->exc_raised) {
+		e->exc_again++;
+	} else {
+		e->exc_sig = sig;
+		e->exc_again = 0;
+	}
+	return e->exc_again >= WIN_EXC_REPEAT_MAX;
+}
+
+/*
  * A fault arrived. Build what Windows would have built and start dispatching,
  * or report that there is nobody to dispatch to.
  */
-/* KNOWN DEFECT EMU-WINEXC (2026-12-01, Inference) [sev M]: SEH / VEH dispatch from kgenome_emu_win_exc_begin does not resume where the handler put Eip (F1), VEH-before-SEH order is not seen (F2), x64 has no .pdata handlers (R, the head of this file) and an exception loop ends exit (F4).
- * Trigger: a fault under an i386 SEH handler that edits Eip; VEH + SEH; an x64 .pdata handler; a handler that does not move Eip. Effect: stop exit, marker not reached, order "--", loop ended as exit.
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_exc.c rows EMU-F1, EMU-F2, EMU-F4. Fix: trace F1 through win_exc_dispatch / kgenome_emu_win_exc_return first; then a stop of its own for an exception loop */
+/* KNOWN DEFECT EMU-WINEXC (2026-12-14, M) [sev M]: x64 table SEH offers a fault to the faulting function's own handler only (win_exc_table_call): the caller's frames are never unwound, so an outer function's handler, a handler that declines and the real establisher frame are not modelled.
+ * Trigger: a PE32+ whose faulting function has no handler but its caller has one. Effect: stop fault, the handler not called.
+ * Reproducer: none yet (EMU-F2 pins the function's own handler, which works). Fix: virtually unwind with the UNWIND_CODEs (RtlVirtualUnwind) to the caller and repeat, passing each handler the frame it is owed */
 int kgenome_emu_win_exc_begin(struct kgenome_emu *e)
 {
 	uint64_t rec, ctx;
@@ -353,8 +554,10 @@ int kgenome_emu_win_exc_begin(struct kgenome_emu *e)
 
 	if (!e->win_k32_base)
 		return 0;               /* not a Windows guest */
-	if (e->exc_depth >= WIN_EXC_MAX_DEPTH)
-		return 0;               /* a handler faulting inside a handler */
+	if (e->exc_depth >= WIN_EXC_MAX_DEPTH || kgenome_emu_exc_repeats(e)) {
+		e->exc_loop = 1;        /* a handler faulting inside a handler, or one that changed nothing */
+		return 0;
+	}
 	if (!win_exc_ready(e))
 		return 0;
 
@@ -375,17 +578,8 @@ int kgenome_emu_win_exc_begin(struct kgenome_emu *e)
 	 */
 	/* #DE (kgenome_emu_fault_de) is an integer exception with no parameters; every other fault
 	 * is the access violation it always was. */
-	if (e->exc_code)
-		w32 = e->exc_code;
-	else if (!strcmp(e->fault_kind, "divzero"))
-		w32 = EXC_INT_DIVIDE_BY_ZERO;
-	else if (!strcmp(e->fault_kind, "divovf"))
-		w32 = EXC_INT_OVERFLOW;
-	else if (!strcmp(e->fault_kind, "priv"))
-		w32 = EXC_PRIVILEGED_INSTRUCTION;
-	else
-		w32 = EXC_ACCESS_VIOLATION;
-	nparam = w32 == EXC_INT_DIVIDE_BY_ZERO || w32 == EXC_INT_OVERFLOW || w32 == EXC_PRIVILEGED_INSTRUCTION ? 0u : 2u;
+	w32 = e->exc_code ? e->exc_code : win_exc_code_of(e->fault_kind);
+	nparam = w32 == EXC_ACCESS_VIOLATION ? 2u : 0u;
 	if (e->exc_code)
 		nparam = e->exc_np;     /* what RaiseException was given, not a fault's pair */
 	kgenome_emu_mem_wr(e, rec, &w32, 4u);

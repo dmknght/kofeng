@@ -294,6 +294,21 @@ static void oep_watch(void)
 	free(f);
 }
 
+/* VirtualProtect(at, 0x1000, PAGE_READWRITE, old = BASE + DAT + 0x300): what a loader does before it writes into the header, which is READONLY. */
+static unsigned vprot_rw(uint8_t *c, uint64_t vp, uint64_t at)
+{
+	unsigned k = 0;
+
+	c[k++] = 0x48; c[k++] = 0x83; c[k++] = 0xEC; c[k++] = 0x28;                 /* sub rsp, 0x28 */
+	k += mov_rcx(c + k, at);
+	k += mov_rdx(c + k, 0x1000u);
+	k += mov_r8(c + k, 4u);
+	k += mov_r9(c + k, BASE + DAT + 0x300u);
+	k += mov_rax(c + k, vp);
+	c[k++] = 0xFF; c[k++] = 0xD0;                                               /* call rax */
+	return k;
+}
+
 static void oep_clr(int restore)
 {
 	static struct kgenome_pe_info pi;
@@ -312,6 +327,7 @@ static void oep_clr(int restore)
 	c = f + HDR;
 	if (restore) {
 		/* the loader puts the program's entry back into the header in memory: .data + 0x400 */
+		k += vprot_rw(c + k, addr_of("VirtualProtect"), BASE);
 		k += store(c + k, BASE + 0x40u + 24u + 16u, DAT + 0x400u);
 	}
 	c[k++] = 0x48; c[k++] = 0x83; c[k++] = 0xEC; c[k++] = 0x28;

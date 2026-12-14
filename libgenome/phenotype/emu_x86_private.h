@@ -62,6 +62,7 @@ void kgenome_emu_fl_cfof(struct kgenome_emu *e, int on);
 int kgenome_emu_div(unsigned sz, int sgn, uint64_t hi, uint64_t lo, uint64_t d, uint64_t *q, uint64_t *r);
 void kgenome_emu_fault_de(struct kgenome_emu *e, int overflow);
 void kgenome_emu_fault_priv(struct kgenome_emu *e);
+void kgenome_emu_fault_trap(struct kgenome_emu *e, const char *kind, unsigned len);
 uint8_t *kgenome_emu_xmm_of(struct kgenome_emu *e, const struct kgenome_x86_op *op);
 int kgenome_emu_ea_of(struct kgenome_emu *e, const struct kgenome_emu_insn *ix, const struct kgenome_x86_op *op,
 		uint64_t *out);

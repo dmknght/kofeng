@@ -19,6 +19,7 @@
 #include "objsrc.h"
 #include "../analyzers/parsers/binaries/funcs.h"
 #include "objprod.h"
+#include <genotype/image/obj.h>      /* struct kgenome_vseg */
 #include "../kofcore/koftypes.h"
 #include "../kofcore/kofhash.h"   /* KOF_ERR_* */
 #include "../kofcore/kofbudget.h"
@@ -993,6 +994,31 @@ const struct kof_range *kof_src_cipher_of(const struct kof_objsrc *s, uint32_t *
 
 /* The description TAKES its block like the tables (kof_src_declare_*): `d->info` is a malloc'd block of `info_len` bytes, the source's from here, and
  * NULL in `*d` after. Nothing declared (NULL, no length) takes nothing. */
+void *kof_src_vsegs(const struct kof_src_region *r, uint32_t n, uint64_t base, uint64_t size, uint32_t *bytes)
+{
+	struct kgenome_vseg *v;
+	uint32_t i, k = 0;
+
+	*bytes = 0;
+	for (i = 0; i < n; i++)
+		k += r[i].va && r[i].len;
+	if (!k && !base)
+		return NULL;
+	v = calloc(k ? k : 1u, sizeof *v);
+	if (!v)
+		return NULL;        /* the object keeps its addresses as offsets, and the producer's table is lost: not said here, the caller has the ledger */
+	if (!k) {
+		v[0] = (struct kgenome_vseg){ 0, size, base };
+		*bytes = (uint32_t)sizeof *v;
+		return v;
+	}
+	for (i = 0, k = 0; i < n; i++)
+		if (r[i].va && r[i].len)
+			v[k++] = (struct kgenome_vseg){ r[i].off, r[i].len, r[i].va };
+	*bytes = k * (uint32_t)sizeof *v;
+	return v;
+}
+
 void kof_src_declare_desc(struct kof_objsrc *s, struct kof_src_desc *d)
 {
 	if (!s || !d || ((!d->info || !d->info_len) && d->fmt != KOF_FMT_DECLARED_RAW))

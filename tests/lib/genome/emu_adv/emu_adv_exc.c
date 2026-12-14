@@ -28,7 +28,7 @@ static void go(struct prun *p, int c64, struct as *a, uint64_t max)
 static void seh_handler(struct as *a, uint8_t tag, unsigned resume, int fix)
 {
 	E(a, 2, 0x8b, 0x05); as_u32(a, D(0xfc));               /* mov eax, [count] */
-	E(a, 3, 0xc6, 0x80); as_u32(a, D(0x100)); as_byte(a, tag);      /* mov byte [eax + log], tag (C6 80 disp32 imm8) */
+	E(a, 2, 0xc6, 0x80); as_u32(a, D(0x100)); as_byte(a, tag);      /* mov byte [eax + log], tag (C6 80 disp32 imm8) */
 	E(a, 2, 0xff, 0x05); as_u32(a, D(0xfc));               /* inc dword [count] */
 	if (fix) {
 		E(a, 4, 0x8b, 0x54, 0x24, 0x0c);                /* mov edx, [esp+12] */
@@ -103,7 +103,7 @@ static void f2_x86(void)
 	seh_handler(&a, 'S', RES, 1);
 	L(&a, VEH);                                             /* LONG CALLBACK veh(EXCEPTION_POINTERS *): log 'V', EXCEPTION_CONTINUE_SEARCH */
 	E(&a, 2, 0x8b, 0x05); as_u32(&a, D(0xfc));
-	E(&a, 3, 0xc6, 0x80); as_u32(&a, D(0x100)); as_byte(&a, 'V');
+	E(&a, 2, 0xc6, 0x80); as_u32(&a, D(0x100)); as_byte(&a, 'V');
 	E(&a, 2, 0xff, 0x05); as_u32(&a, D(0xfc));
 	E(&a, 2, 0x31, 0xc0);
 	E(&a, 3, 0xc2, 0x04, 0x00);                             /* ret 4 */
@@ -250,21 +250,11 @@ static void f4(int nested)
 	ROW_END();
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-WINEXC (2026-12-01, M): row EMU-F1 pins it */
-	{ "EMU-F1", "EMU-WINEXC" },
-	/* KNOWN DEFECT EMU-WINEXC (2026-12-01, M): row EMU-F2 pins it */
-	{ "EMU-F2", "EMU-WINEXC" },
-	/* KNOWN DEFECT EMU-SIGNAL (2026-12-01, M): row EMU-F3 pins it */
-	{ "EMU-F3", "EMU-SIGNAL" },
-	/* KNOWN DEFECT EMU-WINEXC (2026-12-01, M): row EMU-F4 pins it */
-	{ "EMU-F4", "EMU-WINEXC" },
-};
+/* No row fails today. */
 
 int main(void)
 {
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	f1();
 	f2_x86();
 	f2_x64();

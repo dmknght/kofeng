@@ -470,9 +470,11 @@ if (sc->pend.lang) {
 	sc->pend.subtype = sc->pend.subfam = 0;
 }
 if (sc->pend.fmt == KOF_FMT_DECLARED_RAW) {
+	/* KNOWN DEFECT RAWDUMP-ARCH (2026-12-14, R) [sev M]: the raw child's architecture is whatever the producing module declared, and the emulator harvest declares the PARENT's (emu_harvest.h passes ctx->arch); nothing checks it against the guest that produced the bytes.
+	 * Trigger: an emulator run whose memory holds code of another instruction set or width than the file (a 32-bit stage in a 64-bit process, a payload of another machine dropped by the file). Effect: the walk decodes that code with the wrong decoder, so its blocks, strings and CFG are wrong and look normal; the string observer is gated on the same arch.
+	 * Reproducer: none yet. Fix: carry the arch (and width / mode) each region ran in, or detect it from the bytes, in the declared view (RAWDUMP-VIEW); an arch that cannot be confirmed is said as unknown, not copied from the parent. */
 	struct kof_src_desc raw = { .fmt = KOF_FMT_DECLARED_RAW, .arch = sc->pend.as_arch, .entry_off = KOF_NA };
 
-	kof_src_declare_desc(kid, &raw);
 	/* A declared native payload is one range unless the producer
 	 * supplied finer boundaries (e.g. separate emulator pages). */
 	if (!sc->pend.n_rgn) {
@@ -484,6 +486,22 @@ if (sc->pend.fmt == KOF_FMT_DECLARED_RAW) {
 			OC_LIMIT(sc, "no room for raw payload region");
 		}
 	}
+	/* The guest addresses of the child's bytes: each region's va, or the one declared base (RAWDUMP-EMU-LOSS, RAWDUMP-BASE-DROPPED). */
+	raw.info = kof_src_vsegs(sc->pend.rgn, sc->pend.n_rgn, sc->pend.as_base, kof_src_buf(kid).n, &raw.info_len);
+	/* The entry is where the guest was seen to run (the run's last exec_at, RAWDUMP-WALK-SEED), when that address is in one of the runs; else none. */
+	if (sc->emu.v2.exec_at) {
+		uint32_t i;
+
+		for (i = 0; i < sc->pend.n_rgn; i++) {
+			const struct kof_src_region *g = &sc->pend.rgn[i];
+
+			if (g->va && sc->emu.v2.exec_at >= g->va && sc->emu.v2.exec_at - g->va < g->len) {
+				raw.entry_off = g->off + (sc->emu.v2.exec_at - g->va);
+				break;
+			}
+		}
+	}
+	kof_src_declare_desc(kid, &raw);
 }
 if (sc->pend.fmt) {
 	kof_src_declare_fmt(kid, sc->pend.fmt);
@@ -1016,7 +1034,7 @@ void oc_rebuild_build(const struct kof_obj_ctx *ctx, const char *build)
 	sc->obj.open.pend_build[i] = 0;
 }
 
-/* What the declared image becomes - see `as_format` in kofsig.h. */
+/* What the declared image becomes - see `as_format` in kofsig.h. For KOF_FMT_DECLARED_RAW `base` is the guest address of the child's byte 0 (RAWDUMP-BASE-DROPPED, closed 2026-12-15: it travels in the raw descriptor to ctx->base). The entry is still KOF_NA (RAWDUMP-WALK-SEED). */
 void oc_rebuild_as(const struct kof_obj_ctx *ctx, uint8_t fmt,
 			uint8_t arch, uint64_t base)
 {

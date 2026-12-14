@@ -26,9 +26,11 @@
 #include <kofmod/elf.h>
 #include <kofmod/pe.h>
 #include <genotype/image/elf_rebuild.h>
+#include <decompressors/ovba.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+static int oc_emu_decomp(void *user, struct kgenome_emu *e, struct kgenome_emu_decomp_req *rq);
 
 /* One piece of the child: `n` bytes from `src` at child offset `dst`. */
 struct rb_piece { uint64_t dst, n; const uint8_t *src; };
@@ -45,6 +47,7 @@ struct rb {
 	struct rb_piece *xp;  uint32_t n_xp, cap_xp;        /* extra pieces: dst = memory address */
 	struct rb_extra *x;   uint32_t n_x, cap_x;
 	struct rb_piece *tp;  uint32_t n_tp, cap_tp;        /* PE: past a section's raw bytes; dst = memory address */
+	struct rb_piece *sk;  uint32_t n_sk, cap_sk;        /* DECRYPT: ranges an image child already holds (dst = start, n = length): not placed again */
 	uint64_t *tail;                                     /* PE: per layout region, the end of its written tail */
 	uint32_t n_lay;                                     /* PE: entries of tail[] */
 	uint64_t moved;                                     /* PE: extras whose address could not be their RVA */
@@ -222,6 +225,7 @@ static void rb_free(struct rb *r)
 	free(r->xp);
 	free(r->x);
 	free(r->tp);
+	free(r->sk);
 	free(r->tail);
 }
 
@@ -448,11 +452,61 @@ int oc_emu_v2_begin(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struc
 	sc->emu.v2.n_layout = n;
 	sc->emu.v2.state = OC_EMU_CASE_NONE;
 	ev->fn = oc_emu_event;
+	ev->decomp = oc_emu_decomp;
 	ev->user = sc;
 	ev->layout = sc->emu.v2.layout;
 	ev->n_layout = n;
 	ev->base = 0;
 	return 1;
+}
+
+/* A decompression the guest asked for (RtlDecompressBuffer): decoded here, by the algorithm kuncoat has for the format. */
+struct oc_decomp_out { struct kgenome_emu *e; uint64_t dst, cap, n; };
+
+static int oc_decomp_sink(void *user, const uint8_t *p, uint32_t n)
+{
+	struct oc_decomp_out *o = user;
+
+	if (n > o->cap - o->n || !kgenome_emu_write(o->e, o->dst + o->n, p, n))
+		return 0;                       /* the guest's buffer is the bound: stop, the stream does not fit */
+	o->n += n;
+	return 1;
+}
+
+static int oc_emu_decomp(void *user, struct kgenome_emu *e, struct kgenome_emu_decomp_req *rq)
+{
+	struct kof_scanner *sc = user;
+	struct oc_decomp_out o = { e, rq->dst, rq->dst_cap, 0 };
+	uint64_t done = 0, k;
+	uint8_t *in;
+	int r;
+
+	KOF_TRACE("[decomp] format=%u in=%llu cap=%llu\n", rq->format, (unsigned long long)rq->src_n, (unsigned long long)rq->dst_cap);
+	if ((rq->format & 0xffu) != 2u)         /* COMPRESSION_FORMAT_LZNT1: the one coding kuncoat has for this call */
+		return 0;
+	if (rq->src_n > sc->ledger.obj_cap) {   /* a size the guest chose: the object's bound, and said */
+		oc_scan_limit(sc);
+		return -1;
+	}
+	in = malloc(rq->src_n ? (size_t)rq->src_n : 1u);
+	if (!in)
+		return -1;
+	for (k = 0; k < rq->src_n; ) {
+		const uint32_t c = rq->src_n - k > 0x10000u ? 0x10000u : (uint32_t)(rq->src_n - k);
+
+		if (!kgenome_emu_read(e, rq->src + k, in + k, c)) {
+			free(in);
+			return -1;
+		}
+		k += c;
+	}
+	scan_charge(sc, rq->src_n);
+	r = kuncoat_lznt1_decode(in, rq->src_n, oc_decomp_sink, &o, &done) == KUNCOAT_OK ? 1 : -1;
+	oc_scan_release(sc, rq->src_n);
+	free(in);
+	rq->produced = o.n;
+	KOF_TRACE("[decomp] answer=%d produced=%llu\n", r, (unsigned long long)o.n);
+	return r;
 }
 
 void oc_emu_v2_end(struct kof_scanner *sc)
@@ -462,6 +516,11 @@ void oc_emu_v2_end(struct kof_scanner *sc)
 	for (i = 0; i < sc->emu.v2.n_exp; i++)
 		free(sc->emu.v2.exp[i].p);
 	free(sc->emu.v2.exp);
+	for (i = 0; i < sc->emu.v2.n_dump; i++) {
+		free(sc->emu.v2.dump[i].p);
+		free(sc->emu.v2.dump[i].rg);
+	}
+	free(sc->emu.v2.dump);
 	free(sc->emu.v2.layout);
 	oc_scan_release(sc, sc->emu.v2.v2_held);
 	memset(&sc->emu.v2, 0, sizeof sc->emu.v2);
@@ -496,11 +555,84 @@ static int oc_emu_export_take(struct kof_scanner *sc, struct kgenome_emu *e, uin
 	return 1;
 }
 
+/*
+ * A DUMP AT A LAYER (kof_scan_option.emu_dumps): everything the run has written so far, exactly, each range at its guest address. The ranges are
+ * the run's END state as of NOW (kgenome_emu_next_wrange), which is the point: the next layer may wipe or overwrite what this one decoded.
+ * KOF_EMU_DUMP_MAX is a DoS bound on the number of snapshots (a guest chooses how many layers it has); the bytes of each are bounded by the
+ * object cap and charged to the ledger; one equal to the one before is not kept twice. A refusal is said (oc_scan_limit), never silent.
+ */
+#define KOF_EMU_DUMP_MAX 32u
+
+static void emu_dump_take(struct kof_scanner *sc, struct kgenome_emu *e, uint64_t at, uint64_t insn)
+{
+	struct oc_emu_dump d;
+	uint64_t it = 0, va, len, o = 0, total = 0;
+	const uint8_t *bytes;
+	uint32_t label, nrg = 0, k = 0;
+
+	while (kgenome_emu_next_wrange(e, &it, &va, &bytes, &len, &label)) {
+		total += len;
+		nrg++;
+	}
+	if (!total)
+		return;
+	if (total > sc->ledger.obj_cap || sc->emu.v2.n_dump >= KOF_EMU_DUMP_MAX ||
+	    !rb_grow((void **)&sc->emu.v2.dump, &sc->emu.v2.cap_dump, sc->emu.v2.n_dump, sizeof *sc->emu.v2.dump)) {
+		oc_scan_limit(sc);
+		return;
+	}
+	memset(&d, 0, sizeof d);
+	d.p = malloc((size_t)total);
+	d.rg = calloc(nrg, sizeof *d.rg);
+	if (!d.p || !d.rg) {
+		free(d.p);
+		free(d.rg);
+		oc_scan_limit(sc);
+		return;
+	}
+	for (it = 0; k < nrg && kgenome_emu_next_wrange(e, &it, &va, &bytes, &len, &label); k++) {
+		memcpy(d.p + o, bytes, (size_t)len);
+		d.rg[k] = (struct oc_emu_dump_rng){ o, len, va, at >= va && at - va < len };
+		o += len;
+	}
+	d.nrg = k;
+	d.n = o;
+	d.insn = insn;
+	if (sc->emu.v2.n_dump) {
+		const struct oc_emu_dump *q = &sc->emu.v2.dump[sc->emu.v2.n_dump - 1u];
+
+		if (q->n == d.n && !memcmp(q->p, d.p, (size_t)d.n)) {
+			free(d.p);
+			free(d.rg);
+			return;
+		}
+	}
+	scan_charge(sc, d.n);
+	sc->emu.v2.v2_held += d.n;
+	sc->emu.v2.dump[sc->emu.v2.n_dump++] = d;
+}
+
 /* The callback the emulator calls with each event: the dispatch's answer, and what CAPTURE needs now. */
+/* The run wrote an executable image into a program allocation (a region label past the parent's layout, the range
+ * starting MZ or ELF): what a RUN_END is told (oc_emu_dispatch, note 3). Any other write there (a memset, a buffer)
+ * is not a product: tests/unit/emu_routine_v2.c C3. */
+static int emu_wrote_allocation(const struct kof_scanner *sc, struct kgenome_emu *e)
+{
+	uint64_t it = 0, va, len;
+	const uint8_t *bytes;
+	uint32_t label;
+
+	while (kgenome_emu_next_wrange(e, &it, &va, &bytes, &len, &label))
+		if (label > sc->emu.v2.n_layout && len >= 4u && ((bytes[0] == 'M' && bytes[1] == 'Z') || !memcmp(bytes, "ELF", 4)))
+			return 1;
+	return 0;
+}
+
 uint32_t oc_emu_event(void *user, struct kgenome_emu *e, const struct kgenome_emu_event_info *ev)
 {
 	struct kof_scanner *sc = user;
-	uint32_t next, act = oc_emu_dispatch(ev->kind, ev->from_written, sc->emu.v2.state, &next);
+	const int flag = ev->kind == KGENOME_EMU_EV_RUN_END ? emu_wrote_allocation(sc, e) : ev->from_written;
+	uint32_t next, act = oc_emu_dispatch(ev->kind, flag, sc->emu.v2.state, &next);
 
 	if (next != sc->emu.v2.state) {
 		sc->emu.v2.decided_by = ev->kind;
@@ -511,6 +643,11 @@ uint32_t oc_emu_event(void *user, struct kgenome_emu *e, const struct kgenome_em
 		sc->emu.v2.handoff_from = ev->from_label;
 		sc->emu.v2.handoff_to = ev->to_label;
 	}
+	/* where the last layer began to run: the entry of a decrypt-in-place product (a decrypt case ends with no handover) */
+	if (ev->kind == KGENOME_EMU_EV_EXEC_WRITTEN_SAME_REGION && next != OC_EMU_CASE_UNPACK)
+		sc->emu.v2.exec_at = ev->at;
+	if (sc->obj.emu.dumps && (ev->kind == KGENOME_EMU_EV_HANDOFF || ev->kind == KGENOME_EMU_EV_EXEC_WRITTEN_SAME_REGION))
+		emu_dump_take(sc, e, ev->at, ev->insn);
 	if (ev->kind == KGENOME_EMU_EV_EXPORT_CALL && act == KGENOME_EMU_ACT_CAPTURE &&
 	    !oc_emu_export_take(sc, e, ev->buf, ev->len))
 		oc_scan_limit(sc);              /* the buffer could not be kept: said */
@@ -822,6 +959,119 @@ static int rb_exports(struct kof_scanner *sc, struct rb *r)
 	return 1;
 }
 
+/* A written range inside one an image child holds already (rb_alloc_images). */
+static int rb_skipped(const struct rb *r, uint64_t va, uint64_t len)
+{
+	uint32_t i;
+
+	for (i = 0; i < r->n_sk; i++)
+		if (va >= r->sk[i].dst && va + len <= r->sk[i].dst + r->sk[i].n)
+			return 1;
+	return 0;
+}
+
+/* One run of an allocation the run wrote (contiguous written ranges of one label) that starts with a PE or ELF header, made a child of its own.
+ * As the image a loader would have mapped when rb_handoff_image finds one at its start; else the run's bytes exactly as they are, a file the
+ * run dropped (KOF_EMU_RGN_FILE: the module hands it over as an UNPACK child, emu_harvest.h). The same bytes twice are one child. */
+/* A PE the run holds at `va` for `n` written bytes: is it laid out in MEMORY (a loader's image: every section at its VirtualAddress, so the run reaches
+ * the end of the last one) or a FILE (the run stops where the file does, before the sections' virtual ends)? A header with no section table, or a table
+ * past the first 0x400 bytes, reads as an image (what rb_handoff_image has always taken it for). */
+static int rb_pe_in_memory(struct kgenome_emu *e, uint64_t va, uint64_t n)
+{
+	uint8_t h[0x400];
+	uint64_t need = 0;
+	uint32_t lf, tab, i, ns;
+
+	if (!kgenome_emu_read(e, va, h, (unsigned)(n < sizeof h ? n : sizeof h)) || n < 0x40u)
+		return 1;
+	lf = kof_ld_le32(h + 0x3c);
+	if (lf > sizeof h - 0x18u || memcmp(h + lf, "PE\0\0", 4))
+		return 1;
+	ns = kof_ld_le16(h + lf + 6);
+	tab = lf + 24u + kof_ld_le16(h + lf + 20);
+	for (i = 0; i < ns && tab + 40u * (i + 1u) <= sizeof h; i++) {
+		const uint64_t end = (uint64_t)kof_ld_le32(h + tab + 40u * i + 12) + kof_ld_le32(h + tab + 40u * i + 16);
+
+		if (end > need)
+			need = end;
+	}
+	return n >= need;
+}
+
+static void rb_run_child(struct kof_scanner *sc, struct kgenome_emu *e, struct rb *r, uint64_t va, uint64_t end, uint64_t *copied, uint64_t *bytes)
+{
+	const uint32_t n0 = sc->emu.n_rgn;
+	uint64_t cp = 0, by = 0, n = end - va;
+	struct kof_emu_rgn *g;
+	uint8_t *buf;
+	uint32_t q;
+
+	uint8_t magic[2] = { 0, 0 };
+
+	(void)kgenome_emu_read(e, va, magic, 2u);
+	if ((magic[0] != 'M' || rb_pe_in_memory(e, va, n)) && rb_handoff_image(sc, e, 0, va, &cp, &by) && sc->emu.n_rgn > n0) {
+		g = &sc->emu.rgn[n0];
+	} else {
+		if (n > sc->ledger.obj_cap || n > 0xffffffffu || sc->emu.n_rgn >= KOF_EMU_RGN_MAX) {
+			oc_scan_capped(sc, KOF_BROKEN_LIMIT);
+			return;
+		}
+		buf = malloc((size_t)n);
+		if (!buf || !kgenome_emu_read(e, va, buf, (unsigned)n)) {
+			free(buf);
+			return;
+		}
+		g = &sc->emu.rgn[n0];
+		g->p = g->own = buf;
+		g->va = va;
+		g->n = n;
+		/* The first file is the object's UNPACK child; the module folds same-level children into one (oc_kid_key:
+		 * one child a parent), so every further one goes out as the host's own EMBEDDED child, one each. */
+		g->kind = KOF_EMU_RGN_FILE;
+		for (q = 0; q < n0; q++)
+			if (sc->emu.rgn[q].kind == KOF_EMU_RGN_FILE)
+				g->kind = KOF_EMU_RGN_HOSTFILE;
+		sc->emu.n_rgn++;
+		cp = by = n;
+	}
+	(void)rb_piece_add(&r->sk, &r->n_sk, &r->cap_sk, va, NULL, n);
+	for (q = 0; q < n0 && !(sc->emu.rgn[q].n == g->n && !memcmp(sc->emu.rgn[q].p, g->p, (size_t)g->n)); q++)
+		;
+	if (q < n0) {
+		free(g->own);
+		sc->emu.n_rgn = n0;                             /* the same bytes again */
+		return;
+	}
+	*copied += cp;
+	*bytes += by;
+}
+
+/* Each run of program-allocation memory the run wrote that begins with an executable header, a child (rb_run_child), and kept out of the parent's capture. */
+static void rb_alloc_images(struct kof_scanner *sc, struct kgenome_emu *e, struct rb *r, uint64_t *copied, uint64_t *bytes)
+{
+	uint64_t it = 0, va, len, run = 0, end = 0;
+	uint32_t label, run_label = 0;
+	const uint8_t *p;
+
+	while (kgenome_emu_next_wrange(e, &it, &va, &p, &len, &label)) {
+		if (run && va == end && label == run_label) {
+			end = va + len;                         /* the run goes on */
+			continue;
+		}
+		if (run)
+			rb_run_child(sc, e, r, run, end, copied, bytes);
+		run = 0;
+		if (label > sc->emu.v2.n_layout && !rb_skipped(r, va, len) && len >= 4u &&
+		    ((p[0] == 'M' && p[1] == 'Z') || !memcmp(p, "\177ELF", 4))) {
+			run = va;
+			run_label = label;
+			end = va + len;
+		}
+	}
+	if (run)
+		rb_run_child(sc, e, r, run, end, copied, bytes);
+}
+
 /*
  * Steps 1 and 2 of a capture: the parent's layout at the run's base (*L, *nl: memory range and file place of each
  * region) and every written range of the run placed by its label into r. The tables are charged (*table_bytes) and
@@ -877,7 +1127,7 @@ static int rb_collect(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, str
 		return 0;
 	/* each written range to its region (labels are the emulator's) */
 	while (kgenome_emu_next_wrange(e, &it, &va, &bytes, &len, &label))
-		if (!rb_place(r, L, nl, b.n, va, bytes, len, label))
+		if (!rb_skipped(r, va, len) && !rb_place(r, L, nl, b.n, va, bytes, len, label))
 			return 0;
 	*table_bytes += ((uint64_t)nl + 1u) * sizeof *L + ((uint64_t)nl + 1u) * sizeof(uint64_t) +
 			(uint64_t)r->cap_pc * sizeof *r->pc + (uint64_t)r->cap_xp * sizeof *r->xp +
@@ -907,6 +1157,8 @@ uint32_t oc_emu_rebuild(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, s
 	if (cas == OC_EMU_CASE_NONE)
 		return 0;
 	memset(&r, 0, sizeof r);
+	if (cas == OC_EMU_CASE_DECRYPT)
+		rb_alloc_images(sc, e, &r, &copied, &child_n);
 	/* 1. the parent's layout at the run's base; 2. each written range to its region */
 	if (!rb_collect(ctx, sc, e, base, &r, &L, &nl, &table_bytes))
 		goto fail;
@@ -920,6 +1172,8 @@ uint32_t oc_emu_rebuild(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, s
 		/* a PE handover into an allocation with no image there: the parent in FILE layout with that allocation's
 		 * written run one section, entry = the target (as an ELF's, C1a) */
 		r.entry_va = sc->emu.v2.handoff_at;
+	} else if (cas == OC_EMU_CASE_DECRYPT) {
+		r.entry_va = sc->emu.v2.exec_at;
 	}
 	/* the buffers EXPORT_CALL captured, each a section of its own (the case moved on after them: still evidence) */
 	if (!rb_exports(sc, &r))
@@ -938,8 +1192,8 @@ uint32_t oc_emu_rebuild(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, s
 		 * Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (unp DB s2 o only; kofexaminer o/obj01.bin). Fix: a PT_LOAD per allocation run (as rb_build_pe grows its header). */
 		child = rb_build_elf(sc, ctx, &r, b, &child_n, &copied);
 		/* the unpacker case: entry = the handover target (its link address) */
-		if (child && cas == OC_EMU_CASE_UNPACK && sc->emu.v2.handoff_at >= base) {
-			const uint64_t ent = sc->emu.v2.handoff_at - base;
+		if (child && r.entry_va >= base) {
+			const uint64_t ent = r.entry_va - base;
 
 			if (kof_elf(ctx)->elf_class == KGENOME_ELFCLASS_64)
 				rb_put64(child + 24, ent);
@@ -1066,6 +1320,32 @@ void kof_scan_emu_files_out(const struct kof_obj_ctx *ctx, struct kof_scanner *s
 		 * Fix: let the host producer adopt the buffer as oc_rebuild_take does (emu_adopt). */
 		sc->st.emu_rebuild_copied += sc->emu.rgn[i].n;
 		if (oc_rebuild_write_exact(ctx, sc->emu.rgn[i].p, sc->emu.rgn[i].n) && oc_rebuild_done(ctx))
+			sc->st.emu_rebuild_files++;
+		else
+			oc_scan_limit(sc);
+	}
+	/* The dumps of the layers (emu_dumps): one raw child each, EMBEDDED, every range at its guest address (kof_src_region.va). */
+	for (i = 0; i < sc->emu.v2.n_dump; i++) {
+		const struct oc_emu_dump *d = &sc->emu.v2.dump[i];
+		char lab[8] = { 'd', 'u', 'm', 'p', (char)('0' + (i / 10u) % 10u), (char)('0' + i % 10u), 0, 0 };
+		struct kof_rebuild_id_req id = { sizeof id, KOF_ENT_EMBEDDED, 0, 0, 0, { 0, 0 }, 0, 0, lab };
+		const struct oc_rebuild_req h = { &id, KOF_LEVEL_EMBEDDED, KOF_XF_EMULATED, 0, NULL };
+		uint32_t k;
+
+		if (!oc_rebuild_host(ctx, &h))
+			continue;
+		oc_rebuild_as(ctx, KOF_FMT_DECLARED_RAW, ctx->arch, 0);
+		if (!oc_pend_regions(sc, d->nrg)) {
+			oc_scan_limit(sc);
+			continue;
+		}
+		for (k = 0; k < d->nrg; k++)
+			sc->pend.rgn[k] = (struct kof_src_region){ d->rg[k].code ? KOF_SCAN_CODE : KOF_SCAN_DATA, d->rg[k].off, d->rg[k].len,
+								   d->rg[k].va };
+		sc->pend.n_rgn = d->nrg;
+		sc->pend.rgn_fmt = KOF_FMT_UNKNOWN;
+		sc->st.emu_rebuild_copied += d->n;
+		if (oc_rebuild_write_exact(ctx, d->p, d->n) && oc_rebuild_done(ctx))
 			sc->st.emu_rebuild_files++;
 		else
 			oc_scan_limit(sc);

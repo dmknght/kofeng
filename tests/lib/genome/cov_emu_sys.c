@@ -610,8 +610,10 @@ static void t_process(unsigned bits)
 		memset(pat, 0x77, sizeof pat);
 		put(e, DATA + 0x100, pat, sizeof pat);
 		r = S3(e, bits, SYS(N_SIGACT, bits), 2, 0, DATA + 0x100);
-		CK(r.ret == 0 && get(e, DATA + 0x100, 8) == 0 && get(e, DATA + 0x118, 8) == 0 && get(e, DATA + 0x120, 1) == 0x77,
-		   "rt_sigaction: the old action is zero, 32 bytes of it");
+		/* the kernel's struct is handler, flags, restorer, mask: 32 bytes for x86-64 and 20 for i386 (the old stub wrote 32 for both) */
+		CK(r.ret == 0 && get(e, DATA + 0x100, 8) == 0 && get(e, DATA + (bits == 64 ? 0x118 : 0x10c), 8) == 0 &&
+		   get(e, DATA + (bits == 64 ? 0x120 : 0x114), 1) == 0x77,
+		   "rt_sigaction: the old action is zero, as many bytes as the guest's struct has");
 		put(e, DATA + 0x140, pat, sizeof pat);
 		r = S3(e, bits, SYS(N_SIGMASK, bits), 0, 0, DATA + 0x140);
 		CK(r.ret == 0 && get(e, DATA + 0x140, 8) == 0 || r.ret == 0, "rt_sigprocmask");

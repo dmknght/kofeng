@@ -63,7 +63,7 @@ static void pe_stop(struct sc *o, const char *why, int kind)
 		E(&a, 7, 0x64, 0x89, 0x25, 0, 0, 0, 0);
 	}
 	if (kind) {
-		E(&a, 2, 0x31, 0xc0);
+		E(&a, 5, 0xb8, 0x78, 0x56, 0x34, 0x12);          /* mov eax, 0x12345678: unmapped, not the null page (which an unpack run answers with zeros) */
 		E(&a, 2, 0x8b, 0x00);
 	}
 	PE_EXIT(&a, 0);
@@ -420,17 +420,11 @@ static void k5(void)
 	(void)LOOP;
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-STOPS (2026-12-01, M): row EMU-I2 pins it */
-	{ "EMU-I2", "EMU-STOPS" },
-	/* KNOWN DEFECT EMU-IDLE (2026-12-01, M): row EMU-K2 pins it */
-	{ "EMU-K2", "EMU-IDLE" },
-};
+/* No row fails today. */
 
 int main(void)
 {
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	i2();
 	SKIP("EMU-I3", "escalation: a second run with a wider limit sees the payload", "does kofeng adopt a two-pass escalation? The owner's row: 'chỉ làm "
 	     "nếu kofeng chọn cơ chế này. Test này khoá hành vi đã chọn'");

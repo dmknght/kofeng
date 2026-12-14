@@ -362,6 +362,14 @@ static void e9(void)
 	PE_EXIT(&a, 1);
 	go(&p, 1, &a, 100000);
 	n = p.e ? kgenome_emu_syscall_log(p.e, log, 8) : 0u;
+	{       /* the log also holds the library calls (ids from 0x57494e00: ExitProcess below): only a number under them is a Linux syscall */
+		unsigned i, k = 0;
+
+		for (i = 0; i < n; i++)
+			if (log[i].nr < 0x57494e00u)
+				log[k++] = log[i];
+		n = k;
+	}
 	CKR(p.e && n == 0u, "a PE's syscall was answered as Linux syscall %llu (%u logged), stop %s", n ? (unsigned long long)log[0].nr : 0ull, n,
 	    p.e ? kgenome_emu_stop_name(p.stop) : "-");
 	CKR(p.e && p.stop != KGENOME_EMU_STOP_HANDOFF, "the NT syscall 0x3b ran as Linux execve (stop HANDOFF)");
@@ -399,23 +407,13 @@ static void e10(int c64)
 	ROW_END();
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-PROCFS (2026-12-01, M): row EMU-E6 pins it */
-	{ "EMU-E6", "EMU-PROCFS" },
-	/* KNOWN DEFECT EMU-NTSTUB (2026-12-01, M): row EMU-E7 pins it */
-	{ "EMU-E7", "EMU-NTSTUB" },
-	/* KNOWN DEFECT EMU-INT3 (2026-12-01, M): row EMU-E8 pins it */
-	{ "EMU-E8", "EMU-INT3" },
-	/* KNOWN DEFECT EMU-PESYS (2026-12-01, M): row EMU-E9 pins it */
-	{ "EMU-E9", "EMU-PESYS" },
-};
+/* No row fails today. */
 
 int main(void)
 {
 	int c64;
 
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	for (c64 = 0; c64 < 2; c64++) {
 		e1(c64);
 		e2(c64);

@@ -515,19 +515,74 @@ static void g9(int c64)
 	ROW_END();
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-LASTERR (2026-12-01, M): row EMU-G4 pins it */
-	{ "EMU-G4", "EMU-LASTERR" },
-	/* KNOWN DEFECT EMU-EFAULT (2026-12-01, M): row EMU-G9 pins it */
-	{ "EMU-G9", "EMU-EFAULT" },
-};
+/* ---- G10: RtlDecompressBuffer is the caller's to decode ---- */
+static struct { unsigned calls; uint32_t format; uint64_t src_n, dst_cap; int answer; } gdec;
+
+static uint32_t gdec_event(void *u, struct kgenome_emu *e, const struct kgenome_emu_event_info *ev)
+{
+	(void)u; (void)e; (void)ev;
+	return KGENOME_EMU_ACT_CONTINUE;
+}
+
+static int gdec_decomp(void *u, struct kgenome_emu *e, struct kgenome_emu_decomp_req *rq)
+{
+	static const uint8_t out[9] = { 'a', 'b', 'c', 'a', 'b', 'c', 'a', 'b', 'c' };
+
+	(void)u;
+	gdec.calls++;
+	gdec.format = rq->format;
+	gdec.src_n = rq->src_n;
+	gdec.dst_cap = rq->dst_cap;
+	if (gdec.answer == 1) {
+		(void)kgenome_emu_write(e, rq->dst, out, sizeof out);
+		rq->produced = sizeof out;
+	}
+	return gdec.answer;
+}
+
+static void gdec_one(int c64, int answer, uint64_t status, int want_final)
+{
+	struct as a;
+	struct prun p;
+	enum { IN = 1 };
+	const struct arg c[6] = { AV(2), AV(D(32)), AV(16), AL(IN), AV(8), AV(D(64)) };
+	const struct kgenome_emu_events ev = { gdec_event, gdec_decomp, NULL, NULL, 0, 0 };
+
+	memset(&gdec, 0, sizeof gdec);
+	gdec.answer = answer;
+	adv_events = &ev;
+	as_init(&a, 0x400, EIB + PE_TEXT_RVA);
+	api_call(&a, c64, "RtlDecompressBuffer", 6, c);
+	ST_REG(&a, c64, 0, D(0));
+	PE_EXIT(&a, c64);
+	L(&a, IN); bytes(&a, "stream");
+	go(&p, c64, &a, 200000);
+	adv_events = NULL;
+	CKR(gdec.calls == 1u && gdec.format == 2u && gdec.src_n == 8u && gdec.dst_cap == 16u, "%s the caller was asked %u time(s): format %u, %llu in, %llu out", mname(c64),
+	    gdec.calls, gdec.format, (unsigned long long)gdec.src_n, (unsigned long long)gdec.dst_cap);
+	CKR(p.e && (uint32_t)rd32(p.e, D(0)) == (uint32_t)status, "%s status %#x (want %#llx)", mname(c64), p.e ? rd32(p.e, D(0)) : 0u, (unsigned long long)status);
+	CKR(p.e && (rd32(p.e, D(64)) == 9u) == want_final, "%s FinalUncompressedSize %u", mname(c64), p.e ? rd32(p.e, D(64)) : 0u);
+	CKR(!want_final || (p.e && rd32(p.e, D(32)) == 0x61636261u), "%s the output is in the guest", mname(c64));
+	pe_free(&p);
+	as_free(&a);
+}
+
+static void gdec_row(int c64)
+{
+	ROW_BEGIN("EMU-G10", "RtlDecompressBuffer is answered by the caller's decoder: its bytes, the final size and the status; no decoder or a bad stream is an NTSTATUS");
+	gdec_one(c64, 1, 0, 1);
+	gdec_one(c64, 0, 0xc000025full, 0);
+	gdec_one(c64, -1, 0xc0000242ull, 0);
+	ROW_END();
+}
+
+/* No row fails today. */
 
 int main(void)
 {
 	int c64;
 
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	for (c64 = 0; c64 < 2; c64++) {
 		g1(c64);
 		g2(c64);
@@ -537,6 +592,7 @@ int main(void)
 		g6(c64);
 		g8(c64);
 		g9(c64);
+		gdec_row(c64);
 	}
 	return adv_summary("emu_adv_api");
 }

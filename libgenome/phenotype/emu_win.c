@@ -148,6 +148,7 @@ static const struct {
 	{ KGENOME_EMU_WIN_MOD_NTDLL, "NtProtectVirtualMemory",   5 },
 	{ KGENOME_EMU_WIN_MOD_NTDLL, "NtAllocateVirtualMemory",  6 },
 	{ KGENOME_EMU_WIN_MOD_NTDLL, "RtlGetVersion",            1 },
+	{ KGENOME_EMU_WIN_MOD_NTDLL, "RtlDecompressBuffer",      6 },
 	{ KGENOME_EMU_WIN_MOD_NTDLL, "LdrLoadDll",               4 },
 	{ KGENOME_EMU_WIN_MOD_NTDLL, "LdrGetProcedureAddress",   4 },
 	{ KGENOME_EMU_WIN_MOD_K32, "InitializeCriticalSectionAndSpinCount", 2 },
@@ -1054,19 +1055,22 @@ uint64_t kgenome_emu_win_alloc32(struct kgenome_emu *e, uint64_t want, unsigned 
  * Windows draws that this does not (guard pages, write-combine, no-cache) are
  * about caching and faulting behaviour rather than about what the memory is.
  */
+enum win_page { WIN_NOACCESS = 0x01, WIN_READONLY = 0x02, WIN_READWRITE = 0x04, WIN_WRITECOPY = 0x08, WIN_EXECUTE = 0x10,
+		WIN_EXECUTE_READ = 0x20, WIN_EXECUTE_READWRITE = 0x40, WIN_EXECUTE_WRITECOPY = 0x80 };
+
 unsigned kgenome_emu_win_prot(uint64_t p)
 {
 	unsigned r = 0;
 
 	switch (p & 0xffu) {
-	case 0x01: r = 0; break;                                  /* NOACCESS */
-	case 0x02: r = KGENOME_EMU_R; break;                          /* READONLY */
-	case 0x04: r = KGENOME_EMU_R | KGENOME_EMU_W; break;              /* READWRITE */
-	case 0x08: r = KGENOME_EMU_R | KGENOME_EMU_W; break;              /* WRITECOPY */
-	case 0x10: r = KGENOME_EMU_X; break;                          /* EXECUTE */
-	case 0x20: r = KGENOME_EMU_R | KGENOME_EMU_X; break;              /* E_READ */
-	case 0x40: r = KGENOME_EMU_R | KGENOME_EMU_W | KGENOME_EMU_X; break;  /* E_RW */
-	case 0x80: r = KGENOME_EMU_R | KGENOME_EMU_W | KGENOME_EMU_X; break;  /* E_WC */
+	case WIN_NOACCESS: r = 0; break;                                  /* NOACCESS */
+	case WIN_READONLY: r = KGENOME_EMU_R; break;                          /* READONLY */
+	case WIN_READWRITE: r = KGENOME_EMU_R | KGENOME_EMU_W; break;              /* READWRITE */
+	case WIN_WRITECOPY: r = KGENOME_EMU_R | KGENOME_EMU_W; break;              /* WRITECOPY */
+	case WIN_EXECUTE: r = KGENOME_EMU_X; break;                          /* EXECUTE */
+	case WIN_EXECUTE_READ: r = KGENOME_EMU_R | KGENOME_EMU_X; break;              /* E_READ */
+	case WIN_EXECUTE_READWRITE: r = KGENOME_EMU_R | KGENOME_EMU_W | KGENOME_EMU_X; break;  /* E_RW */
+	case WIN_EXECUTE_WRITECOPY: r = KGENOME_EMU_R | KGENOME_EMU_W | KGENOME_EMU_X; break;  /* E_WC */
 	default:   r = KGENOME_EMU_R | KGENOME_EMU_W; break;
 	}
 	return r;

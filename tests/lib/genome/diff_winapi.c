@@ -332,6 +332,7 @@ static const struct doc DOC[] = {
 	{ "NtProtectVirtualMemory", 5, K_VAL, 0x0, "STATUS_SUCCESS" },
 	{ "NtAllocateVirtualMemory", 6, K_VAL, 0xc0000017, "STATUS_NO_MEMORY for a request the arena cannot place" },
 	{ "RtlGetVersion", 1, K_VAL, 0xc000000d, "STATUS_INVALID_PARAMETER for a NULL structure" },
+	{ "RtlDecompressBuffer", 6, K_VAL, 0x0, "no caller decoding: 0 (as a name with no behaviour); with one, its answer, STATUS_UNSUPPORTED_COMPRESSION or STATUS_BAD_COMPRESSION_BUFFER (emu_adv_api EMU-G10)" },
 	{ "LdrLoadDll", 4, K_VAL, 0xc0000135, "STATUS_DLL_NOT_FOUND for a name that does not resolve to a library" },
 	{ "LdrGetProcedureAddress", 4, K_VAL, 0xc0000139, "STATUS_ENTRYPOINT_NOT_FOUND for an unresolvable name" },
 	{ "InitializeCriticalSectionAndSpinCount", 2, K_VAL, 0x1, "TRUE" },

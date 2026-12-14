@@ -5,6 +5,8 @@
 #define _POSIX_C_SOURCE 199309L
 
 #include "emu_private.h"
+#include "emu_win_private.h"
+#include "emu_sig_private.h"
 
 
 static uint32_t page_hash(uint64_t pn)
@@ -283,6 +285,39 @@ static struct kgenome_emu_page *vma_commit(struct kgenome_emu *e, uint64_t base)
 }
 
 /*
+ * mprotect / VirtualProtect: the permission of a range changes at once, for the pages that exist and for the ones
+ * that do not yet.
+ *
+ * A mapping not yet committed is a record (vma), and a page is made from the LATEST record that covers it, so the
+ * range is recorded again, clipped to each earlier record it overlaps and carrying that record's file offset, with
+ * the new permission. The pages already made take it directly; the table is walked once, not the range, so a
+ * reservation of any length costs the same. The fetch memo is dropped: the page it names may have lost X.
+ */
+int kgenome_emu_mem_protect(struct kgenome_emu *e, uint64_t va, uint64_t len, unsigned prot)
+{
+	uint64_t lo = va & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
+	uint64_t hi = (va + len + KGENOME_EMU_PAGE - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
+	uint32_t k, n0 = e->n_vma, i;
+	int ok = 1;
+
+	if (hi <= lo)
+		return 1;
+	for (k = 0; k < n0; k++) {
+		struct vma v = e->vma[k];
+		uint64_t s = v.base > lo ? v.base : lo;
+		uint64_t t = v.base + v.len < hi ? v.base + v.len : hi;
+
+		if (!v.dead && s < t)
+			ok &= kgenome_emu_vma_add(e, s, t - s, v.off + (s - v.base), prot, v.backed);
+	}
+	for (i = 0; i <= e->tab_mask; i++)
+		if (e->tab[i].va && e->tab[i].va >= lo && e->tab[i].va < hi)
+			e->tab[i].prot = prot;
+	e->fetch_page = ~(uint64_t)0;
+	return ok;
+}
+
+/*
  * page_find with a one-entry memo of the last non-NULL result.
  *
  * mem_rd/mem_wr resolve one byte at a time, and consecutive bytes share a page
@@ -372,11 +407,11 @@ int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n
 	 * Only the first page, and only where the guest mapped nothing: a guest
 	 * that genuinely mapped page zero is reading its own memory.
 	 */
-	/* KNOWN DEFECT EMU-NULLREAD (2026-12-01, M) [sev L]: kgenome_emu_mem_rd answers a read of the unmapped null page with zeros (null_reads counted) instead of a fault.
-	 * Trigger: mov eax, [0]. Effect: stop exit, the run goes on with 0 where a real process takes an access violation / SIGSEGV.
-	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B7. Fix: fault the read and let the dispatcher deliver it; keep null_reads as the count of such faults */
-	if (va < KGENOME_EMU_PAGE && (uint64_t)n <= KGENOME_EMU_PAGE - va &&
-	    !kgenome_emu_page_lookup(e, va)) {
+	/* Only a machine made with cfg.null_read_zero (the unpack and diagnose runs) answers zeros; any other faults, as a process does. A guest that armed a
+	 * handler gets the fault in every machine (kgenome_emu_win_exc_armed). Row EMU-B7 pins both halves. */
+	if (e->null_zero && va < KGENOME_EMU_PAGE && (uint64_t)n <= KGENOME_EMU_PAGE - va &&
+	    !kgenome_emu_page_lookup(e, va) && !kgenome_emu_win_exc_armed(e) &&
+	    !kgenome_emu_sig_armed(e, KGENOME_EMU_SIGSEGV)) {
 		e->null_reads++;
 		memset(d, 0, n);
 		return 1;
@@ -421,10 +456,64 @@ int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n
 	return 1;
 }
 
-/* KNOWN DEFECT EMU-MEMPERM (2026-12-01, M) [sev M]: kgenome_emu_mem_wr checks no page protection and writes byte by byte: a write to an R or RX page succeeds, and one across into an unmapped page writes its first bytes before it faults.
- * Trigger: a 4-byte store across a page end into an unmapped / read-only page; a store into an RX page; mprotect RWX then exec. Effect: stop exit instead of FAULT, the first page changed (44 33), 0xcc written over 0xbb.
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c rows EMU-B1, EMU-B2. Fix: check every page of [va, va+n) for presence and write permission before the first byte is stored */
+/*
+ * A STORE IS ALL OR NOTHING.
+ *
+ * Every page of [va, va+n) must be there, writable and the guest's own before the first byte is stored: a store
+ * across a page end into an unmapped or read-only page faults and leaves the first page as it was (the machine
+ * stops with that page half written otherwise, and a handler that retries sees a value nobody stored). The fault
+ * names the first byte that cannot be written, which is what the hardware reports. `need` is the permission the
+ * writer must have: W for the guest, nothing for the host (the loader writes a header, a slot, a patched byte into
+ * pages the guest itself may not write).
+ */
+static int mem_wr_ok(struct kgenome_emu *e, uint64_t va, unsigned n, unsigned need)
+{
+	uint64_t at = va, end = va + n;
+
+	while (at < end) {
+		struct kgenome_emu_page *p = kgenome_emu_page_lookup(e, at);
+
+		if (!p || (p->prot & need) != need || (p->shared && !kgenome_emu_page_own(e, p))) {
+			e->fault_va = at;
+			memcpy(e->fault_kind, "write", 6);
+			return 0;
+		}
+		at = (at | (KGENOME_EMU_PAGE - 1u)) + 1u;
+	}
+	return 1;
+}
+
+/*
+ * A copy the guest asked the system to make (RtlMoveMemory, WriteProcessMemory, process_vm_writev), inside its own process: the bytes are
+ * read, then written as the system writes them - no permission asked of the destination page (the kernel writes a read-only page of its
+ * own process), the pages marked as the guest's writes (the written set, the hop). Backwards when the ranges overlap upward, like memmove.
+ * Stops at the first byte that cannot be read or written and says how many were copied. The bound is the memory the run holds: an
+ * unmapped page ends it.
+ */
+uint64_t kgenome_emu_mem_copy(struct kgenome_emu *e, uint64_t dst, uint64_t src, uint64_t n)
+{
+	enum { COPY_CHUNK = 4096 };
+	uint8_t buf[COPY_CHUNK];
+	const int back = dst > src && dst - src < n;
+	uint64_t done = 0;
+
+	while (done < n) {
+		const unsigned m = (unsigned)(n - done < COPY_CHUNK ? n - done : COPY_CHUNK);
+		const uint64_t off = back ? n - done - m : done;
+
+		if (!kgenome_emu_mem_rd(e, src + off, buf, m) || !kgenome_emu_mem_wr_as(e, dst + off, buf, m, 0u))
+			break;
+		done += m;
+	}
+	return done;
+}
+
 int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n)
+{
+	return kgenome_emu_mem_wr_as(e, va, src, n, KGENOME_EMU_W);
+}
+
+int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need)
 {
 	const uint8_t *s = src;
 	unsigned i;
@@ -433,6 +522,8 @@ int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsi
 		guard_note(e, va);
 	if (e->lc.tb)
 		kgenome_emu_libcmp_mem(e, va, n, 1);
+	if (!mem_wr_ok(e, va, n, need))
+		return 0;
 
 	for (i = 0; i < n; i++) {
 		struct kgenome_emu_page *p = kgenome_emu_page_lookup(e, va + i);

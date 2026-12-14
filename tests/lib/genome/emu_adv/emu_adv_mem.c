@@ -182,7 +182,7 @@ static void w2x(int c64, int how, int stop_on, const char *row, const char *what
 		if (c64) {
 			E(&a, 2, 0x89, 0xc7);                   /* mov edi, eax */
 			MOV_R32(&a, 6, (uint32_t)R_DATA + 0x100u); MOV_R32(&a, 2, 1);
-			E(&a, 6, 0x41, 0xba); as_u32(&a, (uint32_t)R_DATA + 0x100u + 2u * ps);
+			E(&a, 2, 0x41, 0xba); as_u32(&a, (uint32_t)R_DATA + 0x100u + 2u * ps);
 			E(&a, 6, 0x41, 0xb8, 1, 0, 0, 0);
 			E(&a, 3, 0x45, 0x31, 0xc9);
 			MOV_R32(&a, 0, 311);
@@ -533,27 +533,13 @@ static void b8(int c64)
 	ROW_END();
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-MEMPERM (2026-12-01, M): row EMU-B1 pins it */
-	{ "EMU-B1", "EMU-MEMPERM" },
-	/* KNOWN DEFECT EMU-MEMPERM (2026-12-01, M): row EMU-B2 pins it */
-	{ "EMU-B2", "EMU-MEMPERM" },
-	/* KNOWN DEFECT EMU-WRHOP (2026-12-01, M): row EMU-B3 pins it */
-	{ "EMU-B3", "EMU-WRHOP" },
-	/* KNOWN DEFECT EMU-APIWRITE (2026-12-01, M): row EMU-B4 pins it */
-	{ "EMU-B4", "EMU-APIWRITE" },
-	/* KNOWN DEFECT EMU-MMAP (2026-12-01, M): row EMU-B5 pins it */
-	{ "EMU-B5", "EMU-MMAP" },
-	/* KNOWN DEFECT EMU-NULLREAD (2026-12-01, M): row EMU-B7 pins it */
-	{ "EMU-B7", "EMU-NULLREAD" },
-};
+/* No row fails today. */
 
 int main(void)
 {
 	int c64;
 
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	for (c64 = 0; c64 < 2; c64++) {
 		b1(c64);
 		b2(c64);

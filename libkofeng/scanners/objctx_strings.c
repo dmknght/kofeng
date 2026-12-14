@@ -326,6 +326,9 @@ static int rd_item(void *user, uint64_t off, uint64_t len, unsigned enc)
  * When testing extraction from memory, count referenced values and
  * printable runs separately. An unused copy can match a byte pattern
  * without ever being read by the program. */
+/* KNOWN DEFECT RAWDUMP-STRING-TIERS (2026-12-14, R) [sev M]: the strings declared here are only those a decoded instruction names (the walk's places), and nothing tells the verdict how strong a string is: a string the guest was seen to read, one only referenced by code the walk inferred, and an unused printable run are not told apart.
+ * Trigger: a dump whose walk started from a guess (RAWDUMP-WALK-SEED) or whose addresses do not resolve (RAWDUMP-ADDR-IDENTITY). Effect: strings are missed (no place) or invented (places from junk blocks), and either looks like an ordinary string to the pattern tables.
+ * Reproducer: none yet. Fix: three declared tiers (OBSERVED, REFERENCED, PRINTABLE_RUN) carried to the matcher; count them separately in any test (owner decides whether the verdict weighs them). */
 static void strs_datum(struct strs_rd *r, struct oc_pl *e, uint64_t limit)
 {
 	struct kgenome_dk_req rq;

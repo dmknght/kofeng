@@ -60,7 +60,7 @@ int main(void)
 	/*
 	 *   mmap(NULL, 0x1000, PROT_READ|PROT_WRITE, MAP_PRIVATE, 3, SELF_OFF)
 	 *   decrypt N bytes in place, xor KEY
-	 *   mprotect(base, 0x1000, PROT_READ|PROT_EXEC)
+	 *   mprotect(base, 0x1000, PROT_READ|PROT_WRITE|PROT_EXEC)
 	 *   overwrite those N bytes with 0xCC
 	 *   exit(0)
 	 */
@@ -86,7 +86,7 @@ int main(void)
 
 		0x48,0x89,0xDF,                          /* mov  rdi, rbx      */
 		0x48,0xC7,0xC6, 0x00,0x10,0x00,0x00,     /* mov  rsi, 0x1000   */
-		0x48,0xC7,0xC2, 0x05,0x00,0x00,0x00,     /* mov  rdx, 5        */
+		0x48,0xC7,0xC2, 0x07,0x00,0x00,0x00,     /* mov  rdx, 7        */
 		0x48,0xC7,0xC0, 0x0A,0x00,0x00,0x00,     /* mov  rax, 10       */
 		0x0F,0x05,                               /* syscall            */
 

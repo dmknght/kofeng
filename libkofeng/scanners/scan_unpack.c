@@ -219,6 +219,7 @@ static int open_gate(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		else
 			sc->obj.emu.stance = default_ok ? KOF_EMU_STANCE_GUESS
 						    : KOF_EMU_STANCE_NOBODY;
+		sc->obj.emu.dumps = opt->emu_dumps != 0;
 	}
 
 	/*

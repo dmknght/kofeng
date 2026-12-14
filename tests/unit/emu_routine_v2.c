@@ -161,6 +161,7 @@ static int on_obj(const char *name, const void *b, uint64_t n, const struct kof_
 }
 
 static struct kof_stats st;
+static uint32_t opt_dumps;      /* kof_scan_option.emu_dumps for the next scan */
 static double secs;
 
 static void scan(kof_engine *eng, const uint8_t *f, uint32_t n, struct got *g)
@@ -175,6 +176,7 @@ static void scan(kof_engine *eng, const uint8_t *f, uint32_t n, struct got *g)
 		return;
 	memset(&o, 0, sizeof o);
 	o.emu_use = KOF_EMU_ONLY;
+	o.emu_dumps = opt_dumps;
 	o.heur_level = KOF_HEUR_LEVEL_MAX;
 	o.reader = 1;
 	clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -286,6 +288,23 @@ static void c2_layers(kof_engine *eng)
 	CK(g.n && extra(&g.k[0], 0, NULL, NULL, NULL) == 0);
 	CK(st.emu_rebuild_bytes == sizeof f && st.emu_rebuild_copied == st.emu_rebuild_bytes);
 	got_free(&g);
+
+	/* emu_dumps: a snapshot at each layer that begins to run, beside the same product; the decoded marker is in the product and in the last
+	 * snapshot only: the earlier layers' own states have it still encoded */
+	opt_dumps = 1;
+	scan(eng, f, sizeof f, &g);
+	opt_dumps = 0;
+	printf("  C2 layers with dumps: kids=%d\n", g.n);
+	CK(g.n >= 3);
+	if (g.n >= 3) {
+		int i, with = 0;
+
+		for (i = 0; i < g.n; i++) {
+			with += count(g.k[i].b, g.k[i].n, marker, sizeof marker - 1u) == 1;
+		}
+		CK(with == 2 && count(g.k[1].b, g.k[1].n, marker, sizeof marker - 1u) == 0);   /* the product and the last layer's state; the first layer's state still has it encoded */
+	}
+	got_free(&g);
 }
 
 /* ---- C1a: handover into an allocation with no header ---- */
@@ -314,6 +333,51 @@ static void c1a_alloc(kof_engine *eng)
 		CK(count(g.k[0].b, g.k[0].n, "\x7f" "ELF", 4) == 1);
 		CK(extra(&g.k[0], 0, &ad, &off, &sz) == 1 && ad == MAPA && sz == 32 && !memcmp(g.k[0].b + off, pay, 32));
 		CK(ld64(g.k[0].b + 24) == MAPA);                                         /* entry = the target */
+	}
+	got_free(&g);
+}
+
+/* ---- CD: a string the guest BUILDS one byte at a time is in the dump once, whole ---- */
+static void cd_built_string(kof_engine *eng)
+{
+	static uint8_t f[0x400];
+	static const char built[] = "KOF-BUILT-BYTE-BY-BYTE";
+	struct asm_ a = { f, CODE };
+	struct got g;
+	uint32_t i;
+
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	mmap_fixed(&a, MAPA, 0x1000);
+	mov_rdi(&a, MAPA + 0x40u);
+	for (i = 0; i + 1u < sizeof built; i++)
+		B(&a, 4, 0xc6, 0x47, (int)i, built[i]);                    /* mov byte [rdi+i], imm8 */
+	copy_to(&a, 0x300, MAPA, 9);
+	mov_rax(&a, MAPA);
+	B(&a, 2, 0xff, 0xe0);
+	memcpy(f + 0x300, "\xb8\x3c\x00\x00\x00\x31\xff\x0f\x05", 9);
+	scan(eng, f, sizeof f, &g);
+	printf("  CD built string: kids=%d\n", g.n);
+	CK(g.n == 1 && g.k[0].level == KOF_LEVEL_UNPACK);
+	if (g.n == 1)
+		CK(count(g.k[0].b, g.k[0].n, built, sizeof built - 1u) == 1);   /* the final value, once; a prefix is not a second copy */
+	got_free(&g);
+
+	/* emu_dumps: the same run also delivers the memory it had written when the layer began, as a raw child of its own */
+	opt_dumps = 1;
+	scan(eng, f, sizeof f, &g);
+	opt_dumps = 0;
+	printf("  CD dumps: kids=%d\n", g.n);
+	CK(g.n == 2);
+	if (g.n == 2) {
+		int i, dumps = 0;
+
+		for (i = 0; i < g.n; i++)
+			if (strstr(g.k[i].name, "dump00")) {
+				dumps++;
+				CK(count(g.k[i].b, g.k[i].n, built, sizeof built - 1u) == 1);
+			}
+		CK(dumps == 1);
 	}
 	got_free(&g);
 }
@@ -372,7 +436,7 @@ static uint32_t pe_build(uint8_t *f, const uint8_t *code, uint32_t cn)
 	put32(f + 0x58 + 92, 16);
 	memcpy(f + 0x138, ".text", 5);
 	put32(f + 0x138 + 8, 0x1000); put32(f + 0x138 + 12, 0x1000); put32(f + 0x138 + 16, 0x400); put32(f + 0x138 + 20, 0x200);
-	put32(f + 0x138 + 36, 0x60000020u);
+	put32(f + 0x138 + 36, 0xe0000020u);
 	memcpy(f + 0x160, ".bss", 4);
 	put32(f + 0x160 + 8, 0x2000); put32(f + 0x160 + 12, 0x3000); put32(f + 0x160 + 36, 0xe00000a0u);
 	memcpy(f + 0x200, code, cn);
@@ -864,6 +928,7 @@ int main(int argc, char **argv)
 	}
 	c2_layers(eng);
 	c1a_alloc(eng);
+	cd_built_string(eng);
 	c1b_image(eng);
 	c1c_pe(eng);
 	c1o_pe_over_cap(eng);

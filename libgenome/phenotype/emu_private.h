@@ -196,7 +196,7 @@ struct kgenome_emu_page {
 	 * tail is where the waste is.
 	 */
 	uint16_t wr_hi;
-	int      snapped;             /* and it has since been executed and taken */
+	int      snapped, hopped;     /* and it has since been executed and taken; and entered once as a hop (emu_run_private.h) */
 	/* `data` belongs to the emulator this one was forked from - see
 	 * kgenome_emu_fork. Copied on the first store, never freed here. */
 	int      shared;
@@ -656,14 +656,14 @@ struct kgenome_emu {
 	uint32_t exc_seh_depth;    /* how far down the chain this walk has gone */
 	uint64_t exc_base;         /* the scratch region, mapped on first use */
 	uint64_t idle_max;     /* the longest the run went without a new page */
-	uint32_t null_reads;   /* fields read off a null pointer */
+	uint32_t null_reads, null_zero, exc_probing;   /* fields read off a null pointer; cfg.null_read_zero; inside the armed question (it reads guest memory, which asks again) */
 	uint32_t exc_unhandled; /* raises nobody took, and we carried on */
 	uint32_t exc_code;     /* what to put in the record; 0 = a fault */
 	uint32_t exc_flags;    /* ExceptionFlags and the parameters, for a code a guest raised itself */
 	uint32_t exc_np;
 	uint64_t exc_info[15];
 	uint64_t exc_rip;      /* the guest address to blame; 0 = e->rip */
-	uint32_t exc_raised, exc_taken;   /* faults offered, and faults handled */
+	uint32_t exc_raised, exc_taken, exc_again, exc_loop, step; uint64_t exc_sig; struct kgenome_emu_sig *sig;   /* faults offered and handled; the same fault again (win_exc_repeats), and the flag that says the run ended on it */
 	uint64_t win_tls[64];
 	uint32_t win_tls_next;
 	uint64_t win_top_filter;
@@ -754,7 +754,7 @@ struct kgenome_emu {
 
 	/* The one open file an emulated process has: itself. */
 	const uint8_t *self;
-	uint64_t       self_n, self_pos;
+	uint64_t       self_n, self_pos, proc_pos;   /* proc_pos: the position in a served /proc file + 1; 0 = none open (emu_sys_proc.c) */
 
 	/* Payload images caught at the mprotect that made them executable. */
 	/* `lay`: a forced run's regions and events, NULL when off (emu_layer.c). */
@@ -828,10 +828,11 @@ struct kgenome_emu_page *kgenome_emu_page_add_zero(struct kgenome_emu *e, uint64
 int kgenome_emu_vma_add(struct kgenome_emu *e, uint64_t base, uint64_t len,
 		uint64_t off, unsigned prot, int backed);
 int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n);
-
 int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n);
-uint64_t kgenome_emu_now_ms(void);
-void kgenome_emu_hop_bounds(struct kgenome_emu *e);
+uint64_t kgenome_emu_mem_copy(struct kgenome_emu *e, uint64_t dst, uint64_t src, uint64_t n);   /* guest to guest, overlap-safe: bytes copied */
+int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need);   /* `need`: the permissions the writer must hold (host: 0) */
+int kgenome_emu_mem_protect(struct kgenome_emu *e, uint64_t va, uint64_t len, unsigned prot);   /* mprotect / VirtualProtect */
+uint64_t kgenome_emu_now_ms(void); void kgenome_emu_hop_bounds(struct kgenome_emu *e);
 void kgenome_emu_snap_take(struct kgenome_emu *e, uint64_t va, uint64_t len);   /* lay_*: emu_layer.c */
 void kgenome_emu_written_span(struct kgenome_emu *e, uint64_t va, int skip_snapped, uint64_t *lo, uint64_t *hi);
 void kgenome_emu_lay_wr(struct kgenome_emu *e, uint64_t va);

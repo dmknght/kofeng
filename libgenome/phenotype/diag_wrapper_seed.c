@@ -616,5 +616,8 @@ void kgenome_diag_wrapper_seed(struct kgenome_diag_wrapper_seed_req *x)
 	}
 	if (x->pe)
 		seeds_pe(x->c, x->pe, x->cs, x->seg, x->n_seg, x->sd);
+	/* KNOWN DEFECT RAWDUMP-WALK-SEED (2026-12-14, M) [sev M]: a payload with no format is walked from byte 0 over the whole buffer (kgenome_fntab_code_extents ignores the declared CODE/DATA regions); nothing says that this start is a guess.
+	 * Trigger: a headerless x86-64 buffer with data before its code. Effect: measured 2026-12-14 on 0x40 bytes of ASCII text then 21 bytes of code at 0x40: 4 blocks (88 bytes), none of them the real code; with entry_off = 0x40 the walk gives the 2 right blocks. The junk blocks feed the string observer and the function table, unsaid.
+	 * Reproducer: kgenome_diag_walk_ensure on a KGENOME_FMT_NONE obj (the experiment is not in the tree). Fix: a seed list with provenance (observed / declared / inferred), extents from the declared CODE regions, and a status that says "started from a guess". Entry done 2026-12-15: an emulator-made raw child carries the guest's last exec address as obj->entry_off, read by the seed below; extents and provenance are still open. */
 	seed_add(x->sd, obj->entry_off < (uint64_t)-2 ? obj->entry_off : x->pe ? KGENOME_BROKEN : 0u, KGENOME_FN_S_ENTRY);     /* (a payload: its first byte) */
 }

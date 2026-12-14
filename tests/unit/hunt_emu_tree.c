@@ -380,13 +380,14 @@ int main(void)
 	CK(big.seen.limit == 1);
 	free(large);
 
-	/* 4. The host's allowance. 1 Mi is under every floor: the first runs of the tree still
-	 * get theirs (five, the root's and four children's), the rest are refused and said. */
+	/* 4. The host's allowance is a HARD bound (EMU-I1, 2026-12-14: five floors under a 5 Mi bound spent 83886080 instructions): the first run gets
+	 * all of it, the tree spends no more, the rest are refused and said. The floors protect the default allowance only. */
 	scan(eng, z, n, 1u << 20, &host);
 	printf("  zip of 100, host allowance 1 Mi: %llu run(s), %llu instructions, %llu denied\n",
 	       (unsigned long long)host.st.heur_emu, (unsigned long long)host.st.emu_insn,
 	       (unsigned long long)host.st.emu_budget_denied);
-	CK(host.st.heur_emu == 5);
+	CK(host.st.heur_emu == 1);
+	CK(host.st.emu_insn <= (1u << 20));
 	CK(host.st.emu_budget_denied >= 95);
 	CK(host.seen.limit >= 95);
 	free(z);

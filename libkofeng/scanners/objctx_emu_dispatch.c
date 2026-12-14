@@ -14,14 +14,17 @@
  *   EXEC_WRITTEN_SAME_REGION   DECRYPT, CONTINUE       DECRYPT, CONTINUE       UNPACK, CONTINUE (1)
  *   EXPORT_CALL, from written  DECRYPT, CAPTURE (2)    DECRYPT, CAPTURE (2)    UNPACK, CONTINUE (1)
  *   EXPORT_CALL, not written   NONE, CONTINUE          DECRYPT, CONTINUE       UNPACK, CONTINUE
- *   RUN_END                    NONE, CONTINUE (3)      DECRYPT, CAPTURE (4)    UNPACK, CONTINUE (5)
+ *   RUN_END, wrote an image    DECRYPT, CAPTURE (3)    DECRYPT, CAPTURE (4)    UNPACK, CONTINUE (5)
+ *   RUN_END, wrote no image    NONE, CONTINUE (3)      DECRYPT, CAPTURE (4)    UNPACK, CONTINUE (5)
  *   anything else              (case), CONTINUE
  *
  *   (1) the unpacker was captured at its first handover and the run stopped there; an event after it can only be
  *       a caller that let the run go on, and it changes nothing (open question 1, default: the FIRST handover).
  *   (2) the buffer, once, at the call (it may be wiped after: design 3, R2); a call from written code means a layer
  *       has run, so the case is at least DECRYPT.
- *   (3) no layer, no handover: no child, and the stop reason is what is said.
+ *   (3) no layer, no handover: the run is a DECRYPT when it wrote an executable image into a program allocation (a dropper that decodes a payload into
+ *       the heap and never runs it: the image is the artifact, decided 2026-12-14, rows EMU-J4, EMU-J5); else no child, and the
+ *       stop reason is what is said. `from_written` of a RUN_END is that fact, computed by the host from the run's written ranges.
  *   (4) the end state of the written regions, captured by the engine after the run (oc_emu_rebuild).
  *   (5) captured at the handover already.
  */
@@ -51,7 +54,9 @@ uint32_t oc_emu_dispatch(uint32_t event, int from_written, uint32_t cur, uint32_
 		}
 		break;
 	case KGENOME_EMU_EV_RUN_END:
-		if (cur == OC_EMU_CASE_DECRYPT)
+		if (cur == OC_EMU_CASE_NONE && from_written)
+			n = OC_EMU_CASE_DECRYPT;
+		if (n == OC_EMU_CASE_DECRYPT)
 			act = KGENOME_EMU_ACT_CAPTURE;
 		break;
 	default:

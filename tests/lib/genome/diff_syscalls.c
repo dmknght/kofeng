@@ -156,6 +156,7 @@ static const struct row SYS64[] = {
 	{ 12, "brk", 0, 0, "0: the interpreter keeps no program break" },
 	{ 13, "rt_sigaction", 0, 0, "0: accepted, the old action is zero" },
 	{ 14, "rt_sigprocmask", 0, 0, "0: accepted" },
+	{ 15, "rt_sigreturn", 15, 0, "outside a handler: returns the number it was called with, nothing to resume; inside one, resumes from the context the handler left (emu_sig.c)" },
 	{ 16, "ioctl", -25, 0, "-ENOTTY: no descriptor is a terminal" },
 	{ 17, "pread64", 0, 0, "reads the scanned file at an offset without moving the position" },
 	{ 18, "pwrite64", 0, 0, "0: nothing is written" },
@@ -221,6 +222,7 @@ static const struct row SYS64[] = {
 	{ 293, "pipe2", -14, 0, "as pipe" },
 	{ 302, "prlimit64", 0, 0, "0" },
 	{ 309, "getcpu", 0, 0, "0: CPU 0, node 0" },
+	{ 311, "process_vm_writev", -3, 0, "-ESRCH for any pid but this process (the only one); for it, copies the local vectors in, as WriteProcessMemory does; -EFAULT for an unmapped vector" },
 	{ 318, "getrandom", 0, 0, "fills the buffer with deterministic bytes, bounded; -EFAULT for an unmapped buffer; the length" },
 	{ 319, "memfd_create", 3, 0, "the one descriptor, 3" },
 	{ 334, "rseq", 0, 0, "0" },
@@ -252,7 +254,7 @@ static const struct row SYS32[] = {
 	{ 76, "getrlimit", 0, 97, "as getrlimit on amd64" },
 	{ 78, "gettimeofday", 0, 96, "as gettimeofday on amd64" },
 	{ 85, "readlink", 0, 89, "as readlink on amd64" },
-	{ 90, "old_mmap", -12, 9, "as mmap on amd64" },
+	{ 90, "old_mmap", -14, 9, "as mmap on amd64, its arguments read from the block ebx names: -EFAULT for a block the guest did not map (a machine that reads page zero as zeros, cfg.null_read_zero, answers -ENOMEM)" },
 	{ 91, "munmap", 0, 11, "as munmap on amd64" },
 	{ 93, "ftruncate", 0, 77, "as ftruncate on amd64" },
 	{ 99, "statfs", -14, 137, "as statfs on amd64" },
@@ -270,6 +272,7 @@ static const struct row SYS32[] = {
 	{ 172, "prctl", 0, 157, "as prctl on amd64" },
 	{ 174, "rt_sigaction", 0, 13, "as rt_sigaction on amd64" },
 	{ 175, "rt_sigprocmask", 0, 14, "as rt_sigprocmask on amd64" },
+	{ 173, "rt_sigreturn", 173, 15, "as rt_sigreturn on amd64" },
 	{ 180, "pread64", 0, 17, "as pread64 on amd64" },
 	{ 181, "pwrite64", 0, 18, "as pwrite64 on amd64" },
 	{ 183, "getcwd", -34, 79, "as getcwd on amd64" },
@@ -293,6 +296,7 @@ static const struct row SYS32[] = {
 	{ 295, "openat", 3, 257, "as openat on amd64" },
 	{ 305, "readlinkat", 0, 267, "as readlinkat on amd64" },
 	{ 307, "faccessat", 0, 269, "as faccessat on amd64" },
+	{ 348, "process_vm_writev", -3, 311, "as process_vm_writev on amd64" },
 	{ 330, "dup3", 0, 292, "as dup3 on amd64" },
 	{ 331, "pipe2", -14, 293, "as pipe2 on amd64" },
 	{ 355, "getrandom", 0, 318, "as getrandom on amd64" },
@@ -371,12 +375,22 @@ static void t_returns(unsigned bits)
 
 /* an i386 row is served by the amd64 call it names: the same zero-argument answer, in 32 bits, except where the
  * ABI itself differs (which is the point of diff_abi.c) */
+/* The two i386 numbers whose zero-argument answer is the ABI's own: rt_sigreturn outside a handler returns the number it was called
+ * with (15 and 173), and old_mmap reads its arguments from the block ebx names (-EFAULT here; amd64 mmap takes them in registers). */
+static int peer_differs(int nr)
+{
+	return nr == 90 || nr == 173;
+}
+
 static void t_peers(void)
 {
 	unsigned i;
 
 	for (i = 0; i < N32; i++) {
 		const struct row *p = row_of(64, (unsigned)SYS32[i].peer);
+
+		if (peer_differs(SYS32[i].nr))
+			continue;
 
 		CK(p != NULL, "i386 %s(%d): its peer, amd64 %d, is a call the interpreter answers", SYS32[i].name, SYS32[i].nr, SYS32[i].peer);
 		if (p)

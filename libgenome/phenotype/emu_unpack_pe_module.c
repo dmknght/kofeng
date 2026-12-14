@@ -70,9 +70,6 @@ static int exp_cmp(const void *x, const void *y)
 	return strcmp(((const struct exp_ent *)x)->name, ((const struct exp_ent *)y)->name);
 }
 
-/* KNOWN DEFECT EMU-NTSTUB (2026-12-01, M) [sev L]: kgenome_emu_unp_build_module_pe writes every export stub as `mov eax, trap; int 0x80; ret n`, ntdll's Nt* too.
- * Trigger: a stub that reads the first bytes of ntdll!NtQueryInformationProcess. Effect: b8 .. cd 80 where Windows has 4c 8b d1 b8 (x64) / b8 .. ba (i386): an emulator check that reads the stub sees one.
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_anti.c row EMU-E7. Fix: write the Nt* exports in the real syscall-stub shape, trapping at the syscall instruction */
 int kgenome_emu_unp_build_module_pe(struct kgenome_emu *e, unsigned bits, unsigned mi)
 {
 	uint64_t base = kgenome_emu_win_mod_base(mi, bits);
@@ -193,6 +190,26 @@ int kgenome_emu_unp_build_module_pe(struct kgenome_emu *e, unsigned bits, unsign
 		 * kgenome_emu_unmodelled_guessed) rather than pretending the stack came back right. */
 		if (argc == KGENOME_EMU_WIN_ARGC_UNKNOWN)
 			argc = 0;
+		if (mi == KGENOME_EMU_WIN_MOD_NTDLL && (ent[i].name[0] == 'N' || ent[i].name[0] == 'Z') && ent[i].name[1] == (ent[i].name[0] == 'N' ? 't' : 'w')) {
+			/* Every Nt* and Zw* export of ntdll is a system call stub, and a guest that reads the first bytes of one to see whether a hook
+			 * or an emulator is there finds the shape Windows writes (EMU-E7): x64 `mov r10, rcx; mov eax, n; syscall; ret`, i386
+			 * `mov eax, n; mov edx, KUSER_SHARED_DATA!SystemCallStub; int 0x80 (the trap here, `call edx` there); ret n`. */
+			if (bits == 32u) {
+				p[0] = 0xb8; kof_st_le32(p + 1, trap);
+				p[5] = 0xba; kof_st_le32(p + 6, 0x7ffe0300u);
+				p[10] = 0xcd; p[11] = 0x80;
+				if (argc) {
+					p[12] = 0xc2; kof_st_le16(p + 13, (uint16_t)(argc * 4u));
+				} else {
+					p[12] = 0xc3;
+				}
+			} else {
+				p[0] = 0x4c; p[1] = 0x8b; p[2] = 0xd1;
+				p[3] = 0xb8; kof_st_le32(p + 4, trap);
+				p[8] = 0x0f; p[9] = 0x05; p[10] = 0xc3;
+			}
+			continue;
+		}
 		p[0] = 0xb8;                            /* mov eax, imm32 */
 		kof_st_le32(p + 1, trap);
 		if (bits == 32u) {

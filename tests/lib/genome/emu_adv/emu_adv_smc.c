@@ -177,17 +177,13 @@ static void c4(int c64)
 	ROW_END();
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-WRHOP (2026-12-01, M): row EMU-C3 pins it */
-	{ "EMU-C3", "EMU-WRHOP" },
-};
+/* No row fails today. */
 
 int main(void)
 {
 	int c64;
 
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	for (c64 = 0; c64 < 2; c64++) {
 		c1(c64, -1, "EMU-C1");
 		c1(c64, 1, "EMU-C2");

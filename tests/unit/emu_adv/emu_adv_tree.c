@@ -379,21 +379,71 @@ static void j6(void)
 	ROW_END();
 }
 
-/* The rows that fail today, each with the known-defect id of its sink (adv_kit.h, KNOWN FAILURES; measured 2026-12-01 on main). */
-static const struct adv_known KNOWN[] = {
-	/* KNOWN DEFECT EMU-FLOOR (2026-12-01, M): row EMU-I1 pins it */
-	{ "EMU-I1", "EMU-FLOOR" },
-	/* KNOWN DEFECT EMU-GATHER (2026-12-01, M): row EMU-J4 pins it */
-	{ "EMU-J4", "EMU-GATHER" },
-	/* KNOWN DEFECT EMU-GATHER (2026-12-01, M): row EMU-J5 pins it */
-	{ "EMU-J5", "EMU-GATHER" },
-	/* KNOWN DEFECT EMU-GATHER (2026-12-01, M): row EMU-J6 pins it */
-	{ "EMU-J6", "EMU-GATHER" },
-};
+/* No row fails today. */
+
+/* LZNT1 of `n` bytes as stored chunks (header: size less three, signature 3, bit 15 clear; up to 4096 bytes each): a valid stream with no token in it. */
+static uint8_t *lznt1_stored(const uint8_t *in, uint32_t n, uint32_t *out_n)
+{
+	uint8_t *o = malloc((size_t)n + (n / 4096u + 1u) * 2u + 8u);
+	uint32_t at = 0, i = 0;
+
+	while (i < n) {
+		const uint32_t take = n - i < 4096u ? n - i : 4096u;
+
+		o[at++] = (uint8_t)((take - 1u) & 0xffu);
+		o[at++] = (uint8_t)(0x30u | (((take - 1u) >> 8) & 0x0fu));
+		memcpy(o + at, in + i, take);
+		at += take;
+		i += take;
+	}
+	*out_n = at;
+	return o;
+}
+
+/* EMU-J7: a PE that asks RtlDecompressBuffer for a PE and never runs it: the engine decodes it (kuncoat) and the product comes back as a child. */
+static void j7(void)
+{
+	struct as a;
+	struct pe_spec s;
+	struct run r;
+	uint32_t pn, cn, n, i, mz = 0;
+	uint8_t *pay = small_pe(0x5a, &pn), *comp = lznt1_stored(pay, pn, &cn), *img;
+	const struct arg va[4] = { AV(0x10000000u), AV(0x4000), AV(0x3000), AV(4) };
+	const struct arg rd[6] = { AV(2), AV(0x10000000u), AV(0x4000), AV(EIB + P_DATA_OFF + 0x100), AV(cn), AV(EIB + P_DATA_OFF) };
+	uint8_t *data = calloc(1, 0x100u + cn);
+
+	ROW_BEGIN("EMU-J7", "RtlDecompressBuffer on an LZNT1 stream: the engine decodes it into the guest, and the PE it holds comes back as a child");
+	memcpy(data + 0x100, comp, cn);
+	as_init(&a, 0x400, EIB + PE_TEXT_RVA);
+	api_call(&a, 0, "VirtualAlloc", 4, va);
+	api_call(&a, 0, "RtlDecompressBuffer", 6, rd);
+	PE_EXIT(&a, 0);
+	(void)as_done(&a);
+	memset(&s, 0, sizeof s);
+	s.text = a.b;
+	s.text_n = a.n;
+	s.data = data;
+	s.data_n = 0x100u + cn;
+	s.entry_rva = PE_TEXT_RVA;
+	img = pe_write(&s, &n);
+	scan(img, n, &r, 0);
+	for (i = 0; i < r.n; i++)
+		mz += r.o[i].level != KOF_LEVEL_NONE && r.o[i].depth > 0 && r.o[i].len >= pn && !memcmp(r.o[i].b, pay, pn);
+	CKR(mz >= 1u, "no child holds the %u decompressed bytes (%u objects)", pn, r.n);
+	if (g_row && g_row->fail)
+		say(&r);
+	run_free(&r);
+	free(img);
+	free(data);
+	free(comp);
+	free(pay);
+	as_free(&a);
+	ROW_END();
+}
 
 int main(int argc, char **argv)
 {
-	adv_known_set(KNOWN, (unsigned)(sizeof KNOWN / sizeof *KNOWN));
+	adv_known_set(NULL, 0u);
 	g_eng = keng_open(argc > 1 ? argv[1] : "build/release/databases");
 	if (!g_eng || !(g_sc = kscan_new(g_eng))) {
 		printf("  FAIL cannot open the test database\n");
@@ -406,6 +456,7 @@ int main(int argc, char **argv)
 	j4();
 	j5();
 	j6();
+	j7();
 	kscan_free(g_sc);
 	keng_close(g_eng);
 	return adv_summary("emu_adv_tree");

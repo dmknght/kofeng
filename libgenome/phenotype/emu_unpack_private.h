@@ -179,4 +179,14 @@ void kgenome_emu_unp_iat_fix_sites(struct kgenome_emu_unp_iat *t, uint8_t *b);
 void kgenome_emu_unp_iat_fix_guard_sites(struct kgenome_emu_unp_iat *t, uint8_t *b);
 int  kgenome_emu_unp_iat_sec_of(const struct kgenome_emu_unp_iat *t, uint64_t rva);
 
+/* A guest thunk (code the loader would not have, written by the host, bounded by the caller's buffer): put the `w`-byte little-endian `v` at c[o], return the new o. */
+static inline unsigned kgenome_emu_unp_thunk_put(uint8_t *c, unsigned o, uint64_t v, unsigned w)
+{
+	unsigned i;
+
+	for (i = 0; i < w; i++)
+		c[o++] = (uint8_t)(v >> (8 * i));
+	return o;
+}
+
 #endif /* KGENOME_EMU_UNP_PRIVATE_H */

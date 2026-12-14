@@ -26,16 +26,42 @@
  * relocation source from a megabyte above anything that had been written, and
  * copied zeroes over the trampoline it was about to jump through.
  */
-/* KNOWN DEFECT EMU-AUXV (2026-12-01, M) [sev L]: build_stack writes no AT_RANDOM and no AT_SYSINFO / vDSO, and nothing sits at %gs:0x10 for an i386 guest.
- * Trigger: a program that reads the 16 AT_RANDOM bytes; an i386 `call *%gs:0x10` system call. Effect: AT_RANDOM missing; the vDSO call never reaches a system call (getpid not logged).
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_loader.c rows EMU-H4, EMU-G8. Fix: add AT_RANDOM (16 mapped bytes) and an i386 TCB whose +0x10 is a stub doing int 0x80 */
+/* What the kernel hands a process besides the stack: a page of 16 AT_RANDOM bytes and the kernel entry (`int 0x80; ret`, the vDSO's __kernel_vsyscall),
+ * and for an i386 guest a thread block whose +0 is itself and +0x10 the kernel entry (glibc's tcbhead_t.sysinfo, which a bare `call *%gs:0x10` reads).
+ * The page sits above the init thunk's (elf_init_thunk). The random bytes are a fixed pattern: a run must repeat. 0 when a page cannot be mapped. */
+enum { ELF_AUX_RANDOM = 0x10, ELF_AUX_PAGES = 2, ELF_AUX_TCB = 3 };
+
+static int elf_aux_pages(struct kgenome_emu *e, uint64_t top, unsigned bits, uint64_t *vdso, uint64_t *random)
+{
+	uint8_t pg[ELF_AUX_RANDOM + 16] = { 0xcd, 0x80, 0xc3 };
+	uint64_t tcb;
+	uint8_t t[0x14] = { 0 };
+	unsigned i;
+
+	*vdso = top - ((uint64_t)KGENOME_EMU_UNP_STACK_PAGES + ELF_AUX_PAGES) * KGENOME_EMU_PAGE;
+	*random = *vdso + ELF_AUX_RANDOM;
+	for (i = 0; i < 16u; i++)
+		pg[ELF_AUX_RANDOM + i] = (uint8_t)(0x5au + 0x17u * i);
+	if (!kgenome_emu_map(e, *vdso, pg, sizeof pg, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_X))
+		return 0;
+	if (bits != 32)
+		return 1;
+	tcb = top - ((uint64_t)KGENOME_EMU_UNP_STACK_PAGES + ELF_AUX_TCB) * KGENOME_EMU_PAGE;
+	kgenome_emu_unp_thunk_put(t, 0, tcb, 4);
+	kgenome_emu_unp_thunk_put(t, 0x10, *vdso, 4);
+	if (!kgenome_emu_map(e, tcb, t, sizeof t, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_W))
+		return 0;
+	kgenome_emu_set_seg_base(e, 5u, tcb);
+	return 1;
+}
+
 static int build_stack(struct kgenome_emu *e, uint64_t entry, uint64_t phdr_va,
 		       uint64_t phent, uint64_t phnum, uint64_t base,
 		       unsigned bits)
 {
 	static const char nm[] = "/tmp/a";
 	uint8_t zero[16] = { 0 };
-	uint64_t v[32], sp, strv;
+	uint64_t v[32], sp, strv, vdso, rnd;
 	uint64_t top = bits == 32 ? KGENOME_EMU_UNP_STACK_TOP_32 : KGENOME_EMU_UNP_STACK_TOP;
 	int k = 0;
 
@@ -44,6 +70,8 @@ static int build_stack(struct kgenome_emu *e, uint64_t entry, uint64_t phdr_va,
 			 KGENOME_EMU_R | KGENOME_EMU_W))
 		return 0;
 
+	if (!elf_aux_pages(e, top, bits, &vdso, &rnd))
+		return 0;
 	strv = (top - 16u - sizeof nm) & ~15ull;
 	kgenome_emu_map(e, strv, (const uint8_t *)nm, sizeof nm, sizeof nm,
 		    KGENOME_EMU_R | KGENOME_EMU_W);
@@ -60,6 +88,10 @@ static int build_stack(struct kgenome_emu *e, uint64_t entry, uint64_t phdr_va,
 	v[k++] = 9;  v[k++] = entry;       /* AT_ENTRY  */
 	v[k++] = 7;  v[k++] = base;        /* AT_BASE   */
 	v[k++] = 11; v[k++] = 0;           /* AT_UID    */
+	v[k++] = 25; v[k++] = rnd;         /* AT_RANDOM */
+	if (bits == 32) {
+		v[k++] = 32; v[k++] = vdso;    /* AT_SYSINFO */
+	}
 	v[k++] = 0;  v[k++] = 0;           /* AT_NULL   */
 
 	/*
@@ -98,6 +130,58 @@ static unsigned perm_of(uint32_t p)
 	if (p & KGENOME_PERM_W) r |= KGENOME_EMU_W;
 	if (p & KGENOME_PERM_X) r |= KGENOME_EMU_X;
 	return r ? r : KGENOME_EMU_R;
+}
+
+/* ld.so runs a dynamic program's DT_PREINIT_ARRAY, DT_INIT and DT_INIT_ARRAY (starts 1..n after the entry, elf_kind.c) with (argc, argv, envp)
+ * before its entry, and so does the run: a guest routine at the page below the stack calls each, restores the stack and jumps to the entry.
+ * x86 and x86-64 only (the bytes are written here); a static program's own libc runs its arrays, so it is left alone. */
+enum { ELF_THUNK_MAX = 0x400, EM_386 = 3, EM_X86_64 = 62 };
+
+static void elf_init_thunk(struct kgenome_emu *e, const struct kgenome_elf_info *info, uint64_t bias, uint64_t entry,
+			   unsigned bits)
+{
+	static const uint8_t pro32[] = { 0x55, 0x89, 0xe5 }, pro64[] = { 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xe4, 0xf0 };
+	static const uint8_t epi32[] = { 0x89, 0xec, 0x5d, 0xb8 }, epi64[] = { 0x48, 0x89, 0xec, 0x5d, 0x48, 0xb8 };
+	const int w = bits == 64;
+	const unsigned ws = w ? 8u : 4u;
+	const uint64_t top = w ? KGENOME_EMU_UNP_STACK_TOP : KGENOME_EMU_UNP_STACK_TOP_32;
+	const uint64_t at = top - ((uint64_t)KGENOME_EMU_UNP_STACK_PAGES + 1u) * KGENOME_EMU_PAGE;
+	const uint64_t sp = kgenome_emu_get_reg(e, KGENOME_EMU_RSP);
+	uint8_t c[ELF_THUNK_MAX];
+	unsigned o, k, calls = 0;
+
+	if (!kgenome_elf_kind_interp(info->kind) || (info->e_machine != EM_386 && info->e_machine != EM_X86_64) ||
+	    info->starts.n < 2u || info->starts.v[0].src != KGENOME_START_ENTRY)
+		return;
+	o = w ? (unsigned)sizeof pro64 : (unsigned)sizeof pro32;
+	memcpy(c, w ? pro64 : pro32, o);
+	for (k = 1; k < info->starts.n; k++) {
+		if (info->starts.v[k].src != KGENOME_START_PREINIT && info->starts.v[k].src != KGENOME_START_INIT &&
+		    info->starts.v[k].src != KGENOME_START_INITARR)
+			continue;
+		if (w) {
+			c[o++] = 0xbf; o = kgenome_emu_unp_thunk_put(c, o, 1, 4);                       /* mov edi, argc */
+			c[o++] = 0x48; c[o++] = 0xbe; o = kgenome_emu_unp_thunk_put(c, o, sp + ws, 8);    /* mov rsi, argv */
+			c[o++] = 0x48; c[o++] = 0xba; o = kgenome_emu_unp_thunk_put(c, o, sp + 3u * ws, 8); /* mov rdx, envp */
+			c[o++] = 0x48; c[o++] = 0xb8;
+		} else {
+			c[o++] = 0x68; o = kgenome_emu_unp_thunk_put(c, o, sp + 3u * ws, 4);            /* push envp */
+			c[o++] = 0x68; o = kgenome_emu_unp_thunk_put(c, o, sp + ws, 4);                  /* push argv */
+			c[o++] = 0x6a; c[o++] = 0x01;                                                       /* push argc */
+			c[o++] = 0xb8;
+		}
+		o = kgenome_emu_unp_thunk_put(c, o, bias + info->starts.v[k].at, ws);
+		c[o++] = 0xff; c[o++] = 0xd0;                                                           /* call eax / rax */
+		calls++;
+	}
+	if (!calls)
+		return;
+	memcpy(c + o, w ? epi64 : epi32, w ? sizeof epi64 : sizeof epi32);
+	o += w ? (unsigned)sizeof epi64 : (unsigned)sizeof epi32;
+	o = kgenome_emu_unp_thunk_put(c, o, entry, ws);
+	c[o++] = 0xff; c[o++] = 0xe0;                                                                   /* jmp eax / rax */
+	if (kgenome_emu_map(e, at, c, o, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_X))
+		kgenome_emu_set_rip(e, at);
 }
 
 /*
@@ -149,6 +233,7 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	 * from ever disagreeing.
 	 */
 	cfg.bits = info->elf_class == KGENOME_ELFCLASS_32 ? 32u : 64u;
+	cfg.null_read_zero = 1;
 	e = kgenome_emu_new(&cfg);
 	if (!e)
 		return NULL;
@@ -218,9 +303,6 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	 * kgenome_emu_unp_map_entry for the rules.
 	 */
 	{
-		/* KNOWN DEFECT EMU-INITARRAY (2026-12-01, M) [sev M]: kgenome_emu_unp_build starts an ELF program at its first start point; .init_array / DT_INIT are not run before _start.
-		 * Trigger: an ELF whose .init_array entry sets a marker _start reads; a static-PIE that relocates itself. Effect: marker 0, stop exit: constructor code is never run.
-		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_loader.c row EMU-H3. Fix: for a program (not a library) start at a stub that calls DT_INIT and the init array, then the entry */
 		const uint64_t at = info->starts.n ? info->starts.v[0].at : 0;
 
 		entry = at ? at + (m.mapped ? bias : 0) : 0;
@@ -249,6 +331,8 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	}
 	kgenome_emu_set_self(e, file, n);
 	kgenome_emu_set_rip(e, entry);
+	if (m.mapped)
+		elf_init_thunk(e, info, bias, entry, cfg.bits);
 
 	/*
 	 * THE GENERAL REGISTERS POINT AT THE ENTRY, not at zero.

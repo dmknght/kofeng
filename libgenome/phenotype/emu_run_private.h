@@ -24,6 +24,8 @@
 #define KGENOME_EMU_RUN_PRIVATE_H
 
 #include "emu_win_private.h"
+#include "emu_sig_private.h"
+#include "emu_x86_private.h"   /* kgenome_emu_fault_trap */
 
 /* The longest instruction text an entry writes, with its NUL (struct kgenome_emu_arch.text_max is no
  * more than this: emu_x86.c checks it at compile time). */
@@ -73,6 +75,22 @@ static inline int kgenome_emu_hop_first(struct kgenome_emu *e, uint64_t rip)
 	return -1;
 }
 
+/* A hop is recorded: the first and the last one with the instruction that branched in (see hop_first_from), and the count. One record for
+ * a declared range (kgenome_emu_hop_add) and for a page the guest wrote and then ran. */
+static inline void kgenome_emu_hop_note(struct kgenome_emu *e)
+{
+	const uint64_t from = e->insn && e->last_branch_insn == e->insn ? e->last_branch_at : 0;
+
+	if (!e->hop_first_insn) {
+		e->hop_first_insn = e->insn ? e->insn : 1;
+		e->hop_first_rip = e->rip;
+		e->hop_first_from = from;
+	}
+	e->hop_last_rip = e->rip;
+	e->hop_last_from = from;
+	e->hop_count++;
+}
+
 /* Does the instruction about to run begin with a pattern a module named? */
 static inline int kgenome_emu_iwatch_hit(const struct kgenome_emu *e, const uint8_t *b, unsigned len)
 {
@@ -104,10 +122,10 @@ static inline void kgenome_emu_fail(struct kgenome_emu *e, const struct kgenome_
 	 * Trigger: 0afd9f... forced run: "read at 0x8000020eaaa8 from rip 0x41df5b" after 130129 insns. Effect: case NONE, no emulator
 	 * child. Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (unp DB s1 o only, DEBUG trace [emu] why). Fix: trace the value that built the address (emulator coverage). */
 	if (s == KGENOME_EMU_STOP_FAULT) {
-		snprintf(e->detail, sizeof e->detail, "%s at %#llx from rip %#llx",
+		snprintf(e->detail, sizeof e->detail, "%s at %#llx from rip %#llx%s",
 			 e->fault_kind[0] ? e->fault_kind : "access",
 			 (unsigned long long)e->fault_va,
-			 (unsigned long long)e->rip);
+			 (unsigned long long)e->rip, e->exc_loop ? " (exception loop)" : "");
 		return;
 	}
 	if (ix && s == KGENOME_EMU_STOP_UNSUPPORTED) {
@@ -205,23 +223,11 @@ static inline int kgenome_emu_run_gate(struct kgenome_emu *e, const struct kgeno
 	 * A STAGE THIS RUN HAS NOT BEEN IN BEFORE. Copied and left
 	 * running - see kgenome_emu_hop_add.
 	 */
-	/* KNOWN DEFECT EMU-WRHOP (2026-12-01, M) [sev M]: kgenome_emu_run_gate counts a hop only into a range the host declared (kgenome_emu_hop_add), not into a page the guest itself wrote.
-	 * Trigger: code copied into a fresh page then run (2 copies), or three self-decrypting layers. Effect: 0 hops into written code; the last hop is not the written page (the OEP candidate is missing).
-	 * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B3, emu_adv_smc.c row EMU-C3. Fix: treat the first fetch from a gwritten page as a hop, the same record as a declared range */
 	if (e->n_hop) {
 		int h = kgenome_emu_hop_first(e, e->rip);
 
 		if (h >= 0) {
-			const uint64_t from = e->insn && e->last_branch_insn == e->insn ? e->last_branch_at : 0;
-
-			if (!e->hop_first_insn) {
-				e->hop_first_insn = e->insn ? e->insn : 1;
-				e->hop_first_rip = e->rip;
-				e->hop_first_from = from;
-			}
-			e->hop_last_rip = e->rip;
-			e->hop_last_from = from;
-			e->hop_count++;
+			kgenome_emu_hop_note(e);
 			kgenome_emu_snap_take(e, e->hop[h].lo,
 				  e->hop[h].hi - e->hop[h].lo);
 		}
@@ -365,6 +371,13 @@ static inline int kgenome_emu_run_gate(struct kgenome_emu *e, const struct kgeno
 		 * executed at every call, and the stack is where this
 		 * would otherwise fire constantly and collect nothing.
 		 */
+		/* A HOP INTO WRITTEN CODE: the first fetch from a page the guest wrote, one record per page, snapped or not (a layer decoded into
+		 * the same run as the one before has been taken with it, and is still a transfer). The stack is no layer. */
+		if (fp && fp->gwritten && !fp->hopped && (fp->prot & KGENOME_EMU_X) &&
+		    !(e->rip >= e->stack_lo && e->rip < e->stack_hi)) {
+			fp->hopped = 1;
+			kgenome_emu_hop_note(e);
+		}
 		if (fp && fp->written && !fp->snapped &&
 		    (fp->prot & KGENOME_EMU_X) &&
 		    !(e->rip >= e->stack_lo && e->rip < e->stack_hi)) {
@@ -853,9 +866,6 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 		 */
 		if (e->insn - e->last_new_page > e->idle_max)
 			e->idle_max = e->insn - e->last_new_page;
-		/* KNOWN DEFECT EMU-IDLE (2026-12-01, M) [sev M]: kgenome_emu_run_core ends a run STALLED when no new page was written for e->idle instructions, whatever the guest calls in the meantime.
-		 * Trigger: 10^6 mmap(4 KiB), or 10^6 GetTickCount calls from one site, then a final step. Effect: stop stalled before the end: the event counts 599187 instead of 10^6 and the Sleep after it is never recorded.
-		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_run.c row EMU-K2, emu_adv_mem.c row EMU-B5. Fix: count a system or API call answered as progress within a credit, as a new written line is */
 		if (e->insn - e->last_new_page > e->idle) {
 			kgenome_emu_fail(e, A, KGENOME_EMU_STOP_STALLED, NULL);
 			break;
@@ -900,6 +910,11 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 
 		/* THE INSTRUCTION, carried out by the entry - see struct kgenome_emu_arch.exec. */
 		rc = A->exec(e, &st, &next, &jumped);
+		if (e->step && !--e->step && rc == KGENOME_EMU_RUN_OK) {
+			e->rip = next;
+			kgenome_emu_fault_trap(e, "step", 0);
+			goto fault;
+		}
 		if (rc == KGENOME_EMU_RUN_OK) {
 			if (kgenome_emu_run_landed(e, A, jumped, next, &st))
 				goto done;
@@ -924,7 +939,7 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 		 * reported a read fault and none of them ever reached the
 		 * dispatcher.
 		 */
-		if (e->fault_kind[0] && kgenome_emu_win_exc_begin(e))
+		if (e->fault_kind[0] && (kgenome_emu_win_exc_begin(e) || kgenome_emu_sig_begin(e)))
 			continue;
 		kgenome_emu_fail(e, A, e->fault_kind[0] ? KGENOME_EMU_STOP_FAULT
 					 : KGENOME_EMU_STOP_UNSUPPORTED, ixp);
@@ -933,13 +948,11 @@ fault:
 		/*
 		 * A WINDOWS GUEST MAY HAVE ASKED FOR THIS. See the exception
 		 * dispatcher: a protector faults on purpose and expects to be
-		 * handed the fault. Nothing changes for an ELF run, which has
-		 * no win_k32_base and is refused at the first line of it.
+		 * handed the fault. An ELF run has no win_k32_base and is refused at
+		 * the first line of the Windows one; it is offered to the handler its
+		 * guest installed with rt_sigaction (emu_sig.c).
 		 */
-		/* KNOWN DEFECT EMU-SIGNAL (2026-12-01, M) [sev M]: kgenome_emu_run_core ends an ELF guest's fault here: no signal is delivered to a handler the guest installed with sigaction.
-		 * Trigger: div by 0 / INT_MIN / -1 / quotient overflow, or a SIGSEGV, under a SIGFPE / SIGSEGV handler. Effect: stop fault, the handler never runs, the code after it is never reached.
-		 * Reproducer: tests/lib/genome/emu_adv/emu_adv_insn.c row EMU-A3, emu_adv_exc.c row EMU-F3. Fix: record rt_sigaction handlers and deliver a fault to one with a signal frame, as the Windows side does with SEH */
-		if (kgenome_emu_win_exc_begin(e))
+		if (kgenome_emu_win_exc_begin(e) || kgenome_emu_sig_begin(e))
 			continue;
 		kgenome_emu_fail(e, A, KGENOME_EMU_STOP_FAULT, NULL);
 		goto done;

@@ -707,9 +707,19 @@ static void t_memory_api(void)
 	CK(kgenome_emu_read(e, DATA, buf, 0) == 1);
 	CK(kgenome_emu_read(e, DATA, NULL, 4) == 0);
 	CK(kgenome_emu_read(NULL, DATA, buf, 4) == 0);
-	/* the null page answers zeros by design */
+	/* the null page: a plain machine refuses (a process faults); one made with cfg.null_read_zero answers zeros and counts them */
 	memset(buf, 0xee, sizeof buf);
-	CK(kgenome_emu_read(e, 0, buf, 8) == 1 && !memcmp(buf, z, 8));
+	CK(kgenome_emu_read(e, 0, buf, 8) == 0 && buf[0] == 0xee);
+	{
+		struct kgenome_emu_cfg zc;
+		struct kgenome_emu *ze;
+
+		memset(&zc, 0, sizeof zc);
+		zc.null_read_zero = 1;
+		ze = kgenome_emu_new(&zc);
+		CK(ze && kgenome_emu_read(ze, 0, buf, 8) == 1 && !memcmp(buf, z, 8) && kgenome_emu_null_reads(ze) == 1);
+		kgenome_emu_free(ze);
+	}
 	/* writes: into a mapped page, never wrapping, zero-length is vacuous */
 	CK(kgenome_emu_write(e, DATA + 4, pat, 4) == 1);
 	CK(kgenome_emu_read(e, DATA + 4, buf, 4) == 1 && !memcmp(buf, pat, 4));

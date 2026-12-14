@@ -1210,6 +1210,7 @@ int kof_scan_bytes(struct kof_scanner *sc, const void *bytes, uint64_t n,
 		}
 		if (end < n)
 			r[nr++] = (struct kof_src_region){ KOF_SCAN_UNKNOWN, end, n - end };
+		d.info = kof_src_vsegs(r, nr, rv ? rv->base : 0, n, &d.info_len);      /* before the regions are taken */
 		kof_src_declare_regions(src, KOF_FMT_UNKNOWN, &r, nr);
 		kof_src_declare_fmt(src, KOF_FMT_DECLARED_RAW);
 		kof_src_declare_desc(src, &d);

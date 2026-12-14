@@ -876,11 +876,12 @@ void kof_db_mark_diag_readers(struct kof_engine *e)
 			key[l] = 0;
 			/* Look up the later dependency first, even when another
 			 * diagnosis also names this module as an early reader. */
+			/* The compound-literal keys are parenthesised: glibc's optimising bsearch is a macro of five arguments and the comma inside a literal splits it. */
 			m->reads_values = (e->scan_mask & KOF_SCAN_STRING) &&
-				bsearch(&(struct kof_diag_user){ key, 1 }, e->diag_user,
+				bsearch((&(struct kof_diag_user){ key, 1 }), e->diag_user,
 					e->n_diag_user, sizeof *e->diag_user, user_cmp) != NULL;
 			m->reads_diag = m->reads_values ||
-				bsearch(&(struct kof_diag_user){ key, 0 }, e->diag_user,
+				bsearch((&(struct kof_diag_user){ key, 0 }), e->diag_user,
 					e->n_diag_user, sizeof *e->diag_user, user_cmp) != NULL;
 		}
 	}

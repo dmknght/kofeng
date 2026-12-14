@@ -259,6 +259,7 @@ struct kof_scan_obj_emu {
 	 * one's answer. A module cannot see it: a module asks, the host answers.
 	 */
 	enum kof_emu_stance stance;
+	uint8_t dumps;          /* kof_scan_option.emu_dumps, per object (scan_unpack.c): a snapshot at every layer of a forced run */
 	/*
 	 * THE PE'S MACHINE, KEPT BETWEEN ITS TWO READERS (EA8). The API-resolution run (RECOVER, through
 	 * oc_emu_apihash) starts the program at its entry and leaves the machine here; the unpack run

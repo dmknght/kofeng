@@ -97,6 +97,10 @@ struct kof_obj_ctx {
 
 			/* THE OBJECT'S TABLES (kgenome_obj.tables): the engine's product, made once after the header (oc_tables); a module does not read it. */
 			const struct kgenome_elf_tables *tables;
+
+			/* kgenome_obj.vseg / n_vseg: where the bytes of a raw object were in the guest; the head grew by 16 B (layout change, the version is the owner's). */
+			const struct kgenome_vseg *vseg;
+			uint32_t n_vseg;
 		};
 	};
 

@@ -23,3 +23,5 @@ KOF_CTX_SAME(obj_size, obj_size);
 KOF_CTX_SAME(entry_off, entry_off);
 KOF_CTX_SAME(file_header, file_header);
 KOF_CTX_SAME(tables, tables);
+KOF_CTX_SAME(vseg, vseg);
+KOF_CTX_SAME(n_vseg, n_vseg);

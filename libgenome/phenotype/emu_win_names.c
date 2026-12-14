@@ -369,7 +369,7 @@ static const struct kgenome_emu_win_name names_ntdll[] = {
 	{ "RtlCreateProcessParameters", 255 }, { "RtlCreateProcessParametersEx", 255 },
 	{ "RtlCreateProcessReflection", 255 }, { "RtlCreateQueryDebugBuffer", 255 }, { "RtlCreateServiceSid", 255 },
 	{ "RtlCreateUnicodeString", 255 }, { "RtlCreateUserProcess", 255 }, { "RtlCreateUserThread", 255 },
-	{ "RtlDecompressBuffer", 255 }, { "RtlDeleteCriticalSection", 1 }, { "RtlDeleteElementGenericTable", 255 },
+	{ "RtlDeleteCriticalSection", 1 }, { "RtlDeleteElementGenericTable", 255 },
 	{ "RtlDeregisterWaitEx", 255 }, { "RtlDestroyHeap", 1 }, { "RtlDestroyQueryDebugBuffer", 255 },
 	{ "RtlDetermineDosPathNameType_U", 255 }, { "RtlDosPathNameToNtPathName_U", 255 },
 	{ "RtlDosPathNameToNtPathName_U_WithStatus", 255 }, { "RtlDowncaseUnicodeChar", 255 },
@@ -840,9 +840,6 @@ unsigned kgenome_emu_win_export_argc(unsigned flat)
  *
  * Sets *mine to 0 for a name that is not one of these; the caller then answers it as unmodelled.
  */
-/* KNOWN DEFECT EMU-APIWRITE (2026-12-01, R) [sev M]: RtlMoveMemory and WriteProcessMemory are export names with no model here (emu_win_names.c lists them), so the copy is never made.
- * Trigger: code copied through RtlMoveMemory / WriteProcessMemory (into its own process) and then called. Effect: the destination is not in the written set and the copied code does not run (fetch fault).
- * Reproducer: tests/lib/genome/emu_adv/emu_adv_mem.c row EMU-B4. Fix: model both as a guest memory copy (kgenome_emu_mem_rd + kgenome_emu_mem_wr while running) */
 uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *stop_out, int *mine)
 {
 	const struct kgenome_emu_win_name *w = kgenome_emu_win_export_at(flat, NULL);
@@ -874,6 +871,18 @@ uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *st
 		*mine = 1;
 		kgenome_emu_win_cs_init(e);
 		return w->name[0] == 'R' ? 0u : 1u;     /* STATUS_SUCCESS; TRUE */
+	}
+	/* A copy inside the guest's own process: RtlMoveMemory(dst, src, len) (void), WriteProcessMemory(process, dst, src, len, &written) (TRUE once
+	 * the whole length is copied; a handle is the one process there is). */
+	if (!strcmp(w->name, "RtlMoveMemory") || !strcmp(w->name, "WriteProcessMemory")) {
+		const unsigned k = w->name[0] == 'R' ? 0u : 1u;
+		const uint64_t n = kgenome_emu_win_arg(e, k + 2u), got = kgenome_emu_mem_copy(e, kgenome_emu_win_arg(e, k), kgenome_emu_win_arg(e, k + 1u), n);
+
+		*mine = 1;
+		p = k ? kgenome_emu_win_arg(e, 4) : 0;
+		if (p)
+			kgenome_emu_mem_wr(e, p, &got, ptr);
+		return k ? (got == n) : 0u;
 	}
 	if (!strcmp(w->name, "CheckRemoteDebuggerPresent") || !strcmp(w->name, "IsWow64Process")) {
 		*mine = 1;
@@ -942,4 +951,16 @@ unsigned kgenome_emu_win_argc_of_name(const char *name)
 			return w->argc;
 	}
 	return KGENOME_EMU_WIN_ARGC_UNKNOWN;
+}
+
+/*
+ * A `syscall` a Windows guest issues itself: its number is not one of the trap ids the library stubs load (those are in
+ * [KGENOME_EMU_WIN_API_BASE, + the modelled and export-only names)), so it is an NT service number and nothing here serves it.
+ */
+int kgenome_emu_win_direct_syscall(struct kgenome_emu *e)
+{
+	const uint32_t raw = (uint32_t)e->gpr[kgenome_emu_sysabi_of(e)->nr];
+
+	return e->win_k32_base &&
+	       !(raw >= KGENOME_EMU_WIN_API_BASE && raw < KGENOME_EMU_WIN_API_BASE + KGENOME_EMU_WIN_API_COUNT + kgenome_emu_win_export_total());
 }

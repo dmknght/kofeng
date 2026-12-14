@@ -270,6 +270,10 @@ int sx_inherit_image(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 
 	if (d && d->fmt == KOF_FMT_DECLARED_RAW) {
 		ctx->arch = d->arch;
+		/* the producer's table of guest addresses (RAWDUMP-BASE); borrowed from the description, which lives as long as the source */
+		ctx->vseg = d->info_len >= sizeof *ctx->vseg ? d->info : NULL;
+		ctx->n_vseg = ctx->vseg ? d->info_len / (uint32_t)sizeof *ctx->vseg : 0u;
+		ctx->entry_off = d->entry_off;
 		return 1;
 	}
 	if (!d || d->fmt >= KOF_TARGET_COUNT)

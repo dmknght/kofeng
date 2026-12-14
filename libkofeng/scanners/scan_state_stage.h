@@ -66,6 +66,7 @@ struct kof_scan_ledger {
 	 * children's, so a packed file that is the whole tree is never denied its unpack.
 	 */
 	uint64_t emu_insn_left;
+	uint64_t emu_insn_cap;          /* the allowance the tree started with: a run's floor is never above it (a host's own bound is hard) */
 	uint32_t emu_floor_left;
 	/* THE STEPS THIS TREE'S METADATA OBJECT IDS MAY STILL TAKE - KOF_SCAN_META_WORK, see there; charged by objctx_diag_form.c. */
 	uint64_t meta_work_left;

@@ -531,13 +531,22 @@ struct kof_scan_emu {
 	 */
 	struct {
 		uint32_t state, decided_by;
-		uint64_t decided_insn, handoff_at;
+		uint64_t decided_insn, handoff_at, exec_at;
 		uint32_t handoff_from, handoff_to;
 		struct kgenome_emu_rng *layout;
 		uint32_t n_layout;
 		struct oc_emu_export { uint64_t va, n; uint8_t *p; } *exp;
 		uint32_t n_exp, cap_exp;
 		uint64_t v2_held;
+		/* The memory the run had written when a layer began to run (emu_dumps): each range at its guest address, the bytes one
+		 * buffer; delivered as children after the run (kof_scan_emu_files_out). `code` is the range that held the next instruction. */
+		struct oc_emu_dump {
+			uint64_t insn, n;
+			uint8_t *p;
+			struct oc_emu_dump_rng { uint64_t off, len, va; uint8_t code; } *rg;
+			uint32_t nrg;
+		} *dump;
+		uint32_t n_dump, cap_dump;
 	} v2;
 	/*
 	 * WHAT THIS RUN HOLDS THAT THE LEDGER KNOWS ABOUT: `held` is the assembled image

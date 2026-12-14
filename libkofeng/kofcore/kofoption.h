@@ -143,9 +143,14 @@ enum kof_emu_use {
 /* kscan_bytes: bypass identification for a dump, even when its bytes
  * start with a known magic. Optional as_view is a struct kof_raw_view.
  * No PE/ELF header is inferred. Architecture is a filter, not a decoder. */
+/* KNOWN DEFECT RAWDUMP-VIEW (2026-12-14, R) [sev M]: this view carries no guest base address, no entry or seed list and no provenance (observed / declared / inferred) for a region; and the comment above calls the architecture "a filter" while the walk decodes with it.
+ * Trigger: any dump whose regions came from a running process (emulator pages, an extracted payload): an absolute pointer, a call target or a code start in it cannot be resolved or seeded.
+ * Effect: the engine walks the buffer from byte 0 with addresses equal to offsets, so code references and strings of such a dump are missed or invented (see RAWDUMP-WALK-SEED, RAWDUMP-ADDR-IDENTITY).
+ * Reproducer: none yet; read from scan_walk.c kof_scan_bytes. Fix: a segment table {va, off, len, kind, provenance} and a seed list with provenance, declared here, read by the walk and the strings (owner decides the shape). */
 struct kof_raw_view {
 	uint8_t arch;
 	uint32_t count;
+	uint64_t base;          /* the guest address of byte 0 of the buffer; 0 means the addresses are the offsets */
 	/* Ordered, non-overlapping offsets in this buffer. CODE, DATA or
 	 * UNKNOWN partition bytes. STRING is a DATA range that also supplies
 	 * one resolved value. Gaps are UNKNOWN. */
@@ -358,6 +363,15 @@ struct kof_scan_option {
 	 * disagreeing about the same file is a finding.
 	 */
 	uint32_t emu_use;
+
+	/*
+	 * A DUMP AT EVERY LAYER, NOT ONLY AT THE END (forced runs, KOF_EMU_ONLY). Non-zero: each time the run starts executing bytes it
+	 * wrote (a new layer) or hands over, the engine takes the memory the run has written SO FAR and, after the run, delivers each such
+	 * snapshot as a child of its own (level EMBEDDED, raw, each range at its guest address) that goes through the whole pipeline - so
+	 * a value that is wiped or overwritten by the next layer is still scanned. Zero (the default) is what a forced run always was:
+	 * one product at the done point. At most KOF_EMU_DUMP_MAX snapshots; one equal to the one before it is not kept twice.
+	 */
+	uint32_t emu_dumps;
 
 	/*
 	 * The caller said never and means it, so no module or diagnose may ask

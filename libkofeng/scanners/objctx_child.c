@@ -1025,8 +1025,9 @@ void kof_scan_budget(struct kof_scanner *sc, uint64_t obj_size,
 	sc->ledger.kids_left = opt->max_children ? opt->max_children : kids_default(obj_size);
 	sc->ledger.window_left = kof_sat_add(obj_size, want);
 	sc->ledger.emu_left = KOF_SCAN_EMU_MAX;
-	sc->ledger.emu_insn_left = oc_emu_tree_insn(obj_size, opt->max_emu_insn);
-	sc->ledger.emu_floor_left = KOF_SCAN_EMU_FLOOR_RUNS;
+	sc->ledger.emu_insn_left = sc->ledger.emu_insn_cap = oc_emu_tree_insn(obj_size, opt->max_emu_insn);
+	/* the floor protects the DEFAULT allowance; a host that named its own bound named a hard one (EMU-I1: 5 floors were 16x a 5 Mi bound) */
+	sc->ledger.emu_floor_left = opt->max_emu_insn ? 0u : KOF_SCAN_EMU_FLOOR_RUNS;
 	sc->ledger.meta_work_left = KOF_SCAN_META_WORK;
 	sc->ledger.entropy_left = kof_sat_add(KOF_SCAN_ENTROPY_FLOOR, obj_size > UINT64_MAX / 4u ? UINT64_MAX : obj_size * 4u);
 	/* what the last tree left charged goes back to the engine with it (MEM-3: the tree's bytes are the engine's count too); what the scanner

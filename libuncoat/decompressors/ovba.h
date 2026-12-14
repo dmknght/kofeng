@@ -85,6 +85,13 @@ enum kuncoat_status kuncoat_ovba_decode(const uint8_t *in, uint64_t in_len, kunc
 		    void *user, uint64_t *produced);
 
 /*
+ * LZNT1, the coding of RtlDecompressBuffer (COMPRESSION_FORMAT_LZNT1) and NTFS: the chunks of a CompressedContainer without its
+ * signature byte (same chunk header, same moving offset split). Same contract as kuncoat_ovba_decode; an empty input decodes to nothing.
+ */
+enum kuncoat_status kuncoat_lznt1_decode(const uint8_t *in, uint64_t in_len, kuncoat_ovba_sink sink,
+		    void *user, uint64_t *produced);
+
+/*
  * Does a CompressedContainer plausibly begin here?
  *
  * The signature byte plus a first chunk header that agrees with itself. That is one

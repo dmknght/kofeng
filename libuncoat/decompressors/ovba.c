@@ -75,22 +75,13 @@ static int flush(struct out *o, kuncoat_ovba_sink sink, void *user, uint64_t *pr
 	return cont;
 }
 
-enum kuncoat_status kuncoat_ovba_decode(const uint8_t *in, uint64_t in_len, kuncoat_ovba_sink sink,
+/* The chunks of a container from byte `at`: what OVBA and LZNT1 share. */
+static enum kuncoat_status chunks_decode(const uint8_t *in, uint64_t in_len, uint64_t at, kuncoat_ovba_sink sink,
 		    void *user, uint64_t *produced)
 {
 	struct out o;
-	uint64_t at, pd;
 	int st = KUNCOAT_OK;
 
-	if (!produced)
-		produced = &pd;
-	*produced = 0;
-	if (!sink || (!in && in_len))
-		return KUNCOAT_BAD_ARG;
-	if (!in || in_len < 1u || in[0] != KUNCOAT_OVBA_SIGNATURE)
-		return KUNCOAT_CORRUPT;
-
-	at = 1u;
 	while (at + 2u <= in_len) {
 		uint16_t hdr = kof_ld_le16(in + at);
 		uint64_t end, q;
@@ -229,6 +220,35 @@ done:
 	if (at < in_len)
 		st = KUNCOAT_TRUNCATED;
 	return st;
+}
+
+enum kuncoat_status kuncoat_ovba_decode(const uint8_t *in, uint64_t in_len, kuncoat_ovba_sink sink,
+		    void *user, uint64_t *produced)
+{
+	uint64_t pd;
+
+	if (!produced)
+		produced = &pd;
+	*produced = 0;
+	if (!sink || (!in && in_len))
+		return KUNCOAT_BAD_ARG;
+	if (!in || in_len < 1u || in[0] != KUNCOAT_OVBA_SIGNATURE)
+		return KUNCOAT_CORRUPT;
+	return chunks_decode(in, in_len, 1u, sink, user, produced);
+}
+
+/* LZNT1 (RtlDecompressBuffer format 2) is the same chunks with no signature byte in front. */
+enum kuncoat_status kuncoat_lznt1_decode(const uint8_t *in, uint64_t in_len, kuncoat_ovba_sink sink,
+		    void *user, uint64_t *produced)
+{
+	uint64_t pd;
+
+	if (!produced)
+		produced = &pd;
+	*produced = 0;
+	if (!sink || (!in && in_len))
+		return KUNCOAT_BAD_ARG;
+	return chunks_decode(in, in_len, 0u, sink, user, produced);
 }
 
 int kuncoat_ovba_plausible(const uint8_t *in, uint64_t in_len)

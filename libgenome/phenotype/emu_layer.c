@@ -461,6 +461,14 @@ uint32_t kgenome_emu_lay_export(struct kgenome_emu *e, uint64_t va, uint64_t len
 	return lay_call(e, &ev);
 }
 
+/* A decompression the guest asked for: the caller's algorithm, if it gave one (emu_events.h). */
+int kgenome_emu_lay_decomp(struct kgenome_emu *e, struct kgenome_emu_decomp_req *rq)
+{
+	if (!e->lay || !e->lay->ev.decomp)
+		return 0;
+	return e->lay->ev.decomp(e->lay->ev.user, e, rq);
+}
+
 /* RUN_END: the run stopped for good. */
 void kgenome_emu_lay_run_end(struct kgenome_emu *e, uint32_t stop)
 {

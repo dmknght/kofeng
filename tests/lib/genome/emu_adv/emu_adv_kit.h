@@ -128,16 +128,29 @@ static ADV_UNUSED void MOV_R32(struct as *a, unsigned reg, uint32_t v) { E(a, 1,
  * PE32+'s header; a PE32+ based below 4 GiB is a valid image). */
 #define EIB 0x400000ull
 
-/* The stub address of a modelled API, as the module images lay them out (emu.h: KGENOME_EMU_WIN_STUB_RVA + slot * KGENOME_EMU_WIN_STUB), 0 when the
- * name is not modelled. (The same arithmetic as tests/unit/caps_pe_fix.h's stub_of_bits, which an engine-free test cannot include.) */
+/* The stub address of a modelled API, as the module images lay them out (emu.h: KGENOME_EMU_WIN_STUB_RVA + slot * KGENOME_EMU_WIN_STUB), or of a name
+ * a library only lists (emu_win_names.c: its stub follows the library's modelled ones, in the list's order), 0 when neither has it.
+ * (The same arithmetic as tests/unit/caps_pe_fix.h's stub_of_bits, which an engine-free test cannot include.) */
 static ADV_UNUSED uint64_t api_addr(const char *name, unsigned bits)
 {
-	unsigned i, n = kgenome_emu_win_api_count();
+	unsigned i, n = kgenome_emu_win_api_count(), m;
 
 	for (i = 0; i < n; i++)
 		if (!strcmp(kgenome_emu_win_api_name(i), name))
 			return kgenome_emu_win_mod_base(kgenome_emu_win_api_mod(i), bits) + KGENOME_EMU_WIN_STUB_RVA +
 			       (uint64_t)kgenome_emu_win_api_slot(i) * KGENOME_EMU_WIN_STUB;
+	for (m = 0; m < kgenome_emu_win_mod_count(); m++) {
+		const struct kgenome_emu_win_name *w = NULL;
+		unsigned first = 0, k, modelled = 0, cnt = kgenome_emu_win_export_names(m, &w, &first);
+
+		for (k = 0; k < cnt; k++) {
+			if (strcmp(w[k].name, name))
+				continue;
+			for (i = 0; i < n; i++)
+				modelled += kgenome_emu_win_api_mod(i) == m;
+			return kgenome_emu_win_mod_base(m, bits) + KGENOME_EMU_WIN_STUB_RVA + (uint64_t)(modelled + k) * KGENOME_EMU_WIN_STUB;
+		}
+	}
 	return 0;
 }
 static ADV_UNUSED int api_index(const char *name)
@@ -210,6 +223,9 @@ static ADV_UNUSED void PE_EXIT(struct as *a, int c64)
 	api_call(a, c64, "ExitProcess", 1, z);
 }
 
+/* A forced run's events for the next pe_run (NULL: an ordinary run). */
+static ADV_UNUSED const struct kgenome_emu_events *adv_events;
+
 struct prun {
 	uint8_t *img;
 	uint32_t n;
@@ -246,6 +262,7 @@ static ADV_UNUSED void pe_run(struct prun *p, const struct pe_spec *s, uint64_t 
 	rq.info = &p->info;
 	rq.bud = &bud;
 	rq.rep = &p->rep;
+	rq.events = adv_events;
 	{
 		struct kgenome_pe_imptab imp;
 
