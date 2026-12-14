@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "objctx_int.h"
+#include "scan_int.h"
 #include "../kofcore/kofdebug.h"
 #include "../kofcore/tabgrow.h"
 #include "../analyzers/parsers/scripts/script_apply.h"
@@ -86,6 +87,30 @@ static void name_kept(void *user, const char *name, uint32_t len)
 	t->name[t->n_name++] = name;
 }
 
+static void text_literal(void *user, const uint8_t *val, uint32_t n)
+{
+	struct kof_scanner *sc = user;
+
+	sx_string_declare(sc, sc->obj.values.ctx, val, n);
+}
+
+static void text_value(void *user, uint64_t off, uint64_t len, const uint8_t *val, uint32_t n)
+{
+	struct kof_scanner *sc = user;
+
+	if (sc->obj.text.consts)
+		oc_consts_on_const(sc->obj.text.consts, off, len, val, n);
+	if (sc->obj.values.ctx && sx_string_readers(sc))
+		sx_string_declare(sc, sc->obj.values.ctx, val, n);
+}
+
+static void text_head(void *user, uint64_t off, uint64_t len, const uint8_t *val, uint32_t n)
+{
+	struct kof_scanner *sc = user;
+
+	oc_consts_on_head(sc->obj.text.consts, off, len, val, n);
+}
+
 /* Make the scan of `b`, telling the names and - when `consts` - collecting the constants, and keep it. 1 when it was made. */
 static int text_make(struct kof_scanner *sc, uint32_t lang, kof_buf b, int consts)
 {
@@ -100,15 +125,19 @@ static int text_make(struct kof_scanner *sc, uint32_t lang, kof_buf b, int const
 		return 0;
 	rq.on_node = kgenome_diag_text_names_node;
 	rq.user = acc;
+	if (consts || sx_string_readers(sc)) {
+		if (sc->obj.values.ctx && sx_string_readers(sc))
+			rq.on_literal = text_literal;
+		rq.on_const = text_value;
+		rq.const_user = sc;
+	}
 	if (consts) {
 		t->consts = oc_consts_new(sc, lang, b.n);
 		if (!t->consts) {
 			kgenome_diag_text_names_free(acc);
 			return 0;
 		}
-		rq.on_const = oc_consts_on_const;
-		rq.on_head = oc_consts_on_head;
-		rq.const_user = t->consts;
+		rq.on_head = text_head;
 		/*
 		 * ISLANDS, THE SAME WALK (2026-11-10): the set is this call's own, small allocation -
 		 * a failure here does not fail the scan (the const-fold and the names still run), it
@@ -144,6 +173,21 @@ static int consts_expected(const struct kof_scanner *sc, uint32_t lang, kof_buf 
 {
 	return sc->obj.text.deep && oc_script_consts_serves(lang) && sc->cur.src && kof_src_level_of(sc->cur.src) != KOF_LEVEL_NORMALIZE &&
 	       b.n <= sc->ledger.obj_cap;
+}
+
+void oc_text_values(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	kof_buf b = sc->match.m.data;
+	uint32_t lang;
+
+	if (!sx_string_readers(sc) || !oc_text_served(ctx))
+		return;
+	lang = kof_script_textual_lang(ctx->subtype);
+	if (lang && b.n && ((!same_text(&sc->obj.text, lang, b) &&
+	    (b.n > UINT32_MAX || !text_make(sc, lang, b, consts_expected(sc, lang, b)))) || sc->obj.text.eval_cut)) {
+		sc->obj.values.failed = 1;
+		oc_scan_limit(sc);
+	}
 }
 
 static void feed_names(void *user, void (*put)(void *, const char *, uint32_t), void *put_user)

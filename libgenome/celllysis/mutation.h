@@ -186,32 +186,18 @@ int kgenome_mutation_by_function(uint32_t format, uint32_t mask);
 int kgenome_mutation_has_blocks(uint32_t format);
 
 /*
- * WHETHER A UNIT HAS A SIGNATURE, AND OF WHAT KIND - the one switch.
- *
- * A unit that is a MACHINE-CODE FUNCTION (`first` is not NULL and not kind KGENOME_FN_SCRIPT; a piece
- * of bytes or a string cluster gets NULL) was sketched from its raw 8-byte windows until 2026-10-30
- * (measured on same-family samples, exp_cfg/report.md: x86-64 recall 5 of 60 pairs, 0 on every
- * other architecture: a rebuild moves the instruction bytes without moving the function), then by the shape of the function's
- * control-flow graph (cfg.h, kof_cfgsign_function) until 2026-11-15, when the owner disabled every CFG feature. It now has NO
- * signature (KGENOME_MUTATION_SIG_NONE): it is cut and listed, scores nothing, and every reader says why with the one spelling
- * KGENOME_MUTATION_SIG_NONE_WHY. A CFG block a pack still carries is loaded (kgenome_mutation_block_min is unchanged) and holds 0.
- * The CFG signing code is kept for re-enable, inside #if 0 (cfg_sign.c, analyzers/cfgsign.c and their callers).
- *
- * A unit that is a SCRIPT FUNCTION (`first` not NULL, kind KGENOME_FN_SCRIPT - kgenome_script_funcs_build,
- * celllysis/script_funcs.c) is windows, not CFG: no script CFG exists (2026-11-05), so this is the same
- * sketch the generic content-defined cut already gives any other unit, applied to the function's own byte
- * span instead of an arbitrary window-hash boundary that may cross one.
- *
- * The answer is a state and never a zero hash that could collide with another unit's. Data units (strings, data sections, scripts,
- * documents, clusters inside a code region) keep their windows. Every reader of units - the scanner's feed, the report that locates a
- * block, the examiner's --blocks, the viewer's table - asks here, so there is one place to change.
+ * The scanner, examiner and viewer use kgenome_mutation_signature to
+ * choose the sketch for a unit. Native functions use the control-flow
+ * graph. Script functions and data use byte windows. Selecting CFG
+ * still leaves the signer to check whether the graph qualifies.
  */
 enum kgenome_mutation_sig {
 	KGENOME_MUTATION_SIG_WINDOWS = 0,   /* the unit has a window sketch */
-	KGENOME_MUTATION_SIG_CFG     = 1,   /* DISABLED 2026-11-15, answered by nobody: a function unit's CFG sketch (kof_cfgsign_function, kept in #if 0) */
-	KGENOME_MUTATION_SIG_NONE    = 2    /* a machine-code function unit: no signature (CFG signing disabled by the owner 2026-11-15) */
+	KGENOME_MUTATION_SIG_CFG     = 1,   /* native function, subject to the CFG signing threshold */
+	KGENOME_MUTATION_SIG_NONE    = 2    /* no signature requested */
 };
-/* Why a function unit has no signature: the one spelling the scan's notes, kofexaminer --blocks and the viewer's Blocks table print. */
+/* This legacy diagnostic predates the current selector. To distinguish
+ * a missing graph from a small one, check the CFG signer's return state. */
 #define KGENOME_MUTATION_SIG_NONE_WHY "CFG signing disabled by the owner 2026-11-15"
 uint32_t kgenome_mutation_signature(const struct kgenome_func *first);
 /*
@@ -224,18 +210,14 @@ uint32_t kgenome_mutation_signature(const struct kgenome_func *first);
 const char *kgenome_mutation_sig_word(uint32_t sig);
 size_t      kgenome_mutation_sig_text(uint32_t sig, uint32_t id, char *out, size_t cap);
 
-/* kgenome_mutation_minhash for a unit that has a window sketch; 0 hashes (out untouched) for one that has none (a function unit, SIG_NONE), so a caller
- * cannot sketch a function unit by windows by accident. */
+/* Only window units produce MinHash values. A native function returns
+ * zero here even when the CFG signer can produce a signature for it. */
 uint32_t kgenome_mutation_unit_minhash(const struct kgenome_func *first, const uint8_t *p,
 				       uint64_t n, uint32_t *out);
 
-/*
- * The fewest hashes a block of this region may carry. A block cut from a function region is a CFG sketch or a window sketch of a cluster
- * of strings: the sketch of a signed function holds KGENOME_CFG_MIN_KEYS (one) or more distinct elements, so that is the floor
- * for a region that is cut a function at a time; every other region keeps KGENOME_MUTATION_MIN_HASH. ONE definition: the pack check, the
- * loader, the builder, the editor and the viewer all ask it. Kept as it was when CFG signing was disabled (2026-11-15): a pack that carries a
- * CFG block still loads (the block then holds 0); refusing it is a pack-acceptance decision, not this change's.
- */
+/* Pack validation counts distinct keys. The CFG signer separately checks
+ * the number of reachable blocks and calls. A function can pass that
+ * check and still yield too few distinct keys to store a block. */
 uint32_t kgenome_mutation_block_min(uint32_t scan_mask);
 
 /*

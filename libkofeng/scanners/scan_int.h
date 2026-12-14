@@ -145,14 +145,32 @@ void sx_verdict_gap(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 
 
 /* ---- stages of one object (scan.c and the stage units) ---- */
+/* The module and form loops must make the same choice. Value rules
+ * wait until SCRIPT, but still need the similarity pass if they use it. */
+#define SX_MATCH_VALUES 2
+static inline int sx_match_phase(const struct kof_scanner *sc, int phase, int values, int blocks)
+{
+	if (values)
+		return phase == SX_MATCH_VALUES && sc->obj.values.ready && !sc->obj.values.failed &&
+		       (!blocks || sc->obj.values.similar);
+	return phase == (blocks != 0);
+}
+
 int sx_prefilter(const struct kof_module *m, const struct kof_obj_ctx *ctx,
 		      uint32_t present, struct kof_stats *st,      struct kof_result *out);
 void sx_need_multi(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
 /* A string identified and decoded is declared: minhash (when long enough) then the pattern search; not kept (scan_feed.c). */
+void sx_string_array(struct kof_scanner *, struct kof_obj_ctx *, const uint8_t *, uint64_t);
 void sx_string_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n);
 /* Who reads a declared string (scan_feed.c): a STRING similarity block, a STRING pattern table; 0 when none. */
 #define SX_STRING_BLOCKS   1u
 #define SX_STRING_PATTERNS 2u
+#define SX_STRING_DIRECT   4u
+void sx_values_begin(struct kof_scanner *, struct kof_obj_ctx *);
+void sx_values_match(struct kof_scanner *, struct kof_match_ctx *);
+void sx_values_drop(struct kof_scanner *);
+int sx_value_hit(const struct kof_scanner *, const void *owner, uint32_t id);
+void oc_text_values(struct kof_scanner *, const struct kof_obj_ctx *);
 unsigned sx_string_readers(const struct kof_scanner *sc);
 void sx_need_mutation(struct kof_scanner *sc, struct kof_obj_ctx *ctx);
 int sx_script_forms(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
@@ -206,6 +224,7 @@ void sx_walk_check(struct kof_scanner *sc, const struct kof_obj_ctx *ctx,
 void sx_lib_facts(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_buf buf);
 uint32_t sx_declared_resolve_scan(const struct kof_obj_ctx *ctx, uint32_t scan_mask,
 				  struct kof_range *out, uint32_t max_out);
+uint32_t sx_region_mask(const struct kof_obj_ctx *, uint32_t mask);
 uint32_t sx_regions_present(const struct kof_obj_ctx *ctx, uint32_t wanted);
 /* The regions KOF_SCAN_ALL ("anywhere in the object") stands for in this object's parse: every region its parser offers (scan_facts.c). */
 uint32_t sx_regions_of_all(const struct kof_obj_ctx *ctx);

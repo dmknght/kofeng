@@ -68,7 +68,6 @@
  */
 
 #include <kofmod/kofsig.h>
-#include <kofshared/msf_elf32.h>
 #include <kofmod/stub_pat.h>
 KOF_ANALYZE_STEP(KOF_ANALYZE_DECRYPT);
 
@@ -207,8 +206,7 @@ KOF_DEFINE_UNPACK
 		n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = body + dd, .len = CHUNK, .buf = buf, .cap = CHUNK });
 		if (n < PLAIN_MIN)
 			return;
-		if (!msf_emit_hdr(ctx, n))
-			return;
+		kof_rebuild_as(KOF_FMT_DECLARED_RAW, KGENOME_ARCH_X86, 0);
 		if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = body + dd, .len = CHUNK }))
 			return;
 	} else {
@@ -221,8 +219,7 @@ KOF_DEFINE_UNPACK
 		n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ep, .len = rest, .buf = buf, .cap = sizeof buf });
 		if (n < PLAIN_MIN)
 			return;
-		if (!msf_emit_hdr(ctx, n))
-			return;
+		kof_rebuild_as(KOF_FMT_DECLARED_RAW, KGENOME_ARCH_X86, 0);
 		if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ep, .len = rest }))
 			return;
 	}

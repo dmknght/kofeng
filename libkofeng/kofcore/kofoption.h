@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "kofresult.h"
+#include <kofmod/kofregion.h>
 
 typedef struct kof_engine  kof_engine;
 typedef struct kof_scanner kof_scanner;
@@ -138,6 +139,21 @@ enum kof_emu_use {
 
 /* The smallest share of a divided resident allowance one scanner is given. */
 #define KOF_SHARE_MIN (32ull << 20)
+
+/* kscan_bytes: bypass identification for a dump, even when its bytes
+ * start with a known magic. Optional as_view is a struct kof_raw_view.
+ * No PE/ELF header is inferred. Architecture is a filter, not a decoder. */
+struct kof_raw_view {
+	uint8_t arch;
+	uint32_t count;
+	/* Ordered, non-overlapping offsets in this buffer. CODE, DATA or
+	 * UNKNOWN partition bytes. STRING is a DATA range that also supplies
+	 * one resolved value. Gaps are UNKNOWN. */
+	struct {
+		uint32_t mask;
+		uint64_t off, len;
+	} region[KOF_MAX_REGIONS];
+};
 
 struct kof_scan_option {
 	/*

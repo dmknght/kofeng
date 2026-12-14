@@ -49,7 +49,6 @@
  */
 
 #include <kofmod/kofsig.h>
-#include <kofshared/msf_elf32.h>
 
 KOF_ANALYZE_STEP(KOF_ANALYZE_DECRYPT);
 
@@ -223,11 +222,7 @@ KOF_DEFINE_UNPACK
 	if (produced < PLAIN_MIN)
 		return;
 
-	/* The ELF32 header first, so the child is a file and not a bare blob -
-	 * see msf_elf32.h. produced fits 32 bits: a stager is a few hundred
-	 * bytes and the object it came from is bounded far below 4 GB. */
-	if (!msf_emit_hdr(ctx, (uint32_t)produced))
-		return;
+	kof_rebuild_as(KOF_FMT_DECLARED_RAW, KGENOME_ARCH_X86, 0);
 
 	/* The key and the bounds are this module's; the loop is the host's - see
 	 * kofmod/kofdecode.h. */

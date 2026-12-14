@@ -19,6 +19,37 @@
 #include <string.h>
 
 
+/* CODE selects byte ranges by format or declaration. The ranges can
+ * contain padding and data, and a byte match can cross instruction
+ * boundaries. A CFG signature describes reachable blocks and calls,
+ * so different instruction bytes can share its shape. To assess the
+ * extra value of CODE patterns, compare their unique true and false
+ * positives against RAW, STRING and CFG on the same labeled inputs.
+ * Separate functions below the signing threshold from scored misses. */
+uint32_t sx_region_mask(const struct kof_obj_ctx *ctx, uint32_t mask)
+{
+	const uint32_t ranges = mask & (KOF_SCAN_CODE | KOF_SCAN_DATA | KOF_SCAN_UNKNOWN);
+	uint32_t other = mask & ~(ranges | KOF_SCAN_STRING);
+
+	if (!ranges)
+		return other;
+	switch (ctx->format) {
+	case KOF_FMT_ELF:
+		return other | ((ranges & KOF_SCAN_CODE) ? KOF_SCAN_ELF_CODE | KOF_SCAN_ELF_SLIB_CODE : 0u) |
+		       ((ranges & KOF_SCAN_DATA) ? KOF_SCAN_ELF_DATA | KOF_SCAN_ELF_SLIB_DATA : 0u) |
+		       ((ranges & KOF_SCAN_UNKNOWN) ? KOF_SCAN_ELF_UNCLAIMED : 0u);
+	case KOF_FMT_PE:
+		return other | ((ranges & KOF_SCAN_CODE) ? KOF_SCAN_PE_CODE : 0u) |
+		       ((ranges & KOF_SCAN_DATA) ? KOF_SCAN_PE_DATA | KOF_SCAN_PE_RESOURCE : 0u) |
+		       ((ranges & KOF_SCAN_UNKNOWN) ? KOF_SCAN_PE_UNCLAIMED : 0u);
+	case KOF_FMT_SCRIPT:
+		return other | ((ranges & KOF_SCAN_CODE) ? KOF_SCAN_SCRIPT_BODY : 0u) |
+		       ((ranges & KOF_SCAN_DATA) ? KOF_SCAN_SCRIPT_MARKUP : 0u);
+	default:
+		return other | ranges;
+	}
+}
+
 /*
  * Which regions this object has, as a mask of region bits.
  *
@@ -34,8 +65,11 @@ uint32_t sx_regions_present(const struct kof_obj_ctx *ctx, uint32_t wanted)
 
 	if (ctx->obj_size)
 		present |= KOF_SCAN_ALL;
-	if (!ctx->resolve_scan)
+	if (!ctx->resolve_scan) {
+		if (ctx->format == KOF_FMT_UNKNOWN && ctx->obj_size)
+			present |= wanted & KOF_SCAN_UNKNOWN;
 		return present;
+	}
 
 	/*
 	 * Only the regions some module names. A region nobody asks about does not
@@ -51,9 +85,9 @@ uint32_t sx_regions_present(const struct kof_obj_ctx *ctx, uint32_t wanted)
 	for (bit = 1; bit < 32; bit++) {
 		uint32_t m = 1u << bit;
 
-		if (!(wanted & m) || (m & KOF_SCAN_SYM))
+		if (!(wanted & m) || (m & (KOF_SCAN_SYM | KOF_SCAN_STRING)))
 			continue;
-		if (ctx->resolve_scan(ctx, m, ext, KOF_SCAN_MAX_EXTENTS))
+		if (ctx->resolve_scan(ctx, sx_region_mask(ctx, m), ext, KOF_SCAN_MAX_EXTENTS))
 			present |= m;
 		KOF_TRACE("[regions] mask %x asked: %s\n", (unsigned)m, (present & m) ? "present" : "none");
 	}
@@ -171,7 +205,7 @@ uint32_t sx_declared_resolve_scan(const struct kof_obj_ctx *ctx,
 	if (!sc || !out || !max_out)
 		return 0;
 	for (i = 0; i < sc->cur.n_rgn && n < max_out; i++) {
-		if (!(sc->cur.rgn[i].mask & scan_mask))
+		if (!(sc->cur.rgn[i].mask & scan_mask & ~KOF_SCAN_STRING))
 			continue;
 		/* An empty region is not a range. A parser would not return one
 		 * and a matcher asked to search it would search nothing. */
@@ -234,6 +268,10 @@ int sx_inherit_image(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 	const struct kof_parser *p;
 	const struct kof_scan_routine *r;
 
+	if (d && d->fmt == KOF_FMT_DECLARED_RAW) {
+		ctx->arch = d->arch;
+		return 1;
+	}
 	if (!d || d->fmt >= KOF_TARGET_COUNT)
 		return 0;
 	p = kof_parser_of(d->fmt);

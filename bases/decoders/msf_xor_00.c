@@ -81,8 +81,6 @@
  */
 
 #include <kofmod/kofsig.h>
-#include <kofshared/msf_pe.h>
-#include <kofshared/msf_elf64.h>
 
 KOF_ANALYZE_STEP(KOF_ANALYZE_DECRYPT);
 
@@ -248,8 +246,7 @@ static int stub_at(const struct kof_obj_ctx *ctx, uint64_t ep,
  * Is the plaintext this module just produced another wrapper?
  *
  * The same table as stub_at, against bytes rather than against the object. What
- * it decides is whether the layer is the LAST one, which is the only thing the
- * header below is attached to - see the note there.
+ * it decides is whether the next layer needs identification.
  */
 static int stub_in_buf(const uint8_t *p, uint32_t n)
 {
@@ -273,39 +270,7 @@ static int stub_in_buf(const uint8_t *p, uint32_t n)
 }
 
 /*
- * THE HEADER msfvenom WOULD HAVE WRITTEN, PUT BACK IN FRONT OF THE PAYLOAD.
- *
- * WHY THIS HAPPENS AT ALL. The payload that comes out of the last layer is
- * machine code and nothing else, so the object had no format - and a signature
- * written for it therefore could not use an ELF region. The alternative was to
- * let rules name two formats and branch on which one they got, and that is
- * worse for the reason the build already gives for keeping one format per
- * module: the branch is N places that can forget, against one that can be
- * tested. Reattaching the header moves the work to the one place that knows
- * the payload is an ELF payload - here.
- *
- * WHAT IS BEING CLAIMED, and it is narrow. msfvenom does not compile these; it
- * pastes the payload into a fixed template, and the template is those bytes
- * with two lengths patched. So this is not an invention: it is the same file
- * with the encoder undone, and `cleartext` in the sample set is the reference -
- * a payload built with no encoder at all is byte for byte this layout.
- *
- * WHAT IS NOT CLAIMED: that a file like this was ever on disk. It was not. The
- * object is what the packer's own loader would have run, expressed in the format
- * its outermost layer was, and the viewer shows it as a child of that layer
- * rather than as anything found.
- *
- * ONLY THE LAST LAYER GETS ONE. A sample encoded twenty times would otherwise
- * carry twenty reconstructed headers, nineteen of them wrapping a decryptor
- * rather than a payload - work and objects for nothing. The intermediate layers
- * stay formatless, which is what they are.
- *
- * THE HEADER ITSELF IS NO LONGER WRITTEN HERE. It was - 0x78 bytes assembled
- * field by field and handed over with kof_rebuild_write - and it is now a
- * DECLARATION, msf_decl_elf64 in kofshared/msf_elf64.h, with the engine
- * writing the bytes. Same bytes, and the engine now knows they are a header
- * rather than having to parse them back out of the child to find out. See the
- * note in that file.
+ * The final layer is declared raw. Its CODE range starts at byte zero.
  */
 
 KOF_DEFINE_UNPACK
@@ -369,10 +334,6 @@ KOF_DEFINE_UNPACK
 	 * the XOR, which is what the stub does: `cmp word [rdi]` runs on the byte
 	 * it is about to decrypt.
 	 *
-	 * Found in its own pass rather than as the loop runs, because the header
-	 * this may put in front carries the length and has to be written first.
-	 * The pass is a byte comparison over the ciphertext and costs nothing
-	 * against the decryption that follows it.
 	 */
 	for (at = ct; kof_in_obj(at, 2); at++)
 		if (kof_u8(at) == mark[0] && kof_u8(at + 1u) == mark[1])
@@ -389,7 +350,7 @@ KOF_DEFINE_UNPACK
 	 * repeating-key wrapper.
 	 *
 	 * The first chunk, decrypted but not yet handed over: what it holds
-	 * decides whether a header goes in front of it.
+	 * distinguishes a nested wrapper from the final code.
 	 */
 	capsid.algo = KOF_CAPSID_XOR_KEY;
 	capsid.k32 = 0;
@@ -398,22 +359,10 @@ KOF_DEFINE_UNPACK
 	capsid.max_out = 0;
 	n = kuncoat_decrypt_peek(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ct, .len = produced, .buf = buf, .cap = CHUNK });
 
-	/*
-	 * A layer that decrypts to another stub is a decryptor, not a payload,
-	 * and stays formatless. Only the last one is given its header back - see
-	 * msf_elf64.h.
-	 */
-	/* A Windows payload is reconstructed as a PE and a Linux one as an ELF -
-	 * see MSF_RECON_PE. The stub_in_buf gate is unchanged: an intermediate
-	 * decryptor still gets no header at all. */
-	if (!stub_in_buf(buf, n)) {
-		if (MSF_RECON_PE(ctx)) {
-			if (!msf_decl_pe(ctx, (uint32_t)produced, 64))
-				return;
-		} else if (!msf_decl_elf64(ctx, produced)) {
-			return;
-		}
-	}
+	/* Nested wrappers still go through identification. The final bytes
+	 * have no image header and carry the decoder's architecture. */
+	if (!stub_in_buf(buf, n))
+		kof_rebuild_as(KOF_FMT_DECLARED_RAW, KGENOME_ARCH_X86_64, 0);
 	if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = ct, .len = produced }))
 		return;                 /* the host has stopped taking bytes */
 

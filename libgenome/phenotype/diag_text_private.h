@@ -466,6 +466,7 @@ struct kgenome_dtx {
 	 * variable assigned in two places is "the last one" to it and a parameter is no assignment at all - fine for finding a name, wrong for a value that is
 	 * written into the text (python's `new = new + b' '` came out `new = ' '`). */
 	uint8_t        strict;
+	void         (*on_literal)(void *user, const uint8_t *value, uint32_t n);
 	void         (*on_const)(void *user, uint64_t off, uint64_t len, const uint8_t *value, uint32_t n);
 	void         (*on_head)(void *user, uint64_t off, uint64_t len, const uint8_t *value, uint32_t n);
 	void          *const_user;

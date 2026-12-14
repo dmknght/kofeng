@@ -248,8 +248,12 @@ uint32_t kgenome_fntab_code_extents(const struct kgenome_obj *obj, uint64_t size
 {
 	uint32_t i, n = 0;
 
-	/* a payload with no format (lifted out of a variable, a carved stager) is code from its first byte to its last: one extent (E14: it had no walk, and
-	 * the sweep decoded it end to end beside the walk's readers) */
+	/* The formatless walk treats the buffer as one possible code extent.
+	 * Its default seed is offset zero when no entry is supplied. Neither
+	 * assumption follows from a memory dump. A slice may begin with data,
+	 * and the next slice in the buffer may come from a distant guest VA.
+	 * Compare the blocks reached from observed execution addresses with
+	 * those reached from zero before using this path for a mixed dump. */
 	if (obj->format == KGENOME_FMT_NONE) {
 		if (!size || !cap)
 			return 0;
@@ -325,7 +329,11 @@ void kgenome_diag_funcs_with_walk(const struct kgenome_obj *obj, const uint8_t *
 		out->status = KGENOME_BAD_INPUT;
 		return;
 	}
-	/* nothing parsed, or a format with no table of functions: an empty table, case NONE, state COMPLETE (there is nothing to be missing) */
+	/* This table builder accepts parsed PE and ELF images only.
+	 * kgenome_diag_walkable also accepts a formatless buffer with a
+	 * known architecture. Here such a buffer returns an empty table
+	 * before the walk is requested, even if a caller supplied a walk.
+	 * Record this case separately from a completed walk with no entries. */
 	if (!obj->file_header)
 		return;
 	if (obj->format == KGENOME_FMT_ELF ? !((const struct kgenome_elf_info *)obj->file_header)->valid :

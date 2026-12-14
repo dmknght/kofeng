@@ -469,37 +469,28 @@ if (sc->pend.lang) {
 	sc->pend.lang = 0;
 	sc->pend.subtype = sc->pend.subfam = 0;
 }
+if (sc->pend.fmt == KOF_FMT_DECLARED_RAW) {
+	struct kof_src_desc raw = { .fmt = KOF_FMT_DECLARED_RAW, .arch = sc->pend.as_arch, .entry_off = KOF_NA };
+
+	kof_src_declare_desc(kid, &raw);
+	/* A declared native payload is one range unless the producer
+	 * supplied finer boundaries (e.g. separate emulator pages). */
+	if (!sc->pend.n_rgn) {
+		if (oc_pend_regions(sc, 1u)) {
+			sc->pend.rgn[0] = (struct kof_src_region){ raw.arch ? KOF_SCAN_CODE : KOF_SCAN_UNKNOWN, 0, kof_src_buf(kid).n };
+			sc->pend.n_rgn = 1;
+			sc->pend.rgn_fmt = KOF_FMT_UNKNOWN;
+		} else {
+			OC_LIMIT(sc, "no room for raw payload region");
+		}
+	}
+}
 if (sc->pend.fmt) {
 	kof_src_declare_fmt(kid, sc->pend.fmt);
 	sc->pend.fmt = 0;
 }
-/* The regions go the same way and are cleared the same way: a table
- * left pending would be worn by the next child, and its offsets are
- * offsets into different bytes. */
-/*
- * SECTIONS BECOME THE REGION TABLE, when a module declared them and did
- * not declare a region table itself.
- *
- * The partition is what every rule is scoped to, and until now the only
- * way to get one onto a produced child was to synthesise a PE header
- * and let the engine parse it back. What that loses is measured in
- * `section` in kofsig.h; this is the other direction, and it is one
- * pass over a table the module has already filled in.
- *
- * A module that declares a region table directly - norm_emit does -
- * keeps it; the two are not merged, because a caller that said both
- * meant the explicit one.
- */
-/*
- * ONLY FOR A DECLARED PE IMAGE, because the masks are PE's.
- *
- * A region bit means nothing on its own - 1u << 5 is UNCLAIMED in an
- * ELF and OVERLAY in a PE - so a table written in one format's
- * vocabulary and hung on an object of another is worse than no table.
- * A producer that declared sections without asking for an image has
- * described a layout, not a file, and the partition is not derived
- * from it.
- */
+/* Explicit producer ranges take precedence. Derive a partition from
+ * sections only for an image whose format gives those sections meaning. */
 if (!sc->pend.n_rgn && sc->pend.n_sec && sc->pend.image)
 	decl_sec_to_regions(sc, sc->pend.as_fmt ? sc->pend.as_fmt
 						: sc->pend.img_fmt);
@@ -1033,6 +1024,8 @@ void oc_rebuild_as(const struct kof_obj_ctx *ctx, uint8_t fmt,
 
 	if (!sc)
 		return;
+	if (fmt == KOF_FMT_DECLARED_RAW)
+		sc->pend.fmt = fmt;
 	sc->pend.as_fmt = fmt;
 	sc->pend.as_arch = arch;
 	sc->pend.as_base = base;

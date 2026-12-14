@@ -14,9 +14,8 @@
  *   - a piece of any other region, cut where the window hash has its low bits
  *     clear - see kgenome_mutation_cut - so the same bytes are cut in the same places
  *     whatever was inserted before them.
- * A machine-code function unit is cut and listed and carries NO signature (kgenome_mutation_signature:
- * CFG signing disabled by the owner 2026-11-15); a script's function, kind KGENOME_FN_SCRIPT, keeps a
- * window sketch like any other unit; every other unit has windows.
+ * Native functions request CFG signatures. Script functions and other
+ * units use byte windows. The signer can decline a small graph.
  * Each carries its side - see enum kgenome_mutation_side - and a unit never spans a
  * join between the author's code and the static library.
  */
@@ -63,24 +62,15 @@ int kgenome_mutation_has_blocks(uint32_t format)
 	return format == KGENOME_FMT_ELF || format == KGENOME_FMT_PE || format == KGENOME_FMT_SCRIPT;
 }
 
-/*
- * THE DECISION (owner 2026-11-15): a machine-code function unit is not signed. The CFG sketch it had (2026-10-30 .. 2026-11-15) is
- * disabled with every other CFG feature; the default for what the unit carries instead is NOTHING (listed, unsigned, scores nothing, the
- * reason KGENOME_MUTATION_SIG_NONE_WHY), and data units keep their window sketches.
- * TODO(owner): function units: the CFG sketch again, window sketch (measured weak: exp_cfg/report.md, x86-64 5/60 pairs, 0 on other
- * architectures) or another signing method. The viewer's on-request CFG (the function dialog's Graph tab and Overview: kof_cfgview_build,
- * kof_cfgsign_function, cfg_sign.c, cfg_anchor.c, cfg_view.c, cfg_gv.c) was reconnected 2026-11-17; this switch is the SCAN's and the Blocks
- * table's, and stays at SIG_NONE until the owner chooses. DISABLED by the owner 2026-11-15 (the CFG sketch): to re-enable, this line answers
- * KGENOME_MUTATION_SIG_CFG again and the #if 0 blocks of the CFG signing in the scan and the table are taken out (scan_feed.c
- * mutation_feed_func, kofmutation.c kof_mutation_cfg_unit, scan_explain.c func_hold, kofexaminer_blocks.c blk_func, kv_mutation.c mtn_mark,
- * kv_decl_blocks.c hit_plg_tick's message; the tests cfg_sig_gen, cfg_sig_threads, cfg_sig_match, scan_modctx).
- * TODO(owner) (2026-11-30, S3 of the tier-1 order): THE NEW SHAPE IS READY and this switch is unchanged (signing stays off: "tính cfg kiểu gì cũng phải tính
- * chỉ là giờ chưa có"). A CFG sketch now holds the calls as nodes (cfg_sign.c, THE SHAPE GRAPH), the floor is the mean of blocks and calls (cfg.h
- * ANCHOR-CALLMEAN-1) and a function below it is refused from the walk's counts before any frame (cfgsign.c, THE EARLY DECISION). On re-enable: the rows
- * of the disabled tests above still assume the 5-block floor of the block-only shape (cfg_sig_match's units_per_function and signature_vs_oracle,
- * cfg_sig_gen's floor rows, cfg_sig_threads' small function) and kofexaminer_blocks.c blk_func prints "reachable blocks, the floor is"; a CFG block a
- * pack made before 2026-11-30 holds block-only keys (the same keys for a function with no call, other keys for one with calls).
- */
+/* A native function requests a CFG signature. The walk must first find
+ * its blocks, then the signer checks the block and call counts. A request
+ * can therefore yield no signature. The shape includes call positions
+ * but omits callee identities (cfg_sign.c). Two functions with different
+ * targets can share the same shape.
+ *
+ * The historical byte-window experiment (exp_cfg/report.md) recovered
+ * 5 of 60 x86-64 pairs. That measured window similarity. Evaluating
+ * explicit CODE patterns requires a separate comparison. */
 uint32_t kgenome_mutation_signature(const struct kgenome_func *first)
 {
 	return (first && first->kind != KGENOME_FN_SCRIPT) ? KGENOME_MUTATION_SIG_CFG : KGENOME_MUTATION_SIG_WINDOWS;

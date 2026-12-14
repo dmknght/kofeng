@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2424)
+== libkofeng.a (2433)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -659,6 +659,7 @@ kgenome_emu_hit
 kgenome_emu_hop_add
 kgenome_emu_hop_bounds
 kgenome_emu_hop_from
+kgenome_emu_host_dshift16
 kgenome_emu_i2d
 kgenome_emu_i2f
 kgenome_emu_icache_full
@@ -912,6 +913,7 @@ kgenome_impsearch_in
 kgenome_impsearch_make
 kgenome_impsearch_name
 kgenome_infect_regions
+kgenome_libcode_arg0
 kgenome_libcode_case_name
 kgenome_libcode_declare
 kgenome_libcode_select
@@ -2361,6 +2363,7 @@ oc_text_eval_cut
 oc_text_islands
 oc_text_served
 oc_text_take
+oc_text_values
 oc_unpack
 oc_unpack_bcj2
 oc_unpack_buffered
@@ -2411,6 +2414,7 @@ sx_prefilter
 sx_push_dir
 sx_read_dir
 sx_recover
+sx_region_mask
 sx_regions_of_all
 sx_regions_present
 sx_routine_elf  [no_public_header]
@@ -2421,15 +2425,20 @@ sx_scan_object
 sx_script_forms
 sx_script_score
 sx_script_score_drop
+sx_string_array
 sx_string_declare
 sx_string_readers
 sx_sym_halves_present
+sx_value_hit
+sx_values_begin
+sx_values_drop
+sx_values_match
 sx_verdict_gap
 sx_verdict_make
 sx_views_release
 sx_walk_check
 
-== libkgenome.a (1289)
+== libkgenome.a (1290)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -3037,6 +3046,7 @@ kgenome_emu_hit
 kgenome_emu_hop_add
 kgenome_emu_hop_bounds
 kgenome_emu_hop_from
+kgenome_emu_host_dshift16
 kgenome_emu_i2d
 kgenome_emu_i2f
 kgenome_emu_icache_full
@@ -3761,12 +3771,11 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2886)
+== header-func (2893)
 KOF_HEAPSORT
 X
 _Static_assert
 dec_out_init
-eh_elf_base
 eh_fold
 eh_up
 eps_match
@@ -6566,6 +6575,7 @@ oc_text_eval_cut
 oc_text_islands
 oc_text_served
 oc_text_take
+oc_text_values
 oc_unpack
 oc_unpack_bcj2
 oc_unpack_buffered
@@ -6614,6 +6624,7 @@ sx_feed_cut
 sx_identify
 sx_inherit_image
 sx_lib_facts
+sx_match_phase
 sx_mod_begin
 sx_mod_end
 sx_mtq_put
@@ -6629,6 +6640,7 @@ sx_prefilter
 sx_push_dir
 sx_read_dir
 sx_recover
+sx_region_mask
 sx_regions_of_all
 sx_regions_present
 sx_routine_of
@@ -6637,9 +6649,14 @@ sx_scan_object
 sx_script_forms
 sx_script_score
 sx_script_score_drop
+sx_string_array
 sx_string_declare
 sx_string_readers
 sx_sym_halves_present
+sx_value_hit
+sx_values_begin
+sx_values_drop
+sx_values_match
 sx_verdict_gap
 sx_verdict_make
 sx_views_release
@@ -6649,7 +6666,7 @@ wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (983)
+== header-type (985)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -7285,6 +7302,7 @@ kof_diag_part
 kof_diag_report
 kof_diag_state
 kof_diag_store
+kof_diag_user
 kof_diag_when
 kof_disease_act
 kof_disease_decl
@@ -7442,6 +7460,7 @@ kof_rar_class
 kof_rar_entry
 kof_rar_info
 kof_rar_version
+kof_raw_view
 kof_rebuild_id_req
 kof_rebuild_import_req
 kof_rebuild_section_req
@@ -7634,7 +7653,7 @@ pending
 sink_carry
 walk
 
-== header-member (6054)
+== header-member (6074)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -8423,6 +8442,7 @@ kgenome_diag_text_req.islands
 kgenome_diag_text_req.lang
 kgenome_diag_text_req.on_const
 kgenome_diag_text_req.on_head
+kgenome_diag_text_req.on_literal
 kgenome_diag_text_req.on_node
 kgenome_diag_text_req.refused
 kgenome_diag_text_req.size
@@ -8833,6 +8853,7 @@ kgenome_dtx.nsegs
 kgenome_dtx.nt
 kgenome_dtx.on_const
 kgenome_dtx.on_head
+kgenome_dtx.on_literal
 kgenome_dtx.on_node
 kgenome_dtx.oom
 kgenome_dtx.op_row
@@ -11413,6 +11434,8 @@ kof_diag_store.name_cap
 kof_diag_store.needs
 kof_diag_store.needs_cap
 kof_diag_store.node
+kof_diag_user.name
+kof_diag_user.values
 kof_diag_when.fact
 kof_diag_when.val
 kof_disease_decl.name
@@ -12056,6 +12079,7 @@ kof_module.n_target
 kof_module.name_base
 kof_module.pack_id
 kof_module.reads_diag
+kof_module.reads_values
 kof_module.rng_base
 kof_module.scan_mask
 kof_module.size_min
@@ -12474,6 +12498,12 @@ kof_rar_info.total_csize
 kof_rar_info.total_usize
 kof_rar_info.valid
 kof_rar_info.version
+kof_raw_view.arch
+kof_raw_view.count
+kof_raw_view.region
+kof_raw_view.region.len
+kof_raw_view.region.mask
+kof_raw_view.region.off
 kof_rebuild_id_req.entry
 kof_rebuild_id_req.entry_set
 kof_rebuild_id_req.fmt
@@ -12734,6 +12764,15 @@ kof_scan_obj.regions
 kof_scan_obj.sym
 kof_scan_obj.tables
 kof_scan_obj.text
+kof_scan_obj.values
+kof_scan_obj.values.cap
+kof_scan_obj.values.ctx
+kof_scan_obj.values.failed
+kof_scan_obj.values.n
+kof_scan_obj.values.pix
+kof_scan_obj.values.ready
+kof_scan_obj.values.similar
+kof_scan_obj.values.v
 kof_scan_obj_diag.all
 kof_scan_obj_diag.apihash
 kof_scan_obj_diag.ask

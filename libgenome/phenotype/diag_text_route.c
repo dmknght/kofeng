@@ -245,6 +245,17 @@ void kgenome_dtx_run_one(struct kgenome_diag_scan *s, const uint8_t *base, uint6
 	for (i = 0; i < x.nt; i++)
 		x.site[i] = -1;
 	if (kgenome_dtx_pair(&x) && kgenome_dtx_scopes(&x)) {
+		if (hooks->on_literal && !layer) {
+			for (i = 0; i < x.nt; i++) {
+				struct kgenome_dtx_val v;
+				int built;
+
+				if (x.t[i].k != 'S' || !kgenome_dtx_eval_range(&x, i, i + 1u, &v, &built))
+					continue;
+				hooks->on_literal(x.const_user, v.p, v.n);
+				kgenome_dtx_val_free(&v);
+			}
+		}
 		kgenome_dtx_walk(&x);
 		if (x.on_const && !x.layer && x.lang->cmd_vals) {
 			kgenome_dtx_cmd_consts(&x);          /* no expression is read: a value is a word */
@@ -272,6 +283,7 @@ void kgenome_diag_run_text(struct kgenome_diag_scan *s, const struct kgenome_dia
 	h.apply = rq->apply;
 	h.apply_user = rq->apply_user;
 	h.on_const = rq->on_const;
+	h.on_literal = rq->on_literal;
 	h.on_head = rq->on_head;
 	h.const_user = rq->const_user;
 	h.islands = rq->islands;

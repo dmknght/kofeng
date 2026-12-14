@@ -54,13 +54,6 @@
  * EDGES and offers all of them.
  */
 
-/*
- * "This child is raw, and I mean it" - see pend_fmt below. Out of the range of
- * enum kof_format on purpose: it is a declaration, not a format, and identify
- * turns it back into KOF_FMT_UNKNOWN once it has skipped the sniff.
- */
-#define KOF_FMT_DECLARED_RAW 0xffu
-
 /* How many regions one run may report, and what each one is. */
 /*
  * How many interpreter runs one TREE (a top-level object and what it holds) will

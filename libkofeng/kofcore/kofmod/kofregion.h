@@ -16,11 +16,9 @@
  * A module names a region and never computes a range, which removes the class of bug
  * where an expression like "sec->file_size - 0x40" underflows on a small section.
  *
- * Only KOF_SCAN_ALL is defined here: it is the only region that means the same thing
- * for every input. The rest are named by the format header, because the parts of an
- * object are a property of its format - ELF has three header structures at both ends
- * of the file, a PE has a DOS stub and NT headers, and one shared "header" name
- * would have to be re-read as something different per format.
+ * RAW searches the object's bytes. STRING searches values emitted by
+ * analysis. CODE, DATA and UNKNOWN select declared ranges or the parser's
+ * corresponding ranges. Format-specific masks remain available.
  *
  * Each format numbers its own bits from 1, so values collide between formats. Safe
  * for the same reason the kof_elf() cast is safe: naming KOF_SCAN_ELF_* requires
@@ -82,6 +80,14 @@
 /* The whole object. The host answers this without a parser, so a module naming only
  * this region works on input nothing has identified. */
 #define KOF_SCAN_ALL (1u << 0)
+#define KOF_SCAN_RAW KOF_SCAN_ALL
+#define KOF_FMT_DECLARED_RAW 0xffu /* declaration only, never a format index */
+
+/* Format-independent partitions of a declared buffer. Unlabelled gaps are
+ * unknown. A STRING is a value, never a physical extent of the object. */
+#define KOF_SCAN_CODE    (1u << 25)
+#define KOF_SCAN_DATA    (1u << 26)
+#define KOF_SCAN_UNKNOWN (1u << 27)
 
 /*
  * THE SYMBOL RECORDS, IN TWO HALVES - and unlike every region above, these are
@@ -146,7 +152,7 @@
  * A STRING THE CODE NAMES, declared to the engine once it is identified and decoded (sx_string_declare, scan_feed.c), and not kept:
  * an overlay like the symbol halves (its bytes are a value the engine made, not a region of the file), searched by the pattern tables
  * and the similarity blocks that name it at the moment it is declared. Bit 28: owner 2026-12-06 (Q25) "mặc định 28 ... tạm thời như
- * vậy" - chosen for now, to be optimised later from real use. No pack names it yet.
+ * vậy" - chosen for now, to be optimised later from real use.
  */
 #define KOF_SCAN_STRING (1u << 28)
 

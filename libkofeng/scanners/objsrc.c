@@ -995,7 +995,7 @@ const struct kof_range *kof_src_cipher_of(const struct kof_objsrc *s, uint32_t *
  * NULL in `*d` after. Nothing declared (NULL, no length) takes nothing. */
 void kof_src_declare_desc(struct kof_objsrc *s, struct kof_src_desc *d)
 {
-	if (!s || !d || !d->info || !d->info_len)
+	if (!s || !d || ((!d->info || !d->info_len) && d->fmt != KOF_FMT_DECLARED_RAW))
 		return;
 	free(s->desc_info);
 	s->desc = *d;

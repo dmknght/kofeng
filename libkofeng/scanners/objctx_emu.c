@@ -885,6 +885,28 @@ int oc_rebuild_take(const struct kof_obj_ctx *ctx, uint32_t i)
 	if (!sc || i >= sc->emu.n_rgn || !sc->emu.rgn[i].p)
 		return 0;
 	oc_rebuild_mark(sc, KOF_XF_EMULATED, 0, NULL);
+	if (sc->pend.fmt == KOF_FMT_DECLARED_RAW) {
+		const struct kof_emu_rgn *r = &sc->emu.rgn[i];
+		const uint64_t off = sc->sink.spilled + sc->sink.len;
+		uint32_t mask = r->kind == KOF_EMU_RGN_EXEC ? KOF_SCAN_CODE : KOF_SCAN_DATA;
+
+		/* The child retains dump offsets and lengths. It loses the guest VA
+		 * of each region and has no per-region execution seed. Two adjacent
+		 * slices here can be far apart in guest memory. A reference from
+		 * one to the other cannot be resolved from their dump offsets alone.
+		 * For a paired comparison, record guest ranges and observed execution
+		 * addresses with each snapshot before this conversion. An executable
+		 * mapping alone does not establish that its first byte ran. */
+		if (!oc_pend_regions(sc, sc->pend.n_rgn + 1u)) {
+			OC_LIMIT(sc, "no room for emulator dump regions");
+			return 0;
+		}
+		if (!oc_rebuild_write_exact(ctx, r->p, r->n))
+			return 0;
+		sc->pend.rgn[sc->pend.n_rgn++] = (struct kof_src_region){ mask, off, r->n };
+		sc->pend.rgn_fmt = KOF_FMT_UNKNOWN;
+		return 1;
+	}
 	/* The assembled image: the push hands it what the run left of the object's ciphertext (THM-10). */
 	if (sc->emu.rgn[i].kind == KOF_EMU_RGN_IMAGE)
 		sc->pend.cipher_emu = 1;

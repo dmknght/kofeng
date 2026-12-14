@@ -116,6 +116,11 @@ enum rgn_fam {
 #define R_REG(x)    { #x, (unsigned long)(x), F_REG },
 static const struct rgn_name rgn_names[] = {
 	R_ANY(KOF_SCAN_ALL)
+	R_ANY(KOF_SCAN_RAW)
+	R_ANY(KOF_SCAN_CODE)
+	R_ANY(KOF_SCAN_DATA)
+	R_ANY(KOF_SCAN_UNKNOWN)
+	R_ANY(KOF_SCAN_STRING)
 	/* Not a format's: the symbol block means the same for every input that has one. */
 	R_ANY(KOF_SCAN_SYM_IMP)
 	R_ANY(KOF_SCAN_SYM_EXP)

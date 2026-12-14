@@ -210,7 +210,7 @@ static int said(const struct scene *s, const char *needle)
 
 struct seen {
 	char     matched[64][64];   /* the diagnoses the report says MATCH, over every object of the scan */
-	unsigned n;
+	unsigned n, objects;
 	char     verdict[240];
 	unsigned n_verdict_diag;
 	char     verdict_diag[8][64];
@@ -227,6 +227,7 @@ static int on_object(const char *name, const void *bytes, uint64_t len, const st
 	(void)name; (void)bytes; (void)len;
 	if (!res)
 		return 0;
+	s->objects++;
 	if (res->examined > s->examined)
 		s->examined = res->examined;
 	for (i = 0; i < res->n_diag; i++)
@@ -484,6 +485,8 @@ static void rules_and_options(void)
 static void put16(uint8_t *b, unsigned at, uint16_t v) { b[at] = (uint8_t)v; b[at + 1u] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *b, unsigned at, uint32_t v) { put16(b, at, (uint16_t)v); put16(b, at + 2u, (uint16_t)(v >> 16)); }
 static void put64(uint8_t *b, unsigned at, uint64_t v) { put32(b, at, (uint32_t)v); put32(b, at + 4u, (uint32_t)(v >> 32)); }
+
+#include "caps_pe_fix.h"  /* pe_code uses the put helpers above */
 
 /* An ELF64 with two PT_LOADs: [0, 0x200) readable and executable (the code, its headers on top) and [0x200, 0x300)
  * readable and writable (data). Entry at 0x100. The markers go where the caller says. */
@@ -2131,6 +2134,178 @@ static void leaves(void)
 	}
 }
 
+struct value_debug {
+	unsigned queries, hits, markers;
+};
+
+static void value_cb(uint32_t f, const char *what, uint64_t v, void *user)
+{
+	struct value_debug *d = user;
+
+	(void)f;
+	if (what && !strcmp(what, "value_query")) {
+		d->queries++;
+		d->hits += (v != 0);
+	} else if (what && !strcmp(what, "value_markers"))
+		d->markers = (unsigned)v;
+}
+
+/* The RAW marker straddles two adjacent values. ALL may combine
+ * independent hits, but the STRING matcher must never join their bytes. */
+static void declared_values(void)
+{
+	struct scene s;
+	struct seen got;
+	kof_engine *eng;
+	kof_scanner *sc;
+	const char bytes[] = "<?php alphabetaz";
+	struct kof_raw_view view = { .count = 3, .region = {
+		{ KOF_SCAN_CODE, 0, 5 }, { KOF_SCAN_STRING, 6, 5 }, { KOF_SCAN_STRING, 11, 4 }
+	} };
+	struct kof_scan_option opt = { .as_format = KOF_FMT_DECLARED_RAW, .as_view = &view, .as_view_len = sizeof view };
+
+	scene_new_with(&s, "values", "unpack-raw.ksig");
+	scene_src(&s, "value_pair", "KOF_DIAG_NAME(value_pair);\nKOF_TARGET_RANGE(v, KOF_SCAN_STRING);\n"
+		  "KOF_DECLARE_DISEASE(KOF_MALTYPE_TROJAN, \"value/pair\");\n"
+		  "KOF_DEFINE_STR(a, \"alpha\", KOF_CASE_EXACT, KOF_WORD_FULLWORD);\n"
+		  "KOF_DEFINE_STR(b, \"beta\", KOF_CASE_EXACT, KOF_WORD_FULLWORD);\n"
+		  "KOF_DIAG_FIND(m0, KOF_FIND_ALL, v, a, b);\n");
+	scene_src(&s, "value_cross", "KOF_DIAG_NAME(value_cross);\nKOF_TARGET_RANGE(v, KOF_SCAN_STRING);\n"
+		  "KOF_DEFINE_STR(a, \"hab\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\nKOF_DIAG_FIND(m0, KOF_FIND_ANY, v, a);\n");
+	scene_src(&s, "raw_cross", "KOF_DIAG_NAME(raw_cross);\nKOF_TARGET_RANGE(v, KOF_SCAN_RAW);\n"
+		  "KOF_DEFINE_STR(a, \"hab\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\nKOF_DIAG_FIND(m0, KOF_FIND_ANY, v, a);\n");
+	scene_src(&s, "raw_gap", "KOF_DIAG_NAME(raw_gap);\nKOF_TARGET_RANGE(v, KOF_SCAN_UNKNOWN);\n"
+		  "KOF_DEFINE_STR(a, \"z\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\nKOF_DIAG_FIND(m0, KOF_FIND_ANY, v, a);\n");
+	scene_src(&s, "value_multi", "KOF_DIAG_NAME(value_multi);\nKOF_TARGET_RANGE(v, KOF_SCAN_STRING);\n"
+		  "KOF_DEFINE_STR(a, \"ALPHA\", KOF_CASE_ICASE, KOF_WORD_FULLWORD);\n"
+		  "KOF_DEFINE_HEXSTR(b, \"62 65 ?? 61\");\n"
+		  "KOF_DEFINE_STR(c, \"missing\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		  "KOF_DIAG_FIND(m0, KOF_FIND_MULTI(2), v, a, b, c);\n");
+	scene_src(&s, "value_mixed", "KOF_DIAG_NAME(value_mixed);\nKOF_TARGET_RANGE(v, KOF_SCAN_STRING | KOF_SCAN_RAW);\n"
+		  "KOF_DEFINE_STR(a, \"beta\", KOF_CASE_EXACT, KOF_WORD_FULLWORD);\n"
+		  "KOF_DIAG_FIND(m0, KOF_FIND_ANY, v, a);\n");
+	scene_src(&s, "value_native", "KOF_DIAG_NAME(value_native);\nKOF_TARGET_RANGE(v, KOF_SCAN_STRING);\n"
+		  "KOF_DECLARE_DISEASE(KOF_MALTYPE_TROJAN, \"value/native\");\n"
+		  "KOF_DEFINE_STR(a, \"s0000000\", KOF_CASE_EXACT, KOF_WORD_FULLWORD);\n"
+		  "KOF_DIAG_FIND(m0, KOF_FIND_ANY, v, a);\n");
+	scene_src(&s, "value_stack", "KOF_DIAG_NAME(value_stack);\nKOF_TARGET_FORMAT(KOF_FMT_ELF);\n"
+		  "KOF_TARGET_RANGE(v, KOF_SCAN_STRING);\nKOF_TARGET_RANGE(c, KOF_SCAN_CODE);\n"
+		  "KOF_DEFINE_STR(a, \"s0000000\", KOF_CASE_EXACT, KOF_WORD_FULLWORD);\n"
+		  "KOF_DEFINE_STR(b, \"s000\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+		  "KOF_DIAG_FIND(m0, KOF_FIND_ANY, v, a);\nKOF_DIAG_FIND(m1, KOF_FIND_ANY, c, b);\n"
+		  "KOF_DIAG_EXPR(m0 && m1);\n");
+	{
+		char path[700];
+		const char module[] =
+			"#include <kofmod/kofsig.h>\n"
+			"KOF_TARGET_FORMAT(KOF_FMT_ANY);\nKOF_TARGET_NAME(KOF_MALTYPE_TROJAN, \"ValueReader\");\n"
+			"KOF_DEFINE_SCAN\n{\n"
+			"    kof_debug(\"value_query\", kof_diag(value_pair));\n}\n";
+		const char markers[] =
+			"#include <kofmod/kofsig.h>\n"
+			"KOF_TARGET_FORMAT(KOF_FMT_ANY);\nKOF_TARGET_NAME(KOF_MALTYPE_TROJAN, \"ValueMarkers\");\n"
+			"KOF_TARGET_RANGE(v, KOF_SCAN_STRING);\n"
+			"KOF_DEFINE_STR(a, \"alpha\", KOF_CASE_EXACT, KOF_WORD_FULLWORD);\n"
+			"KOF_DEFINE_STR(b, \"ta\", KOF_CASE_EXACT, KOF_WORD_SUBSTRING);\n"
+			"KOF_DEFINE_SCAN\n{\n"
+			"    kof_debug(\"value_markers\", (kof_find_str(v, a) ? 1u : 0u) | (kof_find_str(v, b) ? 2u : 0u));\n}\n";
+
+		snprintf(path, sizeof path, "%s/value_reader.c", s.base);
+		(void)write_file(path, module, sizeof module - 1u);
+		snprintf(path, sizeof path, "%s/value_markers.c", s.base);
+		(void)write_file(path, markers, sizeof markers - 1u);
+	}
+	OKF(scene_build_module(&s) == 0, "value declarations build");
+	eng = keng_open(s.db);
+	sc = eng ? kscan_new(eng) : NULL;
+	if (!sc) {
+		OKF(0, "value database opens");
+		return;
+	}
+	memset(&got, 0, sizeof got);
+	got.eng = eng;
+	kscan_bytes(sc, bytes, sizeof bytes - 1u, "dump", &opt, on_object, &got);
+	ok("production scan sees both values", verdict_has(&got, "value_pair"));
+	(void)kof_scan_set_explain(sc, 1);
+	memset(&got, 0, sizeof got);
+	got.eng = eng;
+	kscan_bytes(sc, bytes, sizeof bytes - 1u, "dump", &opt, on_object, &got);
+	ok("two values, one condition", has(&got, "value_pair"));
+	ok("no pattern across values", !has(&got, "value_cross") && has(&got, "raw_cross"));
+	ok("unclaimed tail is unknown", has(&got, "raw_gap"));
+	view.count--;
+	memset(&got, 0, sizeof got);
+	got.eng = eng;
+	kscan_bytes(sc, bytes, sizeof bytes - 1u, "second", &opt, on_object, &got);
+	ok("no stale hits or fallback to raw", !has(&got, "value_pair") && has(&got, "raw_cross"));
+	{
+		const char php[] = "<?php $a = 'alpha'; $b = 'be' . 'ta'; echo $a, $b; ?>";
+		const char comment[] = "<?php $a = 'alpha'; $b = 'alpha'; /* 'beta' */ ?>";
+		const char longer[] = "<?php echo 'xalpha', 'beta'; ?>";
+
+		struct value_debug debug = { 0 };
+
+		kscan_on_debug(sc, value_cb, &debug);
+		scan(sc, eng, php, sizeof php - 1u, 0, &got);
+		/* A script may produce a second object. Each gets its own query. */
+		ok("one settled STRING query per object", got.objects && debug.queries == got.objects && debug.hits == got.objects);
+		ok("indexed and short module patterns match two values", debug.markers == 3u);
+		ok("production script verdict uses a computed value", verdict_has(&got, "value_pair"));
+		scan(sc, eng, php, sizeof php - 1u, 1, &got);
+		ok("script literal and computed value share the value matcher", has(&got, "value_pair"));
+		ok("mixed mask finds computed string", has(&got, "value_mixed"));
+		ok("case folding and wildcard hex count across values", has(&got, "value_multi"));
+		memset(&debug, 0, sizeof debug);
+		scan(sc, eng, comment, sizeof comment - 1u, 1, &got);
+		ok("no stale query or short hit on repeat", got.objects && debug.queries == got.objects && !debug.hits && debug.markers == 1u);
+		ok("comment and duplicate literal do not count as two markers", !has(&got, "value_pair") && !has(&got, "value_multi"));
+		ok("mixed mask can also match the source", has(&got, "value_mixed"));
+		memset(&debug, 0, sizeof debug);
+		scan(sc, eng, longer, sizeof longer - 1u, 1, &got);
+		ok("fullword observes boundaries inside the value", !has(&got, "value_pair") && !has(&got, "value_multi"));
+		ok("no stale indexed marker on repeat", debug.markers == 2u);
+		kscan_on_debug(sc, NULL, NULL);
+	}
+	{
+		/* Same stack string as string_declare.c. No section or symbol table. */
+		const uint8_t code[] = { 0xc7, 0x44, 0x24, 0xf0, 's','0','0','0',
+					 0xc7, 0x44, 0x24, 0xf4, '0','0','0','0',
+					 0xc6, 0x44, 0x24, 0xf8, 0, 0xc3 };
+		uint8_t elf[0x300];
+
+		make_elf(elf, "", "");
+		memcpy(elf + 0x100, code, sizeof code);
+		scan(sc, eng, elf, sizeof elf, 1, &got);
+		ok("stripped ELF code and stack string match together", has(&got, "value_stack"));
+		scan(sc, eng, elf, sizeof elf, 0, &got);
+		ok("production ELF verdict from stack string", verdict_has(&got, "value_native"));
+		/* The same datum with and without a code reference. */
+		make_elf(elf, "\x48\x8d\x05", "s0000000");
+		put32(elf, 0x103, 0x600240u - 0x400107u);
+		elf[0x107] = 0xc3;
+		scan(sc, eng, elf, sizeof elf, 0, &got);
+		ok("production ELF verdict from a referenced datum", verdict_has(&got, "value_native"));
+		make_elf(elf, "\xc3", "s0000000");
+		scan(sc, eng, elf, sizeof elf, 1, &got);
+		ok("unused ELF data is not a declared value", !has(&got, "value_native"));
+		{
+			uint8_t pe[0x600];
+			size_t n = (size_t)pe_code(pe, sizeof pe, code, sizeof code, 1);
+
+			scan(sc, eng, pe, n, 0, &got);
+			ok("production PE verdict from stack string", verdict_has(&got, "value_native"));
+			scan(sc, eng, pe, n, 1, &got);
+			ok("PE uses the same value matcher and respects ELF filter", has(&got, "value_native") && !has(&got, "value_stack"));
+		}
+	}
+	view.region[1].off = 4;
+	ok("overlap refused", kscan_bytes(sc, bytes, sizeof bytes - 1u, "bad", &opt, NULL, NULL) == KOF_ERR_ARG);
+	view.region[1].off = UINT64_MAX;
+	ok("overflow refused", kscan_bytes(sc, bytes, sizeof bytes - 1u, "bad", &opt, NULL, NULL) == KOF_ERR_ARG);
+	kscan_free(sc);
+	keng_close(eng);
+}
+
 int main(void)
 {
 	char d[300];
@@ -2145,6 +2320,7 @@ int main(void)
 		return 2;
 	}
 	snprintf(d, sizeof d, "%s", root);
+	declared_values();
 	rules_and_options();
 	regions_and_shape();
 	size_and_arch();

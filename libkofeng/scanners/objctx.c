@@ -35,6 +35,7 @@
 #include "../analyzers/parsers/binaries/pe/pe_sym.h"
 #include <phenotype/diag_scan.h>      /* kgenome_diag_code_range, kgenome_diag_code_run */
 #include "objctx_int.h"
+#include "scan_int.h"
 #include "../kofcore/kofmod/elf.h"        /* kof_elf: the library test of a symbol (sym_not_library) */
 
 /* The script folding pass and the lexical table it is driven from - see
@@ -267,6 +268,14 @@ static int c_find_str(const struct kof_obj_ctx *ctx, uint32_t str_id,
 	if (!e || range_id >= m->n_rng || m->rng_base + range_id >= sc->eng->n_rng)
 		return 0;
 	mask = sc->eng->mask_bits[sc->eng->rng_uid[m->rng_base + range_id]];
+	if (mask & KOF_SCAN_STRING) {
+		uid = sc->eng->packs[m->pack_id].uid_base + e->uid;
+		if (sx_value_hit(sc, m, str_id) || (sc->match.pix_ready && sc->obj.latch[KOF_OL_MULTI] &&
+		    (kofpix_found_get(&sc->match.pix, uid) & KOF_SCAN_STRING)))
+			return 1;
+		mask &= ~KOF_SCAN_STRING;
+		return mask && oc_find_str_mask(ctx, mask, e, bytes);
+	}
 
 	/*
 	 * The memo slot is the QUESTION, not the asker.

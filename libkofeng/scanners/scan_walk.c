@@ -1142,6 +1142,8 @@ int kof_scan_bytes(struct kof_scanner *sc, const void *bytes, uint64_t n,
 	static const struct kof_scan_option conservative;
 	struct kof_objsrc *src;
 	struct walk w;
+	struct kof_raw_view raw;
+	struct kof_scan_option options;
 
 	if (!sc || !bytes || !n)
 		return KOF_ERR_ARG;
@@ -1157,9 +1159,61 @@ int kof_scan_bytes(struct kof_scanner *sc, const void *bytes, uint64_t n,
 	 * caller's bytes are not one, so the source is built to borrow - see
 	 * kof_src_borrow.
 	 */
+	if (opt && opt->as_format == KOF_FMT_DECLARED_RAW) {
+		const struct kof_raw_view *rv = &raw;
+		uint64_t end = 0;
+		uint32_t i;
+
+		/* The declared-view contract ignores a foreign size. Copy the
+		 * snapshot once for alignment and keep callbacks from changing
+		 * a span after it was checked. */
+		memset(&raw, 0, sizeof raw);
+		if (opt->as_view && opt->as_view_len == sizeof raw)
+			memcpy(&raw, opt->as_view, sizeof raw);
+		options = *opt;
+		options.as_view = &raw;
+		options.as_view_len = sizeof raw;
+		opt = w.opt = &options;
+		if (rv->count > KOF_MAX_REGIONS)
+			return KOF_ERR_ARG;
+		for (i = 0; i < rv->count; i++) {
+			uint32_t m = rv->region[i].mask;
+			uint64_t off = rv->region[i].off, len = rv->region[i].len;
+
+			if ((m != KOF_SCAN_CODE && m != KOF_SCAN_DATA && m != KOF_SCAN_UNKNOWN && m != KOF_SCAN_STRING) ||
+			    off < end || !len || off >= n || len > n - off)
+				return KOF_ERR_ARG;
+			end = off + len;
+		}
+	}
 	src = kof_src_borrow(bytes, n);
 	if (!src)
 		return KOF_ERR_OPEN;
+	if (opt && opt->as_format == KOF_FMT_DECLARED_RAW) {
+		const struct kof_raw_view *rv = opt->as_view;
+		struct kof_src_desc d = { .fmt = KOF_FMT_DECLARED_RAW, .arch = rv ? rv->arch : 0, .entry_off = KOF_NA };
+		uint32_t i, nr = 0, count = rv ? rv->count : 0;
+		struct kof_src_region *r = calloc(2u * count + 1u, sizeof *r);
+		uint64_t end = 0;
+
+		if (!r) {
+			kof_src_unref(src);
+			return KOF_ERR_NOMEM;
+		}
+		for (i = 0; i < count; i++) {
+			uint64_t off = rv->region[i].off, len = rv->region[i].len;
+
+			if (off > end)
+				r[nr++] = (struct kof_src_region){ KOF_SCAN_UNKNOWN, end, off - end };
+			r[nr++] = (struct kof_src_region){ rv->region[i].mask == KOF_SCAN_STRING ? KOF_SCAN_DATA : rv->region[i].mask, off, len };
+			end = off + len;
+		}
+		if (end < n)
+			r[nr++] = (struct kof_src_region){ KOF_SCAN_UNKNOWN, end, n - end };
+		kof_src_declare_regions(src, KOF_FMT_UNKNOWN, &r, nr);
+		kof_src_declare_fmt(src, KOF_FMT_DECLARED_RAW);
+		kof_src_declare_desc(src, &d);
+	}
 	scan_tree(&w, src, name ? name : "");
 	kof_src_unref(src);
 	free(w.path_buf);

@@ -35,7 +35,6 @@
  */
 
 #include <kofmod/kofsig.h>
-#include <kofshared/msf_pe.h>
 
 KOF_ANALYZE_STEP(KOF_ANALYZE_DECRYPT);
 
@@ -254,15 +253,7 @@ KOF_DEFINE_UNPACK
 	if (!size)
 		size = (uint32_t)(n_obj - ct);
 
-	/*
-	 * A PE around it, because the payload is not a file and never was:
-	 * the module handed these bytes to VirtualAlloc and called them. See
-	 * msf_pe.h for what that reconstruction claims and what it does not.
-	 * 32 bits, because this module declares ARCH_X86 and metasploit builds
-	 * no 64-bit version of the evasion EXE.
-	 */
-	if (!msf_decl_pe(ctx, size, 32))
-		return;
+	kof_rebuild_as(KOF_FMT_DECLARED_RAW, KGENOME_ARCH_X86, 0);
 
 	/* From a fresh schedule: the nine bytes taken above were a test, and
 	 * continuing from where that left off would decrypt the payload against

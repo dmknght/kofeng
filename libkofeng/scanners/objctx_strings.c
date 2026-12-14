@@ -43,7 +43,7 @@ static int strs_built(void *user, const struct kgenome_strings_built *b)
  * charged to the object's ledger, and given back when the walk is over. It keeps no string. When the walk is over (oc_strings_end) the places are sorted, the fields of one record are joined to it
  * (a place with a row stride owns the places inside one row after it), and each datum is read: celllysis/datakind.c says what it is (rows, a table of pointers, text, wide text, binary) and walks
  * its strings, each one is narrowed (normalised by its encoding) in a buffer the size of the largest datum, appended to the buffer of its datum (the strings of one array are one block: the minhash of
- * an array is of the array), and the block is declared (sx_string_declare: minhash, then the pattern search) and dropped. The extent of a datum is the next place or the end of its mapping,
+ * an array is of the array), and the block is declared (sx_string_array: one minhash, per-item pattern search) and dropped. The extent of a datum is the next place or the end of its mapping,
  * and never a NUL.
  *
  * WHAT IS BOUNDED, and says so (rule 4): the table by the ledger (a refusal stops the recording and the observer says OVER_BUDGET); the bytes read by identification by KOF_STRS_WORK_X times the
@@ -259,7 +259,7 @@ static uint64_t rd_room(struct strs_rd *r, uint64_t need)
 static void rd_flush(struct strs_rd *r)
 {
 	if (r->len) {
-		sx_string_declare(r->sc, r->ctx, r->buf, r->len - 1u);       /* the last NUL is a separator, not text */
+		sx_string_array(r->sc, r->ctx, r->buf, r->len - 1u);       /* the last NUL is a separator, not text */
 		r->declared++;
 	}
 	r->len = 0;
@@ -286,6 +286,12 @@ static int rd_item(void *user, uint64_t off, uint64_t len, unsigned enc)
 		rd_flush(r);
 	}
 	if (len + 1u > rd_room(r, len + 1u)) {
+		if (r->cap <= r->len) {
+			/* A failed first allocation leaves no room even for the separator. */
+			r->sc->obj.values.failed = 1;
+			oc_scan_limit(r->sc);
+			return 0;
+		}
 		len = r->cap - r->len - 1u;                      /* a string longer than the buffer: its first part (said) */
 		OC_LIMIT(r->sc, "string identification: a string longer than the buffer");
 	}
@@ -313,6 +319,13 @@ static int rd_item(void *user, uint64_t off, uint64_t len, unsigned enc)
 	return 1;
 }
 
+/* Only places reported by the walk reach this classifier. A missing
+ * seed, an unresolved address or an unmapped target can leave readable
+ * text outside the candidate set. In declared_values (diag_form_engine.c)
+ * the same ELF datum matches STRING only when the code references it.
+ * When testing extraction from memory, count referenced values and
+ * printable runs separately. An unused copy can match a byte pattern
+ * without ever being read by the program. */
 static void strs_datum(struct strs_rd *r, struct oc_pl *e, uint64_t limit)
 {
 	struct kgenome_dk_req rq;

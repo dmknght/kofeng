@@ -101,6 +101,9 @@ static void facts_header(struct kof_pipeline *p)
 	struct kof_scanner *sc = p->sc;
 	const struct kof_scan_option *opt = p->opt;
 
+	/* The RAW root is already declared on its source. */
+	if (opt && opt->as_format == KOF_FMT_DECLARED_RAW)
+		opt = NULL;
 	/*
 	 * THE CHILD'S OWN DECLARATION FIRST, then the caller's.
 	 *
@@ -114,7 +117,8 @@ static void facts_header(struct kof_pipeline *p)
 	if (!p->inherited)
 		sx_identify(sc, p->buf, &p->ctx,
 			 p->as_fmt ? p->as_fmt : (opt ? opt->as_format : 0u),
-			 opt ? opt->as_view : NULL, opt ? opt->as_view_len : 0u);
+			 opt ? opt->as_view : NULL,
+			 opt ? opt->as_view_len : 0u);
 	/*
 	 * AND THE ANALYSIS OF THE OBJECT IT RENDERS, when it renders one - see
 	 * objprod.h. After the image, before anything reads either.
@@ -233,6 +237,8 @@ static void facts_regions(struct kof_pipeline *p)
 			resolve |= sx_regions_of_all(&p->ctx);
 
 		p->present = sx_regions_present(&p->ctx, resolve);
+		sc->cur.present = p->present;
+		sx_values_begin(sc, &p->ctx);
 		p->present |= sx_sym_halves_present(&p->ctx, resolve);
 	}
 }
@@ -250,6 +256,7 @@ static void st_facts(struct kof_pipeline *p)
 	facts_reset(p);
 	facts_header(p);
 	facts_lang(p);
+	kof_mutation_begin(&sc->mutation);
 	facts_regions(p);
 	KOF_TRACE("[facts] object %llu byte(s), format %u, arch %u, level %u: regions wanted %x (kof_engine.scan_mask), present %x\n",
 		  (unsigned long long)p->buf.n, (unsigned)p->ctx.format, (unsigned)p->ctx.arch, (unsigned)kof_src_level_of(sc->cur.src),
@@ -262,25 +269,21 @@ static void st_facts(struct kof_pipeline *p)
 	 * it, and one that ends the object without declaring any never does.
 	 * See kof_scanner.multi_ready for why, and sx_need_multi for how.
 	 */
-	sc->cur.present  = p->present;
+	sc->cur.present |= p->present;
 
-	/*
-	 * And the same for similarity: every block any loaded rule declared is
-	 * counted once, so a module's kof_mutation_score is a division - but on
-	 * the first ask rather than here, for the reason above.
-	 *
-	 * Gated twice on purpose, and both gates still apply inside the feed.
-	 * The set is NULL unless some pack carried a block, so a database
-	 * without mutation rules never reaches this. And within it, a region is
-	 * fed only when some block of that region actually asks for it.
-	 *
-	 * THE GENERATION BUMP IS NOT DEFERRED WITH THE FEED. It is O(1) - see
-	 * kof_mutation_begin - and it is what makes "this object fed nothing" read
-	 * as nothing rather than as whatever the last object fed.
-	 */
-	/* (What the last object's matcher state and found-table were charged is given back in sx_obj_begin, before anything of this object
-	 * is charged: RP-L-ORDER.) */
-	kof_mutation_begin(&sc->mutation);
+	if (p->as_fmt == KOF_FMT_DECLARED_RAW && opt->as_format == KOF_FMT_DECLARED_RAW &&
+	    opt->as_view && !kof_src_level_of(sc->cur.src) && sx_string_readers(sc)) {
+		const struct kof_raw_view *rv = opt->as_view;
+		uint32_t i;
+
+		/* kscan_bytes checked these spans before creating the root. */
+		for (i = 0; i < rv->count; i++)
+			if (rv->region[i].mask == KOF_SCAN_STRING) {
+				kof_buf b = kof_slice(p->buf, rv->region[i].off, rv->region[i].len);
+
+				sx_string_declare(sc, &p->ctx, b.p, b.n);
+			}
+	}
 	/* The heuristic level this scan asked for - see kof_scanner.cur.heur_lvl.
 	 * Unstated is level 1. */
 	sc->cur.heur_lvl = opt->heur_off ? 0u
@@ -288,9 +291,8 @@ static void st_facts(struct kof_pipeline *p)
 }
 
 /*
- * THE MODULES OF ONE STAGE, in database order, over the ones that could target
- * this format. DETECT and SIMILAR are this loop with a different set: a module
- * that names similarity blocks is SIMILAR's, every other is DETECT's.
+ * A STRING consumer waits for the value producers. One also requiring
+ * blocks still respects the chain's choice of object to score.
  */
 static void run_modules(struct kof_pipeline *p, int similarity)
 {
@@ -318,7 +320,7 @@ static void run_modules(struct kof_pipeline *p, int similarity)
 	while (kof_mod_walk_next(&walk, &mi)) {
 		const struct kof_module *m = &e->mods[mi];
 
-		if ((m->n_block != 0) != (similarity != 0))
+		if (!sx_match_phase(sc, similarity, m->reads_values || (m->scan_mask & KOF_SCAN_STRING), m->n_block != 0))
 			continue;
 
 		/*
@@ -406,6 +408,7 @@ static void st_detect(struct kof_pipeline *p)
  */
 static void st_similar(struct kof_pipeline *p)
 {
+	p->sc->obj.values.similar = 1;
 	run_modules(p, 1);
 	/* And the diagnoses whose form is made of blocks, scored by the set the modules' blocks are in. */
 	oc_diag_forms(p->sc, &p->ctx, 1, p->out);
@@ -474,6 +477,20 @@ static void st_script(struct kof_pipeline *p)
 	 */
 	if (sx_script_forms(sc, &p->ctx, opt, p->pdepth) && sc->obj.open.broken)
 		out->broken = sc->obj.open.broken;
+	if (sc->eng->scan_mask & KOF_SCAN_STRING) {
+		/* The chain can skip EMBED. Drain any outstanding walk before
+		 * evaluating NOT, ALL or a condition combining RAW and STRING. */
+		oc_strings_end(sc);
+		oc_text_values(sc, &p->ctx);
+		sc->obj.values.ready = 1;
+		p->present |= sc->cur.present & KOF_SCAN_STRING;
+		/* A module can call kof_diag() without declaring a STRING range.
+		 * Running it in DETECT would turn a pending result into a miss.
+		 * Settle forms first, then run their readers once per object,
+		 * including any script child. See declared_values in diag_form_engine.c. */
+		oc_diag_forms(sc, &p->ctx, SX_MATCH_VALUES, out);
+		run_modules(p, SX_MATCH_VALUES);
+	}
 }
 
 /*
@@ -816,16 +833,19 @@ static void open_finish(struct kof_pipeline *p)
  * is a carve: the host is still the subject (see KOF_ANALYZE_CARVE). */
 static void st_embed(struct kof_pipeline *p)
 {
-	/* THE WALK FIRST (owner 2026-12-09: "pipeline đang là walk rồi lấy được data/string call -> phần này đưa vào các phân tích như shellcode,
-	 * sniff, norm"): when something reads a declared string (sx_string_readers), the walk of a described binary is made here, before the sniff
-	 * (this row); asking for the function table is what makes it (oc_funcs, latched: a walk made earlier is not made again).
-	 * When nothing reads one, the walk stays on demand (owner 2026-12-06; tests/unit/diag_gate.c view_functions: the shipped pack makes no walk
-	 * nothing reads). The strings its observer identified were declared as they were read; the run it still holds is declared now. */
+	/* A STRING reader requests the shared native walk through oc_funcs.
+	 * sx_routine_of selects PE and ELF. A RAW buffer with an architecture
+	 * and CODE range misses this path, so it yields no stack strings or
+	 * data references here. Explicitly supplied values can still match.
+	 * In a four-byte x86-64 probe with a STRING reader, on_insn saw three
+	 * instructions through ELF and zero through RAW. Calling
+	 * kgenome_diag_walk_ensure directly on the same RAW bytes yielded
+	 * three instructions and a CFG. This checks dispatch on one input. */
 	if (sx_routine_of(p->ctx.format) && sx_string_readers(p->sc)) {
 		(void)oc_funcs(&p->ctx);
-		/* THE ONE PASS OVER THE FUNCTIONS (owner 2026-12-10): the similarity feed signs each function (CFG) and, after each, declares the strings its instructions named first
-		 * (oc_strings_function); what no function named is declared by oc_strings_end below. Asked here, and not at the first module that asks for a count, so that the
-		 * pattern results a module reads are complete. Without a similarity set there is no function pass to ride: the strings are declared together below. */
+		/* The similarity pass can consume references in function order.
+		 * oc_strings_end also handles a pattern-only database where
+		 * there is no similarity pass to visit those functions. */
 		if (sx_mutation_loaded(p->sc))
 			sx_need_mutation(p->sc, &p->ctx);
 	}
@@ -834,9 +854,10 @@ static void st_embed(struct kof_pipeline *p)
 	 * Trigger: a database whose only string reader is a pattern table. Effect: the string buffer is reused as before, but the places table (72 bytes a place) lives until here.
 	 * Reproducer: none (read). Fix: a function loop of the engine's own, shared with the feed, when the feed is not loaded. Checklist row PIPE-17c. */
 	oc_strings_end(p->sc);
-	/* THE DISASM IS NOT KEPT AFTER THE FUNCTION PASS (owner 2026-12-10): every function has been signed and its strings declared; the trace is given back here (kgenome_diag_walk_trim, the lib's one call), not later.
-	 * TEMPORARY, to be designed again with the lineage: the lineage (a diagnose scan) still reads instructions, and with no trace it reads them through a cursor of its own,
-	 * which decodes them again (kgenome_diag_walk_ensure: a made walk is not made again). That second decode is allowed for the lineage only; a module of SIMILAR that asks for the code takes it the same way. */
+	/* Release any retained instruction trace after the function pass.
+	 * A later reader can reuse the CFG. A reader needing instruction
+	 * bytes may still decode them again, so measure both walk count
+	 * and decoded instructions when comparing CODE matching strategies. */
 	oc_diag_trim(p->sc);
 	(void)kof_objtree_embedded(&p->ctx, p->opt);   /* counted where each is pushed, by its level */
 }
@@ -1059,6 +1080,7 @@ void sx_scan_object(struct kof_scanner *sc, kof_buf buf,
 	sx_pipeline_run(&p);
 	/* A walk made on an object whose chain stopped before EMBED (a diagnose of DETECT made it) still ends here: its last string is declared. */
 	oc_strings_end(sc);
+	sx_values_drop(sc);
 	/* The walk's trace is a decode cache whose last reader is this object's pipeline (REPORT included): given back here, before the
 	 * product moves (RP-O1, fixed 2026-12-01: it was dropped in a stage before the walk existed on an object whose first walk reader is the
 	 * analysis, so it stayed to the next object; and a reader after that trim walked the object again, RP-O2). */

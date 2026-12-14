@@ -927,31 +927,7 @@ static void t_harvest(void)
 
 	CK(eh_up(0) == 0 && eh_up(1) == 0x1000 && eh_up(0x1000) == 0x1000 && eh_up(0x1001) == 0x2000, "eh_up rounds to a page");
 	CK(eh_up(UINT64_MAX) == 0 || eh_up(UINT64_MAX) >= UINT64_MAX - 0xfff, "eh_up near 2^64 wraps to 0 or stays high");
-	memset(elf, 0, sizeof elf);
-	memcpy(elf, "\x7f" "ELF", 4);
-	elf[4] = 2;
-	kof_st_le64(elf + 0x20, 0x40);
-	elf[0x38] = 1;
-	kof_st_le64(elf + 0x40 + 0x10, 0x400000);
-	fake_reset(elf, sizeof elf, &ctx);
-	ctx.format = KOF_FMT_ELF;
-	CK(eh_elf_base(&ctx) == 0x400000, "the load address of an ELF64, from its first program header");
-	elf[4] = 1;
-	kof_st_le32(elf + 0x1c, 0x34);
-	elf[0x2c] = 1;
-	kof_st_le32(elf + 0x34 + 8, 0x8048000);
-	CK(eh_elf_base(&ctx) == 0x8048000, "and of an ELF32");
-	ctx.format = KOF_FMT_PE;
-	CK(eh_elf_base(&ctx) == 0, "not for a PE");
-	ctx.format = KOF_FMT_ELF;
-	elf[0] = 0;
-	CK(eh_elf_base(&ctx) == 0, "not without the magic");
-	elf[0] = 0x7f;
-	elf[4] = 2;
-	kof_st_le64(elf + 0x20, 0xffffffffffffff00ull);
-	CK(eh_elf_base(&ctx) == 0, "a program header offset far outside the object reads as 0 (the reader answers 0 out of range)");
-
-	/* eh_fold: what a run left becomes ONE object. Without an image region, the regions are an ELF with one section each. */
+	/* The parent has an ELF header. The recovered bytes have none. */
 	memset(elf, 0, sizeof elf);
 	memcpy(elf, "\x7f" "ELF", 4);
 	elf[4] = 2;
@@ -967,23 +943,21 @@ static void t_harvest(void)
 	fh.rgn[1].va = 0x500000; fh.rgn[1].len = 0;      fh.rgn[1].kind = KOF_EMU_RGN_EXEC;
 	CK(eh_fold(&ctx, 2) == 1, "one region with bytes, one empty: one object");
 	CK(fh.n_done == 1 && fh.n_taken == 1 && fh.taken[0] == 0, "taken and finished");
-	CK(fh.n_sec == 1 && !strcmp(fh.secnames[0], ".text") && fh.secrva[0] == KOF_REBUILD_HDR_ELF64 && fh.secsize[0] == 0x1000 - KOF_REBUILD_HDR_ELF64,
-	   "the region at the object's load address is the image: a .text after the header, shorter by the header");
-	CK(fh.ats[0] == 0 && fh.base == 0x400000 && fh.entry == KOF_REBUILD_HDR_ELF64 && fh.fmt == KOF_FMT_ELF && fh.arch == KGENOME_ARCH_X86_64,
-	   "positioned at 0, declared as an x86-64 ELF at its own address, entered after the header");
+	CK(!fh.n_sec && !fh.n_at && fh.fmt == KOF_FMT_DECLARED_RAW && fh.arch == KGENOME_ARCH_X86_64,
+	   "no synthetic header, even at the parent load address");
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_ELF;
 	ctx.arch = KGENOME_ARCH_X86_64;
 	fh.n_rgn = 1;
 	fh.rgn[0].va = 0x700000; fh.rgn[0].len = 0x2000; fh.rgn[0].kind = KOF_EMU_RGN_WRITTEN;
-	CK(eh_fold(&ctx, 1) == 1 && fh.secsize[0] == 0x2000 && fh.ats[0] == KOF_REBUILD_HDR_ELF64 && fh.base == 0x700000 - KOF_REBUILD_HDR_ELF64,
-	   "any other region keeps its length and is placed after the header, its base moved down by it");
+	CK(eh_fold(&ctx, 1) == 1 && !fh.n_sec && !fh.n_at && fh.n_taken == 1 && !fh.base,
+	   "heap data starts at offset zero");
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_ELF;
 	ctx.arch = KGENOME_ARCH_X86_64;
 	fh.n_rgn = 1;
 	fh.rgn[0].va = 0x400000; fh.rgn[0].len = KOF_REBUILD_HDR_ELF64; fh.rgn[0].kind = KOF_EMU_RGN_EXEC;
-	CK(eh_fold(&ctx, 1) == 0 && fh.n_sec == 0, "an image that is only a header holds no code and makes nothing");
+	CK(eh_fold(&ctx, 1) == 1 && fh.n_sec == 0 && fh.n_taken == 1, "a short dump is still evidence");
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_ELF;
 	ctx.arch = KGENOME_ARCH_X86_64;
@@ -1002,7 +976,7 @@ static void t_harvest(void)
 	/*
 	 * ONE RUN, ONE CHILD, EVERY REGION IN IT (owner, 2026-11-23: one layer a parent, nothing recovered is deleted). It was one
 	 * child per region without an image, and the same-object rule then kept only the last of them (measured on a PE sample:
-	 * 283360 bytes recovered, 4666 kept). An ELF: the first region the program, the others sections behind it.
+	 * 283360 bytes recovered, 4666 kept). Every extent retains its original bytes.
 	 */
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_ELF;
@@ -1013,10 +987,7 @@ static void t_harvest(void)
 	fh.rgn[2].va = 0x700000; fh.rgn[2].len = 0x1800; fh.rgn[2].kind = KOF_EMU_RGN_EXEC;
 	CK(eh_fold(&ctx, 3) == 1 && fh.n_done == 1, "three regions and no image: ONE object, finished once (%u)", fh.n_done);
 	CK(fh.n_taken == 3 && fh.taken[0] == 0 && fh.taken[1] == 1 && fh.taken[2] == 2, "every region taken, in run order");
-	CK(fh.n_sec == 3 && !strcmp(fh.secnames[0], ".text") && fh.secrva[0] == KOF_REBUILD_HDR_ELF64 && fh.secrva[1] == 0x2000 &&
-	   fh.secrva[2] == 0x3000 && fh.secsize[2] == 0x2000, "the program after the header, each other region a section a page apart");
-	CK(fh.ats[0] == KOF_REBUILD_HDR_ELF64 && fh.ats[1] == 0x2000 && fh.ats[2] == 0x3000, "each region written where its section is");
-	/* not an ELF: the regions as one raw object */
+	CK(!fh.n_sec && !fh.n_at && fh.fmt == KOF_FMT_DECLARED_RAW, "no synthetic section or padding between ranges");
 	fake_reset(elf, sizeof elf, &ctx);
 	ctx.format = KOF_FMT_PE;
 	fh.n_rgn = 3;

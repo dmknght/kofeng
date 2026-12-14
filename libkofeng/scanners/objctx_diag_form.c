@@ -8,7 +8,9 @@
  * blocks are in (a form's blocks are numbered after theirs: kof_form.blk_base). What is written here is the expression
  * over the answers and WHEN each is asked.
  *
- * WHEN. A form of string matchers is asked at the DETECT stage, after the modules (the object in hand, the modules' own
+ * WHEN. A STRING overlay needs all the values of this object, including
+ * those produced by SCRIPT. That stage settles its form. For physical
+ * regions, a form of string matchers is asked at the DETECT stage, after the modules (the object in hand, the modules' own
  * searches already made); a form with a similarity matcher at the SIMILAR stage, which is the object the chain scores (a
  * block is cut from the normalised view, so a parent that has a view is not scored - scan_pipeline.c, st_similar), its
  * string matchers searched there too: a form of strings and blocks is asked of the object its blocks are scored in, and
@@ -109,6 +111,8 @@
 #include "../kofcore/kofdebug.h"
 #include "objctx_int.h"
 #include "scan_int.h"
+#include "../kofcore/tabgrow.h"
+#include "../detectors/pattern/kofmultimatch.h"
 #include "../detectors/linkage/kofdiag.h"
 #include "../detectors/linkage/kofmeta.h"
 #include "../databases/diagsrc.h"
@@ -273,7 +277,9 @@ static int fx_find(struct fx *x, const struct kof_form_match *m, struct kof_diag
 		int hit;
 
 		fx_ent(x, m->arg[k], &e, &bytes);
-		hit = oc_find_str_mask(x->ctx, m->mask, &e, bytes);
+		hit = (m->mask & KOF_SCAN_STRING) && sx_value_hit(x->sc, x->f, m->arg[k]);
+		if (!hit && (m->mask & ~KOF_SCAN_STRING))
+			hit = oc_find_str_mask(x->ctx, m->mask & ~KOF_SCAN_STRING, &e, bytes);
 		if (rec)
 			rec->found = (uint8_t)(rec->found + (hit != 0));
 		KOF_TRACE("[form] find string %u (len %u) in regions %x: %s\n", (unsigned)m->arg[k], (unsigned)e.len, (unsigned)m->mask,
@@ -550,6 +556,12 @@ static void fx_node(struct fx *x, uint32_t i, uint64_t *out)
 		fx_leaf_vec(x, n->a, out);
 		return;
 	case KOF_FORM_OP_NOT:
+		/* The expression has one bit per result. If a STRING producer
+		 * emitted nothing, a missing marker and a searched value with
+		 * no hit both yield zero. A CFG score below threshold can also
+		 * mean no function qualified for signing. Negation flips either
+		 * zero. Track coverage separately when evaluating these rules
+		 * on fragments, or a lack of evidence can look like a match. */
 		fx_node(x, n->a, out);
 		for (j = 0; j < x->w; j++)
 			out[j] = ~out[j];
@@ -743,6 +755,158 @@ static int form_applies(const struct kof_scanner *sc, const struct kof_obj_ctx *
 	return oc_diag_used(sc, d) && oc_diag_when_met(ctx, d);
 }
 
+/* A value belongs to its producer only during the callback. Keep one
+ * answer per active marker, so ALL/MULTI can span several declarations
+ * but a single pattern can never straddle them. */
+struct sx_value_marker {
+	const void *owner;
+	const uint8_t *bytes;
+	uint32_t id;
+	uint16_t len;
+	uint8_t kind, flags, hit;
+};
+
+static int form_values(const struct kof_form *f)
+{
+	uint32_t k;
+
+	for (k = 0; f && k < f->n_match; k++)
+		if (f->match[k].mask & KOF_SCAN_STRING)
+			return 1;
+	for (k = 0; f && k < f->n_block; k++)
+		if (f->block[k].mask & KOF_SCAN_STRING)
+			return 1;
+	return 0;
+}
+
+static int value_order(const void *left, const void *right)
+{
+	const struct sx_value_marker *a = left, *b = right;
+
+	if (a->owner != b->owner)
+		return (uintptr_t)a->owner < (uintptr_t)b->owner ? -1 : 1;
+	return (a->id > b->id) - (a->id < b->id);
+}
+
+static void value_add(struct kof_scanner *sc, const void *owner, uint32_t id,
+		      const uint8_t *bytes, uint16_t len, uint8_t kind, uint8_t flags)
+{
+	if (sc->obj.values.failed)
+		return;
+	if (sc->obj.values.n == sc->obj.values.cap) {
+		uint32_t nc = kof_cap_double(sc->obj.values.cap, 8u);
+		uint64_t more = (uint64_t)(nc - sc->obj.values.cap) * sizeof(struct sx_value_marker);
+		struct sx_value_marker *v = nc && more <= oc_scan_room(sc) && (uint64_t)nc * sizeof *v <= SIZE_MAX ?
+			realloc(sc->obj.values.v, (size_t)nc * sizeof *v) : NULL;
+
+		if (!v) {
+			sc->obj.values.failed = 1;
+			OC_LIMIT(sc, "declared string markers exceed the object budget");
+			return;
+		}
+		scan_charge(sc, more);
+		sc->obj.values.v = v;
+		sc->obj.values.cap = nc;
+	}
+	sc->obj.values.v[sc->obj.values.n++] = (struct sx_value_marker){ owner, bytes, id, len, kind, flags, 0 };
+}
+
+void sx_values_begin(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
+{
+	const struct kof_engine *e = sc->eng;
+	struct kof_mod_walk walk;
+	uint32_t i, j, k;
+
+	sc->obj.values.ctx = ctx;
+	if (!(e->scan_mask & KOF_SCAN_STRING))
+		return;
+	for (i = 0; i < e->n_diag && i < sc->diag.cap; i++) {
+		const struct kof_diag *d = &e->diag[i];
+		const struct kof_form *f = d->form;
+		uint8_t seen[KOF_FORM_MAX_STR] = { 0 };
+
+		if (!form_values(f) || !form_applies(sc, ctx, d))
+			continue;
+		for (j = 0; j < f->n_match; j++) {
+			const struct kof_form_match *m = &f->match[j];
+
+			if (!(m->mask & KOF_SCAN_STRING))
+				continue;
+			for (k = 0; k < m->n; k++) {
+				uint8_t id = m->arg[k];
+				const struct kof_form_str *s = &f->str[id];
+
+				if (!seen[id])
+					value_add(sc, f, id, f->pool + s->off, s->len, s->kind, s->flags);
+				seen[id] = 1;
+			}
+		}
+	}
+	kof_mod_walk_begin(&walk, e, ctx->format);
+	while (kof_mod_walk_next(&walk, &i)) {
+		const struct kof_module *m = &e->mods[i];
+
+		if (!(m->scan_mask & KOF_SCAN_STRING) || kof_module_precond(m, ctx, ctx->obj_size) != KOF_PRECOND_OK)
+			continue;
+		for (j = 0; j < m->n_str; j++) {
+			const uint8_t *bytes;
+			const struct kof_str_ent *s = kof_db_str(e, m, j, &bytes);
+
+			if (!s)
+				continue;
+			if ((e->pix_regions & KOF_SCAN_STRING) && sc->match.live && sc->match.pix_ready &&
+			    e->packs[m->pack_id].pix && kof_multimatch_keyable(s->kind, s->len, bytes)) {
+				sc->obj.values.pix = 1;
+				continue;
+			}
+			value_add(sc, m, j, bytes, s->len, s->kind, s->flags);
+		}
+	}
+	if (sc->obj.values.n > 1u)
+		qsort(sc->obj.values.v, sc->obj.values.n, sizeof *sc->obj.values.v, value_order);
+}
+
+void sx_values_drop(struct kof_scanner *sc)
+{
+	if (sc->obj.values.v) {
+		oc_scan_release(sc, (uint64_t)sc->obj.values.cap * sizeof(struct sx_value_marker));
+		free(sc->obj.values.v);
+	}
+	memset(&sc->obj.values, 0, sizeof sc->obj.values);
+}
+
+void sx_values_match(struct kof_scanner *sc, struct kof_match_ctx *ms)
+{
+	uint32_t i;
+
+	for (i = 0; i < sc->obj.values.n; i++) {
+		struct sx_value_marker *v = &sc->obj.values.v[i];
+
+		if (!v->hit) {
+			const struct kof_range extent = { 0, ms->data.n };
+			const struct kof_match_req req = { .slot = KOF_MEMO_NONE, .ext = &extent, .next = 1,
+				.pat = { v->bytes, v->len, v->kind, v->flags }, .answered = &sc->st.gram_answers };
+
+			v->hit = (uint8_t)kof_match_lookup(ms, &req);
+		}
+	}
+	if (ms->n_hex_cut) {
+		sc->obj.values.failed = 1;
+		oc_scan_limit(sc);
+	}
+}
+
+int sx_value_hit(const struct kof_scanner *sc, const void *owner, uint32_t id)
+{
+	const struct sx_value_marker key = { .owner = owner, .id = id };
+	const struct sx_value_marker *v;
+
+	if (!sc->obj.values.n)
+		return 0;
+	v = bsearch(&key, sc->obj.values.v, sc->obj.values.n, sizeof *v, value_order);
+	return v && v->hit;
+}
+
 /* COULD A FORM ASK FOR THE ANALYSIS OF THIS OBJECT (oc_diag_gate_defer, with the author's routes): one that is asked of it (form_applies) and whose gate
  * waits for the analysis. Whether its expression answers yes is not known before the stages that search; this is what the walk's readers are decided
  * from before the walk is made (oc_diag_run_bound, E2b). */
@@ -779,7 +943,7 @@ int oc_diag_form_ask(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint
 	if (!sc || !sc->eng || i >= sc->eng->n_diag || i >= sc->diag.cap)
 		return 0;
 	d = &sc->eng->diag[i];
-	if (!d->form)
+	if (!d->form || ((sc->eng->scan_mask & KOF_SCAN_STRING) && form_values(d->form) && (!sc->obj.values.ready || sc->obj.values.failed)))
 		return 0;
 	if ((unsigned)(sc->diag.fdone[i >> 3] >> (i & 7u)) & 1u)
 		return oc_diag_form_hit(sc, i);
@@ -827,23 +991,24 @@ void oc_diag_forms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, int sim, str
 	if (!sc || !sc->eng || !sc->eng->n_form)
 		return;                 /* a database with no form: nothing to walk, per object and per stage */
 	n = sc->eng->n_diag < sc->diag.cap ? sc->eng->n_diag : sc->diag.cap;
-	KOF_TRACE("[form] stage %s: %u form diagnose(s) in the database, %u diagnose(s) walked (cap %u)\n", sim ? "similar" : "detect",
+	KOF_TRACE("[form] stage %s: %u form diagnose(s) in the database, %u diagnose(s) walked (cap %u)\n", sim == SX_MATCH_VALUES ? "values" : sim ? "similar" : "detect",
 		  (unsigned)sc->eng->n_form, (unsigned)n, (unsigned)sc->diag.cap);
 	for (i = 0; i < n; i++) {
 		const struct kof_diag *d = &sc->eng->diag[i];
 
-		if (!d->form || (d->form->n_sim != 0) != (sim != 0))
+		if (!d->form || !sx_match_phase(sc, sim, (sc->eng->scan_mask & KOF_SCAN_STRING) && form_values(d->form),
+					       d->form->n_sim != 0))
 			continue;
 		if ((unsigned)(sc->diag.fdone[i >> 3] >> (i & 7u)) & 1u)
 			continue;
 		if (!form_applies(sc, ctx, d)) {
-			KOF_TRACE("[form] %u skipped at %s: used=%d shape=%d\n", (unsigned)i, sim ? "similar" : "detect",
+			KOF_TRACE("[form] %u skipped at %s: used=%d shape=%d\n", (unsigned)i, sim == SX_MATCH_VALUES ? "values" : sim ? "similar" : "detect",
 				  oc_diag_used(sc, d), oc_diag_when_met(ctx, d));
 			continue;
 		}
 		/* The feed is the first ask's cost, and only for an object that has a form to score. It is also what makes asking a
 		 * similarity form safe: this is the only caller that asks one (a module's kof_diag reads what this stage found). */
-		if (sim)
+		if (d->form->n_sim)
 			sx_need_mutation(sc, ctx);
 		(void)oc_diag_form_ask(sc, ctx, i);
 		/* Asked, so the object was EXAMINED: a clean answer from a form is a clean object, not one nothing looked at

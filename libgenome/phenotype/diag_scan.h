@@ -640,13 +640,8 @@ struct kgenome_diag_text_req {
 	 * evaluator and the form read the same bytes. NULL: a name a script builds with a call is not followed, and is not found. */
 	kgenome_textual_apply_fn       apply;
 	void                          *apply_user;
-	/*
-	 * THE CONSTANTS THE SCRIPT COMPUTES, told once the walk is over: every assignment of the file whose right side is not one literal and
-	 * that the evaluator followed to a constant text - `$u = str_replace('T|', '', $a . $b . $c)`. `off`/`len` are the right side's bytes in
-	 * the file and `value` what it comes to (valid for the call only). The ranges are in order and none holds another. This is the evaluator
-	 * the route reads names and code with, handed to whoever needs the value - the engine's view puts it where it was computed - so there
-	 * is one place that knows what str_replace and a join come to. NULL: not asked for.
-	 */
+	/* Outermost computed strings, in source order. off/len locate the
+	 * expression to rewrite. value is borrowed until the callback returns. */
 	void                         (*on_const)(void *user, uint64_t off, uint64_t len, const uint8_t *value, uint32_t n);
 	void                          *const_user;
 	/*
@@ -668,6 +663,9 @@ struct kgenome_diag_text_req {
 	 * carries no file offset of its own.
 	 */
 	struct kgenome_diag_text_island_set *islands;
+	/* Decoded literal tokens, borrowed during this call. Separate from
+	 * on_const: a literal is not an expression to rewrite. */
+	void (*on_literal)(void *user, const uint8_t *value, uint32_t n);
 };
 struct kgenome_diag_scan *kgenome_diag_scan_text(const struct kgenome_diag_text_req *rq);
 

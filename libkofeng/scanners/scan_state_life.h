@@ -493,6 +493,14 @@ struct kof_scan_obj_open {
  * scan.c, scan_verdict.c, objctx.c.
  */
 struct kof_scan_obj {
+	/* Value matchers selected for this object. Borrow only the pack's
+	 * patterns. No pointer to a producer's temporary value survives. */
+	struct {
+		struct kof_obj_ctx *ctx;
+		struct sx_value_marker *v;
+		uint32_t n, cap;
+		uint8_t ready, failed, similar, pix;
+	} values;
 	/* The scan's caller looks at the objects (kof_scan_option.reader): set for each object by sx_begin, after the wipe. */
 	uint8_t reader;
 	/* See enum kof_obj_latch. Cleared for every object, in obj_begin. */

@@ -299,7 +299,7 @@ static int kdig_record(const uint8_t *buf, size_t got, size_t i, uint64_t *off,
  * every module did before the mark existed.
  */
 static void note_users(struct kof_engine *e, const uint8_t *rec, uint64_t rl,
-		       const struct kof_diag *d)
+		       const struct kof_diag *d, int values)
 {
 	uint64_t at, end;
 	uint32_t k, cnt;
@@ -317,7 +317,7 @@ static void note_users(struct kof_engine *e, const uint8_t *rec, uint64_t rl,
 			return;
 		if (e->n_diag_user == e->cap_diag_user) {
 			uint32_t nc = e->cap_diag_user ? e->cap_diag_user * 2u : 32u;
-			char **g = realloc(e->diag_user, nc * sizeof *g);
+			struct kof_diag_user *g = realloc(e->diag_user, nc * sizeof *g);
 
 			if (!g)
 				return;
@@ -329,7 +329,7 @@ static void note_users(struct kof_engine *e, const uint8_t *rec, uint64_t rl,
 			return;
 		memcpy(nm, rec + at, l);
 		nm[l] = 0;
-		e->diag_user[e->n_diag_user++] = nm;
+		e->diag_user[e->n_diag_user++] = (struct kof_diag_user){ nm, (uint8_t)values };
 		at += l;
 	}
 }
@@ -447,13 +447,17 @@ static void diag_form_unblocks(struct kof_engine *e, const struct kof_diag *d)
  * unit, and every similarity form scores 0 on an object that holds the block whole (the run1 defect). Added only when the
  * diagnose is KEPT, after the collision test: a diagnose that is dropped (its name is another's) names no region, and
  * scan_mask is a union that cannot take one bit back (audit_mem MEM-2). */
-static void diag_form_regions(struct kof_engine *e, const struct kof_diag *d)
+static int diag_form_regions(struct kof_engine *e, const struct kof_diag *d)
 {
-	uint32_t k;
+	uint32_t k, mask = 0;
 
 	for (k = 0; d->form && k < d->form->n_block; k++)
 		/* (ALL adds one bit here; the regions it stands for are the object's parse's, resolved per object: sx_regions_of_all - DF-8) */
-		e->scan_mask |= d->form->block[k].mask;
+		mask |= d->form->block[k].mask;
+	for (k = 0; d->form && k < d->form->n_match; k++)
+		mask |= d->form->match[k].mask & KOF_SCAN_STRING;
+	e->scan_mask |= mask;
+	return (mask & KOF_SCAN_STRING) != 0;
 }
 
 static void load_diag_pack(struct kof_engine *e, uint64_t *left, const char *p)
@@ -562,8 +566,11 @@ static void load_diag_pack(struct kof_engine *e, uint64_t *left, const char *p)
 				continue;
 			}
 		}
-		diag_form_regions(e, &e->diag[e->n_diag]);
-		note_users(e, buf + off, rl, &e->diag[e->n_diag]);
+		{
+			int values = diag_form_regions(e, &e->diag[e->n_diag]);
+
+			note_users(e, buf + off, rl, &e->diag[e->n_diag], values);
+		}
 		e->n_form += e->diag[e->n_diag].form != NULL;
 		KOF_TRACE("[load] diagnose %u %s id=%08x: %s\n", (unsigned)e->n_diag, e->diag[e->n_diag].name,
 			  (unsigned)e->diag[e->n_diag].id,
@@ -830,7 +837,10 @@ const char **kof_db_collect_packs(const char *dir, uint32_t *out_n)
 
 static int user_cmp(const void *x, const void *y)
 {
-	return strcmp(*(char *const *)x, *(char *const *)y);
+	const struct kof_diag_user *a = x, *b = y;
+	int order = strcmp(a->name, b->name);
+
+	return order ? order : (int)a->values - (int)b->values;
 }
 
 /*
@@ -864,13 +874,18 @@ void kof_db_mark_diag_readers(struct kof_engine *e)
 				continue;
 			memcpy(key, b, l);
 			key[l] = 0;
-			m->reads_diag = bsearch(&(const char *){ key }, e->diag_user,
-						e->n_diag_user, sizeof *e->diag_user,
-						user_cmp) != NULL;
+			/* Look up the later dependency first, even when another
+			 * diagnosis also names this module as an early reader. */
+			m->reads_values = (e->scan_mask & KOF_SCAN_STRING) &&
+				bsearch(&(struct kof_diag_user){ key, 1 }, e->diag_user,
+					e->n_diag_user, sizeof *e->diag_user, user_cmp) != NULL;
+			m->reads_diag = m->reads_values ||
+				bsearch(&(struct kof_diag_user){ key, 0 }, e->diag_user,
+					e->n_diag_user, sizeof *e->diag_user, user_cmp) != NULL;
 		}
 	}
 	for (i = 0; i < e->n_diag_user; i++)
-		free(e->diag_user[i]);
+		free(e->diag_user[i].name);
 	free(e->diag_user);
 	e->diag_user = NULL;
 	e->n_diag_user = e->cap_diag_user = 0;

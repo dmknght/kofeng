@@ -153,6 +153,12 @@ struct kof_db_pack {
 	int                       pix_in_ram;
 };
 
+/* Loader scratch. A module can read both kinds of diagnosis. */
+struct kof_diag_user {
+	char *name;
+	uint8_t values;
+};
+
 /*
  * One loaded module.
  *
@@ -258,6 +264,7 @@ struct kof_module {
 	 * module whose source is unknown.
 	 */
 	uint8_t  reads_diag;
+	uint8_t  reads_values; /* calls a diagnosis that must wait for STRING producers */
 
 	/* Where this module's source lives inside the bases tree, or 0. Read
 	 * with kof_db_source(). */
@@ -488,7 +495,7 @@ struct kof_engine {
 	uint32_t              n_disease;
 	/* Scratch of the load, freed when it ends: the names the diagnoses' USERS
 	 * sections carried, to match against the modules' sources once. */
-	char                **diag_user;
+	struct kof_diag_user *diag_user;
 	uint32_t              n_diag_user, cap_diag_user;
 
 	/*

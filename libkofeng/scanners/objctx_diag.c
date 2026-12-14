@@ -531,9 +531,10 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct ko
 	return sc->obj.diag.walk;
 }
 
-/* The table is the first reader of the walk and asks for its trace, so no later reader (the signing of a function, the wrapper resolution) decodes again. */
-/* KNOWN DEFECT PIPE-11 (2026-12-06, R) [sev L]: funcs_of builds the walk for whichever reader asks first (NORMZ, the similarity feed, ANALYSE), so stage timing charges it there and
- * "the walk always runs" (comment below) is untrue. Trigger: any PE/ELF. Reproducer: none (read). Fix: keep it on demand (owner 2026-12-06) and correct the comment. */
+/* KNOWN DEFECT PIPE-11 (2026-12-06, R) [sev L]: stage timings charge the shared walk to its first reader.
+ * Trigger: an early function request on PE or ELF. Effect: the apparent cost of STRING or CFG varies with reader order.
+ * Reproducer: none (code review). Fix: measure the shared walk separately while keeping it on demand. */
+/* Without file_header or inherited functions a dump yields an empty table here, even when its bytes contain code. */
 static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
@@ -562,10 +563,9 @@ static const struct kgenome_func_set *funcs_of(const struct kof_obj_ctx *ctx)
 
 			gobj = &(ctx)->obj;
 			kof_prod_ran(sc, KOF_PROD_FUNCS);
-			/* PERFORMANCE (2026-11-30): the table is the tier-1 walk's blocks (ELF and x86 / x64 PE), so building it runs the walk, the
-			 * pipeline's one decode of the object (owner: the walk always runs; a decoded byte is not walked again). Its consumers are the
-			 * signing of function units (CFG signing, disabled by the owner 2026-11-15: units are unsigned today, the signing is not built
-			 * yet) and the normalisation of the data blocks the code uses (the next pipeline change). The cost is the walk's own, measured
+			/* The walk supplies blocks to the function table and references to
+			 * the string observer. CFG signing reuses the resulting graph.
+			 * Historical cost of deriving the table from the walk (2026-11-30)
 			 * (agent-reported, not a warm A/B by the coordinator): whole kofscanner scan of 109 dynamic x86-64 ELF, 8 interleaved warm rounds,
 			 * 4.30 s before -> 6.00 s after, +15.6 ms a file (fix_mainwalk/work/ab_time.txt): the table before read the symbol table of an ELF
 			 * that had one and decoded nothing. PE, the table build alone (harness exp/t1pe.c, 701 files, one run, 4 in parallel): mean 16.89

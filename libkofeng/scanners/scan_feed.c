@@ -49,22 +49,17 @@ struct mutation_feed {
 	uint32_t n_cfg;         /* function units signed by their CFG and credited (kof_mutation_cfg_unit) */
 	uint32_t n_units;       /* DEBUG: how many units the pass sketched, and their bytes */
 	uint64_t n_bytes;
-	uint32_t n_nosig;       /* function units listed and not signed (KGENOME_MUTATION_SIG_NONE: CFG signing disabled by the owner 2026-11-15) */
+	uint32_t n_nosig;       /* unsigned units, including functions below the CFG threshold */
 	struct kgenome_mutation_tally tally;    /* what the cut left out of the function region(s): said on the object (KOF_MTN_S_FUNC_DROPPED) */
 };
 
-/*
- * DISABLED by the owner 2026-11-15: CFG and its hash are not used by the scan or the viewer; kept for re-enable.
- * To re-enable: take this #if 0 out, the call in mutation_feed_unit below, the `cfg` members of struct mutation_feed and struct kof_scan_cut and sx_feed_cut's ledger set-up (all in #if 0), with kof_cfgsign_function (analyzers/cfgsign.c), kof_mutation_cfg_unit (kofmutation.c) and kgenome_mutation_signature answering KGENOME_MUTATION_SIG_CFG.
- * The code below is inside #if 0 (it holds comments, and C block comments do not nest).
- */
-/*
- * A FUNCTION UNIT is signed by the shape of its function - kof_cfgsign_function, the one place a function is decoded for a
- * graph - and the sketch is credited to the blocks of the region by the matcher's second scoring kind (kof_mutation_cfg_unit: containment
- * is not what a CFG sketch means, the Jaccard of two sketches is). The window sketch of a function unit is not computed any more (measured
- * ineffective, exp_cfg/report.md). A CFG block is region CODE, norm RAW. A unit below the
- * floor is met, counted and said (KOF_MTN_S_FUNC_UNSIGNED), not scored.
- */
+/* A function can have a valid CFG and still contribute no similarity
+ * score. The default threshold in kgenome_cfg_anchor_counts requires
+ * at least one reachable block and a combined block and call count of
+ * at least eight. A partial dump can reduce both counts. The unsigned
+ * counter below combines all signing failures. For a file versus dump
+ * comparison, record the return state of kof_cfgsign_function before
+ * aggregation and compare scores only for functions signed on both sides. */
 static int mutation_feed_func(struct mutation_feed *f, uint64_t len, uint32_t side, const struct kgenome_func *first)
 {
 	struct kof_cfgsign cs;
@@ -115,13 +110,13 @@ static int mutation_feed_unit(void *user, uint64_t off, uint64_t len, uint32_t s
 			kof_mutation_note_unsigned(f->pc);
 		return 0;
 	}
-	/* DISABLED by the owner 2026-11-15: the CFG signing of a function unit. To re-enable: take this #if 0 out with mutation_feed_func's above. */
+	/* String collection still runs for a function whose CFG did not
+	 * qualify for a signature. Its references can remain useful. */
 	if (kgenome_mutation_signature(first) == KGENOME_MUTATION_SIG_CFG) {
 		const int rc = mutation_feed_func(f, len, side, first);
 
-		/* THE ONE PASS OVER A FUNCTION (owner 2026-12-10): its CFG is signed and credited; now the strings its instructions named first are identified, decoded, normalised,
-		 * minhashed and searched, and dropped. The disasm is the walk's, made once. */
-		/* no live scanner (kof_scan_of NULL: the viewer's rescore, CFG-CRASH-1) has no strings to read */
+		/* Only a live scanner owns the string observer. A viewer rescore
+		 * has no scanner context (CFG-CRASH-1). */
 		if (kof_scan_of(f->ctx))
 			oc_strings_function(kof_scan_of(f->ctx), (struct kof_obj_ctx *)(uintptr_t)f->ctx, off + len);
 		return rc;
@@ -633,7 +628,7 @@ void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t
 	sx_lib_facts(sc, ctx, oc_mc(ctx)->data);
 	cut->lib = &sc->obj.regions;
 	cut->fixed = kof_src_fixed_of(sc->cur.src, &cut->n_fixed);
-	/* DISABLED by the owner 2026-11-15: the ledger a function unit's CFG signature was made under. To re-enable: take this #if 0 out with mutation_feed_func's. */
+	/* Charge the signer's temporary storage to the same object as the walk. */
 	sc->cfgsign.mem.alloc = oc_cfg_alloc;
 	sc->cfgsign.mem.release = oc_cfg_release;
 	sc->cfgsign.mem.user = sc;
@@ -812,7 +807,7 @@ counted:;
 		/* No table reaches this region, or too few markers are live on it to pay for a pass:
 		 * the per-marker path answers it. This is the only place the object gets a say, and it
 		 * can only say no. */
-		if (!(e->pix_regions & bit) || sc->match.live[b] < KOF_MULTIMATCH_MIN_LIVE)
+		if (bit == KOF_SCAN_STRING || !(e->pix_regions & bit) || sc->match.live[b] < KOF_MULTIMATCH_MIN_LIVE)
 			continue;
 		/*
 		 * The symbol halves are not the object's bytes - they are
@@ -866,7 +861,7 @@ counted:;
 	for (u = 0; u < e->n_masks; u++) {
 		uint32_t bits = e->mask_bits[u];
 
-		if (!bits || (bits & KOF_SCAN_SYM))
+		if (!bits || (bits & (KOF_SCAN_SYM | KOF_SCAN_STRING)))
 			continue;
 		if (bits & ~(KOF_SCAN_ALL | ((1u << KOF_MULTIMATCH_BITS) - 1u)))
 			continue;
@@ -917,39 +912,36 @@ void sx_need_mutation(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 	sx_mutation_feed(sc, ctx, sc->cur.present);
 }
 
-/*
- * A STRING IS DECLARED TO THE ENGINE: the one API (owner 2026-12-09, "Với việc xác định string và decode/norm xong thì gọi api engine khai báo
- * string. String này sẽ có 2 việc ... tính xong không giữ string"; the order, owner's correction the same day: "1. nếu size đủ ngưỡng thì tính
- * minhash và so trước 2. sau đó thì pattern matching"). `p`/`n` is the string as identified and decoded; it is the caller's and is read only
- * during this call: nothing here copies it or points at it after the return (what stays is what the matchers already keep per object - the
- * blocks' counts and the found markers' bits - charged to the object's ledger).
+/* STRING searches values supplied by producers. The matcher retains
+ * hits and similarity counts only. Once the producer releases the bytes,
+ * these results cannot identify which address or producer supplied a hit.
+ * In a comparison of extraction methods, record origin and value length
+ * at declaration time. Measure new matches, false positives and bytes
+ * searched per object separately for each source.
  *
- *   1. the minhash, when the string is long enough to be scored: a sketch of fewer than KGENOME_MUTATION_MIN_HASH windows of
- *      KGENOME_MUTATION_NG bytes is below the floor a block is scored at (mutation_window.h); credited to the blocks of the STRING overlay
- *      (kof_mutation_unit), and only when a block of it is loaded (kof_mutation_set_asks: nothing to compare with otherwise).
- *   2. the pattern search, every string: the pattern tables of the STRING overlay swept over it (kofpix_sweep). The object's own sweep is
- *      made first (sx_need_multi): it begins the table of found markers, which would otherwise forget what a string found before it.
- */
-/* WHO READS A DECLARED STRING: SX_STRING_BLOCKS when a similarity block of the STRING overlay is loaded, SX_STRING_PATTERNS when a pattern table
- * of it is; 0 when nothing would read one (then the walk is not made for the strings' sake: owner 2026-12-06, the walk on demand). */
+ * A long enough value can contribute a MinHash sketch. Short values
+ * still participate in pattern matching through the index or direct
+ * search. An array is one similarity unit with separate pattern searches
+ * for its members. With no readers, strings alone never request a walk. */
 unsigned sx_string_readers(const struct kof_scanner *sc)
 {
-	unsigned r = 0;
+	unsigned r = sc->obj.values.n ? SX_STRING_DIRECT : 0u;
 
 	if (sx_mutation_loaded(sc) && kof_mutation_set_asks(sc->mutation.set, KOF_SCAN_STRING))
 		r |= SX_STRING_BLOCKS;
-	if ((sc->eng->pix_regions & KOF_SCAN_STRING) && sc->match.live && sc->match.pix_ready)
+	if (sc->obj.values.pix)
 		r |= SX_STRING_PATTERNS;
 	return r;
 }
 
-void sx_string_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
+static void string_block(struct kof_scanner *sc, const uint8_t *p, uint64_t n)
 {
-	const struct kof_engine *e = sc->eng;
 	const unsigned rd = sx_string_readers(sc);
 
 	if (!p || !n)
 		return;
+	if (rd)
+		sc->cur.present |= KOF_SCAN_STRING;
 	/* MISSING(E40-M3): the side (author or static library) a string is credited to; the owner has not said. USER is passed. */
 	if (n + 1u >= (uint64_t)KGENOME_MUTATION_NG + KGENOME_MUTATION_MIN_HASH && (rd & SX_STRING_BLOCKS)) {
 		mutation_room(sc);
@@ -960,6 +952,21 @@ void sx_string_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const ui
 		 * whether THIS string matched is not known here, and "matched" (a block credited at all, or a rule's percentage reached) is not said.
 		 * The pattern search is not skipped. */
 	}
+}
+
+static void string_patterns(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
+{
+	const struct kof_engine *e = sc->eng;
+	const unsigned rd = sx_string_readers(sc);
+
+	if (rd & SX_STRING_DIRECT) {
+		struct kof_match_ctx ms = { 0 };
+
+		ms.data = kof_buf_make(p, n);
+		sx_values_match(sc, &ms);
+		sc->st.searches += ms.n_calls;
+		sc->st.bytes_searched += ms.n_bytes_scanned;
+	}
 	if (rd & SX_STRING_PATTERNS) {
 		const struct kof_range ext = { 0, n };
 		struct kof_match_ctx ms;
@@ -969,8 +976,39 @@ void sx_string_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const ui
 		ms.data = kof_buf_make(p, n);
 		sc->st.multi_bytes += kofpix_sweep(e->pix_set, &sc->match.pix, (uint32_t)__builtin_ctz(KOF_SCAN_STRING), &ms, &ext, 1u);
 		sc->st.multi_passes++;
-		if (sc->match.pix.last)
+		if (sc->match.pix.last) {
 			sc->st.multi_degraded++;
+			sc->obj.values.failed = 1;
+			oc_scan_limit(sc);
+		}
 		pix_charge(sc);
+	}
+}
+
+void sx_string_declare(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
+{
+	if (!p || !n)
+		return;
+	string_block(sc, p, n);
+	string_patterns(sc, ctx, p, n);
+}
+
+/* An array is one similarity unit. Its NUL-separated members have
+ * independent word boundaries and may never form a cross-item hit. */
+void sx_string_array(struct kof_scanner *sc, struct kof_obj_ctx *ctx, const uint8_t *p, uint64_t n)
+{
+	string_block(sc, p, n);
+	if (!(sx_string_readers(sc) & (SX_STRING_DIRECT | SX_STRING_PATTERNS)))
+		return;
+	while (n) {
+		const uint8_t *end = memchr(p, 0, (size_t)n);
+		uint64_t len = end ? (uint64_t)(end - p) : n;
+
+		if (len)
+			string_patterns(sc, ctx, p, len);
+		if (!end)
+			break;
+		p = end + 1;
+		n -= len + 1u;
 	}
 }

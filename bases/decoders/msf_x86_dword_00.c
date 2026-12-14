@@ -60,7 +60,6 @@
  */
 
 #include <kofmod/kofsig.h>
-#include <kofshared/msf_elf32.h>
 #include <kofmod/stub_pat.h>
 KOF_ANALYZE_STEP(KOF_ANALYZE_DECRYPT);
 
@@ -279,10 +278,7 @@ KOF_DEFINE_UNPACK
 	kof_debug("MSF.x86.coding", coding[found].code);
 
 	/*
-	 * THE PAYLOAD LENGTH, computed before a byte of it is emitted, so the
-	 * ELF32 header that goes in front carries the right p_filesz - see
-	 * msf_elf32.h. The bounds each coding needs are checked here too, so a
-	 * header is never emitted for a payload that then turns out not to fit.
+	 * Validate the length before emitting the raw payload.
 	 * The additive coding has no count in the stub - it stops at the first
 	 * zero plaintext dword - so its length is found by a pre-pass that runs
 	 * the same feedback without emitting, on a copy of the key.
@@ -330,8 +326,7 @@ KOF_DEFINE_UNPACK
 	}
 	if (call_len < PLAIN_MIN)
 		return;
-	if (!msf_emit_hdr(ctx, (uint32_t)call_len))
-		return;
+	kof_rebuild_as(KOF_FMT_DECLARED_RAW, KGENOME_ARCH_X86, 0);
 	if (!kuncoat_decrypt(&(struct kuncoat_decrypt_req){ .cipher = &capsid, .off = body, .len =  coding[found].code == C_ADDITIVE
 				      ? (uint64_t)BODY_MAX : call_len }))
 		return;                 /* the host has stopped taking bytes */

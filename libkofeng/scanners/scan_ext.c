@@ -92,6 +92,16 @@ uint32_t kof_scan_resolve_range(const struct kof_obj_ctx *ctx, uint32_t scan_mas
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	uint32_t n;
 
+	scan_mask = sx_region_mask(ctx, scan_mask);
+	if (!scan_mask)
+		return 0;
+	if (!ctx->resolve_scan && ctx->format == KOF_FMT_UNKNOWN && (scan_mask & KOF_SCAN_UNKNOWN))
+		scan_mask = KOF_SCAN_ALL;
+	/* Adjacent bytes of an emulator dump can be unrelated guest pages.
+	 * Retain their individual boundaries for RAW pattern searches. */
+	if ((scan_mask & KOF_SCAN_ALL) && sc && sc->cur.n_rgn &&
+	    kof_src_fmt_of(sc->cur.src) == KOF_FMT_DECLARED_RAW && kof_src_level_of(sc->cur.src))
+		scan_mask = KOF_SCAN_CODE | KOF_SCAN_DATA | KOF_SCAN_UNKNOWN;
 	if (scan_mask & KOF_SCAN_ALL) {
 		/*
 		 * ALL IS THE WHOLE OBJECT, for a script too (SP-14, owner 2026-11-14: "scan all chắc chắn cả file rồi"). It answered a page's

@@ -20,8 +20,8 @@
  *              a test that a formatless child is offered back to the unpackers -
  *              which it was not until the module dropped its ELF-only target.
  *
- *   PLAINTEXT  The innermost child is the payload, byte for byte, behind the
- *              ELF header the module puts back in front of it. Counting children
+ *   PLAINTEXT  The innermost child is the payload, byte for byte, without a
+ *              synthetic header. Counting children
  *              alone would pass on a module that decrypted against the wrong key
  *              and produced three objects of noise.
  *
@@ -67,10 +67,13 @@ static uint64_t first_kid_n;
 static int on_object(const char *name, const void *bytes, uint64_t len,
 		     const struct kof_result *res, void *user)
 {
-	(void)res; (void)user;
+	(void)user;
 	/* The root is announced too; only children have "//" in their name. */
 	if (!strstr(name, "//"))
 		return 0;
+	if (!res || res->n_region != 1 || res->region[0].mask != KOF_SCAN_CODE ||
+	    res->region[0].off != 0 || res->region[0].len != len)
+		fail("the recovered code range must cover exactly the payload");
 	n_kids++;
 	if (n_kids == 1) {
 		first_kid_n = len < sizeof first_kid ? len : sizeof first_kid;
@@ -159,37 +162,12 @@ int main(int argc, char **argv)
 		if (n_kids != 1)
 			fail("three wrapped layers did not report exactly the "
 			     "innermost program");
-		/*
-		 * The reconstructed header, then the payload. Both halves are
-		 * asserted: the header alone would pass on a module that wrote
-		 * one and then decrypted against the wrong key, and the payload
-		 * alone would pass on one that had stopped writing the header -
-		 * which is what makes an ELF-only signature miss it.
-		 */
-		printf("  con trong cùng: %llu byte, đầu %02x %02x %02x %02x\n",
-		       (unsigned long long)last_n, last[0], last[1], last[2],
-		       last[3]);
-		if (last_n != ELF_HDR_N + sizeof payload ||
-		    memcmp(last, "\177ELF", 4) != 0)
-			fail("the innermost child is not an ELF of the right "
-			     "length");
-		else if (memcmp(last + ELF_HDR_N, payload, sizeof payload) != 0)
-			fail("the innermost child's payload is wrong");
-		else
-			printf("  lớp trong cùng: ELF %u byte + payload %u "
-			       "byte\n", (unsigned)ELF_HDR_N,
-			       (unsigned)sizeof payload);
-		/*
-		 * AND NO INTERMEDIATE LAYER CAME OUT. With one object
-		 * reported, the first is also the last; asserting that it is
-		 * the ELF rather than a stub is what says the two wrappers
-		 * were superseded rather than merely reordered.
-		 */
-		if (first_kid_n < 4 || memcmp(first_kid, "\177ELF", 4) != 0)
-			fail("an intermediate layer was reported as a thing "
-			     "recovered");
-		else
-			printf("  lớp trung gian vẫn là stub, không bọc\n");
+		if (last_n != sizeof payload || memcmp(last, payload, sizeof payload))
+			fail("the innermost child must be the exact headerless payload");
+		if (first_kid_n != (sizeof payload < sizeof first_kid ? sizeof payload : sizeof first_kid) ||
+		    memcmp(first_kid, payload, (size_t)first_kid_n))
+			fail("an intermediate layer was reported");
+
 	}
 
 	/*

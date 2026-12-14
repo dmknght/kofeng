@@ -867,7 +867,7 @@ void kof_db_free_tables(struct kof_engine *e)
 	if (e->blk_owned)
 		free(e->blk_tab);
 	while (e->n_diag_user)                  /* the scratch of a load that did not end */
-		free(e->diag_user[--e->n_diag_user]);
+		free(e->diag_user[--e->n_diag_user].name);
 	free(e->diag_user);
 	/* The detection forms the diagnoses own (KDIG_SEC_FORM), then the blocks they put into the similarity set. */
 	{
