@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2515)
+== libkofeng.a (2517)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -715,7 +715,9 @@ kgenome_emu_lin_model_of
 kgenome_emu_lin_modelled
 kgenome_emu_lin_n_models
 kgenome_emu_lin_name
+kgenome_emu_lin_passwd
 kgenome_emu_lin_rule_of
+kgenome_emu_lin_tm
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -2520,7 +2522,7 @@ sx_views_release
 sx_walk_check
 sx_walk_result
 
-== libkgenome.a (1355)
+== libkgenome.a (1357)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -3184,7 +3186,9 @@ kgenome_emu_lin_model_of
 kgenome_emu_lin_modelled
 kgenome_emu_lin_n_models
 kgenome_emu_lin_name
+kgenome_emu_lin_passwd
 kgenome_emu_lin_rule_of
+kgenome_emu_lin_tm
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -3919,7 +3923,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2988)
+== header-func (2990)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -4726,7 +4730,9 @@ kgenome_emu_lin_model_of
 kgenome_emu_lin_modelled
 kgenome_emu_lin_n_models
 kgenome_emu_lin_name
+kgenome_emu_lin_passwd
 kgenome_emu_lin_rule_of
+kgenome_emu_lin_tm
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -7924,7 +7930,7 @@ pending
 sink_carry
 walk
 
-== header-member (6400)
+== header-member (6404)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -9869,6 +9875,7 @@ kgenome_emu_libcmp_req.name
 kgenome_emu_libcmp_req.sec
 kgenome_emu_libcmp_req.v2_by_sections
 kgenome_emu_lin.cap
+kgenome_emu_lin.ctype_va
 kgenome_emu_lin.errno_va
 kgenome_emu_lin.key
 kgenome_emu_lin.main_ret
@@ -9876,8 +9883,11 @@ kgenome_emu_lin.n
 kgenome_emu_lin.n_key
 kgenome_emu_lin.name
 kgenome_emu_lin.nr
+kgenome_emu_lin.rand_next
+kgenome_emu_lin.rand_set
 kgenome_emu_lin.rule
 kgenome_emu_lin.stubs
+kgenome_emu_lin.tok
 kgenome_emu_lin_fmt_req.cap
 kgenome_emu_lin_fmt_req.fmt_arg
 kgenome_emu_lin_fmt_req.out

@@ -30,6 +30,10 @@ struct kgenome_emu_lin {
 	uint64_t errno_va;              /* the page errno and strerror's text live in, 0 until asked */
 	uint64_t *key;                  /* pthread_key_create's values, KGENOME_EMU_LIN_KEYS of them, made on the first key */
 	uint32_t n_key;                 /* keys made */
+	uint64_t ctype_va;              /* the page of glibc's character tables (__ctype_b_loc ...), 0 until asked */
+	uint32_t rand_next;             /* rand's state; srand sets it, 0 is glibc's default seed 1 not yet set */
+	uint8_t  rand_set;
+	uint64_t tok;                   /* strtok's place: where the next call goes on, 0 none */
 };
 
 /* Fill the GOT of a dynamically linked x86 or x86-64 program (kgenome_elf_imports) with stubs, after its segments are mapped at
@@ -65,9 +69,13 @@ int         kgenome_emu_lin_modelled(const struct kgenome_emu *e, unsigned id);
  * bytes with the NUL. Answers the length of the whole text, as snprintf does. */
 struct kgenome_emu_lin_fmt_req { uint64_t out, cap; unsigned fmt_arg; uint8_t va_arg; };
 uint64_t    kgenome_emu_lin_format(struct kgenome_emu *e, const struct kgenome_emu_lin_fmt_req *q);
+/* The process's surroundings (emu_lin_libc_env.c): struct tm of the UTC time `t` written at `out` (its tm_zone `zone`), and
+ * the one user's struct passwd at `pwd`, its strings in `buf` of `len` bytes. tm: 1 written; passwd: 0 or the errno. */
+int         kgenome_emu_lin_tm(struct kgenome_emu *e, int64_t t, uint64_t out, uint64_t zone);
+int         kgenome_emu_lin_passwd(struct kgenome_emu *e, uint64_t pwd, uint64_t buf, uint64_t len);
 /* The Linux calls' answers by amd64 number (emu_sys.c): what a `syscall` instruction reaches, and a wrapper with its arguments
  * put where the convention passes a system call's and every register put back after. */
 uint64_t    kgenome_emu_sys_chain(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t a1, int *stop_out);
-uint64_t    kgenome_emu_sys_forward(struct kgenome_emu *e, uint32_t nr, const uint64_t a[6], int *stop_out);
+uint64_t    kgenome_emu_sys_forward(struct kgenome_emu *e, uint64_t nr, const uint64_t a[6], int *stop_out);
 
 #endif /* KGENOME_EMU_LIN_PRIVATE_H */

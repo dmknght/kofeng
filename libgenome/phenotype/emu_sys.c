@@ -367,7 +367,6 @@ uint64_t kgenome_emu_sys_i386_nr(uint64_t nr)
 {
 	switch (nr) {
 	case 1:   return EMU_SYS_EXIT;
-	case 2:   return EMU_SYS_GETPID;        /* fork; nothing here forks */
 	/*
 	 * THE ROWS ADDED WITH THE CALLS THEY REACH - see the note above about
 	 * the two tables drifting apart. Numbers read out of asm/unistd_32.h.
@@ -1410,9 +1409,6 @@ uint64_t kgenome_emu_sys_chain(struct kgenome_emu *e, uint64_t nr, uint64_t a0, 
 		if (i == e->n_unksys)
 			e->unksys[e->n_unksys++] = (uint32_t)nr;
 	}
-	/* KNOWN DEFECT EMU-FORK-HALF (2026-12-15, M) [sev M]: amd64 fork (57) and vfork (58) reach no answer and are ENOSYS, while i386 fork is getpid (1, the parent)
-	 * and a libc fork is 0 (the child, emu_lin_libc_model.c). Trigger: a static amd64 program that forks. Effect: it takes its "fork failed" path and exits.
-	 * Reproducer: a raw `mov eax,57; syscall` (14a33415... through libc did exactly this). Fix: answer 57/58 here with the child's half, i386 2 likewise. */
 	e->sys_refused++;
 	return (uint64_t)-38;                           /* ENOSYS */
 }

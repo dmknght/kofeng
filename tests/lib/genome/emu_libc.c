@@ -376,6 +376,175 @@ static void strs_fill(uint8_t *b)
 }
 
 /*
+ * THE LAST ROUND OF NAMES (owner, 2026-12-16: the [unmodelled] rows of 255 runs, build/release/bin/logs): strcat appends,
+ * strnlen stops at its bound, strchr and strrchr find the first and the last, strcasecmp ignores case, mkdtemp fills the six X,
+ * getcwd(NULL, 0) allocates, setlocale answers a locale, __ctype_b_loc's table classes 'A' as glibc does (upper alpha xdigit
+ * print graph alnum: 0xd508; '7' digit xdigit print graph alnum: 0xd808), rand after srand(7) is the POSIX generator's first
+ * value, syscall(SYS_getcwd, buf, 64) passes its arguments on ("/tmp", 5), getopt_long
+ * finds no option (-1), SSLeay is a version OpenSSL 1.0.2 says. Written after the code, so mutants stand for the red run.
+ */
+static const char *const z_imp[] = { "__libc_start_main", "strcat", "strnlen", "strchr", "strrchr", "strcasecmp", "mkdtemp",
+				     "getcwd", "setlocale", "__ctype_b_loc", "srand", "rand", "syscall", "getopt_long", "SSLeay" };
+#define Z_IMP ((unsigned)(sizeof z_imp / sizeof z_imp[0]))
+
+static void last_fill(uint8_t *b)
+{
+	static const uint8_t deref[] = { 0x48, 0x8b, 0x00 }, cls[] = { 0x0f, 0xb7, 0x80 }, st_rax[] = { 0x48, 0x89, 0x04, 0x25 },
+			     keep[] = { 0x48, 0x89, 0xc3 }, cls7[] = { 0x0f, 0xb7, 0x83 };
+	const uint32_t S = BASE + M_DATA;
+	uint8_t *c = b + O_MAIN;
+	unsigned at = 0;
+
+	at = m_imm(c, at, 0xbf, S + 0x100u); at = m_imm(c, at, 0xbe, S + 0x110u); at = m_call(c, at, 1);      /* strcat */
+	at = m_imm(c, at, 0xbf, S + 0x100u); at = m_imm(c, at, 0xbe, 3); at = m_call(c, at, 2);                /* strnlen 3 */
+	at = m_imm(c, at, 0xbf, S + 0x120u); at = m_imm(c, at, 0xbe, '/'); at = m_call(c, at, 3);              /* strchr */
+	at = m_imm(c, at, 0xbf, S + 0x120u); at = m_imm(c, at, 0xbe, '/'); at = m_call(c, at, 4);              /* strrchr */
+	at = m_imm(c, at, 0xbf, S + 0x130u); at = m_imm(c, at, 0xbe, S + 0x138u); at = m_call(c, at, 5);      /* strcasecmp */
+	at = m_imm(c, at, 0xbf, S + 0x140u); at = m_call(c, at, 6);                                            /* mkdtemp */
+	at = m_imm(c, at, 0xbf, 0); at = m_imm(c, at, 0xbe, 0); at = m_call(c, at, 7);                         /* getcwd(NULL, 0) */
+	at = m_imm(c, at, 0xbf, 6); at = m_imm(c, at, 0xbe, S + 0x150u); at = m_call(c, at, 8);                /* setlocale(LC_ALL, "") */
+	at = m_call(c, at, 9);                                                                                 /* __ctype_b_loc */
+	memcpy(c + at, deref, 3); at += 3; memcpy(c + at, keep, 3); at += 3;                                    /* rbx = *p */
+	memcpy(c + at, cls, 3); at += 3; w32(c + at, 2u * 'A'); at += 4;
+	memcpy(c + at, st_rax, 4); at += 4; w32(c + at, S + 0x1d0u); at += 4;                                   /* (*p)['A'] */
+	memcpy(c + at, cls7, 3); at += 3; w32(c + at, 2u * '7'); at += 4;
+	memcpy(c + at, st_rax, 4); at += 4; w32(c + at, S + 0x1d8u); at += 4;                                   /* (*p)['7'] */
+	at = m_imm(c, at, 0xbf, 7); at = m_call(c, at, 10);                                                    /* srand(7) */
+	at = m_call(c, at, 11);                                                                                /* rand */
+	at = m_imm(c, at, 0xbf, 79); at = m_imm(c, at, 0xbe, S + 0x160u); at = m_imm(c, at, 0xba, 64);
+	at = m_call(c, at, 12);                                                                                /* syscall(SYS_getcwd, b, 64) */
+	at = m_imm(c, at, 0xbf, 1); at = m_call(c, at, 13);                                                    /* getopt_long(1, ...) */
+	at = m_call(c, at, 14);                                                                                /* SSLeay */
+	at = m_imm(c, at, 0xb8, 7); c[at++] = 0xc3;
+	memset(b + M_DATA, 0xee, 0x200u);
+	memcpy(b + M_DATA + 0x100u, "ab", 3);
+	memcpy(b + M_DATA + 0x110u, "cd", 3);
+	memcpy(b + M_DATA + 0x120u, "a/b/c", 6);
+	memcpy(b + M_DATA + 0x130u, "HeLLo", 6);
+	memcpy(b + M_DATA + 0x138u, "hello", 6);
+	memcpy(b + M_DATA + 0x140u, "/tmp/xXXXXXX", 13);
+	memcpy(b + M_DATA + 0x150u, "", 1);
+}
+
+/*
+ * THE LAST NAMES OF THE LOGS (owner, 2026-12-16 "grep unmodelled ... bổ sung nốt", round 2): strtok cuts "a,b;;c" at "," and ";"
+ * into a, b, c and then none; memchr finds 'z'; strstr finds "wor"; __xstat answers 0 and writes the scanned file's size at
+ * st_size; localtime_r of 1700000000 is 2023-11-14 22:13:20 UTC, a Tuesday, day 317, zone "UTC"; gmtime answers the same in its
+ * own struct; getpwuid_r is the one user (uid 1000, /home/user) and *result is the struct; wctob and btowc keep 7 bits and say
+ * EOF/WEOF past them; __strtol_internal is strtol; fputs answers a count; getifaddrs lists nothing; strtok_r keeps its place in
+ * *saveptr; gmtime_r of a leap year's 29 February and 1 March is day 59 and 60, of -1 the last second of 1969; getpwuid_r with one
+ * byte too few is ERANGE and *result NULL; error(0, ...) goes on and error(1, ...) ends the run. Written after the code, so mutants stand for the red run.
+ */
+static const char *const e_imp[] = { "__libc_start_main", "strtok", "memchr", "strstr", "__xstat", "localtime_r", "gmtime",
+				     "getpwuid_r", "wctob", "btowc", "__strtol_internal", "fputs", "getifaddrs", "strtok_r", "error",
+				     "gmtime_r" };
+#define E_IMP ((unsigned)(sizeof e_imp / sizeof e_imp[0]))
+
+static void env_fill(uint8_t *b)
+{
+	static const uint8_t r8[] = { 0x41, 0xb8 };
+	const uint32_t S = BASE + M_DATA;
+	uint8_t *c = b + O_MAIN;
+	unsigned at = 0, k;
+
+	at = m_imm(c, at, 0xbf, S + 0x100u); at = m_imm(c, at, 0xbe, S + 0x110u); at = m_call(c, at, 1);      /* strtok(s, ",;") */
+	for (k = 0; k < 3u; k++) {
+		at = m_imm(c, at, 0xbf, 0); at = m_imm(c, at, 0xbe, S + 0x110u); at = m_call(c, at, 1);        /* strtok(NULL, ",;") */
+	}
+	at = m_imm(c, at, 0xbf, S + 0x120u); at = m_imm(c, at, 0xbe, 'z'); at = m_imm(c, at, 0xba, 4);
+	at = m_call(c, at, 2);                                                                                 /* memchr */
+	at = m_imm(c, at, 0xbf, S + 0x130u); at = m_imm(c, at, 0xbe, S + 0x140u); at = m_call(c, at, 3);      /* strstr */
+	at = m_imm(c, at, 0xbf, 1); at = m_imm(c, at, 0xbe, S + 0x150u); at = m_imm(c, at, 0xba, S + 0x300u);
+	at = m_call(c, at, 4);                                                                                 /* __xstat */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_imm(c, at, 0xbe, S + 0x280u); at = m_call(c, at, 5);      /* localtime_r */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_call(c, at, 6);                                            /* gmtime */
+	at = m_imm(c, at, 0xbf, 1000); at = m_imm(c, at, 0xbe, S + 0x2c0u); at = m_imm(c, at, 0xba, S + 0x3a0u);
+	at = m_imm(c, at, 0xb9, 27); memcpy(c + at, r8, 2); at += 2; w32(c + at, S + 0x188u); at += 4;
+	at = m_call(c, at, 7);                                                                                 /* getpwuid_r: 27 fits */
+	at = m_imm(c, at, 0xbf, 127); at = m_call(c, at, 8);                                                   /* wctob(127) */
+	at = m_imm(c, at, 0xbf, 128); at = m_call(c, at, 8);                                                   /* wctob(128) */
+	at = m_imm(c, at, 0xbf, 128); at = m_call(c, at, 9);                                                   /* btowc(128) */
+	at = m_imm(c, at, 0xbf, S + 0x190u); at = m_imm(c, at, 0xbe, 0); at = m_imm(c, at, 0xba, 16);
+	at = m_imm(c, at, 0xb9, 0); at = m_call(c, at, 10);                                                    /* __strtol_internal */
+	at = m_imm(c, at, 0xbf, S + 0x130u); at = m_imm(c, at, 0xbe, 0); at = m_call(c, at, 11);              /* fputs */
+	at = m_imm(c, at, 0xbf, S + 0x198u); at = m_call(c, at, 12);                                           /* getifaddrs */
+	at = m_imm(c, at, 0xbf, S + 0x1b0u); at = m_imm(c, at, 0xbe, S + 0x1b8u); at = m_imm(c, at, 0xba, S + 0x1a0u);
+	at = m_call(c, at, 13);                                                                                /* strtok_r(s, " ", &p) */
+	at = m_imm(c, at, 0xbf, 0); at = m_imm(c, at, 0xbe, S + 0x1b8u); at = m_imm(c, at, 0xba, S + 0x1a0u);
+	at = m_call(c, at, 13);                                                                                /* strtok_r(NULL, " ", &p) */
+	at = m_imm(c, at, 0xbf, S + 0x1c0u); at = m_imm(c, at, 0xbe, S + 0x200u); at = m_call(c, at, 15);    /* gmtime_r(leap day) */
+	at = m_imm(c, at, 0xbf, S + 0x1c8u); at = m_imm(c, at, 0xbe, S + 0x240u); at = m_call(c, at, 15);    /* gmtime_r(-1) */
+	at = m_imm(c, at, 0xbf, S + 0x1d0u); at = m_imm(c, at, 0xbe, S + 0x3c0u); at = m_call(c, at, 15);    /* gmtime_r(29 Feb) */
+	at = m_imm(c, at, 0xbf, 1000); at = m_imm(c, at, 0xbe, S + 0x2c0u); at = m_imm(c, at, 0xba, S + 0x3a0u);
+	at = m_imm(c, at, 0xb9, 26); memcpy(c + at, r8, 2); at += 2; w32(c + at, S + 0x1d8u); at += 4;
+	at = m_call(c, at, 7);                                                                                 /* getpwuid_r: 26 short */
+	at = m_imm(c, at, 0xbf, 0); at = m_imm(c, at, 0xbe, 0); at = m_imm(c, at, 0xba, S + 0x130u);
+	at = m_call(c, at, 14);                                                                                /* error(0, ...) */
+	at = m_imm(c, at, 0xbf, 1); at = m_imm(c, at, 0xbe, 0); at = m_imm(c, at, 0xba, S + 0x130u);
+	at = m_call(c, at, 14);                                                                                /* error(1, ...) */
+	at = m_imm(c, at, 0xb8, 7); c[at++] = 0xc3;
+	memset(b + M_DATA, 0xee, 0x400u);
+	memcpy(b + M_DATA + 0x100u, "a,b;;c", 7);
+	memcpy(b + M_DATA + 0x110u, ",;", 3);
+	memcpy(b + M_DATA + 0x120u, "xyzq", 4);
+	memcpy(b + M_DATA + 0x130u, "wow world", 10);
+	memcpy(b + M_DATA + 0x140u, "wor", 4);
+	memcpy(b + M_DATA + 0x150u, "/x", 3);
+	w64(b + M_DATA + 0x180u, 1700000000u);
+	memcpy(b + M_DATA + 0x190u, "1f", 3);
+	memcpy(b + M_DATA + 0x1b0u, "p q", 4);
+	memcpy(b + M_DATA + 0x1b8u, " ", 2);
+	w64(b + M_DATA + 0x1c0u, 951868800u);                  /* 2000-03-01 00:00:00, a Wednesday, day 60 of a leap year */
+	w64(b + M_DATA + 0x1c8u, ~(uint64_t)0);                /* -1: 1969-12-31 23:59:59, a Wednesday, day 364 */
+	w64(b + M_DATA + 0x1d0u, 951782400u);                  /* 2000-02-29, a Tuesday, day 59 */
+}
+
+/*
+ * WHAT ROUND 2 UNCOVERED (the same logs re-run): strpbrk finds the first of a set or none; sigfillset leaves out 32 and 33;
+ * sigemptyset clears; sigaddset, sigismember, sigdelset work on bit sig-1, 64 is the last signal and 65 is EINVAL; sigaction
+ * writes the default as the old action and refuses SIGKILL; posix_memalign gives an aligned block and refuses an alignment
+ * that is not a power of two; strspn of "  ab,c" over " ab" is 4, strcspn up to "," 4 and with no member the whole 6. Written after the code, so mutants stand for the red run.
+ */
+static const char *const g_imp[] = { "__libc_start_main", "strpbrk", "sigfillset", "sigemptyset", "sigaddset", "sigismember",
+				     "sigdelset", "sigaction", "posix_memalign", "strspn", "strcspn" };
+#define G_IMP ((unsigned)(sizeof g_imp / sizeof g_imp[0]))
+
+static void sig_fill(uint8_t *b)
+{
+	const uint32_t S = BASE + M_DATA;
+	uint8_t *c = b + O_MAIN;
+	unsigned at = 0;
+
+	at = m_imm(c, at, 0xbf, S + 0x100u); at = m_imm(c, at, 0xbe, S + 0x110u); at = m_call(c, at, 1);      /* strpbrk: ',' */
+	at = m_imm(c, at, 0xbf, S + 0x100u); at = m_imm(c, at, 0xbe, S + 0x118u); at = m_call(c, at, 1);      /* strpbrk: none */
+	at = m_imm(c, at, 0xbf, S + 0x200u); at = m_call(c, at, 2);                                            /* sigfillset */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_call(c, at, 3);                                            /* sigemptyset */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_imm(c, at, 0xbe, 10); at = m_call(c, at, 4);               /* sigaddset 10 */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_imm(c, at, 0xbe, 10); at = m_call(c, at, 5);               /* sigismember 10 */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_imm(c, at, 0xbe, 11); at = m_call(c, at, 5);               /* sigismember 11 */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_imm(c, at, 0xbe, 10); at = m_call(c, at, 6);               /* sigdelset 10 */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_imm(c, at, 0xbe, 65); at = m_call(c, at, 4);               /* sigaddset 65 */
+	at = m_imm(c, at, 0xbf, S + 0x180u); at = m_imm(c, at, 0xbe, 64); at = m_call(c, at, 4);               /* sigaddset 64 */
+	at = m_imm(c, at, 0xbf, 2); at = m_imm(c, at, 0xbe, 0); at = m_imm(c, at, 0xba, S + 0x300u);
+	at = m_call(c, at, 7);                                                                                 /* sigaction(SIGINT) */
+	at = m_imm(c, at, 0xbf, 9); at = m_imm(c, at, 0xbe, 0); at = m_imm(c, at, 0xba, 0); at = m_call(c, at, 7);   /* SIGKILL */
+	at = m_imm(c, at, 0xbf, S + 0x3a0u); at = m_imm(c, at, 0xbe, 64); at = m_imm(c, at, 0xba, 100);
+	at = m_call(c, at, 8);                                                                                 /* posix_memalign 64 */
+	at = m_imm(c, at, 0xbf, S + 0x3a8u); at = m_imm(c, at, 0xbe, 24); at = m_imm(c, at, 0xba, 8);
+	at = m_call(c, at, 8);                                                                                 /* posix_memalign 24 */
+	at = m_imm(c, at, 0xbf, S + 0x120u); at = m_imm(c, at, 0xbe, S + 0x128u); at = m_call(c, at, 9);      /* strspn */
+	at = m_imm(c, at, 0xbf, S + 0x120u); at = m_imm(c, at, 0xbe, S + 0x110u); at = m_call(c, at, 10);     /* strcspn */
+	at = m_imm(c, at, 0xbf, S + 0x120u); at = m_imm(c, at, 0xbe, S + 0x118u); at = m_call(c, at, 10);     /* strcspn: none */
+	at = m_imm(c, at, 0xb8, 7); c[at++] = 0xc3;
+	memset(b + M_DATA, 0xee, 0x400u);
+	memcpy(b + M_DATA + 0x100u, "abc,d", 6);
+	memcpy(b + M_DATA + 0x110u, ",;", 3);
+	memcpy(b + M_DATA + 0x118u, "xyz", 4);
+	memcpy(b + M_DATA + 0x120u, "  ab,c", 7);
+	memcpy(b + M_DATA + 0x128u, " ab", 4);
+}
+
+/*
  * FORMAT, FILE, RESOLVER: sprintf expands %s %05d %x %c %.2f (the double in xmm0), snprintf cuts at its size and answers the
  * whole length, printf answers the length it would print; fopen gives a FILE over open's descriptor, fileno reads it back,
  * fgets reads a line of what that descriptor reads (the scanned file: this ELF) and the next fgets goes on from there,
@@ -444,7 +613,7 @@ static void fmts_fill(uint8_t *b)
 	b[10] = '\n';                  /* EI_PAD: a newline the first fgets stops after, the second goes on from */
 }
 
-#define SEEN 24
+#define SEEN 32
 struct seen {
 	unsigned n_leave;
 	char name[SEEN][24];
@@ -657,6 +826,103 @@ int main(void)
 		CK(S.ret[8] == 0 && S.ret[9] != 0);                                                        /* fclose, __newlocale */
 		memcpy(ht, S.data + 0x1c0, sizeof ht);
 		CK(S.ret[10] != 0 && ht[0] == 2u && ht[1] == 4u && ht[2] == 0x010012c6u);                   /* AF_INET, 4, 198.18.0.1 */
+	}
+
+	build_writer(z_imp, Z_IMP, last_fill);
+	st = run_img(&S, mimg, M_FILE);
+	CK(st == KGENOME_EMU_STOP_EXIT && S.n_leave == 16u);
+	if (S.n_leave == 16u) {
+		const uint64_t D = BASE + M_DATA;
+		uint32_t seed = 7u * 1103515245u + 12345u;
+		uint16_t cls;
+
+		for (unsigned k = 1; k < 15u; k++)
+			CK(S.model[k] == KGENOME_EMU_OBS_MODELLED);
+		CK(S.ret[1] == D + 0x100u && !strcmp((const char *)S.data + 0x100, "abcd"));                /* strcat */
+		CK(S.ret[2] == 3u);                                                                        /* strnlen: the bound */
+		CK(S.ret[3] == D + 0x121u && S.ret[4] == D + 0x123u);                                      /* strchr, strrchr */
+		CK(S.ret[5] == 0u);                                                                        /* strcasecmp */
+		CK(S.ret[6] == D + 0x140u && !strcmp((const char *)S.data + 0x140, "/tmp/xk0feng"));        /* mkdtemp */
+		CK(S.ret[7] != 0u && S.ret[8] != 0u);                                                      /* getcwd(NULL), setlocale */
+		memcpy(&cls, S.data + 0x1d0, 2);
+		CK(S.ret[9] != 0u && cls == 0xd508u);                                                      /* 'A' */
+		memcpy(&cls, S.data + 0x1d8, 2);
+		CK(cls == 0xd808u);                                                                        /* '7' */
+		CK(S.ret[11] == (seed / 65536u) % 32768u);                                                 /* rand after srand(7) */
+		CK(S.ret[12] == 5u && !strcmp((const char *)S.data + 0x160, "/tmp"));                       /* syscall(SYS_getcwd) */
+		CK(S.ret[13] == ~(uint64_t)0 && S.ret[14] == 0x1000207fu);                                  /* getopt_long, SSLeay */
+	}
+
+	build_writer(e_imp, E_IMP, env_fill);
+	st = run_img(&S, mimg, M_FILE);
+	CK(st == KGENOME_EMU_STOP_EXIT && S.n_leave == 25u);
+	if (S.n_leave == 25u) {
+		const uint64_t D = BASE + M_DATA;
+		int32_t tm[9];
+		uint64_t zone, p, res;
+		uint32_t ids[2];
+
+		for (unsigned k = 1; k < 25u; k++)
+			CK(S.model[k] == KGENOME_EMU_OBS_MODELLED);
+		CK(S.ret[1] == D + 0x100u && S.ret[2] == D + 0x102u && S.ret[3] == D + 0x105u && S.ret[4] == 0u);   /* strtok */
+		CK(!strcmp((const char *)S.data + 0x100, "a") && !strcmp((const char *)S.data + 0x102, "b"));
+		CK(S.ret[5] == D + 0x122u && S.ret[6] == D + 0x134u);                                     /* memchr, strstr */
+		memcpy(&p, S.data + 0x300 + 48, 8);
+		CK(S.ret[7] == 0u && p == M_FILE);                                                         /* __xstat: st_size */
+		memcpy(tm, S.data + 0x280, sizeof tm);
+		memcpy(&zone, S.data + 0x280 + 48, 8);
+		CK(S.ret[8] == D + 0x280u && tm[0] == 20 && tm[1] == 13 && tm[2] == 22 && tm[3] == 14 && tm[4] == 10 &&
+		   tm[5] == 123 && tm[6] == 2 && tm[7] == 317 && tm[8] == 0 && zone != 0);                  /* localtime_r */
+		CK(S.ret[9] != 0u && S.ret[9] != D + 0x280u);                                              /* gmtime: its own struct */
+		memcpy(&res, S.data + 0x188, 8); memcpy(ids, S.data + 0x2c0 + 16, 8); memcpy(&p, S.data + 0x2c0 + 32, 8);
+		CK(S.ret[10] == 0u && res == D + 0x2c0u && ids[0] == 1000u && ids[1] == 1000u && p >= D + 0x3a0u && p < D + 0x400u &&
+		   !strcmp((const char *)S.data + (p - D), "/home/user"));                                 /* getpwuid_r: pw_dir */
+		CK(S.ret[11] == 127u && S.ret[12] == ~(uint64_t)0 && S.ret[13] == 0xffffffffu);              /* wctob, btowc */
+		CK(S.ret[14] == 0x1fu && S.ret[15] != 0u && (int64_t)S.ret[15] > 0);                         /* __strtol_internal, fputs */
+		memcpy(&p, S.data + 0x198, 8);
+		CK(S.ret[16] == 0u && p == 0u);                                                            /* getifaddrs: none */
+		memcpy(&p, S.data + 0x1a0, 8);
+		CK(S.ret[17] == D + 0x1b0u && S.ret[18] == D + 0x1b2u && p == 0u);                          /* strtok_r */
+		memcpy(tm, S.data + 0x200, sizeof tm);
+		CK(S.ret[19] == D + 0x200u && tm[0] == 0 && tm[1] == 0 && tm[2] == 0 && tm[3] == 1 && tm[4] == 2 && tm[5] == 100 &&
+		   tm[6] == 3 && tm[7] == 60);                                                             /* gmtime_r: leap */
+		memcpy(tm, S.data + 0x240, sizeof tm);
+		CK(S.ret[20] == D + 0x240u && tm[0] == 59 && tm[1] == 59 && tm[2] == 23 && tm[3] == 31 && tm[4] == 11 && tm[5] == 69 &&
+		   tm[6] == 3 && tm[7] == 364);                                                            /* gmtime_r: -1 */
+		memcpy(tm, S.data + 0x3c0, sizeof tm);
+		CK(S.ret[21] == D + 0x3c0u && tm[3] == 29 && tm[4] == 1 && tm[5] == 100 && tm[6] == 2 && tm[7] == 59);   /* gmtime_r: 29 Feb */
+		memcpy(&res, S.data + 0x1d8, 8);
+		CK(S.ret[22] == 34u && res == 0u);                                                         /* getpwuid_r: ERANGE */
+		CK(S.ret[23] == 0u && !S.stopped[23] && S.stopped[24]);                                    /* error(0), error(1) */
+	}
+
+	build_writer(g_imp, G_IMP, sig_fill);
+	st = run_img(&S, mimg, M_FILE);
+	CK(st == KGENOME_EMU_STOP_EXIT && S.n_leave == 19u);
+	if (S.n_leave == 19u) {
+		const uint64_t D = BASE + M_DATA;
+		uint64_t p;
+		unsigned k, z = 1;
+
+		for (k = 1; k < 18u; k++)
+			CK(S.model[k] == KGENOME_EMU_OBS_MODELLED);
+		CK(S.ret[15] == 4u && S.ret[16] == 4u && S.ret[17] == 6u);                                /* strspn, strcspn */
+		CK(S.ret[1] == D + 0x103u && S.ret[2] == 0u);                                             /* strpbrk */
+		CK(S.ret[3] == 0u && S.data[0x200] == 0xff && S.data[0x203] == 0x7f && S.data[0x204] == 0xfe &&
+		   S.data[0x27f] == 0xff && S.data[0x280] == 0xee);                                        /* sigfillset */
+		for (k = 0; k < 128u; k++)
+			z &= k == 1u || k == 7u ? 1u : S.data[0x180 + k] == 0;
+		CK(S.ret[4] == 0u && z);                                                                   /* sigemptyset */
+		CK(S.ret[5] == 0u && S.ret[6] == 1u && S.ret[7] == 0u && S.ret[8] == 0u && S.data[0x181] == 0);   /* add, is, del */
+		CK(S.ret[9] == ~(uint64_t)0 && S.ret[10] == 0u && S.data[0x187] == 0x80);                  /* 65 EINVAL, 64 the last */
+		for (k = 0, z = 1; k < 152u; k++)
+			z &= S.data[0x300 + k] == 0;
+		CK(S.ret[11] == 0u && z && S.data[0x398] == 0xee);                                         /* sigaction: old = default */
+		CK(S.ret[12] == ~(uint64_t)0);                                                             /* SIGKILL */
+		memcpy(&p, S.data + 0x3a0, 8);
+		CK(S.ret[13] == 0u && p != 0u && p % 64u == 0u);                                           /* posix_memalign */
+		memcpy(&p, S.data + 0x3a8, 8);
+		CK(S.ret[14] == 22u && p == 0xeeeeeeeeeeeeeeeeull);                                        /* align 24: EINVAL */
 	}
 
 	printf("emu_libc: %s\n", fails ? "FAIL" : "ok");

@@ -66,12 +66,31 @@
  *         _flags (the 0xfbad magic) and _fileno (amd64 0x70, i386 0x38), over a descriptor the SYS kind's calls answer (open,
  *         read, lseek, close: so a FILE reads what open() gives here, the scanned file). There is no buffer: fgets reads a
  *         chunk and seeks back past its newline. fwrite, fputs and the printf family on a FILE answer as printing does (OUT).
- * Not modelled, said unmodelled: boost's and
- * Qt's objects and std::condition_variable (an object with a virtual table the program calls through; a block of zeros would
+ *   MORE  (owner, 2026-12-16, the [unmodelled] rows of 255 runs in build/release/bin/logs) strcat strncat strnlen strchr strrchr
+ *         index rindex strcasecmp strncasecmp __strdup; mkdtemp and mkstemp fill the six X with a fixed name ("k0feng": a run
+ *         repeats) and make the directory or open the file through the chain; getcwd (NULL allocates, as glibc); setlocale
+ *         answers "C" whatever is asked; __ctype_b_loc, __ctype_tolower_loc, __ctype_toupper_loc point into one page of the C
+ *         locale's tables (lin_ctype); rand and random are POSIX's sample generator from srand's seed (deterministic, not
+ *         glibc's sequence); syscall(nr, ...) forwards the guest's own number (i386 translated); opendir and fdopendir give a
+ *         DIR whose first word is the descriptor and readdir finds nothing (the file system has no names: getdents is the end);
+ *         fexecve hands off as execve; getopt and getopt_long find no option (-1: argv is the program's name alone); setbuf and
+ *         the buffering calls are 0; OpenSSL's init answers success and SSLeay 1.0.2g's number.
+ *         Round 2 (the same logs after round 1, 5002 rows of 30 names): strtok (its place kept in the run, lin->tok) and
+ *         strtok_r, memchr, strstr (a needle over 256 bytes is unmodelled); __xstat, __lxstat, __fxstat are the stat calls
+ *         (i386's own struct stat is not the chain's, so only their *64 names answer there); localtime, gmtime and their _r
+ *         are UTC and getpwuid, getpwnam and their _r the one user (emu_lin_libc_env.c); fputs prints; wctob and btowc keep 7
+ *         bits; __strtol_internal and its kin are strtol's; error(status != 0) ends the run as exit; getifaddrs lists
+ *         nothing; RAND_add, RAND_seed are 0 and RAND_status 1. Then (what the run reached after them) strpbrk, strspn, strcspn, the
+ *         sigset calls on glibc's 128-byte set, sigaction (nothing is delivered: the number is checked, the old action is the
+ *         default) and posix_memalign.
+ * Not modelled, said unmodelled: zlib's inflate (the decoder is kuncoat's, and kgenome may not call kuncoat: CLAUDE.md, the one
+ * forbidden edge; a made-up Z_DATA_ERROR would steer the program as surely as a made-up success), boost's and
+ * Qt's objects, C++ streams and std::condition_variable (an object with a virtual table the program calls through; a block of zeros would
  * be called), dlopen and dlsym (no library to load), pthread_cond_wait (nothing wakes it: the run would spin; POSIX lets it wake for nothing, which
  * answers the same 0, so the label is the only difference and it says the truth), pthread_barrier_wait (whether this thread is
  * the serial one is a choice the run cannot make), pthread_exit (it would have to end the inline thread and go back to
- * the caller of pthread_create, which the stub's frame does not hold), anything not below.
+ * the caller of pthread_create, which the stub's frame does not hold), __wctype_l (its answer is glibc's private class
+ * table that iswctype reads), anything not below.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -88,7 +107,11 @@ enum lin_op {
 	O_STPCPY, O_STRNCPY, O_STRNCMP, O_MEMCMP, O_TOLOWER, O_TOUPPER, O_STRTO, O_DIRNAME, O_BASENAME, O_XPG_BASENAME, O_REALPATH,
 	O_SYSCONF, O_GETLOGIN, O_GETLOGIN_R, O_FDELT, O_PAGESIZE, O_ONE, O_ALL_ONES, O_NEWLOCALE, O_DUPLOCALE, O_VA, O_SN,
 	O_FOPEN, O_FDOPEN, O_FCLOSE, O_FILENO, O_FGETS, O_FGETC, O_FREAD, O_FSEEK, O_FTELL, O_REWIND,
-	O_ARG, O_NGETTEXT, O_KEY_NEW, O_KEY_SET, O_KEY_GET, O_SELF, O_PUT_I0, O_PUT_W0, O_STACKSIZE, O_SCHED, O_TIMEDOUT
+	O_ARG, O_NGETTEXT, O_KEY_NEW, O_KEY_SET, O_KEY_GET, O_SELF, O_PUT_I0, O_PUT_W0, O_STACKSIZE, O_SCHED, O_TIMEDOUT,
+	O_STRCAT, O_STRNCAT, O_STRNLEN, O_STRCHR, O_STRRCHR, O_STRCASECMP, O_STRNCASECMP, O_MKDTEMP, O_MKSTEMP, O_GETCWD,
+	O_SETLOCALE, O_CTYPE_B, O_CTYPE_LOWER, O_CTYPE_UPPER, O_RAND, O_SRAND, O_SYSCALL, O_OPENDIR, O_FDOPENDIR, O_CLOSEDIR,
+	O_DIRFD, O_SSLEAY, O_FEXECVE, O_STRTOK, O_STRTOK_R, O_MEMCHR, O_STRSTR, O_XSTAT, O_TM_R, O_TM, O_PWUID_R, O_PWUID,
+	O_WCTOB, O_BTOWC, O_ERROR, O_GETIFADDRS, O_STRPBRK, O_SIGSET, O_SIGBIT, O_SIGACTION, O_MEMALIGN, O_STRSPN
 };
 
 struct lin_model {
@@ -156,7 +179,41 @@ static const struct lin_model lin_model[] = {
 	M("ftell", 1, K_FILE, O_FTELL), M("ftello", 1, K_FILE, O_FTELL), M("rewind", 1, K_FILE, O_REWIND),
 	M("feof", 1, K_VAL, O_NONE), M("ferror", 1, K_VAL, O_NONE),
 	M("putenv", 1, K_VAL, O_NONE), M("setenv", 3, K_VAL, O_NONE), M("unsetenv", 1, K_VAL, O_NONE), M("system", 1, K_VAL, O_NONE),
+	M("strcat", 2, K_MEM, O_STRCAT), M("strncat", 3, K_MEM, O_STRNCAT), M("strnlen", 2, K_MEM, O_STRNLEN),
+	M("strchr", 2, K_MEM, O_STRCHR), M("strrchr", 2, K_MEM, O_STRRCHR), M("index", 2, K_MEM, O_STRCHR),
+	M("rindex", 2, K_MEM, O_STRRCHR), M("strcasecmp", 2, K_MEM, O_STRCASECMP), M("strncasecmp", 3, K_MEM, O_STRNCASECMP),
+	M("__strdup", 1, K_HEAP, O_STRDUP), M("mkdtemp", 1, K_MEM, O_MKDTEMP), M("mkstemp", 1, K_MEM, O_MKSTEMP),
+	M("mkstemp64", 1, K_MEM, O_MKSTEMP), M("getcwd", 2, K_MEM, O_GETCWD), M("setlocale", 2, K_MEM, O_SETLOCALE),
+	M("__ctype_b_loc", 0, K_MEM, O_CTYPE_B), M("__ctype_tolower_loc", 0, K_MEM, O_CTYPE_LOWER),
+	M("__ctype_toupper_loc", 0, K_MEM, O_CTYPE_UPPER), M("rand", 0, K_MEM, O_RAND), M("random", 0, K_MEM, O_RAND),
+	M("srand", 1, K_MEM, O_SRAND), M("srandom", 1, K_MEM, O_SRAND), M("syscall", 7, K_MEM, O_SYSCALL),
+	M("opendir", 1, K_MEM, O_OPENDIR), M("fdopendir", 1, K_MEM, O_FDOPENDIR), M("readdir", 1, K_VAL, O_NONE),
+	M("readdir64", 1, K_VAL, O_NONE), M("closedir", 1, K_MEM, O_CLOSEDIR), M("dirfd", 1, K_MEM, O_DIRFD),
+	M("fexecve", 3, K_MEM, O_FEXECVE), M("getopt", 3, K_MEM, O_ALL_ONES), M("getopt_long", 5, K_MEM, O_ALL_ONES),
+	M("getopt_long_only", 5, K_MEM, O_ALL_ONES), M("setbuf", 2, K_VAL, O_NONE), M("setvbuf", 4, K_VAL, O_NONE),
+	M("setbuffer", 3, K_VAL, O_NONE), M("setlinebuf", 1, K_VAL, O_NONE), { "uv_setup_args", 2, K_MEM, O_ARG, 1, NULL },
+	M("OPENSSL_init_ssl", 2, K_MEM, O_ONE), M("OPENSSL_init_crypto", 2, K_MEM, O_ONE), M("SSLeay", 0, K_MEM, O_SSLEAY),
+	M("OpenSSL_version_num", 0, K_MEM, O_SSLEAY), M("ERR_load_BIO_strings", 0, K_VAL, O_NONE),
+	M("ERR_load_crypto_strings", 0, K_VAL, O_NONE), M("CRYPTO_malloc", 3, K_HEAP, O_MALLOC), M("CRYPTO_free", 3, K_HEAP, O_FREE),
 	M("SSL_library_init", 0, K_MEM, O_ONE), M("CRYPTO_num_locks", 0, K_MEM, O_ONE), M("RAND_bytes", 2, K_MEM, O_ONE),
+	M("strtok", 2, K_MEM, O_STRTOK), M("strtok_r", 3, K_MEM, O_STRTOK_R), M("__strtok_r", 3, K_MEM, O_STRTOK_R),
+	M("memchr", 3, K_MEM, O_MEMCHR), M("strstr", 2, K_MEM, O_STRSTR), { "__xstat", 3, K_MEM, O_XSTAT, 4, NULL },
+	{ "__lxstat", 3, K_MEM, O_XSTAT, 6, NULL }, { "__fxstat", 3, K_MEM, O_XSTAT, 5, NULL },
+	{ "__xstat64", 3, K_MEM, O_XSTAT, 0x84, NULL }, { "__lxstat64", 3, K_MEM, O_XSTAT, 0x86, NULL },
+	{ "__fxstat64", 3, K_MEM, O_XSTAT, 0x85, NULL }, M("localtime_r", 2, K_MEM, O_TM_R), M("gmtime_r", 2, K_MEM, O_TM_R),
+	M("localtime", 1, K_MEM, O_TM), M("gmtime", 1, K_MEM, O_TM), M("getpwuid_r", 5, K_MEM, O_PWUID_R),
+	M("getpwnam_r", 5, K_MEM, O_PWUID_R), M("getpwuid", 1, K_MEM, O_PWUID), M("getpwnam", 1, K_MEM, O_PWUID),
+	M("wctob", 1, K_MEM, O_WCTOB), M("btowc", 1, K_MEM, O_BTOWC), M("error", 3, K_MEM, O_ERROR),
+	M("getifaddrs", 1, K_MEM, O_GETIFADDRS), M("freeifaddrs", 1, K_VAL, O_NONE), M("RAND_add", 3, K_VAL, O_NONE),
+	M("RAND_status", 0, K_MEM, O_ONE), M("RAND_seed", 2, K_VAL, O_NONE), M("strpbrk", 2, K_MEM, O_STRPBRK),
+	{ "strspn", 2, K_MEM, O_STRSPN, 0, NULL }, { "strcspn", 2, K_MEM, O_STRSPN, 1, NULL },
+	{ "sigemptyset", 1, K_MEM, O_SIGSET, 0, NULL }, { "sigfillset", 1, K_MEM, O_SIGSET, 1, NULL },
+	{ "sigaddset", 2, K_MEM, O_SIGBIT, 0, NULL }, { "sigdelset", 2, K_MEM, O_SIGBIT, 1, NULL },
+	{ "sigismember", 2, K_MEM, O_SIGBIT, 2, NULL }, M("sigaction", 3, K_MEM, O_SIGACTION),
+	M("posix_memalign", 3, K_MEM, O_MEMALIGN),
+	{ "__strtol_internal", 4, K_MEM, O_STRTO, 0, NULL }, { "__strtoul_internal", 4, K_MEM, O_STRTO, STRTO_U, NULL },
+	{ "__strtoll_internal", 4, K_MEM, O_STRTO, STRTO_LL, NULL },
+	{ "__strtoull_internal", 4, K_MEM, O_STRTO, STRTO_LL | STRTO_U, NULL },
 	M("SSL_load_error_strings", 0, K_VAL, O_NONE), M("OPENSSL_add_all_algorithms_noconf", 0, K_VAL, O_NONE),
 	M("CRYPTO_set_id_callback", 1, K_VAL, O_NONE), M("CRYPTO_set_locking_callback", 1, K_VAL, O_NONE),
 	{ "gettext", 1, K_MEM, O_ARG, 0, NULL }, { "dgettext", 2, K_MEM, O_ARG, 1, NULL }, { "dcgettext", 3, K_MEM, O_ARG, 1, NULL },
@@ -169,7 +226,8 @@ static const struct lin_model lin_model[] = {
 	M("__sysv_signal", 2, K_VAL, O_NONE), M("sleep", 1, K_VAL, O_NONE), M("usleep", 1, K_VAL, O_NONE),
 	M("fflush", 1, K_VAL, O_NONE), M("perror", 1, K_VAL, O_NONE), M("__cxa_guard_acquire", 1, K_MEM, O_GUARD_ACQ),
 	M("__cxa_guard_release", 1, K_MEM, O_GUARD_REL), M("__cxa_guard_abort", 1, K_VAL, O_NONE),
-	M("puts", 1, K_OUT, O_PUTS), M("fwrite", 4, K_OUT, O_FWRITE), M("fputc", 2, K_OUT, O_FPUTC), M("putchar", 1, K_OUT, O_FPUTC),
+	M("puts", 1, K_OUT, O_PUTS), M("fputs", 2, K_OUT, O_PUTS), M("fwrite", 4, K_OUT, O_FWRITE), M("fputc", 2, K_OUT, O_FPUTC),
+	M("putchar", 1, K_OUT, O_FPUTC),
 	{ "printf", 1, K_OUT, O_NONE, 0, NULL }, { "fprintf", 2, K_OUT, O_NONE, 1, NULL },
 	{ "vfprintf", 3, K_OUT, O_VA, 1, NULL }, { "vprintf", 2, K_OUT, O_VA, 0, NULL },
 	{ "__printf_chk", 2, K_OUT, O_NONE, 1, NULL }, { "__fprintf_chk", 3, K_OUT, O_NONE, 2, NULL },
@@ -342,19 +400,26 @@ static uint64_t lin_start_main(struct kgenome_emu *e)
 	return 0;
 }
 
+#define LIN_PAGE_TM 512u
+#define LIN_PAGE_PW 576u
+#define LIN_PAGE_PW_STR 640u
+
 /* The page errno and strerror's text live in, made on the first ask. */
 static uint64_t lin_errno_page(struct kgenome_emu *e)
 {
-	static const char text[] = "Unknown error", user[] = "user", dot[] = ".";
+	static const char text[] = "Unknown error", user[] = "user", dot[] = ".", c_locale[] = "C", utc[] = "UTC";
 
 	if (!e->lin->errno_va) {
 		const uint64_t at = e->bits == 64 ? kgenome_emu_win_alloc(e, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_W)
 						  : kgenome_emu_win_alloc32(e, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_W);
 
-		/* +0 errno, +64 strerror's text, +160 getlogin's name, +192 dirname's and basename's "." */
+		/* +0 errno, +64 strerror's text, +160 getlogin's name, +192 dirname's and basename's ".", +208 setlocale's "C",
+		 * +224 tm_zone's "UTC"; LIN_PAGE_TM localtime's struct tm, LIN_PAGE_PW getpwuid's struct passwd and its strings */
 		if (!at || !kgenome_emu_mem_wr_as(e, at + 64u, text, (unsigned)sizeof text, 0) ||
 		    !kgenome_emu_mem_wr_as(e, at + 160u, user, (unsigned)sizeof user, 0) ||
-		    !kgenome_emu_mem_wr_as(e, at + 192u, dot, (unsigned)sizeof dot, 0))
+		    !kgenome_emu_mem_wr_as(e, at + 192u, dot, (unsigned)sizeof dot, 0) ||
+		    !kgenome_emu_mem_wr_as(e, at + 208u, c_locale, (unsigned)sizeof c_locale, 0) ||
+		    !kgenome_emu_mem_wr_as(e, at + 224u, utc, (unsigned)sizeof utc, 0))
 			return 0;
 		e->lin->errno_va = at;
 	}
@@ -376,7 +441,7 @@ static uint64_t lin_strlen(struct kgenome_emu *e, uint64_t s)
  * call is answered by the chain a `syscall` instruction reaches (kgenome_emu_sys_chain), and every register is put back - a
  * function may change only its answer register, and i386 keeps ebx, esi, edi across one. `nr` is the amd64 number.
  */
-uint64_t kgenome_emu_sys_forward(struct kgenome_emu *e, uint32_t nr, const uint64_t a[6], int *stop_out)
+uint64_t kgenome_emu_sys_forward(struct kgenome_emu *e, uint64_t nr, const uint64_t a[6], int *stop_out)
 {
 	const struct kgenome_emu_sysabi *abi = kgenome_emu_sysabi_of(e);
 	uint64_t keep[KGENOME_EMU_NGPR], r;
@@ -401,7 +466,7 @@ static void lin_set_errno(struct kgenome_emu *e, int32_t err)
 }
 
 /* System call `nr` (amd64) with the arguments `a`, answered as libc answers it: -errno is -1 and errno. */
-static uint64_t lin_sys_args(struct kgenome_emu *e, uint32_t nr, const uint64_t a[6], int *stop_out)
+static uint64_t lin_sys_args(struct kgenome_emu *e, uint64_t nr, const uint64_t a[6], int *stop_out)
 {
 	const unsigned k = e->sys_refused;
 	uint64_t r;
@@ -447,6 +512,12 @@ static uint64_t lin_sys(struct kgenome_emu *e, unsigned id, int *stop_out)
 	}
 	return lin_sys_call(e, (uint32_t)(e->lin->nr[id] - 1u), m->argc, stop_out);
 }
+
+/* amd64 numbers of the calls the FILE and directory models make */
+#define LIN_NR_READ 0u
+#define LIN_NR_OPEN 2u
+#define LIN_NR_CLOSE 3u
+#define LIN_NR_LSEEK 8u
 
 static uint64_t lin_alloc(struct kgenome_emu *e, uint64_t n)
 {
@@ -635,6 +706,381 @@ static uint64_t lin_sysconf(struct kgenome_emu *e, uint64_t name)
 	}
 }
 
+/*
+ * GLIBC'S CHARACTER TABLES, as the C locale has them: __ctype_b_loc answers the address of a pointer to 384 class words
+ * (indexed -128..255, so the pointer is to entry 128), __ctype_tolower_loc and __ctype_toupper_loc to 384 ints. The class
+ * bits are glibc's little-endian _ISbit values (upper 0x100, lower 0x200, alpha 0x400, digit 0x800, xdigit 0x1000, space 0x2000,
+ * print 0x4000, graph 0x8000, blank 0x1, cntrl 0x2, punct 0x4, alnum 0x8); a byte past 127 has no class, as in the C locale.
+ * One page, made on the first ask: +0, +8, +16 the three pointers, +32 the class words, +800 tolower, +2336 toupper.
+ */
+static uint64_t lin_ctype(struct kgenome_emu *e, unsigned which)
+{
+	if (!e->lin->ctype_va) {
+		const unsigned w = e->bits == 64 ? 8u : 4u;
+		const uint64_t at = e->bits == 64 ? kgenome_emu_win_alloc(e, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_W)
+						  : kgenome_emu_win_alloc32(e, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_W);
+		uint8_t local[3872];
+		int c;
+
+		if (!at)
+			return 0;
+		memset(local, 0, sizeof local);
+		for (c = -128; c < 256; c++) {
+			const unsigned i = (unsigned)(c + 128);
+			uint16_t b = 0;
+			int32_t lo = c, up = c;
+
+			if (c >= 0 && c < 128) {
+				const int u = c >= 'A' && c <= 'Z', l = c >= 'a' && c <= 'z', d = c >= '0' && c <= '9';
+				const int sp = c == ' ' || (c >= '\t' && c <= '\r'), pr = c >= ' ' && c < 127;
+
+				b = (uint16_t)((u ? 0x100u : 0u) | (l ? 0x200u : 0u) | (u || l ? 0x400u : 0u) | (d ? 0x800u : 0u) |
+					       (d || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') ? 0x1000u : 0u) | (sp ? 0x2000u : 0u) |
+					       (pr ? 0x4000u : 0u) | (pr && c != ' ' ? 0x8000u : 0u) | (c == ' ' || c == '\t' ? 0x1u : 0u) |
+					       (c < ' ' || c == 127 ? 0x2u : 0u) | (pr && c != ' ' && !u && !l && !d ? 0x4u : 0u) |
+					       (u || l || d ? 0x8u : 0u));
+				lo = u ? c + 32 : c;
+				up = l ? c - 32 : c;
+			}
+			memcpy(local + 32u + 2u * i, &b, 2u);
+			memcpy(local + 800u + 4u * i, &lo, 4u);
+			memcpy(local + 2336u + 4u * i, &up, 4u);
+		}
+		{
+			const uint64_t p[3] = { at + 32u + 256u, at + 800u + 512u, at + 2336u + 512u };
+			unsigned k;
+
+			for (k = 0; k < 3u; k++)
+				memcpy(local + 8u * k, &p[k], w);
+		}
+		if (!kgenome_emu_mem_wr_as(e, at, local, (unsigned)sizeof local, 0))
+			return 0;
+		e->lin->ctype_va = at;
+	}
+	return e->lin->ctype_va + 8u * which;
+}
+
+/* strchr (last 0) and strrchr (last 1): the first or the last `c`, the terminator included when c is 0 */
+static uint64_t lin_strchr(struct kgenome_emu *e, uint64_t s, uint8_t c, int last)
+{
+	uint64_t i, hit = 0;
+	uint8_t b = 0;
+
+	for (i = 0; i < LIN_STR_MAX && kgenome_emu_mem_rd(e, s + i, &b, 1u); i++) {
+		if (b == c) {
+			hit = s + i;
+			if (!last)
+				return hit;
+		}
+		if (!b)
+			break;
+	}
+	return hit;
+}
+
+/* mkdtemp and mkstemp: the six X that end the template are replaced in place; 0 (EINVAL) when there are not six */
+static int lin_tmpname(struct kgenome_emu *e, uint64_t t)
+{
+	static const char fill[6] = { 'k', '0', 'f', 'e', 'n', 'g' };
+	const uint64_t n = lin_strlen(e, t);
+	char x[6];
+
+	if (n < 6u || !kgenome_emu_mem_rd(e, t + n - 6u, x, 6u) || memcmp(x, "XXXXXX", 6u)) {
+		lin_set_errno(e, 22);
+		return 0;
+	}
+	return kgenome_emu_mem_wr(e, t + n - 6u, fill, 6u) != 0;
+}
+
+/* strtok's walk: skip the delimiters, cut the token at the next one; *save is where the next call goes on (0: the end). */
+static uint64_t lin_strtok(struct kgenome_emu *e, uint64_t s, uint64_t delim, uint64_t *save)
+{
+	uint8_t set[32] = { 0 }, c = 0;
+	uint64_t i, tok;
+
+	for (i = 0; i < 256u && kgenome_emu_mem_rd(e, delim + i, &c, 1u) && c; i++)
+		set[c >> 3] = (uint8_t)(set[c >> 3] | (1u << (c & 7u)));
+	if (!s)
+		s = *save;
+	*save = 0;
+	if (!s)
+		return 0;
+	c = 0;
+	for (i = 0; i < LIN_STR_MAX && kgenome_emu_mem_rd(e, s + i, &c, 1u) && c && (set[c >> 3] >> (c & 7u)) & 1u; i++)
+		;
+	if (!c || i >= LIN_STR_MAX)
+		return 0;
+	tok = s + i;
+	for (; i < LIN_STR_MAX && kgenome_emu_mem_rd(e, s + i, &c, 1u) && c; i++) {
+		if ((set[c >> 3] >> (c & 7u)) & 1u) {
+			c = 0;
+			(void)kgenome_emu_mem_wr(e, s + i, &c, 1u);
+			*save = s + i + 1u;
+			break;
+		}
+	}
+	return tok;
+}
+
+/* strstr: the first place `n` occurs in `h`; a needle over 256 bytes is not searched (said unmodelled, answered none). */
+static uint64_t lin_strstr(struct kgenome_emu *e, uint64_t h, uint64_t n)
+{
+	const uint64_t nl = lin_strlen(e, n), hl = lin_strlen(e, h);
+	uint8_t need[256], have[256];
+	uint64_t i;
+
+	if (nl > sizeof need) {
+		e->unmodelled++;
+		return 0;
+	}
+	if (!kgenome_emu_mem_rd(e, n, need, (unsigned)nl))
+		return 0;
+	for (i = 0; i + nl <= hl; i++)
+		if (kgenome_emu_mem_rd(e, h + i, have, (unsigned)nl) && !memcmp(have, need, nl))
+			return h + i;
+	return 0;
+}
+
+/* The signal-set calls, sigaction and posix_memalign. A sigset_t is glibc's 128 bytes; sigfillset leaves out 32 and 33, which
+ * glibc keeps for its threads. Nothing is delivered in a run, so sigaction only checks the number and answers the old action
+ * as the default (zeros: glibc's struct sigaction is 152 bytes on amd64, 140 on i386). */
+static uint64_t lin_mem_sig(struct kgenome_emu *e, const struct lin_model *m)
+{
+	const uint64_t a0 = kgenome_emu_lin_arg(e, 0), a1 = kgenome_emu_lin_arg(e, 1), a2 = kgenome_emu_lin_arg(e, 2);
+	const uint64_t fail = e->bits == 64 ? ~(uint64_t)0 : 0xffffffffu;
+	uint8_t set[152];
+	uint64_t at;
+	uint8_t b = 0;
+
+	switch (m->op) {
+	case O_SIGSET:
+		memset(set, m->fmt ? 0xff : 0, 128u);
+		if (m->fmt) {
+			set[3] = 0x7f;          /* signal 32 (bit 31) and 33 (bit 32) */
+			set[4] = 0xfe;
+		}
+		return kgenome_emu_mem_wr(e, a0, set, 128u) ? 0u : fail;
+	case O_SIGBIT:
+	case O_SIGACTION:
+		if ((uint32_t)(m->op == O_SIGBIT ? a1 : a0) - 1u >= 64u ||
+		    (m->op == O_SIGACTION && ((uint32_t)a0 == 9u || (uint32_t)a0 == 19u))) {   /* SIGKILL, SIGSTOP */
+			lin_set_errno(e, 22);   /* EINVAL */
+			return fail;
+		}
+		if (m->op == O_SIGACTION) {
+			memset(set, 0, sizeof set);
+			return !a2 || kgenome_emu_mem_wr(e, a2, set, e->bits == 64 ? 152u : 140u) ? 0u : fail;
+		}
+		at = a0 + ((uint32_t)a1 - 1u) / 8u;
+		if (!kgenome_emu_mem_rd(e, at, &b, 1u))
+			return fail;
+		if (m->fmt == 2u)
+			return (b >> (((uint32_t)a1 - 1u) & 7u)) & 1u;
+		b = (uint8_t)(m->fmt ? b & ~(1u << (((uint32_t)a1 - 1u) & 7u)) : b | (1u << (((uint32_t)a1 - 1u) & 7u)));
+		return kgenome_emu_mem_wr(e, at, &b, 1u) ? 0u : fail;
+	case O_MEMALIGN:                        /* posix_memalign(&p, align, size): a power of two, a multiple of a pointer */
+		if (!a1 || (a1 & (a1 - 1u)) || a1 % (e->bits == 64 ? 8u : 4u))
+			return 22;
+		at = lin_alloc(e, a2 + a1);
+		if (!at)
+			return 12;              /* ENOMEM */
+		at = (at + a1 - 1u) & ~(a1 - 1u);
+		return kgenome_emu_mem_wr(e, a0, &at, e->bits == 64 ? 8u : 4u) ? 0u : 14u;
+	default:
+		return 0;
+	}
+}
+
+/* The calendar, the user, the stat family and the last answers (emu_lin_libc_env.c fills the structs). */
+static uint64_t lin_mem_env(struct kgenome_emu *e, const struct lin_model *m, int *stop_out)
+{
+	const uint64_t a0 = kgenome_emu_lin_arg(e, 0), a1 = kgenome_emu_lin_arg(e, 1), a2 = kgenome_emu_lin_arg(e, 2);
+	const uint64_t fail = e->bits == 64 ? ~(uint64_t)0 : 0xffffffffu, page = lin_errno_page(e);
+	const unsigned w = e->bits == 64 ? 8u : 4u;
+	uint64_t a[6] = { 0 }, t = 0, i;
+	uint8_t c = 0;
+
+	switch (m->op) {
+	case O_STRTOK:
+		return lin_strtok(e, a0, a1, &e->lin->tok);
+	case O_STRTOK_R:
+		if (!kgenome_emu_mem_rd(e, a2, &t, w))
+			return 0;
+		i = lin_strtok(e, a0, a1, &t);
+		(void)kgenome_emu_mem_wr(e, a2, &t, w);
+		return i;
+	case O_MEMCHR:
+		for (i = 0; i < a2 && i < LIN_STR_MAX * 64u && kgenome_emu_mem_rd(e, a0 + i, &c, 1u); i++)
+			if (c == (uint8_t)a1)
+				return a0 + i;
+		return 0;
+	case O_STRSTR:
+		return lin_strstr(e, a0, a1);
+	case O_XSTAT:                           /* __xstat(ver, path, buf): the call stat makes (fmt: its amd64 number, 0x80 the
+						 * 64 name); the chain writes amd64's struct stat or i386's stat64, so i386's
+						 * __xstat (the 88-byte struct stat) is not answered */
+		if (e->bits != 64 && !(m->fmt & 0x80u)) {
+			e->unmodelled++;
+			return 0;
+		}
+		a[0] = a1;
+		a[1] = a2;
+		return lin_sys_args(e, m->fmt & 0x7fu, a, stop_out);
+	case O_TM_R:                            /* localtime_r(timep, tm): UTC, the guest has no zone (emu_lin_libc_env.c) */
+	case O_TM:
+		i = m->op == O_TM ? (page ? page + LIN_PAGE_TM : 0u) : a1;
+		if (!i || !kgenome_emu_mem_rd(e, a0, &t, w))
+			return 0;
+		return kgenome_emu_lin_tm(e, w == 8u ? (int64_t)t : (int64_t)(int32_t)t, i, page ? page + 224u : 0u) ? i : 0u;
+	case O_PWUID_R:                         /* getpwuid_r(uid, pwd, buf, len, result): the one user, whatever is asked */
+		t = (uint64_t)kgenome_emu_lin_passwd(e, a1, a2, kgenome_emu_lin_arg(e, 3));
+		i = t ? 0u : a1;
+		(void)kgenome_emu_mem_wr(e, kgenome_emu_lin_arg(e, 4), &i, w);
+		return t;
+	case O_PWUID:
+		return page && !kgenome_emu_lin_passwd(e, page + LIN_PAGE_PW, page + LIN_PAGE_PW_STR, 64u) ? page + LIN_PAGE_PW : 0u;
+	case O_WCTOB:                           /* the C locale: one byte is the 7-bit range, EOF past it */
+		return (uint32_t)a0 < 128u ? (uint32_t)a0 : fail;
+	case O_BTOWC:
+		return (uint32_t)a0 < 128u ? (uint32_t)a0 : 0xffffffffu;   /* WEOF */
+	case O_ERROR:                           /* error(status, errnum, fmt, ...): a status ends the program, as exit does */
+		if (!(uint32_t)a0)
+			return 0;
+		snprintf(e->detail, sizeof e->detail, "error(%u)", (unsigned)(uint32_t)a0);
+		*stop_out = KGENOME_EMU_STOP_EXIT + 1;
+		return 0;
+	case O_GETIFADDRS:                      /* no interface: the list is empty */
+		t = 0;
+		return kgenome_emu_mem_wr(e, a0, &t, w) ? 0u : fail;
+	case O_STRPBRK:                         /* the first byte of s that is one of `accept` */
+		for (i = 0; i < LIN_STR_MAX && kgenome_emu_mem_rd(e, a0 + i, &c, 1u) && c; i++)
+			if (lin_strchr(e, a1, c, 0))
+				return a0 + i;
+		return 0;
+	case O_STRSPN:                          /* the length of the run of bytes in (strspn) or not in (strcspn) the set */
+		for (i = 0; i < LIN_STR_MAX && kgenome_emu_mem_rd(e, a0 + i, &c, 1u) && c; i++)
+			if (!lin_strchr(e, a1, c, 0) != !!m->fmt)
+				break;
+		return i;
+	default:
+		return lin_mem_sig(e, m);
+	}
+}
+
+/* The string, character, random, directory and the remaining MEM answers (header: owner, 2026-12-16, the logs of 255 runs). */
+static uint64_t lin_mem_more(struct kgenome_emu *e, const struct lin_model *m, int *stop_out)
+{
+	const uint64_t a0 = kgenome_emu_lin_arg(e, 0), a1 = kgenome_emu_lin_arg(e, 1), a2 = kgenome_emu_lin_arg(e, 2);
+	const uint64_t fail = e->bits == 64 ? ~(uint64_t)0 : 0xffffffffu;
+	uint64_t a[6] = { 0 }, i, r;
+	uint8_t c = 0, d = 0;
+	unsigned k;
+
+	switch (m->op) {
+	case O_STRCAT:
+	case O_STRNCAT:
+		i = lin_strlen(e, a1);
+		if (m->op == O_STRNCAT && a2 < i)
+			i = a2;
+		r = a0 + lin_strlen(e, a0);
+		(void)kgenome_emu_mem_copy(e, r, a1, i);
+		(void)kgenome_emu_mem_wr(e, r + i, &c, 1u);
+		return a0;
+	case O_STRNLEN:
+		for (i = 0; i < a1 && i < LIN_STR_MAX && kgenome_emu_mem_rd(e, a0 + i, &c, 1u) && c; i++)
+			;
+		return i;
+	case O_STRCHR:
+	case O_STRRCHR:
+		return lin_strchr(e, a0, (uint8_t)a1, m->op == O_STRRCHR);
+	case O_STRCASECMP:
+	case O_STRNCASECMP:
+		for (i = 0; i < LIN_STR_MAX && (m->op == O_STRCASECMP || i < a2); i++) {
+			if (!kgenome_emu_mem_rd(e, a0 + i, &c, 1u) || !kgenome_emu_mem_rd(e, a1 + i, &d, 1u))
+				break;
+			c = (uint8_t)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+			d = (uint8_t)(d >= 'A' && d <= 'Z' ? d + 32 : d);
+			if (c != d || !c)
+				break;
+		}
+		return m->op == O_STRNCASECMP && i >= a2 ? 0u : (uint64_t)(int64_t)((int)c - (int)d);
+	case O_MKDTEMP:                         /* the name, then mkdir as the call makes it (the chain answers it) */
+		if (!lin_tmpname(e, a0))
+			return 0;
+		a[0] = a0;
+		a[1] = 0700;
+		return lin_sys_args(e, 83u, a, stop_out) == fail ? 0u : a0;
+	case O_MKSTEMP:                         /* the name, then open(O_RDWR | O_CREAT | O_EXCL, 0600) */
+		if (!lin_tmpname(e, a0))
+			return fail;
+		a[0] = a0;
+		a[1] = 0xc2u;
+		a[2] = 0600;
+		return lin_sys_args(e, LIN_NR_OPEN, a, stop_out);
+	case O_GETCWD:                          /* getcwd(NULL, size) allocates, as glibc does (size 0: what the path needs) */
+		a[0] = a0 ? a0 : lin_alloc(e, a1 ? a1 : KGENOME_EMU_PAGE);
+		a[1] = a0 || a1 ? a1 : KGENOME_EMU_PAGE;
+		return a[0] && lin_sys_args(e, 79u, a, stop_out) != fail ? a[0] : 0u;
+	case O_SETLOCALE:                       /* the C locale is the one there is, whatever is asked */
+		return lin_errno_page(e) ? lin_errno_page(e) + 208u : 0u;
+	case O_CTYPE_B:
+		return lin_ctype(e, 0);
+	case O_CTYPE_LOWER:
+		return lin_ctype(e, 1);
+	case O_CTYPE_UPPER:
+		return lin_ctype(e, 2);
+	case O_SRAND:
+		e->lin->rand_next = (uint32_t)a0;
+		e->lin->rand_set = 1;
+		return 0;
+	case O_RAND:                            /* POSIX's sample generator: deterministic, so a run repeats; not glibc's sequence */
+		if (!e->lin->rand_set) {
+			e->lin->rand_next = 1;
+			e->lin->rand_set = 1;
+		}
+		e->lin->rand_next = e->lin->rand_next * 1103515245u + 12345u;
+		return (e->lin->rand_next / 65536u) % 32768u;
+	case O_SYSCALL:                         /* syscall(nr, ...): the guest's own number, its six arguments after it */
+		for (k = 0; k < 6u; k++)
+			a[k] = kgenome_emu_lin_arg(e, k + 1u);
+		return lin_sys_args(e, e->bits == 64 ? a0 : kgenome_emu_sys_i386_nr(a0 & 0xffffffffu), a, stop_out);
+	case O_OPENDIR:                         /* a DIR is a block whose first word is its descriptor; it lists nothing */
+		a[0] = a0;
+		a[1] = 0x10000u;                /* O_RDONLY | O_DIRECTORY */
+		r = lin_sys_args(e, LIN_NR_OPEN, a, stop_out);
+		if (r == fail)
+			return 0;
+		i = lin_alloc(e, 64u);
+		if (i)
+			(void)kgenome_emu_mem_wr(e, i, &r, 4u);
+		return i;
+	case O_FDOPENDIR:
+		i = lin_alloc(e, 64u);
+		if (i)
+			(void)kgenome_emu_mem_wr(e, i, &a0, 4u);
+		return i;
+	case O_DIRFD:
+	case O_CLOSEDIR:
+		r = 0;
+		if (!a0 || !kgenome_emu_mem_rd(e, a0, &r, 4u)) {
+			lin_set_errno(e, 9);    /* EBADF */
+			return fail;
+		}
+		if (m->op == O_DIRFD)
+			return r;
+		a[0] = r;
+		return lin_sys_args(e, LIN_NR_CLOSE, a, stop_out);
+	case O_SSLEAY:                          /* OpenSSL 1.0.2g's number: a program that checks the version finds one it knows */
+		return 0x1000207fu;
+	case O_FEXECVE:                         /* exec of an open file: the run hands off, as execve's does */
+		snprintf(e->detail, sizeof e->detail, "fexecve(%llu)", (unsigned long long)a0);
+		*stop_out = KGENOME_EMU_STOP_HANDOFF + 1;
+		return 0;
+	default:
+		return lin_mem_env(e, m, stop_out);
+	}
+}
+
 static uint64_t lin_mem(struct kgenome_emu *e, const struct lin_model *m, int *stop_out)
 {
 	const unsigned op = m->op;
@@ -725,10 +1171,10 @@ static uint64_t lin_mem(struct kgenome_emu *e, const struct lin_model *m, int *s
 		return a0 / (e->bits == 64 ? 64u : 32u);
 	case O_ONE:
 		return 1;
-	case O_ALL_ONES:                        /* uselocale: the locale before was the global one, LC_GLOBAL_LOCALE */
+	case O_ALL_ONES:                        /* uselocale: the locale before was the global one, LC_GLOBAL_LOCALE; getopt: no option */
 		return e->bits == 64 ? ~(uint64_t)0 : 0xffffffffu;
 	default:
-		return 0;
+		return lin_mem_more(e, m, stop_out);
 	}
 }
 
@@ -866,10 +1312,6 @@ static uint64_t lin_thr(struct kgenome_emu *e, const struct lin_model *m)
 /* FILE: glibc's FILE as far as a program reads it (the header's FILE). A failed call answers as libc: NULL or -1 and errno. */
 #define FILE_SIZE  256u         /* glibc's struct is 216 bytes on amd64, 148 on i386 */
 #define FILE_MAGIC 0xfbad2488u  /* _flags of an open stream */
-#define LIN_NR_READ 0u
-#define LIN_NR_OPEN 2u
-#define LIN_NR_CLOSE 3u
-#define LIN_NR_LSEEK 8u
 
 static int lin_is_err(const struct kgenome_emu *e, uint64_t r)
 {

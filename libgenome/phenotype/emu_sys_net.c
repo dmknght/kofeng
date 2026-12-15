@@ -19,11 +19,20 @@
  * to the caller's length and set the length, as Linux does. sendmsg is taken whole, as a send: its answer is the sum of the
  * lengths of its pieces (msg_iov, msg_iovlen; more than UIO_MAXIOV 1024 pieces is -EMSGSIZE, as on Linux). The address a
  * datagram's msghdr names is not read into the record yet (the observer reads an address that is an argument: net_*).
+ *
+ * EVENT DESCRIPTORS share the table (owner, 2026-12-16: epoll_create, epoll_create1 and eventfd2 unmodelled in 5 and 4 of 255
+ * runs): epoll_create1, eventfd and eventfd2 hand out the next descriptor, epoll_create too unless its size is 0 or less
+ * (-EINVAL, as Linux); epoll_ctl succeeds on a descriptor of the table (-EBADF on another) and epoll_wait and epoll_pwait
+ * answer 0, nothing ready, as poll does (emu_sys.c). A read of an eventfd is the end of the stream as a socket's is (Linux
+ * would block until the counter moves, which nothing here does), and the table does not tell an event descriptor from a
+ * socket: a connect on one succeeds.
  */
 #include "emu_sys_net_private.h"
 
 #define NET_I386   (1ull << 32)         /* an i386 number with no amd64 row, as kgenome_emu_sys_i386_nr passes it */
+#define NET_EBADF  ((uint64_t)-9)
 #define NET_EFAULT ((uint64_t)-14)
+#define NET_EINVAL ((uint64_t)-22)
 #define NET_EMFILE ((uint64_t)-24)
 #define NET_ENOTSOCK ((uint64_t)-88)
 #define NET_EMSGSIZE ((uint64_t)-90)
@@ -32,7 +41,8 @@
 /* amd64 numbers of the operations, the vocabulary every route below is translated into */
 enum { NET_READ = 0, NET_WRITE = 1, NET_SOCKET = 41, NET_CONNECT = 42, NET_ACCEPT = 43, NET_SENDTO = 44, NET_RECVFROM = 45, NET_SENDMSG = 46,
        NET_SHUTDOWN = 48, NET_BIND = 49, NET_LISTEN = 50, NET_GETSOCKNAME = 51, NET_SETSOCKOPT = 54, NET_GETSOCKOPT = 55,
-       NET_ACCEPT4 = 288 };
+       NET_ACCEPT4 = 288, NET_EPOLL_CREATE = 213, NET_EPOLL_WAIT = 232, NET_EPOLL_CTL = 233, NET_EPOLL_PWAIT = 281, NET_EVENTFD = 284,
+       NET_EVENTFD2 = 290, NET_EPOLL_CREATE1 = 291 };
 
 static int net_is_fd(const struct kgenome_emu *e, uint64_t fd)
 {
@@ -66,6 +76,13 @@ static unsigned net_i386(uint64_t nr)
 	case 370: return NET_SENDMSG;
 	case 371: return NET_RECVFROM;
 	case 373: return NET_SHUTDOWN;
+	case 254: return NET_EPOLL_CREATE;
+	case 255: return NET_EPOLL_CTL;
+	case 256: return NET_EPOLL_WAIT;
+	case 319: return NET_EPOLL_PWAIT;
+	case 323: return NET_EVENTFD;
+	case 328: return NET_EVENTFD2;
+	case 329: return NET_EPOLL_CREATE1;
 	default:  return 0;
 	}
 }
@@ -131,7 +148,17 @@ static uint64_t net_op(struct kgenome_emu *e, unsigned op, const uint64_t *a)
 {
 	switch (op) {
 	case NET_SOCKET:
+	case NET_EPOLL_CREATE1:
+	case NET_EVENTFD:
+	case NET_EVENTFD2:
 		return net_new(e);
+	case NET_EPOLL_CREATE:
+		return (int32_t)a[0] <= 0 ? NET_EINVAL : net_new(e);
+	case NET_EPOLL_CTL:
+		return net_is_fd(e, a[0]) ? 0u : NET_EBADF;
+	case NET_EPOLL_WAIT:
+	case NET_EPOLL_PWAIT:
+		return 0;                       /* nothing is ready */
 	case NET_ACCEPT:
 	case NET_ACCEPT4:
 		return net_is_fd(e, a[0]) ? net_new(e) : NET_ENOTSOCK;
@@ -186,7 +213,8 @@ uint64_t kgenome_emu_sys_net(struct kgenome_emu *e, uint64_t nr, int *mine)
 		op = net_i386(nr & ~NET_I386);
 	else if (nr == NET_SOCKET || nr == NET_CONNECT || nr == NET_ACCEPT || nr == NET_SENDTO || nr == NET_RECVFROM ||
 		 nr == NET_SHUTDOWN || nr == NET_BIND || nr == NET_LISTEN || nr == NET_SETSOCKOPT || nr == NET_ACCEPT4 ||
-		 nr == NET_GETSOCKNAME || nr == NET_GETSOCKOPT || nr == NET_SENDMSG)
+		 nr == NET_GETSOCKNAME || nr == NET_GETSOCKOPT || nr == NET_SENDMSG || nr == NET_EPOLL_CREATE || nr == NET_EPOLL_CTL ||
+		 nr == NET_EPOLL_WAIT || nr == NET_EPOLL_PWAIT || nr == NET_EVENTFD || nr == NET_EVENTFD2 || nr == NET_EPOLL_CREATE1)
 		op = (unsigned)nr;
 	if (!op) {
 		*mine = 0;

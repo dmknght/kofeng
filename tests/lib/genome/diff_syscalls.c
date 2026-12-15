@@ -17,6 +17,8 @@
  *   PEER     each i386 row names the amd64 call it is served by; the row's number and name are the i386 ones
  *            (mmap2 is 192, getuid32 is 199) and the peer is the call whose semantics it has
  *
+ * fork, vfork and i386 fork answer the child's half (0), as the libc fork model does; the run follows the child, so wait4,
+ * waitid and waitpid are -ECHILD (EMU-FORK-HALF: amd64 fork was -ENOSYS and i386 fork the parent's 1).
  * The i386 numbers 21, 22 and 25 (mount, umount, stime) used to be translated to access, pipe and getpid, so a
  * guest that mounted a file system was told it worked; they are unknown now, as the sweep checks.
  * Nothing here writes a file.
@@ -188,18 +190,24 @@ static const struct row SYS64[] = {
 	{ 54, "setsockopt", -88, 0, "0; -ENOTSOCK for a descriptor that is no socket" },
 	{ 55, "getsockopt", -88, 0, "an int 0 for every option, cut to *len; -ENOTSOCK for a descriptor that is no socket" },
 	{ 56, "clone", 1, 0, "a thread id that increases; no thread ever runs" },
+	{ 57, "fork", 0, 0, "the child's half, 0, as the libc fork: the run follows the child" },
+	{ 58, "vfork", 0, 0, "as fork" },
 	{ 59, "execve", R_HANDOFF, 0, "hands over to the new image: stop HANDOFF" },
 	{ 60, "exit", R_EXIT, 0, "ends the run: stop EXIT" },
+	{ 61, "wait4", -10, 0, "-ECHILD: the run follows the child, which has none" },
 	{ 62, "kill", -1, 0, "-EPERM: a stub does not get to end itself that way" },
 	{ 63, "uname", -14, 0, "writes six 65 byte names (a Debian x86_64 host); -EFAULT for an unmapped buffer" },
 	{ 72, "fcntl", 3, 0, "the one descriptor for F_DUPFD, 0 for the rest" },
+	{ 73, "flock", 0, 0, "0: nothing else holds the file" },
 	{ 77, "ftruncate", 0, 0, "0" },
+	{ 78, "getdents", 0, 0, "0: the end of the directory (the file system here has no names)" },
 	{ 79, "getcwd", -34, 0, "the invented working directory; -ERANGE when the buffer is too small" },
 	{ 80, "chdir", 0, 0, "0: the state calls (emu_sys_state.c) answer success and keep nothing" },
 	{ 81, "fchdir", 0, 0, "0, as chdir" },
 	{ 82, "rename", 0, 0, "0, as chdir" },
 	{ 83, "mkdir", 0, 0, "0, as chdir" },
 	{ 84, "rmdir", 0, 0, "0, as chdir" },
+	{ 85, "creat", 3, 0, "as open: the one descriptor, 3" },
 	{ 87, "unlink", 0, 0, "0, as chdir" },
 	{ 89, "readlink", 0, 0, "/proc/self/exe, truncated to the buffer; the length is returned" },
 	{ 90, "chmod", 0, 0, "0, as chdir" },
@@ -212,25 +220,39 @@ static const struct row SYS64[] = {
 	{ 101, "ptrace", 0, 0, "0: PTRACE_TRACEME succeeds" },
 	{ 102, "getuid", 1000, 0, "1000: an ordinary user, not root" },
 	{ 104, "getgid", 1000, 0, "1000" },
+	{ 105, "setuid", -1, 0, "an ordinary user (1000) may set an id only to 1000 (or keep it, -1): 0 with zero arguments is root, -EPERM" },
+	{ 106, "setgid", -1, 0, "as setuid, for the group" },
 	{ 107, "geteuid", 1000, 0, "1000" },
 	{ 108, "getegid", 1000, 0, "1000" },
 	{ 109, "setpgid", 0, 0, "0, as chdir" },
 	{ 110, "getppid", 1, 0, "1" },
 	{ 111, "getpgrp", 1, 0, "the process group: the pid, 1" },
 	{ 112, "setsid", 1, 0, "the new session: the pid, 1" },
+	{ 113, "setreuid", -1, 0, "as setuid, each of the two" },
+	{ 114, "setregid", -1, 0, "as setreuid" },
+	{ 117, "setresuid", -1, 0, "as setuid, each of the three" },
+	{ 119, "setresgid", -1, 0, "as setresuid" },
 	{ 121, "getpgid", 1, 0, "the pid, 1" },
 	{ 124, "getsid", 1, 0, "the pid, 1" },
 	{ 131, "sigaltstack", 0, 0, "0" },
 	{ 135, "personality", 0, 0, "0" },
 	{ 137, "statfs", -14, 0, "ext4 (0xEF53), 100 GB, half free - not overlayfs and not tmpfs; the buffer is the SECOND argument in both ABIs; -EFAULT for an unmapped buffer" },
 	{ 138, "fstatfs", -14, 0, "as statfs, for a descriptor" },
+	{ 149, "mlock", 0, 0, "0" },
+	{ 150, "munlock", 0, 0, "0" },
+	{ 151, "mlockall", 0, 0, "0" },
+	{ 152, "munlockall", 0, 0, "0" },
 	{ 157, "prctl", 0, 0, "0" },
 	{ 158, "arch_prctl", -22, 0, "sets the FS and GS base; -EINVAL for a code it does not know" },
 	{ 160, "setrlimit", 0, 0, "0" },
 	{ 186, "gettid", 1, 0, "a fixed tid, 1" },
+	{ 200, "tkill", 0, 0, "0, as tgkill: no signal is delivered" },
 	{ 201, "time", 0, 0, "the forward clock in seconds; stored through the pointer when given" },
 	{ 202, "futex", 0, 0, "0; a wait nobody wakes is stalled after a while" },
+	{ 203, "sched_setaffinity", 0, 0, "0: the one CPU is the set" },
 	{ 204, "sched_getaffinity", -22, 0, "one CPU; -EINVAL when the size cannot hold the mask" },
+	{ 213, "epoll_create", -22, 0, "-EINVAL for a size of 0 or less, as Linux; else a descriptor from the socket table (emu_sys_net.c)" },
+	{ 217, "getdents64", 0, 0, "0, as getdents" },
 	{ 218, "set_tid_address", 1, 0, "the tid" },
 	{ 222, "timer_create", 0, 0, "0" },
 	{ 223, "timer_settime", 0, 0, "0" },
@@ -238,7 +260,10 @@ static const struct row SYS64[] = {
 	{ 229, "clock_getres", 0, 0, "0: a resolution of one nanosecond" },
 	{ 230, "clock_nanosleep", 0, 0, "as nanosleep" },
 	{ 231, "exit_group", R_EXIT, 0, "ends the run: stop EXIT" },
+	{ 232, "epoll_wait", 0, 0, "0: nothing is ready, as poll" },
+	{ 233, "epoll_ctl", -9, 0, "0 on a descriptor of the table; -EBADF on another" },
 	{ 234, "tgkill", 0, 0, "0" },
+	{ 247, "waitid", -10, 0, "-ECHILD, as wait4" },
 	{ 257, "openat", 3, 0, "as open" },
 	{ 258, "mkdirat", 0, 0, "0, as chdir" },
 	{ 262, "newfstatat", -14, 0, "as stat" },
@@ -248,7 +273,11 @@ static const struct row SYS64[] = {
 	{ 268, "fchmodat", 0, 0, "0, as chdir" },
 	{ 269, "faccessat", 0, 0, "as access" },
 	{ 273, "set_robust_list", 0, 0, "0" },
+	{ 281, "epoll_pwait", 0, 0, "0, as epoll_wait" },
+	{ 284, "eventfd", 16, 0, "as epoll_create1; a read answers 0 as a socket's does" },
 	{ 288, "accept4", -88, 0, "as accept" },
+	{ 290, "eventfd2", 16, 0, "as eventfd" },
+	{ 291, "epoll_create1", 16, 0, "a descriptor from the socket table (emu_sys_net.c)" },
 	{ 292, "dup3", 0, 0, "0" },
 	{ 293, "pipe2", -14, 0, "as pipe" },
 	{ 302, "prlimit64", 0, 0, "0" },
@@ -262,11 +291,13 @@ static const struct row SYS64[] = {
 
 static const struct row SYS32[] = {
 	{ 1, "exit", R_EXIT, 60, "as exit on amd64" },
-	{ 2, "fork", 1, 39, "as getpid on amd64" },
+	{ 2, "fork", 0, 57, "as fork on amd64" },
 	{ 3, "read", 0, 0, "as read on amd64" },
 	{ 4, "write", 0, 1, "as write on amd64" },
 	{ 5, "open", 3, 2, "as open on amd64" },
 	{ 6, "close", 0, 3, "as close on amd64" },
+	{ 7, "waitpid", -10, 61, "as wait4 on amd64" },
+	{ 8, "creat", 3, 85, "as creat on amd64" },
 	{ 10, "unlink", 0, 87, "as unlink on amd64" },
 	{ 11, "execve", R_HANDOFF, 59, "as execve on amd64" },
 	{ 12, "chdir", 0, 80, "as chdir on amd64" },
@@ -301,6 +332,7 @@ static const struct row SYS32[] = {
 	{ 94, "fchmod", 0, 91, "as fchmod on amd64" },
 	{ 99, "statfs", -14, 137, "as statfs on amd64" },
 	{ 100, "fstatfs", -14, 138, "as fstatfs on amd64" },
+	{ 114, "wait4", -10, 61, "as wait4 on amd64" },
 	{ 116, "sysinfo", -14, 99, "as sysinfo on amd64" },
 	{ 120, "clone", 1, 56, "as clone on amd64" },
 	{ 122, "uname", -14, 63, "as uname on amd64" },
@@ -308,9 +340,15 @@ static const struct row SYS32[] = {
 	{ 132, "getpgid", 1, 121, "as getpgid on amd64" },
 	{ 133, "fchdir", 0, 81, "as fchdir on amd64" },
 	{ 136, "personality", 0, 135, "as personality on amd64" },
+	{ 141, "getdents", 0, 78, "as getdents on amd64" },
+	{ 143, "flock", 0, 73, "as flock on amd64" },
 	{ 145, "readv", 0, 19, "as readv on amd64" },
 	{ 146, "writev", 0, 20, "as writev on amd64" },
 	{ 147, "getsid", 1, 124, "as getsid on amd64" },
+	{ 150, "mlock", 0, 149, "as mlock on amd64" },
+	{ 151, "munlock", 0, 150, "as munlock on amd64" },
+	{ 152, "mlockall", 0, 151, "as mlockall on amd64" },
+	{ 153, "munlockall", 0, 152, "as munlockall on amd64" },
 	{ 158, "sched_yield", 0, 24, "as sched_yield on amd64" },
 	{ 162, "nanosleep", 0, 35, "as nanosleep on amd64" },
 	{ 163, "mremap", -22, 25, "as mremap on amd64" },
@@ -321,6 +359,7 @@ static const struct row SYS32[] = {
 	{ 180, "pread64", 0, 17, "as pread64 on amd64" },
 	{ 181, "pwrite64", 0, 18, "as pwrite64 on amd64" },
 	{ 183, "getcwd", -34, 79, "as getcwd on amd64" },
+	{ 190, "vfork", 0, 58, "as vfork on amd64" },
 	{ 191, "ugetrlimit", 0, 97, "as getrlimit on amd64" },
 	{ 192, "mmap2", -12, 9, "as mmap on amd64" },
 	{ 197, "fstat64", -14, 5, "as fstat on amd64" },
@@ -328,16 +367,29 @@ static const struct row SYS32[] = {
 	{ 200, "getgid32", 1000, 104, "as getgid on amd64" },
 	{ 201, "geteuid32", 1000, 107, "as geteuid on amd64" },
 	{ 202, "getegid32", 1000, 108, "as getegid on amd64" },
+	{ 203, "setreuid32", -1, 113, "as setreuid on amd64" },
+	{ 204, "setregid32", -1, 114, "as setregid on amd64" },
+	{ 208, "setresuid32", -1, 117, "as setresuid on amd64" },
+	{ 210, "setresgid32", -1, 119, "as setresgid on amd64" },
+	{ 213, "setuid32", -1, 105, "as setuid on amd64" },
+	{ 214, "setgid32", -1, 106, "as setgid on amd64" },
 	{ 219, "madvise", 0, 28, "as madvise on amd64" },
+	{ 220, "getdents64", 0, 217, "as getdents64 on amd64" },
 	{ 221, "fcntl64", 3, 72, "as fcntl on amd64" },
 	{ 224, "gettid", 1, 186, "as gettid on amd64" },
+	{ 238, "tkill", 0, 200, "as tkill on amd64" },
 	{ 240, "futex", 0, 202, "as futex on amd64" },
+	{ 241, "sched_setaffinity", 0, 203, "as sched_setaffinity on amd64" },
 	{ 242, "sched_getaffinity", -22, 204, "as sched_getaffinity on amd64" },
 	{ 252, "exit_group", R_EXIT, 231, "as exit_group on amd64" },
+	{ 254, "epoll_create", -22, 213, "as epoll_create on amd64" },
+	{ 255, "epoll_ctl", -9, 233, "as epoll_ctl on amd64" },
+	{ 256, "epoll_wait", 0, 232, "as epoll_wait on amd64" },
 	{ 265, "clock_gettime", -14, 228, "as clock_gettime on amd64" },
 	{ 266, "clock_getres", 0, 229, "as clock_getres on amd64" },
 	{ 267, "clock_nanosleep", 0, 230, "as clock_nanosleep on amd64" },
 	{ 270, "tgkill", 0, 234, "as tgkill on amd64" },
+	{ 284, "waitid", -10, 247, "as waitid on amd64" },
 	{ 295, "openat", 3, 257, "as openat on amd64" },
 	{ 296, "mkdirat", 0, 258, "as mkdirat on amd64" },
 	{ 301, "unlinkat", 0, 263, "as unlinkat on amd64" },
@@ -345,6 +397,10 @@ static const struct row SYS32[] = {
 	{ 305, "readlinkat", 0, 267, "as readlinkat on amd64" },
 	{ 306, "fchmodat", 0, 268, "as fchmodat on amd64" },
 	{ 307, "faccessat", 0, 269, "as faccessat on amd64" },
+	{ 319, "epoll_pwait", 0, 281, "as epoll_pwait on amd64" },
+	{ 323, "eventfd", 16, 284, "as eventfd on amd64" },
+	{ 328, "eventfd2", 16, 290, "as eventfd2 on amd64" },
+	{ 329, "epoll_create1", 16, 291, "as epoll_create1 on amd64" },
 	{ 330, "dup3", 0, 292, "as dup3 on amd64" },
 	{ 331, "pipe2", -14, 293, "as pipe2 on amd64" },
 	{ 348, "process_vm_writev", -3, 311, "as process_vm_writev on amd64" },
@@ -377,6 +433,32 @@ static const struct row *row_of(unsigned bits, unsigned nr)
 		if ((unsigned)t[i].nr == nr)
 			return &t[i];
 	return NULL;
+}
+
+/* THE IDS with arguments: an ordinary user (1000) may keep an id (-1) or set it to itself, and nothing else */
+static void t_ids(unsigned bits)
+{
+	static const struct { unsigned nr64, nr32; uint64_t a0, a1, a2; int64_t want; } C[] = {
+		{ 105, 213, 1000, 0, 0, 0 }, { 105, 213, 0, 0, 0, -1 }, { 106, 214, 1000, 0, 0, 0 },
+		{ 113, 203, 0xffffffffu, 1000, 0, 0 }, { 113, 203, 1000, 0, 0, -1 },
+		{ 117, 208, 0xffffffffu, 1000, 0xffffffffu, 0 }, { 117, 208, 1000, 1000, 0, -1 }, { 119, 210, 1000, 1000, 1000, 0 },
+	};
+	unsigned i;
+
+	for (i = 0; i < sizeof C / sizeof C[0]; i++) {
+		struct kgenome_emu *e = mk(bits);
+		struct res r;
+
+		if (!e) {
+			CK(0, "emulator");
+			return;
+		}
+		r = sys(e, bits, bits == 32 ? C[i].nr32 : C[i].nr64, C[i].a0, C[i].a1, C[i].a2, 0, 0, 0);
+		CK((bits == 32 ? (int64_t)(int32_t)r.ret : (int64_t)r.ret) == C[i].want, "%u bit id setter %u (%llx %llx %llx): %lld",
+		   bits, bits == 32 ? C[i].nr32 : C[i].nr64, (unsigned long long)C[i].a0, (unsigned long long)C[i].a1,
+		   (unsigned long long)C[i].a2, (long long)r.ret);
+		kgenome_emu_free(e);
+	}
 }
 
 static void t_sweep(unsigned bits)
@@ -464,6 +546,8 @@ int main(void)
 {
 	t_sweep(64);
 	t_sweep(32);
+	t_ids(64);
+	t_ids(32);
 	t_returns(64);
 	t_returns(32);
 	t_peers();

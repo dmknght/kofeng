@@ -267,8 +267,12 @@ uint64_t kgenome_emu_lin_arg(struct kgenome_emu *e, unsigned k)
 					 KGENOME_EMU_R9 };
 	uint64_t v = 0;
 
-	if (e->bits == 64)
-		return k < 6u ? e->gpr[r64[k]] : 0u;
+	if (e->bits == 64) {
+		if (k < 6u)
+			return e->gpr[r64[k]];
+		/* the seventh on: the stack above the return address the caller's call pushed (syscall(nr, a1..a6) has seven) */
+		return kgenome_emu_mem_rd(e, e->gpr[KGENOME_EMU_RSP] + 8u * (k - 5u), &v, 8u) ? v : 0u;
+	}
 	/* [esp] is the return address the caller's call pushed; the stub pushes nothing */
 	if (!kgenome_emu_mem_rd(e, (e->gpr[KGENOME_EMU_RSP] + 4u + 4u * k) & 0xffffffffu, &v, 4u))
 		return 0;
