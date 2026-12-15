@@ -13,6 +13,7 @@
 #include "emu_x86_private.h"
 #include "emu_win_private.h"
 #include "emu_sig_private.h"
+#include "emu_obs_private.h"
 
 #define SIG_MAX      32u
 #define SIG_NESTING  4u              /* frames alive at once: a handler that faults inside a handler, and so on */
@@ -154,6 +155,8 @@ int kgenome_emu_sig_begin(struct kgenome_emu *e)
 		return 0;
 	s->uc[s->depth++] = sp + a->head;
 	e->exc_raised++;
+	kgenome_emu_obs_exc_raised(e, sig, e->fault_va, 0);
+	kgenome_emu_obs_exc_handler(e, KGENOME_EMU_OBS_E_SIGNAL, s->handler[sig]);
 	if (e->bits == 64) {
 		e->gpr[KGENOME_EMU_RDI] = sig;
 		e->gpr[KGENOME_EMU_RSI] = sp + a->head + a->uc_size;   /* the siginfo */
@@ -185,6 +188,7 @@ uint64_t kgenome_emu_sig_return(struct kgenome_emu *e)
 	if (get(e, uc + a->flags_off, &v, a->w))
 		e->flags = v & 0xffffffffu;
 	e->exc_taken++;
+	kgenome_emu_obs_exc_close(e, KGENOME_EMU_OBS_EXC_RESUMED);
 	return e->gpr[KGENOME_EMU_RAX];
 }
 

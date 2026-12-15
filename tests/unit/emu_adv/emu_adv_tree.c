@@ -27,7 +27,7 @@
 #define MAXO 64u
 
 struct obj { uint32_t level, depth; uint64_t len; uint8_t *b; };
-struct run { unsigned n, seen; struct obj o[MAXO]; };   /* n kept (at most MAXO), seen every object the host was given */
+struct run { unsigned n, seen; struct obj o[MAXO]; struct kof_emu_trace decomp; };   /* n kept (at most MAXO), seen every object the host was given */
 
 static unsigned depth_of(const char *name)
 {
@@ -46,6 +46,12 @@ static int collect(const char *name, const void *bytes, uint64_t len, const stru
 	struct run *r = user;
 	struct obj *o;
 
+	if (!depth_of(name) && res->n_emu_profile) {
+		const struct kof_emu_profile *p = res->emu_profile;
+		for (uint32_t i = 0; i < p->n_trace; i++)
+			if (p->trace[i].kind == KOF_EMU_OBS_MEMORY && p->trace[i].subkind == KOF_EMU_OBS_MEM_DECOMP)
+				r->decomp = p->trace[i];
+	}
 	r->seen++;
 	if (r->n >= MAXO)
 		return 0;
@@ -429,6 +435,8 @@ static void j7(void)
 	scan(img, n, &r, 0);
 	for (i = 0; i < r.n; i++)
 		mz += r.o[i].level != KOF_LEVEL_NONE && r.o[i].depth > 0 && r.o[i].len >= pn && !memcmp(r.o[i].b, pay, pn);
+	CKR(r.decomp.call_id && r.decomp.buf == EIB + P_DATA_OFF + 0x100 && r.decomp.len == cn &&
+	    r.decomp.va == 0x10000000u && r.decomp.span == pn, "missing decompression source or actual output range (call %u)", r.decomp.call_id);
 	CKR(mz >= 1u, "no child holds the %u decompressed bytes (%u objects)", pn, r.n);
 	if (g_row && g_row->fail)
 		say(&r);

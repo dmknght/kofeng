@@ -1,0 +1,480 @@
+/*
+ * objctx_emu_obs.c - THE BEHAVIOUR PROFILE OF A FORCED RUN (design kofeng-emulator-events-v1, step 1): the engine's side
+ * of the emulator's read-only observer (phenotype/emu_obs.h). One profile a run, made when the run's events are set up
+ * (oc_emu_v2_begin), filled by every observed record, closed ONCE when the run is released (oc_emu_v2_end: ended when
+ * RUN_END was observed, else closed as cut), moved to the object (sc->obj.emu.prof) and published in
+ * kof_result.emu_profile. The dispatch is not consulted and not changed: the observer is told before the event callback
+ * answers and answers nothing.
+ *
+ * GROUPS. A record is folded into the group of its KEY - kind, subkind, interface, id, model, capability and its flags, the
+ * place (pc, src), the regions (from, to), the record's flags, code, mechanism and text, and per kind what tells two
+ * behaviours apart: an EXEC's region (two generations of one address are two groups), a MEMORY range's permission, an
+ * EXCEPTION handler's address - compared field by field, never by its hash alone. What is NOT in the key is counted or kept
+ * from the first event: the outcome (a call site that succeeds and then fails is one group with both counts), an
+ * allocation's address and record (a loop of allocations is one group), an exception's id. A CALL is grouped at its
+ * LEAVE (the record that carries both the arguments and the answer); its ENTER is counted as started, not as a behaviour.
+ * RUN_END is never a group: the profile's own fields say it, so it cannot be dropped. A text longer than the group keeps
+ * is cut (text_cut) and keyed by what is kept.
+ *
+ * BOUNDS (cost, each said): KOF_EMU_PROF_GROUPS groups (a record that would open one more is dropped[kind], `overflow`);
+ * OC_PROF_PROBES probes of the index before a record is dropped the same way; counts saturate (`saturated`). Memory is
+ * asked of the ledger before it is taken (oc_scan_room) and charged (scan_charge); a refusal is a drop, said the same way,
+ * and a profile that cannot be made at all is a limit on the object (oc_scan_limit).
+ */
+#include "objctx_int.h"
+#include "../kofcore/kofdebug.h"
+
+/* The host's spelling is the emulator's value. */
+_Static_assert(KOF_EMU_OBS_CALL == KGENOME_EMU_OBS_CALL && KOF_EMU_OBS_MEMORY == KGENOME_EMU_OBS_MEMORY &&
+	       KOF_EMU_OBS_EXEC == KGENOME_EMU_OBS_EXEC && KOF_EMU_OBS_IMAGE == KGENOME_EMU_OBS_IMAGE &&
+	       KOF_EMU_OBS_IO == KGENOME_EMU_OBS_IO && KOF_EMU_OBS_SEGMENT == KGENOME_EMU_OBS_SEGMENT &&
+	       KOF_EMU_OBS_EXCEPTION == KGENOME_EMU_OBS_EXCEPTION && KOF_EMU_OBS_RUN_END == KGENOME_EMU_OBS_RUN_END &&
+	       KOF_EMU_OBS_KINDS == KGENOME_EMU_OBS_KINDS, "kofemuprof.h kinds follow emu_obs.h");
+_Static_assert(KOF_EMU_OBS_EXEC_HANDOFF == KGENOME_EMU_OBS_EXEC_HANDOFF && KOF_EMU_OBS_EXEC_LAYER == KGENOME_EMU_OBS_EXEC_LAYER &&
+	       KOF_EMU_OBS_EXEC_ENTER == KGENOME_EMU_OBS_EXEC_ENTER && KOF_EMU_OBS_EXEC_REWRITTEN == KGENOME_EMU_OBS_EXEC_REWRITTEN &&
+	       KOF_EMU_OBS_MEM_ALLOC == KGENOME_EMU_OBS_MEM_ALLOC && KOF_EMU_OBS_MEM_PROTECT == KGENOME_EMU_OBS_MEM_PROTECT &&
+	       KOF_EMU_OBS_MEM_FREE == KGENOME_EMU_OBS_MEM_FREE && KOF_EMU_OBS_IMG_LOAD == KGENOME_EMU_OBS_IMG_LOAD &&
+	       KOF_EMU_OBS_IMG_QUERY == KGENOME_EMU_OBS_IMG_QUERY && KOF_EMU_OBS_IMG_RESOLVE == KGENOME_EMU_OBS_IMG_RESOLVE &&
+	       KOF_EMU_OBS_IO_EXPORT == KGENOME_EMU_OBS_IO_EXPORT && KOF_EMU_OBS_SEG_BASE == KGENOME_EMU_OBS_SEG_BASE &&
+	       KOF_EMU_OBS_SEG_SELECTOR == KGENOME_EMU_OBS_SEG_SELECTOR && KOF_EMU_OBS_SEG_ACCESS == KGENOME_EMU_OBS_SEG_ACCESS &&
+	       KOF_EMU_OBS_EXC_RAISED == KGENOME_EMU_OBS_EXC_RAISED && KOF_EMU_OBS_EXC_HANDLER == KGENOME_EMU_OBS_EXC_HANDLER &&
+	       KOF_EMU_OBS_EXC_RESUMED == KGENOME_EMU_OBS_EXC_RESUMED && KOF_EMU_OBS_EXC_DECLINED == KGENOME_EMU_OBS_EXC_DECLINED &&
+	       KOF_EMU_OBS_EXC_FAULT_END == KGENOME_EMU_OBS_EXC_FAULT_END, "kofemuprof.h subkinds follow emu_obs.h");
+_Static_assert(KOF_EMU_X_STACK == KGENOME_EMU_OBS_X_STACK && KOF_EMU_X_DYNAMIC == KGENOME_EMU_OBS_X_DYNAMIC &&
+	       KOF_EMU_X_IMAGE == KGENOME_EMU_OBS_X_IMAGE && KOF_EMU_X_OTHER == KGENOME_EMU_OBS_X_OTHER &&
+	       KOF_EMU_X_WRITTEN == KGENOME_EMU_OBS_X_WRITTEN && KOF_EMU_X_WRITTEN_PAGE == KGENOME_EMU_OBS_X_WRITTEN_PAGE &&
+	       KOF_EMU_X_SELF_MODIFIED == KGENOME_EMU_OBS_X_SELF_MODIFIED && KOF_EMU_X_BYTES_KNOWN == KGENOME_EMU_OBS_X_BYTES_KNOWN &&
+	       KOF_EMU_X_IMAGE_HEAD == KGENOME_EMU_OBS_X_IMAGE_HEAD && KOF_EMU_M_IMAGE_HEAD == KGENOME_EMU_OBS_M_IMAGE_HEAD &&
+	       KOF_EMU_M_FILE == KGENOME_EMU_OBS_M_FILE && KOF_EMU_M_HOST == KGENOME_EMU_OBS_M_HOST &&
+	       KOF_EMU_M_EXEC_NOW == KGENOME_EMU_OBS_M_EXEC_NOW && KOF_EMU_M_WRITTEN_BEFORE == KGENOME_EMU_OBS_M_WRITTEN_BEFORE,
+	       "kofemuprof.h flags follow emu_obs.h");
+_Static_assert(KOF_EMU_E_VEH == KGENOME_EMU_OBS_E_VEH && KOF_EMU_E_SEH == KGENOME_EMU_OBS_E_SEH &&
+	       KOF_EMU_E_TABLE == KGENOME_EMU_OBS_E_TABLE && KOF_EMU_E_TOP == KGENOME_EMU_OBS_E_TOP &&
+	       KOF_EMU_E_SIGNAL == KGENOME_EMU_OBS_E_SIGNAL && KOF_EMU_E_RAISE == KGENOME_EMU_OBS_E_RAISE &&
+	       KOF_EMU_E_LOOP == KGENOME_EMU_OBS_E_LOOP && KOF_EMU_I_RESIDENT == KGENOME_EMU_OBS_I_RESIDENT &&
+	       KOF_EMU_I_NO_IMAGE == KGENOME_EMU_OBS_I_NO_IMAGE && KOF_EMU_I_ABSENT == KGENOME_EMU_OBS_I_ABSENT &&
+	       KOF_EMU_I_SELF == KGENOME_EMU_OBS_I_SELF && KOF_EMU_I_MISS == KGENOME_EMU_OBS_I_MISS,
+	       "kofemuprof.h mechanisms follow emu_obs.h");
+_Static_assert(KOF_EMU_ABI_WINAPI == KGENOME_EMU_OBS_ABI_WINAPI && KOF_EMU_ABI_WINEXPORT == KGENOME_EMU_OBS_ABI_WINEXPORT &&
+	       KOF_EMU_ABI_LINUX == KGENOME_EMU_OBS_ABI_LINUX && KOF_EMU_ABI_NT_DIRECT == KGENOME_EMU_OBS_ABI_NT_DIRECT,
+	       "kofemuprof.h interfaces follow emu_obs.h");
+_Static_assert(KOF_EMU_MODELLED == KGENOME_EMU_OBS_MODELLED && KOF_EMU_PARTIAL == KGENOME_EMU_OBS_PARTIAL &&
+	       KOF_EMU_STUB == KGENOME_EMU_OBS_STUB && KOF_EMU_UNMODELLED == KGENOME_EMU_OBS_UNMODELLED,
+	       "kofemuprof.h models follow emu_obs.h");
+_Static_assert(sizeof ((struct kof_emu_trace *)0)->arg == sizeof ((struct kgenome_emu_obs_ev *)0)->arg,
+	       "a trace record keeps every argument");
+_Static_assert(KGENOME_EMU_OBS_ARGS == sizeof ((struct kof_emu_obs_group *)0)->arg / sizeof (uint64_t), "a group keeps every argument");
+_Static_assert(OC_EMU_CASE_NONE == 0 && OC_EMU_CASE_UNPACK == 1 && OC_EMU_CASE_DECRYPT == 2, "kof_emu_profile.emu_case's words");
+
+_Static_assert(KOF_EMU_OBS_MEM_COPY == KGENOME_EMU_OBS_MEM_COPY &&
+	       KOF_EMU_OBS_MEM_WRITE == KGENOME_EMU_OBS_MEM_WRITE && KOF_EMU_OBS_MEM_DECOMP == KGENOME_EMU_OBS_MEM_DECOMP &&
+	       KOF_EMU_OBS_IO_PORT_IN == KGENOME_EMU_OBS_IO_PORT_IN && KOF_EMU_OBS_IO_PORT_OUT == KGENOME_EMU_OBS_IO_PORT_OUT &&
+	       KOF_EMU_CALL_ENTER == KGENOME_EMU_OBS_ENTER && KOF_EMU_CALL_LEAVE == KGENOME_EMU_OBS_LEAVE &&
+	       KOF_EMU_SUCCESS == KGENOME_EMU_OBS_SUCCESS && KOF_EMU_FAILED == KGENOME_EMU_OBS_FAILED &&
+	       KOF_EMU_UNKNOWN == KGENOME_EMU_OBS_UNKNOWN && KOF_EMU_NO_RETURN == KGENOME_EMU_OBS_NO_RETURN,
+	       "kofemuprof.h trace values follow emu_obs.h");
+
+#define OC_PROF_SLOTS  (2u * KOF_EMU_PROF_GROUPS)       /* the index: twice the groups, a power of two */
+#define OC_PROF_PROBES 64u
+#define OC_PROF_FIRST  64u                              /* the first allocation of groups; doubled up to the bound */
+
+struct oc_emu_prof {
+	struct kof_emu_profile out;
+	struct kof_emu_obs_group *g;
+	uint32_t cap_g, cap_trace;
+	struct kof_emu_trace *trace;
+	uint16_t slot[OC_PROF_SLOTS];                   /* 1-based group index, 0 empty */
+	uint64_t held;                                  /* charged to the ledger: this struct and the groups */
+};
+
+static void sat_inc(uint32_t *c, struct kof_emu_obs_group *g)
+{
+	if (*c == UINT32_MAX)
+		g->saturated = 1;
+	else
+		(*c)++;
+}
+
+/* The part of a record's fields that is keyed only for its own kind (see GROUPS above). */
+static uint32_t key_region(const struct kgenome_emu_obs_ev *ev)
+{
+	return ev->kind == KGENOME_EMU_OBS_EXEC ? ev->region : 0u;
+}
+
+static uint32_t key_prot(const struct kgenome_emu_obs_ev *ev)
+{
+	return ev->kind == KGENOME_EMU_OBS_MEMORY ? ev->prot : 0u;
+}
+
+static uint64_t key_target(const struct kgenome_emu_obs_ev *ev)
+{
+	return ev->kind == KGENOME_EMU_OBS_EXCEPTION ? ev->target : 0u;
+}
+
+/* The record's text as a group keeps it: at most KOF_EMU_PROF_TEXT - 1 bytes. */
+static size_t key_text_len(const char *t)
+{
+	size_t n = 0;
+
+	while (t && n < KOF_EMU_PROF_TEXT - 1u && t[n])
+		n++;
+	return n;
+}
+
+static int key_eq(const struct kof_emu_obs_group *g, const struct kgenome_emu_obs_ev *ev)
+{
+	const size_t n = key_text_len(ev->text);
+
+	return g->kind == ev->kind && g->subkind == ev->subkind && g->abi == ev->abi && g->id == ev->id &&
+	       g->model == ev->model && g->cap == ev->cap && g->cap_flags == ev->cap_flags && g->pc == ev->pc &&
+	       g->src == ev->src && g->from_label == ev->from_label && g->to_label == ev->to_label &&
+	       g->flags == ev->flags && g->code == ev->code && g->mech == ev->mech &&
+	       (ev->kind != KGENOME_EMU_OBS_EXEC || g->region == ev->region) &&
+	       (ev->kind != KGENOME_EMU_OBS_MEMORY || g->prot == ev->prot) &&
+	       (ev->kind != KGENOME_EMU_OBS_EXCEPTION || g->target == ev->target) &&
+	       !g->text[n] && (!n || !memcmp(g->text, ev->text, n));
+}
+
+static uint32_t key_hash(const struct kgenome_emu_obs_ev *ev)
+{
+	uint64_t h = 0xcbf29ce484222325ull;
+	const uint64_t w[10] = { ev->kind | (uint64_t)ev->subkind << 32, ev->abi | (uint64_t)ev->id << 32,
+				 ev->model | (uint64_t)ev->cap << 32 | (uint64_t)ev->cap_flags << 48, ev->pc, ev->src,
+				 ev->from_label | (uint64_t)ev->to_label << 32, ev->flags | (uint64_t)ev->code << 32,
+				 ev->mech | (uint64_t)key_region(ev) << 32, key_prot(ev), key_target(ev) };
+	const size_t n = key_text_len(ev->text);
+	unsigned i;
+
+	for (i = 0; i < 10u; i++) {
+		h ^= w[i];
+		h *= 0x100000001b3ull;
+		h ^= h >> 29;
+	}
+	for (i = 0; i < n; i++)
+		h = (h ^ (uint8_t)ev->text[i]) * 0x100000001b3ull;
+	return (uint32_t)(h ^ h >> 32);
+}
+
+static void drop(struct oc_emu_prof *p, uint32_t kind)
+{
+	if (kind < KOF_EMU_OBS_KINDS)
+		p->out.dropped[kind]++;
+	p->out.overflow = 1;
+}
+
+/* The group of the record's key, made when new and there is room; NULL when it was dropped (said). */
+static struct kof_emu_obs_group *group_of(struct kof_scanner *sc, struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+{
+	uint32_t i = key_hash(ev) & (OC_PROF_SLOTS - 1u), k;
+	struct kof_emu_obs_group *g;
+
+	for (k = 0; k < OC_PROF_PROBES; k++, i = (i + 1u) & (OC_PROF_SLOTS - 1u)) {
+		if (!p->slot[i])
+			break;
+		g = &p->g[p->slot[i] - 1u];
+		if (key_eq(g, ev)) {
+			p->out.repeats++;
+			return g;
+		}
+	}
+	if (k == OC_PROF_PROBES || p->out.n_group >= KOF_EMU_PROF_GROUPS) {
+		drop(p, ev->kind);
+		return NULL;
+	}
+	if (p->out.n_group == p->cap_g) {
+		const uint32_t nc = p->cap_g ? p->cap_g * 2u : OC_PROF_FIRST;
+		const uint64_t add = (uint64_t)(nc - p->cap_g) * sizeof *p->g;
+		struct kof_emu_obs_group *ng;
+
+		if (oc_scan_room(sc) < add || !(ng = realloc(p->g, (size_t)nc * sizeof *ng))) {
+			drop(p, ev->kind);
+			return NULL;
+		}
+		scan_charge(sc, add);
+		p->held += add;
+		p->g = ng;
+		p->cap_g = nc;
+	}
+	g = &p->g[p->out.n_group++];
+	p->slot[i] = (uint16_t)p->out.n_group;
+	memset(g, 0, sizeof *g);
+	g->kind = ev->kind;
+	g->subkind = ev->subkind;
+	g->abi = ev->abi;
+	g->id = ev->id;
+	g->model = ev->model;
+	g->cap = ev->cap;
+	g->cap_flags = ev->cap_flags;
+	g->bits = (uint8_t)ev->bits;
+	g->name = ev->name;
+	g->module = ev->module;
+	g->pc = ev->pc;
+	g->src = ev->src;
+	g->from_label = ev->from_label;
+	g->to_label = ev->to_label;
+	g->first_seq = ev->seq;
+	g->first_insn = ev->insn;
+	g->n_arg = ev->n_arg;
+	g->arg_count_known = ev->arg_count_known;
+	for (k = 0; k < KGENOME_EMU_OBS_ARGS; k++)
+		g->arg[k] = ev->arg[k];
+	g->ret_first = ev->ret;
+	g->buf = ev->buf;
+	g->len = ev->len;
+	g->from_written = (uint8_t)(ev->from_written != 0);
+	g->flags = ev->flags;
+	g->region = ev->region;
+	g->prot = ev->prot;
+	g->code = ev->code;
+	g->mech = ev->mech;
+	g->exc_id = ev->exc_id;
+	g->in_call = ev->in_call;
+	g->va = ev->va;
+	g->span = ev->span;
+	g->target = ev->target;
+	{
+		const size_t n = key_text_len(ev->text);
+
+		if (n)
+			memcpy(g->text, ev->text, n);
+		g->text_cut = (uint8_t)(n == KOF_EMU_PROF_TEXT - 1u && ev->text[n] != 0);
+	}
+	return g;
+}
+
+/* Keep a prefix, never a sliding window. Once an overwrite has been missed
+ * there is no safe way to attribute later uses to an earlier producer. */
+static struct kof_emu_trace *record(struct kof_scanner *sc, struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+{
+	struct kof_emu_trace *t;
+
+	if (p->out.first_missing_seq)
+		return NULL;
+	if (p->out.n_trace == KOF_EMU_TRACE_MAX ||
+	    (ev->kind == KOF_EMU_OBS_MEMORY && ev->subkind == KOF_EMU_OBS_MEM_WRITE && !ev->span))
+		goto cut;
+	if (p->out.n_trace == p->cap_trace) {
+		const uint32_t nc = p->cap_trace ? 2u * p->cap_trace : OC_PROF_FIRST;
+		const uint64_t add = (uint64_t)(nc - p->cap_trace) * sizeof *t;
+
+		if (oc_scan_room(sc) < add || !(t = realloc(p->trace, (size_t)nc * sizeof *t)))
+			goto cut;
+		scan_charge(sc, add);
+		p->held += add;
+		p->trace = t;
+		p->cap_trace = nc;
+	}
+	t = &p->trace[p->out.n_trace++];
+	*t = (struct kof_emu_trace){ .seq = ev->seq, .pc = ev->pc, .va = ev->va, .span = ev->span,
+		.buf = ev->buf, .len = ev->len, .kind = ev->kind, .subkind = ev->subkind,
+		.call_id = ev->call_id ? ev->call_id : ev->in_call, .region = ev->region,
+		.phase = ev->phase, .outcome = ev->outcome, .abi = ev->abi, .id = ev->id,
+		.model = ev->model, .cap = ev->cap, .row = ev->row, .n_arg = ev->n_arg,
+		.arg_count_known = ev->arg_count_known, .result = ev->ret };
+	memcpy(t->arg, ev->arg, sizeof t->arg);
+	return t;
+cut:
+	p->out.first_missing_seq = ev->seq;
+	return NULL;
+}
+
+/* The observer (struct kgenome_emu_observer.fn): one record, folded. */
+/*
+ * SCAN POINTS (owner, 2026-12-15): the two products of a forced run that are precise enough to scan, measured on 99 samples
+ * (/mnt/games/normtest/emudata/report.md): an executable image in a program allocation (Mirai UPX: 9 runs) and code run
+ * outside the object's image (stack, allocation, memory nobody described: 23 of 98 runs). Strings passed to calls are a
+ * pattern source only and have no point here. Each point is told once per region entered (the observer says an EXEC ENTER
+ * when the region changes, a HANDOFF or LAYER when the dispatch is told one), with the region and where control came from.
+ *
+ * Points: during the run (this observer: an EXEC outside the image, a PROTECT that makes a header executable) and when the run is
+ * released (oc_emu_rebuild: every written allocation run that begins with a header, at_release, whatever the case decided).
+ * DUMMY: nothing is scanned yet. The observer runs inside the run and has no machine (sc->emu.live is set after it), so a
+ * point can only be NOTED here; the bytes are taken from the run's memory when it is released (objctx_emu_gather.c,
+ * oc_emu_rebuild), and the image goes to the PE/ELF pipeline as a child, the code to the walk/CFG with its real addresses
+ * (no invented header). The header test during the run is the emulator's (KOF_EMU_X_IMAGE_HEAD over the adjacent mappings
+ * holding pc, KOF_EMU_M_IMAGE_HEAD at a PROTECT); at release it is rb_alloc_image_runs', the one the DECRYPT capture uses.
+ */
+void oc_emu_scan_image(struct kof_scanner *sc, const struct oc_emu_scan_point *pt)
+{
+	(void)sc;
+	KOF_TRACE("[emu-scan] image release=%u seq=%llu pc=%#llx src=%#llx region=%u va=%#llx span=%llu flags=%#x\n",
+		  pt->at_release, (unsigned long long)pt->seq, (unsigned long long)pt->pc, (unsigned long long)pt->src, pt->region,
+		  (unsigned long long)pt->va, (unsigned long long)pt->span, pt->flags);
+}
+
+void oc_emu_scan_code(struct kof_scanner *sc, const struct oc_emu_scan_point *pt)
+{
+	(void)sc;
+	KOF_TRACE("[emu-scan] code seq=%llu pc=%#llx src=%#llx region=%u va=%#llx span=%llu flags=%#x sub=%u\n",
+		  (unsigned long long)pt->seq, (unsigned long long)pt->pc, (unsigned long long)pt->src, pt->region,
+		  (unsigned long long)pt->va, (unsigned long long)pt->span, pt->flags, pt->subkind);
+}
+
+/* Which point a record is. Outside the object's image: code entering adjacent program mappings that begin with a header is an
+ * image, other code is code; a PROTECT to executable of a range with a header is an image. A fetch from a page that is not
+ * there (pc 0, the return sentinel: the fault path) is no code and no point. */
+static void oc_emu_scan_point(struct kof_scanner *sc, const struct kgenome_emu_obs_ev *ev)
+{
+	struct oc_emu_scan_point pt;
+	const int img_prot = ev->kind == KGENOME_EMU_OBS_MEMORY && ev->subkind == KGENOME_EMU_OBS_MEM_PROTECT &&
+			     (ev->flags & KGENOME_EMU_OBS_M_IMAGE_HEAD);
+
+	if (!img_prot && (ev->kind != KGENOME_EMU_OBS_EXEC || (ev->flags & KGENOME_EMU_OBS_X_IMAGE) || !ev->prot))
+		return;
+	memset(&pt, 0, sizeof pt);
+	pt.seq = ev->seq;
+	pt.insn = ev->insn;
+	pt.pc = ev->pc;
+	pt.src = ev->src;
+	pt.va = ev->va;
+	pt.span = ev->span;
+	pt.subkind = ev->subkind;
+	pt.flags = ev->flags;
+	pt.region = ev->region;
+	if (img_prot || ((ev->flags & KGENOME_EMU_OBS_X_DYNAMIC) && (ev->flags & KGENOME_EMU_OBS_X_IMAGE_HEAD)))
+		oc_emu_scan_image(sc, &pt);
+	else
+		oc_emu_scan_code(sc, &pt);
+}
+
+static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
+{
+	struct kof_scanner *sc = user;
+	struct oc_emu_prof *p = sc->emu.v2.prof;
+	struct kof_emu_obs_group *g;
+	struct kof_emu_trace *t;
+
+	if (!p)
+		return;
+	p->out.events_seen++;
+	p->out.insn = ev->insn;                 /* the last record's: what a run closed without an end is said at */
+	if (ev->kind == KGENOME_EMU_OBS_RUN_END) {
+		p->out.ended = 1;
+		p->out.stop = ev->stop;
+		return;
+	}
+	t = record(sc, p, ev);
+	oc_emu_scan_point(sc, ev);
+	if (ev->kind == KOF_EMU_OBS_MEMORY && ev->subkind == KOF_EMU_OBS_MEM_WRITE && !ev->span) {
+		drop(p, ev->kind);
+		return;
+	}
+	if (ev->kind == KGENOME_EMU_OBS_CALL && ev->phase == KGENOME_EMU_OBS_ENTER) {
+		p->out.calls_started++;
+		return;
+	}
+	if (ev->kind == KGENOME_EMU_OBS_CALL) {
+		p->out.calls_completed++;
+		if (ev->model == KGENOME_EMU_OBS_STUB || ev->model == KGENOME_EMU_OBS_UNMODELLED)
+			p->out.unmodelled++;
+	}
+	g = group_of(sc, p, ev);
+	if (!g)
+		return;
+	if (t)
+		t->group = (uint32_t)(g - p->g) + 1u;
+	sat_inc(&g->count, g);
+	g->last_seq = ev->seq;
+	g->last_insn = ev->insn;
+	if (ev->kind == KGENOME_EMU_OBS_CALL) {
+		g->ret_last = ev->ret;
+		switch (ev->outcome) {
+		case KGENOME_EMU_OBS_SUCCESS:   sat_inc(&g->n_success, g); break;
+		case KGENOME_EMU_OBS_FAILED:    sat_inc(&g->n_failed, g); break;
+		case KGENOME_EMU_OBS_NO_RETURN: sat_inc(&g->n_noret, g); break;
+		default:                        sat_inc(&g->n_unknown, g); break;
+		}
+	}
+	if (ev->stopped) {
+		g->stopped = 1;
+		g->stop = ev->stop;
+	}
+}
+
+/* Before a forced run: the profile and the observer the run is to report to (installed with the events). 0 when the
+ * profile could not be had; the run goes on unobserved and the object says it was cut (oc_scan_limit). */
+int oc_emu_obs_begin(struct kof_scanner *sc, struct kgenome_emu_events *ev)
+{
+	struct oc_emu_prof *p;
+
+	if (oc_scan_room(sc) < sizeof *p || !(p = calloc(1, sizeof *p))) {
+		OC_LIMIT(sc, "emulated run's behaviour profile not made");
+		return 0;
+	}
+	scan_charge(sc, sizeof *p);
+	p->held = sizeof *p;
+	p->out.size = sizeof p->out;
+	p->out.run = sc->obj.emu.n_prof + 1u;
+	sc->emu.v2.prof = p;
+	memset(&sc->emu.v2.observer, 0, sizeof sc->emu.v2.observer);
+	sc->emu.v2.observer.size = sizeof sc->emu.v2.observer;
+	sc->emu.v2.observer.fn = oc_emu_obs;
+	sc->emu.v2.observer.user = sc;
+	ev->track_stores = 1;
+	ev->obs = &sc->emu.v2.observer;
+	return 1;
+}
+
+/* The run is released: its profile closed, once, and moved to the object. */
+void oc_emu_obs_end(struct kof_scanner *sc)
+{
+	struct oc_emu_prof *p = sc->emu.v2.prof;
+	struct kof_emu_profile *np;
+	uint32_t k;
+
+	if (!p)
+		return;
+	sc->emu.v2.prof = NULL;
+	p->out.calls_incomplete = p->out.calls_started - p->out.calls_completed;
+	p->out.emu_case = sc->emu.v2.state;
+	for (k = 1; k < KOF_EMU_OBS_KINDS; k++)
+		p->out.source[k] = !kgenome_emu_obs_supported(k) ? KOF_EMU_SRC_UNSUPPORTED
+				 : p->out.dropped[k] ? KOF_EMU_SRC_LOST : KOF_EMU_SRC_ON;
+	/* Format diagnostics only after the guest has stopped. No guest text,
+	 * argument values or contents are passed to the debug stream. */
+	if (KOF_TRACING) {
+		for (k = 0; k < p->out.n_group && k < 256u; k++) {
+			const struct kof_emu_obs_group *g = p->g + k;
+
+			KOF_TRACE("[emu-observe] run=%u first=%llu kind=%u sub=%u cap=%u count=%u model=%u\n",
+				p->out.run, (unsigned long long)g->first_seq, g->kind, g->subkind,
+				(unsigned)g->cap, g->count, g->model);
+		}
+		KOF_TRACE("[emu-observe] run=%u ended=%u groups=%u omitted=%u first-gap=%llu\n", p->out.run,
+			(unsigned)p->out.ended, p->out.n_group, p->out.n_group - k, (unsigned long long)p->out.first_missing_seq);
+	}
+	p->out.group = p->g;
+	p->out.trace = p->trace;
+	p->out.bytes = p->held - sizeof *p;
+	if (oc_scan_room(sc) < sizeof *np ||
+	    !(np = realloc(sc->obj.emu.prof, ((size_t)sc->obj.emu.n_prof + 1u) * sizeof *np))) {
+		OC_LIMIT(sc, "emulated run's behaviour profile not kept");
+		free(p->g);
+		free(p->trace);
+		oc_scan_release(sc, p->held);
+		free(p);
+		return;
+	}
+	scan_charge(sc, sizeof *np);
+	sc->obj.emu.prof = np;
+	np[sc->obj.emu.n_prof++] = p->out;
+	sc->obj.emu.prof_held += sizeof *np + p->out.bytes;
+	oc_scan_release(sc, sizeof *p);         /* the groups stay charged, now the object's */
+	free(p);
+}
+
+/* The object's profiles let go (sx_obj_begin, the scanner's end). */
+void oc_emu_obs_drop(struct kof_scanner *sc)
+{
+	uint32_t i;
+
+	for (i = 0; i < sc->obj.emu.n_prof; i++) {
+		free((void *)(uintptr_t)sc->obj.emu.prof[i].trace);
+		free((void *)(uintptr_t)sc->obj.emu.prof[i].group);       /* the profile's own, lent const to the host */
+	}
+	free(sc->obj.emu.prof);
+	sc->obj.emu.prof = NULL;
+	sc->obj.emu.n_prof = 0;
+	oc_scan_release(sc, sc->obj.emu.prof_held);
+	sc->obj.emu.prof_held = 0;
+}

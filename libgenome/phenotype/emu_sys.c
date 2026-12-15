@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 199309L
 
 #include "emu_win_private.h"
+#include "emu_obs_private.h"
 #include "emu_sig_private.h"
 #include "emu_sys_proc_private.h"
 
@@ -95,7 +96,7 @@ uint64_t kgenome_emu_do_syscall(struct kgenome_emu *e, int *stop_out)
 	s->nr = sysnr_raw(e);
 	for (k = 0; k < 6u; k++)
 		s->arg[k] = kgenome_emu_sys_arg(e, k);
-	ret = syscall_do(e, stop_out);
+	ret = e->ob.o.fn ? kgenome_emu_obs_syscall(e, stop_out, syscall_do) : syscall_do(e, stop_out);
 	/* A call the system answered is progress, within the credit a store to a new cache line earns from (emu_mem.c; restored only by a new page): a
 	 * guest that asks the clock or the kernel a million times is waiting on an answer, not stuck. Past the credit the stall test is the old one. */
 	if (e->idle_credit < KGENOME_EMU_IDLE_CREDIT_MAX) {
@@ -614,8 +615,7 @@ static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, ui
 	case EMU_SYS_PROCESS_VM_WRITEV:
 		return sys_vm_writev(e, a0, a1, kgenome_emu_sys_arg(e, 2), kgenome_emu_sys_arg(e, 3), kgenome_emu_sys_arg(e, 4));
 	case EMU_SYS_MUNMAP:
-		if (e->lay)
-			kgenome_emu_lay_unmap(e, a0, a1);       /* a forced run's labels: the allocation is gone */
+		kgenome_emu_mem_unmapped(e, a0, a1);    /* observed; a forced run's labels: the allocation is gone */
 		return 0;
 	case EMU_SYS_BRK:
 	case EMU_SYS_FTRUNCATE:
@@ -849,8 +849,8 @@ static uint64_t sys_runtime(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uin
 		/* ARCH_SET_FS / ARCH_SET_GS. The two GET codes report where the
 		 * emulator put them, so a runtime that reads its own thread
 		 * pointer back gets what it wrote. */
-		if (a0 == 0x1002)      { e->fs_base = a1; return 0; }
-		if (a0 == 0x1001)      { e->gs_base = a1; return 0; }
+		if (a0 == 0x1002)      { e->fs_base = a1; kgenome_emu_obs_seg(e, KGENOME_EMU_OBS_SEG_BASE, 4u, a1); return 0; }
+		if (a0 == 0x1001)      { e->gs_base = a1; kgenome_emu_obs_seg(e, KGENOME_EMU_OBS_SEG_BASE, 5u, a1); return 0; }
 		if (a0 == 0x1003 || a0 == 0x1004) {
 			uint64_t v = (a0 == 0x1003) ? e->fs_base : e->gs_base;
 
@@ -1405,12 +1405,10 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 	 * entirely. See the Windows environment above for why the range is safe.
 	 */
 	{
-		uint32_t raw = (uint32_t)e->gpr[abi->nr];
+		unsigned wid = 0;
 
-		if (raw >= KGENOME_EMU_WIN_API_BASE &&
-		    raw < KGENOME_EMU_WIN_API_BASE + KGENOME_EMU_WIN_API_COUNT + kgenome_emu_win_export_total())
+		if (kgenome_emu_obs_win_id(e, &wid))
 			{
-				unsigned wid = raw - KGENOME_EMU_WIN_API_BASE;
 				uint64_t r;
 
 				if (wid >= KGENOME_EMU_WIN_API_COUNT) {
@@ -1496,5 +1494,6 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 		if (i == e->n_unksys)
 			e->unksys[e->n_unksys++] = (uint32_t)nr;
 	}
+	e->sys_refused++;
 	return (uint64_t)-38;                           /* ENOSYS */
 }

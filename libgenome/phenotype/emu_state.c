@@ -7,6 +7,7 @@
 #define _POSIX_C_SOURCE 199309L
 
 #include "emu_x86_private.h"
+#include "emu_obs_private.h"
 
 /* ---- registers ------------------------------------------------------------
  *
@@ -371,6 +372,8 @@ int kgenome_emu_ea_of(struct kgenome_emu *e, const struct kgenome_emu_insn *ix, 
 	 * a segment means.
 	 */
 	if (op->mf & KGENOME_X86_M_SEG) {
+		if (e->ob.o.fn && (op->seg == 4 || op->seg == 5))
+			kgenome_emu_obs_seg(e, KGENOME_EMU_OBS_SEG_ACCESS, op->seg, e->bits == 32 ? a & 0xffffffffu : a);
 		if (op->seg == 4)
 			a += e->fs_base;
 		else if (op->seg == 5)
@@ -430,6 +433,8 @@ int kgenome_emu_op_rd(struct kgenome_emu *e, const struct kgenome_emu_insn *ix, 
 	case KGENOME_X86_OP_REG:
 		if (op->rtype == KGENOME_X86_REG_SEG) {
 			*out = seg_selector(e, op->reg);
+			if (e->ob.o.fn)
+				kgenome_emu_obs_seg(e, KGENOME_EMU_OBS_SEG_SELECTOR, op->reg, *out);
 			return 1;
 		}
 		if (op->rtype != KGENOME_X86_REG_GPR)

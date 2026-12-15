@@ -215,6 +215,8 @@ void draw_prop(struct out *o, struct view *v);
 const char *base_name(const char *path);
 void editor_attach(struct view *v);
 void emu_here(struct view *v);
+void kv_emu_keep(struct object *o, const struct kof_result *res);
+void kv_emu_rows(const struct object *o);
 void separate_now(struct view *v);
 int tree_has_emu(const struct view *v);
 void dump_all(struct view *v, int use_emu);

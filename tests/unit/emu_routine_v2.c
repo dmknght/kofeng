@@ -7,6 +7,7 @@
  *        every byte copied once.
  *   C1a  UNPACK into an allocation with no header -> the parent plus that allocation's written run as ONE section,
  *        entry = the handover target.
+ *   CI   two layers begin, at two addresses, over the same written bytes (emu_dumps) -> two snapshots, not one.
  *   C1b  UNPACK into an ELF built in an allocation -> that image alone, the host's EMBEDDED child, its own entry.
  *   C1c  PE UNPACK into another section of its own layout -> the dump's image (memory layout), entry = the target.
  *   C1p  PE UNPACK into its own layout after writing an allocation -> the dump's image AND the allocation's written
@@ -22,15 +23,23 @@
  *        (stack balanced, written page) -> still DECRYPT: the parent's size, the decoded bytes at their file offset.
  *   C2x  DECRYPT, the payload writes a buffer out and wipes it -> the end state in place (zeroes) AND the buffer as
  *        captured at the call, one section.
+ *   CO   the behaviour profile (kof_result.emu_profile) of a forced run: calls paired and grouped by site, the model and the
+ *        outcome said, the layer and the export, the end; CO2 2000 keys -> 1024 groups, the rest counted, LOST, the end said.
  *   C3   NONE: data copied into an allocation and the stack written, nothing run -> no child; the stack counted.
  *   C21  DECRYPT then a handover into an allocation -> UNPACK (the case moves one way).
  *   CU   DECRYPT, an allocation written then unmapped -> its bytes are not in the child (the label died).
  *   CB   DECRYPT, a write past p_filesz inside p_memsz of the segment that ends the file -> the file grows by that
  *        bss and p_filesz follows; no section added.
+ *   CB2  CB with an allocation written too -> the program headers move to a new table, and p_filesz still follows the bss.
+ *   CP   a PIE hands over into an allocation BELOW its bias -> the allocation is a segment at a free address, e_entry in it.
+ *   CQ   the same into the emulator's own mmap place, above the bias -> the segment is at its address less the bias.
  *   CS   DECRYPT, two bytes 1 MiB apart in one allocation -> two one-byte sections, not one MiB.
  *   H1   5000 allocations each written, after a layer -> 5000 one-byte sections, bounded time, nothing cut.
  *   H4   MZ+PE junk written into an allocation, no handover -> no EMBEDDED child (only a handover target can be one).
+ *   H5   the same with only 0x44 bytes written (no NT header) -> the same answer, and the layout test reads no byte past the run.
  *
+ * CB2, CP, CQ (2026-12-15): (b) the UNP-4 fix was tested on ET_EXEC with base 0 only, and never with the bss growth and an
+ * allocation in one capture, nor on a PIE (a run base that is not 0).
  * Why the old tests missed these: (a) there was no case - emu_regions.c and emu_rebuild.c (emuuni2/3, never merged)
  * pinned one rule for every run; main's emu_layers.c pinned the appended layout (EMUUNI-D2).
  * C1o, C1p, C1q, C2p (PE): (a) the PE paths of v2 were never run with an allocation, a section tail or an image over
@@ -136,8 +145,19 @@ static void elf_head(uint8_t *f, uint32_t n)
 }
 
 /* ---- the scan: every child, with its level ---- */
-struct kid { char name[96]; uint8_t *b; uint64_t n; unsigned level, broken; };
-struct got { struct kid k[8]; int n; unsigned root_broken; };
+struct kid { char name[96]; uint8_t *b; uint64_t n, entry; unsigned level, broken, fmt; };
+#define GOT_GROUPS 32
+struct got {
+	struct kid k[8]; int n; unsigned root_broken;
+	/* the root's behaviour profiles (kof_result.emu_profile): how many, the first one and its first groups; and any child's */
+	unsigned n_prof, kid_prof;
+	struct kof_emu_profile prof;
+	struct kof_emu_trace trace[64];
+	struct kof_emu_obs_group grp[GOT_GROUPS];
+	char grp_name[GOT_GROUPS][32];
+};
+
+static int grp_find(const struct got *g, uint32_t kind, const char *name);
 
 static int on_obj(const char *name, const void *b, uint64_t n, const struct kof_result *r, void *u)
 {
@@ -145,8 +165,26 @@ static int on_obj(const char *name, const void *b, uint64_t n, const struct kof_
 
 	if (!strstr(name, "//")) {
 		g->root_broken = r->broken;
+		g->n_prof = r->n_emu_profile;
+		if (r->n_emu_profile && r->emu_profile) {
+			uint32_t i;
+
+			g->prof = r->emu_profile[0];
+			for (i = 0; i < g->prof.n_group && i < GOT_GROUPS; i++) {
+				g->grp[i] = r->emu_profile[0].group[i];
+				snprintf(g->grp_name[i], sizeof g->grp_name[i], "%s", g->grp[i].name ? g->grp[i].name : "");
+				g->grp[i].name = g->grp[i].module = NULL;      /* borrowed for the callback: the copy keeps the text */
+			}
+			g->prof.group = NULL;
+			g->prof.trace = NULL;
+			if (g->prof.n_trace && g->prof.n_trace <= 64) {
+				memcpy(g->trace, r->emu_profile[0].trace, g->prof.n_trace * sizeof *g->trace);
+				g->prof.trace = g->trace;
+			}
+		}
 		return 0;
 	}
+	g->kid_prof += r->n_emu_profile;
 	if (strstr(name, ":norm") || g->n >= 8)
 		return 0;
 	snprintf(g->k[g->n].name, sizeof g->k[g->n].name, "%s", name);
@@ -156,6 +194,8 @@ static int on_obj(const char *name, const void *b, uint64_t n, const struct kof_
 	g->k[g->n].n = n;
 	g->k[g->n].level = r->level;
 	g->k[g->n].broken = r->broken;
+	g->k[g->n].fmt = r->image_fmt;
+	g->k[g->n].entry = r->image_entry_off;     /* the child's entry as the engine resolved it (KGENOME_NA: none) */
 	g->n++;
 	return 0;
 }
@@ -333,6 +373,8 @@ static void c1a_alloc(kof_engine *eng)
 		CK(count(g.k[0].b, g.k[0].n, "\x7f" "ELF", 4) == 1);
 		CK(extra(&g.k[0], 0, &ad, &off, &sz) == 1 && ad == MAPA && sz == 32 && !memcmp(g.k[0].b + off, pay, 32));
 		CK(ld64(g.k[0].b + 24) == MAPA);                                         /* entry = the target */
+		/* UNP-4: the allocation is a PT_LOAD of the child, so the entry the engine resolves is the payload's file offset */
+		CK(g.k[0].fmt == 1u /* KOF_FMT_ELF */ && g.k[0].entry == off);
 	}
 	got_free(&g);
 }
@@ -359,8 +401,13 @@ static void cd_built_string(kof_engine *eng)
 	scan(eng, f, sizeof f, &g);
 	printf("  CD built string: kids=%d\n", g.n);
 	CK(g.n == 1 && g.k[0].level == KOF_LEVEL_UNPACK);
-	if (g.n == 1)
+	if (g.n == 1) {
+		uint64_t ad = 0, off = 0, sz = 0;
+
 		CK(count(g.k[0].b, g.k[0].n, built, sizeof built - 1u) == 1);   /* the final value, once; a prefix is not a second copy */
+		/* UNP-4: the entry the engine resolves is the handover target inside the allocation's segment */
+		CK(extra(&g.k[0], 0, &ad, &off, &sz) == 2 && ad == MAPA && g.k[0].fmt == 1u && g.k[0].entry == off);   /* the code run and the string run, apart */
+	}
 	got_free(&g);
 
 	/* emu_dumps: the same run also delivers the memory it had written when the layer began, as a raw child of its own */
@@ -370,14 +417,53 @@ static void cd_built_string(kof_engine *eng)
 	printf("  CD dumps: kids=%d\n", g.n);
 	CK(g.n == 2);
 	if (g.n == 2) {
-		int i, dumps = 0;
+		int k, dumps = 0;
 
-		for (i = 0; i < g.n; i++)
-			if (strstr(g.k[i].name, "dump00")) {
+		for (k = 0; k < g.n; k++)
+			if (strstr(g.k[k].name, "dump00")) {
 				dumps++;
-				CK(count(g.k[i].b, g.k[i].n, built, sizeof built - 1u) == 1);
+				CK(count(g.k[k].b, g.k[k].n, built, sizeof built - 1u) == 1);
 			}
 		CK(dumps == 1);
+	}
+	got_free(&g);
+}
+
+/* ---- CI: two layers start in memory that did not change between them ---- */
+static void ci_same_bytes(kof_engine *eng)
+{
+	static uint8_t f[0x1100];
+	struct asm_ a = { f, CODE };
+	struct got g;
+	int i, dumps = 0;
+
+	/* the emulator tells a layer by the last writer of its PAGE, so the two layers are on two pages */
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	B(&a, 3, 0x66, 0xc7, 0x05); I32(&a, 0xff0u - (a.p + 6u)); B(&a, 2, 0xeb, 0x0e);   /* writer 1: [0xff0] = jmp 0x1000 */
+	B(&a, 2, 0xc6, 0x05); I32(&a, 0x1000u - (a.p + 5u)); B(&a, 1, 0x90);               /* writer 2: [0x1000] = nop */
+	B(&a, 1, 0xe9); I32(&a, 0xff0u - (a.p + 4u));                                       /* jmp 0xff0 */
+	memset(f + 0xff0, 0xcc, 2);
+	f[0x1000] = 0xcc;
+	a.p = 0x1001;
+	exit_(&a);
+	opt_dumps = 1;
+	scan(eng, f, sizeof f, &g);
+	opt_dumps = 0;
+	for (i = 0; i < g.n; i++)
+		dumps += strstr(g.k[i].name, ":dump") != NULL;
+	printf("  CI same bytes: kids=%d dumps=%d\n", g.n, dumps);
+	/* EMU-DUMP-IDENTITY: the layer at 0xff0 (writer 1) and the one at 0x1000 (writer 2) begin over the same written bytes; they
+	 * are two layers with two starts, so two snapshots - a snapshot is its bytes, its ranges AND where its layer began */
+	CK(dumps == 2);
+	if (dumps == 2) {
+		const struct kid *d0 = &g.k[g.n - 2], *d1 = &g.k[g.n - 1];
+
+		CK(d0->n == d1->n && !memcmp(d0->b, d1->b, (size_t)d1->n));
+		/* EMU-DUMP-ENTRY: each snapshot's entry is where ITS layer began (the jmp writer 1 wrote, the nop writer 2 wrote), not
+		 * the run's last start for both */
+		printf("    dump entries %#llx %#llx\n", (unsigned long long)d0->entry, (unsigned long long)d1->entry);
+		CK(d0->entry < d0->n && d0->b[d0->entry] == 0xeb && d1->entry < d1->n && d1->b[d1->entry] == 0x90);
 	}
 	got_free(&g);
 }
@@ -707,10 +793,17 @@ static void c2h_pe_inplace(kof_engine *eng)
 	for (i = 0; i < 16; i++)
 		code[0x100 + i] = (uint8_t)(pay[i] ^ 0x5a);
 	scan(eng, f, pe_build(f, code, sizeof code), &g);
-	printf("  C2h pe in place: kids=%d level=%u n=%llu\n", g.n, g.n ? g.k[0].level : 0u,
+	printf("  C2h pe in place: kids=%d level=%u entry=%#llx n=%llu\n", g.n, g.n ? g.k[0].level : 0u, g.n ? (unsigned long long)g.k[0].entry : 0ull,
 	       g.n ? (unsigned long long)g.k[0].n : 0ull);
 	CK(g.n == 1 && g.k[0].level == KOF_LEVEL_UNPACK && g.k[0].n == 0x600u && g.k[0].b[0] == 'M');
 	CK(g.n == 1 && g.k[0].n == 0x600u && !memcmp(g.k[0].b + 0x300, pay, sizeof pay));   /* at its file offset */
+	/* EMU-PE-INPLACE: the decoded layer began at RVA 0x1100 inside .text, an existing section: the child's entry is there (file
+	 * offset 0x300), in the header the child's parse reads and in what the engine resolved, not the parent's EP (0x1000, 0x200) */
+	CK(g.n == 1 && g.k[0].n == 0x600u && ld32(g.k[0].b + 0x58 + 16) == 0x1100u);
+	CK(g.n == 1 && g.k[0].fmt == 2u /* KOF_FMT_PE (kofmod/kofobjfmt.h, not in the host API) */ && g.k[0].entry == 0x300u);
+	/* CO (PE): the profile of a PE run too - the decoding layer, the machine's own handover stop, no call */
+	CK(g.n_prof == 1 && g.prof.ended && g.prof.stop == 2u /* KGENOME_EMU_STOP_HANDOFF */ && g.prof.calls_started == 0);
+	CK(g.n_prof == 1 && grp_find(&g, KOF_EMU_OBS_EXEC, NULL) >= 0 && g.prof.emu_case == 2u);
 	got_free(&g);
 }
 
@@ -748,6 +841,170 @@ static void c2x_export(kof_engine *eng)
 		(void)ad; (void)off; (void)sz;
 		CK(count(g.k[0].b, g.k[0].n, plain, 32) == 1);                        /* and the buffer as it left */
 	}
+	got_free(&g);
+}
+
+/* ---- CO: the behaviour profile of a forced run (design kofeng-emulator-events-v1, step 1) ---- */
+static int grp_find(const struct got *g, uint32_t kind, const char *name)
+{
+	uint32_t i;
+
+	for (i = 0; i < g->prof.n_group && i < GOT_GROUPS; i++)
+		if (g->grp[i].kind == kind && (!name || !strcmp(g->grp_name[i], name)))
+			return (int)i;
+	return -1;
+}
+
+/* An in-place write splits a previous revision. A gap or unmap must never
+ * fall through to stale evidence even if the address is subsequently reused. */
+static void co_sources(void)
+{
+	const struct kof_emu_trace rows[] = {
+		{ .seq=1, .kind=KOF_EMU_OBS_MEMORY, .subkind=KOF_EMU_OBS_MEM_ALLOC, .va=100, .span=80 },
+		{ .seq=2, .kind=KOF_EMU_OBS_MEMORY, .subkind=KOF_EMU_OBS_MEM_WRITE, .va=110, .span=30 },
+		{ .seq=3, .kind=KOF_EMU_OBS_MEMORY, .subkind=KOF_EMU_OBS_MEM_DECOMP, .va=120, .span=10 },
+		{ .seq=4, .kind=KOF_EMU_OBS_MEMORY, .subkind=KOF_EMU_OBS_MEM_FREE, .va=100, .span=80 },
+		{ .seq=5, .kind=KOF_EMU_OBS_MEMORY, .subkind=KOF_EMU_OBS_MEM_ALLOC, .va=100, .span=80 }
+	};
+	const struct kof_emu_profile p = { .trace=rows, .n_trace=5, .first_missing_seq=6 };
+	uint64_t n = 30;
+
+	CK(kof_emu_source_before(&p, 3, 110, &n) == rows+1 && n == 30);
+	CK(kof_emu_source_before(&p, 4, 110, &n) == rows+1 && n == 10);
+	n = 20;
+	CK(kof_emu_source_before(&p, 4, 120, &n) == rows+2 && n == 10);
+	CK(kof_emu_source_before(&p, 4, 130, &n) == rows+1 && n == 10);
+	CK(!kof_emu_source_before(&p, 5, 120, &n));
+	CK(kof_emu_source_before(&p, 6, 120, &n) == rows+4);
+	CK(!kof_emu_source_before(&p, 7, 120, &n));
+	CK(!kof_emu_source_before(&p, 4, UINT64_MAX, &n));
+}
+
+static void co_profile(kof_engine *eng)
+{
+	static uint8_t f[0x400];
+	struct asm_ a = { f, CODE };
+	uint32_t l, L, site = 0;
+	struct got g;
+	int w, u, m, x, io, lay;
+
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	l = layer(&a, 0x2d);
+	B(&a, 2, 0x41, 0xbc); I32(&a, 3);                              /* mov r12d,3 */
+	L = a.p;
+	B(&a, 1, 0xbf); I32(&a, 1); lea_rsi(&a, 0x300); B(&a, 1, 0xba); I32(&a, 4); B(&a, 1, 0xb8); I32(&a, 1);
+	site = a.p;
+	B(&a, 2, 0x0f, 0x05);                                          /* write(1, msg, 4): three times from ONE site */
+	B(&a, 3, 0x41, 0xff, 0xcc);
+	B(&a, 2, 0x0f, 0x85); I32(&a, L - (a.p + 4u));
+	B(&a, 1, 0xb8); I32(&a, 999); B(&a, 2, 0x0f, 0x05);           /* a number nothing answers */
+	mmap_fixed(&a, MAPA, 0x1000);
+	B(&a, 1, 0xbf); I32(&a, 3); lea_rsi(&a, 0x300); B(&a, 1, 0xba); I32(&a, 4); B(&a, 1, 0xb8); I32(&a, 1);
+	B(&a, 2, 0x0f, 0x05);                                          /* write(3, msg, 4): a buffer handed out */
+	exit_(&a);
+	layer_close(&a, l, 0x2d);
+	memcpy(f + 0x300, "KOF!", 4);
+	scan(eng, f, sizeof f, &g);
+	w = grp_find(&g, KOF_EMU_OBS_CALL, "write");
+	u = -1;
+	for (x = 0; x < (int)g.prof.n_group && x < GOT_GROUPS; x++)
+		if (g.grp[x].kind == KOF_EMU_OBS_CALL && g.grp[x].id == 999)
+			u = x;
+	m = grp_find(&g, KOF_EMU_OBS_CALL, "mmap");
+	x = grp_find(&g, KOF_EMU_OBS_CALL, "exit");
+	io = grp_find(&g, KOF_EMU_OBS_IO, NULL);
+	/* The first EXEC is entry into the image. The later layer must retain its own identity. */
+	lay = -1;
+	for (int i = 0; i < (int)g.prof.n_group && i < GOT_GROUPS; i++)
+		if (g.grp[i].kind == KOF_EMU_OBS_EXEC && g.grp[i].subkind == KOF_EMU_OBS_EXEC_LAYER)
+			lay = i;
+	printf("  CO profile: profiles=%u groups=%u events=%llu calls=%llu/%llu repeats=%llu case=%u stop=%u ended=%u\n", g.n_prof,
+	       g.prof.n_group, (unsigned long long)g.prof.events_seen, (unsigned long long)g.prof.calls_completed,
+	       (unsigned long long)g.prof.calls_started, (unsigned long long)g.prof.repeats, g.prof.emu_case, g.prof.stop, g.prof.ended);
+	CK(g.n_prof == 1 && g.kid_prof == 0);                      /* the emulated object's, not its child's */
+	CK(g.prof.size == sizeof g.prof && g.prof.run == 1 && g.prof.ended && g.prof.stop == 1u /* KGENOME_EMU_STOP_EXIT */);
+	CK(g.prof.emu_case == 2u /* decrypt: a layer ran in place */ && !g.prof.overflow);
+	/* write x3 + write(3) + 999 + mmap + exit = 7 calls, all paired */
+	CK(g.prof.calls_started == 7 && g.prof.calls_completed == 7 && g.prof.calls_incomplete == 0 && g.prof.unmodelled == 1);
+	CK(w >= 0 && g.grp[w].abi == KOF_EMU_ABI_LINUX && g.grp[w].id == 1 && g.grp[w].model == KOF_EMU_MODELLED);
+	CK(w >= 0 && g.grp[w].count == 3 && g.grp[w].n_success == 3 && g.grp[w].pc == BASE + site && g.grp[w].arg[0] == 1);
+	CK(w >= 0 && g.grp[w].arg[2] == 4 && g.grp[w].ret_first == 4 && g.grp[w].cap != 0);
+	CK(w >= 0 && g.grp[w].first_seq < g.grp[w].last_seq && g.grp[w].first_insn < g.grp[w].last_insn);
+	CK(u >= 0 && g.grp[u].model == KOF_EMU_UNMODELLED && g.grp[u].n_failed == 1 && g.grp[u].count == 1);
+	CK(m >= 0 && g.grp[m].arg[0] == MAPA && g.grp[m].n_success == 1);
+	CK(x >= 0 && g.grp[x].stopped && g.grp[x].stop == 1u && g.grp[x].n_noret == 1);
+	CK(io >= 0 && g.grp[io].subkind == KOF_EMU_OBS_IO_EXPORT && g.grp[io].len == 4 && g.grp[io].from_written);
+	CK(lay >= 0 && g.grp[lay].subkind == KOF_EMU_OBS_EXEC_LAYER && g.grp[lay].from_label == 1 && g.grp[lay].to_label == 1);
+	/* every record counted once: ENTER and LEAVE of each call, each execution and export event, the end */
+	{
+		uint64_t other = 0;
+		uint32_t i;
+
+		for (i = 0; i < g.prof.n_group && i < GOT_GROUPS; i++)
+			if (g.grp[i].kind != KOF_EMU_OBS_CALL)
+				other += g.grp[i].count;
+		CK(g.prof.n_group <= GOT_GROUPS && g.prof.events_seen == 2u * g.prof.calls_started + other + 1u);
+	}
+	CK(g.prof.source[KOF_EMU_OBS_CALL] == KOF_EMU_SRC_ON && g.prof.source[KOF_EMU_OBS_EXEC] == KOF_EMU_SRC_ON &&
+	   g.prof.source[KOF_EMU_OBS_RUN_END] == KOF_EMU_SRC_ON && g.prof.source[KOF_EMU_OBS_MEMORY] == KOF_EMU_SRC_ON &&
+	   g.prof.source[KOF_EMU_OBS_EXCEPTION] == KOF_EMU_SRC_ON);
+	{
+		int alloc = -1;
+		const int first = grp_find(&g, KOF_EMU_OBS_EXEC, NULL);
+
+		CK(first >= 0 && g.grp[first].subkind == KOF_EMU_OBS_EXEC_ENTER && g.grp[first].pc == BASE + CODE);
+		for (uint32_t i = 0; i < g.prof.n_group && i < GOT_GROUPS; i++)
+			if (g.grp[i].kind == KOF_EMU_OBS_MEMORY && g.grp[i].subkind == KOF_EMU_OBS_MEM_ALLOC)
+				alloc = (int)i;
+		CK(alloc >= 0 && g.grp[alloc].subkind == KOF_EMU_OBS_MEM_ALLOC && g.grp[alloc].va == MAPA);
+	}
+	CK(g.prof.bytes > 0);
+	CK(g.prof.trace && g.prof.n_trace + 1u == g.prof.events_seen && !g.prof.first_missing_seq);
+	if (g.prof.trace && lay >= 0) {
+		const struct kof_emu_obs_group *layer_group = &g.grp[lay];
+		uint64_t n = 1;
+		const struct kof_emu_trace *src = kof_emu_source_before(&g.prof, layer_group->first_seq, layer_group->pc, &n);
+
+		CK(src && src->subkind == KOF_EMU_OBS_MEM_WRITE && src->pc == layer_group->src);
+		if (io >= 0) {
+			const uint64_t seq = g.grp[io].first_seq;
+
+			CK(seq > 1 && seq < g.prof.n_trace);
+			if (seq > 1 && seq < g.prof.n_trace) {
+				const struct kof_emu_trace *in = &g.trace[seq - 2], *out = &g.trace[seq];
+
+				CK(g.grp[io].in_call && in->call_id == g.grp[io].in_call && in->call_id == out->call_id);
+				CK(in->phase == KOF_EMU_CALL_ENTER && out->phase == KOF_EMU_CALL_LEAVE);
+				CK(in->arg[0] == 3 && in->arg[1] == g.grp[io].buf && in->arg[2] == g.grp[io].len);
+			}
+		}
+	}
+	got_free(&g);
+
+	/* CO2: 2000 calls from one site with 2000 numbers: 2000 keys, the bound is 1024 groups - the rest are COUNTED as dropped,
+	 * the source says LOST, the profile says overflow, and the end is still said (it is never a group) */
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	a.p = CODE;
+	B(&a, 2, 0x41, 0xbc); I32(&a, 2000);                           /* mov r12d,2000 */
+	B(&a, 2, 0x41, 0xbd); I32(&a, 1000);                           /* mov r13d,1000 */
+	L = a.p;
+	B(&a, 3, 0x44, 0x89, 0xe8);                                    /* mov eax,r13d */
+	B(&a, 2, 0x0f, 0x05);
+	B(&a, 3, 0x41, 0xff, 0xc5);                                    /* inc r13d */
+	B(&a, 3, 0x41, 0xff, 0xcc);
+	B(&a, 2, 0x0f, 0x85); I32(&a, L - (a.p + 4u));
+	exit_(&a);
+	scan(eng, f, sizeof f, &g);
+	printf("  CO2 2000 keys: groups=%u dropped=%llu overflow=%u calls=%llu ended=%u\n", g.prof.n_group,
+	       (unsigned long long)g.prof.dropped[KOF_EMU_OBS_CALL], g.prof.overflow, (unsigned long long)g.prof.calls_completed,
+	       g.prof.ended);
+	CK(g.n_prof == 1 && g.prof.n_group == KOF_EMU_PROF_GROUPS && g.prof.overflow);
+	CK(g.prof.n_trace == KOF_EMU_TRACE_MAX && g.prof.first_missing_seq == KOF_EMU_TRACE_MAX + 1u);
+	CK(g.prof.calls_completed == 2001 && g.prof.calls_incomplete == 0 && g.prof.unmodelled == 2000);
+	CK(g.prof.dropped[KOF_EMU_OBS_CALL] == 2001u - (KOF_EMU_PROF_GROUPS - 1u)); /* initial EXEC takes one slot */
+	CK(g.prof.source[KOF_EMU_OBS_CALL] == KOF_EMU_SRC_LOST && g.prof.ended && g.prof.stop == 1u);
 	got_free(&g);
 }
 
@@ -845,6 +1102,123 @@ static void cb_bss(kof_engine *eng)
 	got_free(&g);
 }
 
+/* The PT_LOAD of the table e_phoff names that covers `va` (ELF64): its index, or -1; its file offset, size and address. */
+static int ph_load_at(const struct kid *k, uint64_t va, uint64_t *off, uint64_t *fsz, uint64_t *vaddr)
+{
+	uint64_t phoff;
+	uint16_t phn, i;
+
+	if (!k->b || k->n < 64)
+		return -1;
+	phoff = ld64(k->b + 32);
+	phn = ld16(k->b + 56);
+	for (i = 0; i < phn && phoff + 56u * (i + 1u) <= k->n; i++) {
+		const uint8_t *ph = k->b + phoff + 56u * i;
+
+		if (ld32(ph) == 1 && va >= ld64(ph + 16) && va < ld64(ph + 16) + ld64(ph + 40)) {
+			*off = ld64(ph + 8);
+			*fsz = ld64(ph + 32);
+			*vaddr = ld64(ph + 16);
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* ---- CB2: the bss of the segment that ends the file is written AND an allocation is: the program headers move to a new table ---- */
+static void cb2_bss_alloc(kof_engine *eng)
+{
+	static uint8_t f[0x400];
+	struct asm_ a = { f, CODE };
+	uint64_t off = 0, fsz = 0, va = 0;
+	uint32_t l;
+	struct got g;
+
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	put64(f + 104, sizeof f + 0x100u);                              /* p_memsz: 0x100 of bss */
+	l = layer(&a, 0x33);
+	mov_rax(&a, BASE + sizeof f + 0x10u);
+	B(&a, 2, 0x48, 0xc7); B(&a, 1, 0x00); I32(&a, 0x42424242);    /* mov qword [rax], 0x42424242 */
+	mmap_fixed(&a, MAPA, 0x1000);
+	copy_to(&a, 0x300, MAPA, 16);
+	exit_(&a);
+	layer_close(&a, l, 0x33);
+	memcpy(f + 0x300, marker, 16);
+	scan(eng, f, sizeof f, &g);
+	printf("  CB2 bss+alloc: kids=%d n=%llu\n", g.n, g.n ? (unsigned long long)g.k[0].n : 0ull);
+	CK(g.n == 1 && extra(&g.k[0], 0, NULL, NULL, NULL) == 1);
+	/* the segment the bss was written in, as the table the header names says it: p_filesz grew over the written bss */
+	CK(g.n == 1 && ph_load_at(&g.k[0], BASE + sizeof f + 0x10u, &off, &fsz, &va) == 0 && fsz == sizeof f + 0x18u);
+	CK(g.n == 1 && g.k[0].n >= sizeof f + 0x18u && ld32(g.k[0].b + sizeof f + 0x10u) == 0x42424242u);
+	/* and the allocation is a segment of its own */
+	CK(g.n == 1 && ph_load_at(&g.k[0], MAPA, &off, &fsz, &va) > 0 && off + 16u <= g.k[0].n && !memcmp(g.k[0].b + off, marker, 16));
+	got_free(&g);
+}
+
+/* ---- CP, CQ: a PIE (ET_DYN at 0, run at a bias) hands over into an allocation below the bias (CP) and above it (CQ) ---- */
+static void pie_head(uint8_t *f, uint32_t n)
+{
+	elf_head(f, n);
+	put16(f + 16, 3);                                               /* ET_DYN */
+	put64(f + 24, CODE);
+	put64(f + 80, 0);
+	put64(f + 88, 0);
+}
+
+static void pie_check(const char *what, struct got *g, const uint8_t *pay, uint32_t pn)
+{
+	uint64_t ent, off = 0, fsz = 0, va = 0, ad = 0, soff = 0, sz = 0;
+
+	CK(g->n == 1 && g->k[0].level == KOF_LEVEL_UNPACK);
+	if (g->n != 1 || g->k[0].n < 64)
+		return;
+	ent = ld64(g->k[0].b + 24);
+	printf("    %s: e_entry=%#llx entry=%#llx\n", what, (unsigned long long)ent, (unsigned long long)g->k[0].entry);
+	/* e_entry lies in a PT_LOAD whose bytes at that place are the payload, and the engine resolves the entry there */
+	CK(ph_load_at(&g->k[0], ent, &off, &fsz, &va) > 0 && ent - va < fsz && off + (ent - va) + pn <= g->k[0].n &&
+	   !memcmp(g->k[0].b + off + (ent - va), pay, pn));
+	CK(g->k[0].fmt == 1u && g->k[0].entry == off + (ent - va));
+	/* the allocation's section names the address its segment does (EMU-ELF-SHADDR) */
+	CK(extra(&g->k[0], 0, &ad, &soff, &sz) >= 1 && soff == off && ad == va);
+}
+
+static void cp_pie(kof_engine *eng)
+{
+	static uint8_t f[0x400];
+	static const uint8_t pay[9] = { 0xb8, 0x3c, 0, 0, 0, 0x31, 0xff, 0x0f, 0x05 };
+	struct asm_ a = { f, CODE };
+	struct got g;
+
+	memset(f, 0, sizeof f);
+	pie_head(f, sizeof f);
+	mmap_fixed(&a, MAPA, 0x1000);                                   /* below the bias */
+	copy_to(&a, 0x300, MAPA, 9);
+	mov_rax(&a, MAPA);
+	B(&a, 2, 0xff, 0xe0);
+	memcpy(f + 0x300, pay, 9);
+	scan(eng, f, sizeof f, &g);
+	printf("  CP pie below the bias: kids=%d\n", g.n);
+	pie_check("CP", &g, pay, 9);
+	got_free(&g);
+
+	memset(f, 0, sizeof f);
+	pie_head(f, sizeof f);
+	a.p = CODE;
+	mov_rdi(&a, 0); mov_esi(&a, 0x1000); B(&a, 1, 0xba); I32(&a, 3); B(&a, 2, 0x41, 0xba); I32(&a, 0x22);
+	B(&a, 7, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff); B(&a, 3, 0x45, 0x31, 0xc9); B(&a, 1, 0xb8); I32(&a, 9);
+	B(&a, 2, 0x0f, 0x05);                                           /* mmap(0, ...): the emulator's own place, above the bias */
+	B(&a, 3, 0x48, 0x89, 0xc7);                                     /* mov rdi, rax */
+	B(&a, 3, 0x48, 0x89, 0xc3);                                     /* mov rbx, rax */
+	lea_rsi(&a, 0x300); mov_ecx(&a, 9); B(&a, 2, 0xf3, 0xa4);
+	B(&a, 2, 0xff, 0xe3);                                           /* jmp rbx */
+	memcpy(f + 0x300, pay, 9);
+	scan(eng, f, sizeof f, &g);
+	printf("  CQ pie above the bias: kids=%d\n", g.n);
+	pie_check("CQ", &g, pay, 9);
+	got_free(&g);
+}
+
 /* ---- CS: two bytes 1 MiB apart ---- */
 static void cs_sparse(kof_engine *eng)
 {
@@ -893,7 +1267,11 @@ static void h_hostile(kof_engine *eng)
 	scan(eng, f, sizeof f, &g);
 	printf("  H1 5000: kids=%d extras=%d %.3f s copied=%llu/%llu\n", g.n, g.n ? extra(&g.k[0], 0, NULL, NULL, NULL) : -1,
 	       secs, (unsigned long long)st.emu_rebuild_copied, (unsigned long long)st.emu_rebuild_bytes);
-	CK(g.n == 1 && extra(&g.k[0], 0, NULL, NULL, NULL) == 5000 && secs < 30.0 && g.root_broken == 0);
+	CK(g.n == 1 && extra(&g.k[0], 0, NULL, NULL, NULL) == 5000 && secs < 30.0);
+	/* UNP-4: every run is a section; the parser reads 256 program headers (KGENOME_ELF_MAX_SEGMENTS), so the parent's one and 255
+	 * runs are PT_LOADs and the 4745 runs past them keep their bytes and their section with no segment - and the object SAYS so */
+	CK(g.n == 1 && g.k[0].n > 64 && ld16(g.k[0].b + 0x38) == 256u);
+	CK((g.root_broken & KOF_BROKEN_LIMIT) && st.limit_hits > 0);
 	got_free(&g);
 
 	memset(f, 0, sizeof f);
@@ -915,6 +1293,29 @@ static void h_hostile(kof_engine *eng)
 		CK(emb == 0 && g.n == 1);
 	}
 	got_free(&g);
+
+	/* H5 (EMU-PE-HEADER): the run holds the DOS header and the PE signature and stops there (0x44 bytes): the NT header and the
+	 * section table are not in it. The layout decision (rb_pe_in_memory) must read only what the run holds - under valgrind no
+	 * "uninitialised value" in it - and answers as H4 does. */
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	a.p = CODE;
+	l = layer(&a, 0x66);
+	mmap_fixed(&a, MAPA, 0x1000);
+	copy_to(&a, 0x300, MAPA, 0x44);
+	exit_(&a);
+	layer_close(&a, l, 0x66);
+	f[0x300] = 'M'; f[0x301] = 'Z'; put32(f + 0x33c, 0x40); memcpy(f + 0x340, "PE\0\0", 4);
+	scan(eng, f, sizeof f, &g);
+	{
+		int i, emb = 0;
+
+		for (i = 0; i < g.n; i++)
+			emb += g.k[i].level == KOF_LEVEL_EMBEDDED;
+		printf("  H5 short header: kids=%d embedded=%d\n", g.n, emb);
+		CK(emb == 0 && g.n == 1);
+	}
+	got_free(&g);
 }
 
 int main(int argc, char **argv)
@@ -929,6 +1330,7 @@ int main(int argc, char **argv)
 	c2_layers(eng);
 	c1a_alloc(eng);
 	cd_built_string(eng);
+	ci_same_bytes(eng);
 	c1b_image(eng);
 	c1c_pe(eng);
 	c1o_pe_over_cap(eng);
@@ -937,10 +1339,14 @@ int main(int argc, char **argv)
 	c2h_pe_inplace(eng);
 	c2p_pe_places(eng);
 	c2x_export(eng);
+	co_sources();
+	co_profile(eng);
 	c3_none(eng);
 	c21_move(eng);
 	cu_unmap(eng);
 	cb_bss(eng);
+	cb2_bss_alloc(eng);
+	cp_pie(eng);
 	cs_sparse(eng);
 	h_hostile(eng);
 	keng_close(eng);

@@ -11,7 +11,8 @@
  *          CODE where the PARENT had it (the header is the parent's), not where the view declares it.
  *   UNP-2  a call into a written stub that RETURNS is a HANDOFF: the forced run stops there, never at the later handover
  *          into the program built in memory.
- *   UNP-4  that capture is the parent plus the stub's bytes as a SECTION, with e_entry in it and no PT_LOAD over it.
+ *   UNP-4  (fixed 2026-12-15, the row asserts the right behaviour) that capture is the parent plus the stub's bytes as a
+ *          SECTION and a PT_LOAD, with e_entry in both.
  *   UNP-3  the button's mode (KOF_EMU_ONLY) skips a static unpack module that opens the object under AUTO.
  *   UNP-5  (also LGE-2) the static child and the emulator child are both root//0, and the by-name lookup in the root's
  *          explain run (view_explain's kdet_run_find) answers with the STATIC child for the emulator one.
@@ -251,7 +252,7 @@ static void unp2_unp4(kof_engine *eng)
 		ent = ld64(k->b + 24);
 	/* KNOWN DEFECT UNP-2 (2026-11-29, M): this row pins it, green until fixed. */
 	CK(ent == MAPA);
-	/* UNP-4: e_entry lies in a SECTION and in no PT_LOAD. Right: a segment covers the entry (or the entry is not moved). */
+	/* UNP-4 (fixed 2026-12-15): e_entry lies in a section AND in the PT_LOAD the capture added for that allocation run. */
 	if (k && k->n > 64) {
 		phoff = ld64(k->b + 32);
 		shoff = ld64(k->b + 40);
@@ -270,8 +271,7 @@ static void unp2_unp4(kof_engine *eng)
 				in_sec = 1;
 		}
 	}
-	/* KNOWN DEFECT UNP-4 (2026-11-29, M): this row pins it, green until fixed. */
-	CK(!in_load && in_sec);
+	CK(in_load && in_sec);
 	got_free(&g);
 }
 

@@ -55,6 +55,10 @@ static int elf_aux_pages(struct kgenome_emu *e, uint64_t top, unsigned bits, uin
 	return 1;
 }
 
+/* KNOWN DEFECT EMU-STACK-ROOM (2026-12-15, M) [sev M]: an i386 guest starts with about 0x80 bytes of stack above esp (empty envp, one argv string, top 0xfffff000).
+ * Trigger: code that addresses up from its entry esp, as a real process may (msfvenom x86/opt_sub: esp += 0x289, then push; x86/unicode_upper reads esp+0x14a).
+ * Effect: fault `write at 0xfffff205` / `read at 0xfffff0ca` above the top, the decoder never runs. Reproducer: /mnt/games/normtest/msfenc/msfprobe
+ * s/x86_opt_sub s/x86_unicode_upper. Fix: lay out a kernel-sized block above sp (env strings, AT_PLATFORM, AT_EXECFN, a few KB) under the same top. */
 static int build_stack(struct kgenome_emu *e, uint64_t entry, uint64_t phdr_va,
 		       uint64_t phent, uint64_t phnum, uint64_t base,
 		       unsigned bits)
@@ -318,11 +322,16 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 		return NULL;
 	}
 
-	if (rep) {
+	{
 		uint64_t top = cfg.bits == 32 ? KGENOME_EMU_UNP_STACK_TOP_32 : KGENOME_EMU_UNP_STACK_TOP;
 
-		rep->stack_hi = top;
-		rep->stack_lo = top - (uint64_t)KGENOME_EMU_UNP_STACK_PAGES * KGENOME_EMU_PAGE;
+		/* the machine knows its stack as the PE route's does (kgenome_emu_set_stack_range): the hop and snapshot tests leave it
+		 * out, and the observer says STACK of code that runs there */
+		kgenome_emu_set_stack_range(e, top - (uint64_t)KGENOME_EMU_UNP_STACK_PAGES * KGENOME_EMU_PAGE, top);
+		if (rep) {
+			rep->stack_hi = top;
+			rep->stack_lo = top - (uint64_t)KGENOME_EMU_UNP_STACK_PAGES * KGENOME_EMU_PAGE;
+		}
 	}
 	if (!build_stack(e, entry, phdr_va ? phdr_va : m.base_lo,
 			 info->phentsize, info->phnum, m.base_lo, cfg.bits)) {

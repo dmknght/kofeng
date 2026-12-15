@@ -584,7 +584,12 @@ static void st_publish(struct kof_pipeline *p)
 		out->image_len = kof_view_ops_of(p->ctx.format)->supplied;
 		out->image_fmt = p->ctx.format;
 		out->image_entry_off = p->ctx.entry_off;
+	} else if (kof_src_fmt_of(sc->cur.src) == KOF_FMT_DECLARED_RAW) {
+		out->image_entry_off = p->ctx.entry_off;        /* a declared raw child (a layer snapshot): its entry, with no image */
 	}
+	/* What each forced emulated run of this object did (objctx_emu_obs.c), borrowed for the callback. */
+	out->emu_profile = sc->obj.emu.n_prof ? sc->obj.emu.prof : NULL;
+	out->n_emu_profile = sc->obj.emu.n_prof;
 	/*
 	 * WHO OPENED IT, AS ONE FACT (PIPE-22 and PN-1, fixed 2026-12-06; owner: "pack được xác định bằng packer"; "cái giải mã mà ra region thì
 	 * engine phải có cơ chế báo update region, thông tin region được overwrite"). A decode that yields regions reports them through ONE

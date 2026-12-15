@@ -1,0 +1,910 @@
+/*
+ * emu_obs.c - THE READ-ONLY OBSERVER OF A RUN (phenotype/emu_obs.h), against the lib alone.
+ *
+ * What is checked: every call is one ENTER and one LEAVE with the same call_id and nothing between them that is not
+ * the call's own; seq counts every record in order; the interface, the name, the arguments, nucleo's word and the
+ * model are what the dispatch did (a modelled API, a listed export with a fixed answer, a stub, a Linux call answered,
+ * one refused, one that ends the run, a Windows guest's direct syscall); a forced run's event is observed BEFORE the
+ * event callback answers, so the event a callback stops the run at is in the record; the end of a run is said with
+ * and without events; an observer of the wrong size is refused; and a run observed and a run not observed end in the
+ * same state.
+ *
+ * SIMULATED bytes only: code written here.
+ */
+#include <kgenome.h>
+#include <phenotype/emu.h>
+#include <phenotype/emu_run_private.h>   /* struct kgenome_emu (win_k32_base), kgenome_emu_lay_run_end */
+#include <celllysis/nucleo.h>
+#include "hk.h"
+
+#define CODE  0x400000ull
+#define DATA  0x600000ull
+#define STACK 0x7ff00000ull
+
+#define LOGN 128
+struct rec {
+	char who;                               /* 'o' observer, 'e' event callback */
+	struct kgenome_emu_obs_ev ev;           /* ev.text points at `text` below: the record's own is valid in the callback only */
+	uint32_t ev_kind;
+	char text[48];
+};
+struct log {
+	struct rec r[LOGN];
+	unsigned n, over;
+	uint32_t answer_layer;                  /* what the event callback answers a LAYER */
+};
+
+static void obs_fn(void *user, const struct kgenome_emu_obs_ev *ev)
+{
+	struct log *L = user;
+
+	if (L->n >= LOGN) {
+		L->over++;
+		return;
+	}
+	L->r[L->n].who = 'o';
+	L->r[L->n].ev = *ev;
+	if (ev->text) {
+		snprintf(L->r[L->n].text, sizeof L->r[L->n].text, "%s", ev->text);
+		L->r[L->n].ev.text = L->r[L->n].text;
+	}
+	L->n++;
+}
+
+static uint32_t ev_fn(void *user, struct kgenome_emu *e, const struct kgenome_emu_event_info *ev)
+{
+	struct log *L = user;
+
+	(void)e;
+	if (L->n < LOGN) {
+		L->r[L->n].who = 'e';
+		L->r[L->n].ev_kind = ev->kind;
+		L->n++;
+	}
+	return ev->kind == KGENOME_EMU_EV_EXEC_WRITTEN_SAME_REGION ? L->answer_layer : KGENOME_EMU_ACT_CONTINUE;
+}
+
+static struct kgenome_emu *mk(unsigned bits, const uint8_t *code, unsigned n, unsigned code_perm)
+{
+	struct kgenome_emu_cfg cfg;
+	struct kgenome_emu *e;
+
+	memset(&cfg, 0, sizeof cfg);
+	cfg.bits = bits;
+	cfg.max_insn = 100000;
+	e = kgenome_emu_new(&cfg);
+	if (!e)
+		return NULL;
+	kgenome_emu_map(e, CODE, code, n, 0x1000, code_perm);
+	kgenome_emu_map(e, DATA, NULL, 0, 0x1000, KGENOME_EMU_R | KGENOME_EMU_W);
+	kgenome_emu_map(e, STACK, NULL, 0, 0x10000, KGENOME_EMU_R | KGENOME_EMU_W);
+	kgenome_emu_set_reg(e, KGENOME_EMU_RSP, STACK + 0x8000u);
+	kgenome_emu_set_rip(e, CODE);
+	return e;
+}
+
+static void observe(struct kgenome_emu *e, struct log *L)
+{
+	struct kgenome_emu_observer o;
+
+	memset(&o, 0, sizeof o);
+	o.size = sizeof o;
+	o.fn = obs_fn;
+	o.user = L;
+	kgenome_emu_set_observer(e, &o);
+}
+
+/* The calls of the record, checked as pairs: ENTER then its LEAVE, same id, ids 1.., seq 1.. with no gap. */
+static unsigned pairs(const struct log *L, const struct kgenome_emu_obs_ev **leave, unsigned max)
+{
+	unsigned i, n = 0;
+	uint64_t seq = 0;
+
+	for (i = 0; i < L->n; i++) {
+		if (L->r[i].who != 'o')
+			continue;
+		CK(L->r[i].ev.seq == ++seq);
+		CK(L->r[i].ev.size == sizeof(struct kgenome_emu_obs_ev));
+		if (L->r[i].ev.kind != KGENOME_EMU_OBS_CALL)
+			continue;
+		if (L->r[i].ev.phase == KGENOME_EMU_OBS_ENTER) {
+			CK(i + 1 < L->n && L->r[i + 1].who == 'o' && L->r[i + 1].ev.kind == KGENOME_EMU_OBS_CALL &&
+			   L->r[i + 1].ev.phase == KGENOME_EMU_OBS_LEAVE && L->r[i + 1].ev.call_id == L->r[i].ev.call_id);
+			CK(L->r[i].ev.call_id == n + 1);
+			if (i + 1 < L->n && n < max)
+				leave[n] = &L->r[i + 1].ev;
+			n++;
+		}
+	}
+	return n;
+}
+
+/* 1. Linux: a call answered, one refused, one that ends the run. */
+static void linux_calls(void)
+{
+	static const uint8_t code[] = {
+		0xb8, 0x01, 0, 0, 0,            /* 0x00 mov eax, 1 (write)        */
+		0xbf, 0x01, 0, 0, 0,            /* 0x05 mov edi, 1                */
+		0xbe, 0x00, 0, 0x60, 0,         /* 0x0a mov esi, DATA             */
+		0xba, 0x03, 0, 0, 0,            /* 0x0f mov edx, 3                */
+		0x0f, 0x05,                     /* 0x14 syscall                   */
+		0xb8, 0xe7, 0x03, 0, 0,         /* 0x16 mov eax, 999 (no such)    */
+		0x0f, 0x05,                     /* 0x1b syscall                   */
+		0xb8, 0xe7, 0, 0, 0,            /* 0x1d mov eax, 231 (exit_group) */
+		0x31, 0xff,                     /* 0x22 xor edi, edi              */
+		0x0f, 0x05,                     /* 0x24 syscall                   */
+		0xf4
+	};
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[4] = { 0 };
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X), *b;
+	enum kgenome_emu_stop st, st_b;
+	uint8_t fl = 0;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	st = kgenome_emu_run(e);
+	CK(st == KGENOME_EMU_STOP_EXIT);
+	CK(pairs(&L, lv, 4) == 3 && L.n == 7 && !L.over);
+	/* the run's first fetch: control is in a region, and nothing branched there */
+	CK(L.r[0].ev.kind == KGENOME_EMU_OBS_EXEC && L.r[0].ev.subkind == KGENOME_EMU_OBS_EXEC_ENTER && L.r[0].ev.pc == CODE &&
+	   L.r[0].ev.src == 0 && (L.r[0].ev.flags & KGENOME_EMU_OBS_X_WHERE) == KGENOME_EMU_OBS_X_OTHER &&
+	   !(L.r[0].ev.flags & KGENOME_EMU_OBS_X_BYTES_KNOWN));
+	if (lv[0] && lv[1] && lv[2]) {
+		CK(lv[0]->abi == KGENOME_EMU_OBS_ABI_LINUX && lv[0]->id == 1 && lv[0]->bits == 64);
+		CK(lv[0]->name && !strcmp(lv[0]->name, "write"));
+		CK(lv[0]->pc == CODE + 0x14 && lv[0]->arg[0] == 1 && lv[0]->arg[1] == DATA && lv[0]->arg[2] == 3);
+		CK(lv[0]->n_arg == 6 && lv[0]->arg_count_known);
+		CK(lv[0]->cap == kgenome_nucleo_cap_of_syscall(64, 1, lv[0]->arg, &fl) && lv[0]->cap != 0);
+		CK(lv[0]->model == KGENOME_EMU_OBS_MODELLED && lv[0]->ret == 3 && lv[0]->outcome == KGENOME_EMU_OBS_SUCCESS);
+		CK(!lv[0]->stopped);
+		CK(lv[1]->id == 999 && lv[1]->model == KGENOME_EMU_OBS_UNMODELLED);
+		CK(lv[1]->ret == (uint64_t)-38 && lv[1]->outcome == KGENOME_EMU_OBS_FAILED);
+		CK(lv[2]->id == 231 && lv[2]->stopped && lv[2]->stop == KGENOME_EMU_STOP_EXIT);
+		CK(lv[2]->outcome == KGENOME_EMU_OBS_NO_RETURN);
+	}
+	/* the run end with no events is said once */
+	kgenome_emu_lay_run_end(e, st);
+	CK(L.n == 8 && L.r[7].ev.kind == KGENOME_EMU_OBS_RUN_END && L.r[7].ev.stopped && L.r[7].ev.stop == KGENOME_EMU_STOP_EXIT);
+	CK(L.r[7].ev.seq == 8);
+
+	/* observed and not observed end in the same state */
+	b = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(b != NULL);
+	if (b) {
+		st_b = kgenome_emu_run(b);
+		CK(st_b == st && kgenome_emu_get_rip(b) == kgenome_emu_get_rip(e));
+		CK(kgenome_emu_get_reg(b, KGENOME_EMU_RAX) == kgenome_emu_get_reg(e, KGENOME_EMU_RAX));
+		CK(kgenome_emu_insn_count(b) == kgenome_emu_insn_count(e));
+		kgenome_emu_free(b);
+	}
+	kgenome_emu_free(e);
+}
+
+/* 2. An observer of the wrong size is refused; NULL turns one off; setting again restarts the counters. */
+static void refusals(void)
+{
+	static const uint8_t code[] = { 0xb8, 0xe7, 0x03, 0, 0, 0x0f, 0x05, 0xf4 };
+	static struct log L;
+	struct kgenome_emu_observer o;
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	memset(&o, 0, sizeof o);
+	o.size = sizeof o - 1u;
+	o.fn = obs_fn;
+	o.user = &L;
+	kgenome_emu_set_observer(e, &o);
+	(void)kgenome_emu_run(e);
+	CK(L.n == 0);
+	kgenome_emu_set_observer(NULL, &o);     /* not a crash */
+	kgenome_emu_free(e);
+
+	e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	if (!e)
+		return;
+	observe(e, &L);
+	kgenome_emu_set_observer(e, NULL);
+	(void)kgenome_emu_run(e);
+	CK(L.n == 0);
+	kgenome_emu_free(e);
+
+	CK(kgenome_emu_obs_supported(KGENOME_EMU_OBS_CALL) && kgenome_emu_obs_supported(KGENOME_EMU_OBS_EXEC) &&
+	   kgenome_emu_obs_supported(KGENOME_EMU_OBS_IO) && kgenome_emu_obs_supported(KGENOME_EMU_OBS_RUN_END));
+	CK(kgenome_emu_obs_supported(KGENOME_EMU_OBS_MEMORY) && kgenome_emu_obs_supported(KGENOME_EMU_OBS_SEGMENT) &&
+	   kgenome_emu_obs_supported(KGENOME_EMU_OBS_EXCEPTION) && kgenome_emu_obs_supported(KGENOME_EMU_OBS_IMAGE));
+	CK(!kgenome_emu_obs_supported(0) && !kgenome_emu_obs_supported(KGENOME_EMU_OBS_KINDS));
+}
+
+static unsigned api_id(const char *name)
+{
+	unsigned i;
+
+	for (i = 0; i < kgenome_emu_win_api_count(); i++)
+		if (!strcmp(kgenome_emu_win_api_name(i), name))
+			return i;
+	return ~0u;
+}
+
+static unsigned export_flat(const char *name)
+{
+	unsigned i;
+
+	for (i = 0; i < kgenome_emu_win_export_total(); i++) {
+		const struct kgenome_emu_win_name *w = kgenome_emu_win_export_at(i, NULL);
+
+		if (w && !strcmp(w->name, name))
+			return i;
+	}
+	return ~0u;
+}
+
+static void put32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+
+/* 3. Windows: a modelled API, a listed export with a fixed answer, a stub; then a direct syscall. */
+static void windows_calls(void)
+{
+	uint8_t code[] = {
+		0xb8, 0, 0, 0, 0, 0x0f, 0x05,   /* 0x00 GetTickCount            */
+		0xb8, 0, 0, 0, 0, 0x0f, 0x05,   /* 0x07 IsWow64Process          */
+		0xb8, 0, 0, 0, 0, 0x0f, 0x05,   /* 0x0e strlen (no model)        */
+		0xf4
+	};
+	static const uint8_t nt[] = { 0xb8, 0x3b, 0, 0, 0, 0x0f, 0x05, 0xf4 };
+	const unsigned tick = api_id("GetTickCount"), wow = export_flat("IsWow64Process"), sl = export_flat("strlen");
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[4] = { 0 };
+	struct kgenome_emu *e;
+
+	CK(tick != ~0u && wow != ~0u && sl != ~0u);
+	if (tick == ~0u || wow == ~0u || sl == ~0u)
+		return;
+	put32(code + 1, kgenome_emu_win_api_trap(tick));
+	put32(code + 8, kgenome_emu_win_export_trap(wow));
+	put32(code + 15, kgenome_emu_win_export_trap(sl));
+	e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	kgenome_emu_set_reg(e, KGENOME_EMU_RCX, ~(uint64_t)0);  /* IsWow64Process(GetCurrentProcess(), DATA) */
+	kgenome_emu_set_reg(e, KGENOME_EMU_RDX, DATA);
+	observe(e, &L);
+	(void)kgenome_emu_run(e);
+	CK(pairs(&L, lv, 4) == 3);
+	if (lv[0] && lv[1] && lv[2]) {
+		CK(lv[0]->abi == KGENOME_EMU_OBS_ABI_WINAPI && lv[0]->id == tick && lv[0]->name && !strcmp(lv[0]->name, "GetTickCount"));
+		CK(lv[0]->module != NULL && lv[0]->target == CODE + 5);
+		CK(lv[0]->model == KGENOME_EMU_OBS_MODELLED && lv[0]->n_arg == 0 && lv[0]->arg_count_known);
+		CK(lv[1]->abi == KGENOME_EMU_OBS_ABI_WINEXPORT && lv[1]->id == wow && lv[1]->model == KGENOME_EMU_OBS_PARTIAL);
+		CK(lv[1]->n_arg == 2 && lv[1]->arg[1] == DATA && lv[1]->arg_count_known);
+		CK(lv[2]->abi == KGENOME_EMU_OBS_ABI_WINEXPORT && lv[2]->name && !strcmp(lv[2]->name, "strlen"));
+		CK(lv[2]->model == KGENOME_EMU_OBS_STUB && lv[2]->outcome == KGENOME_EMU_OBS_UNKNOWN);
+		CK(lv[2]->n_arg == 4 && !lv[2]->arg_count_known);       /* the count nobody knows: four read, said so */
+	}
+	kgenome_emu_free(e);
+
+	e = mk(64, nt, sizeof nt, KGENOME_EMU_R | KGENOME_EMU_X);
+	if (!e)
+		return;
+	e->win_k32_base = 0x7ff800000000ull;     /* a Windows guest */
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	(void)kgenome_emu_run(e);
+	CK(pairs(&L, lv, 4) == 1 && L.n == 3);
+	if (lv[0]) {
+		CK(lv[0]->abi == KGENOME_EMU_OBS_ABI_NT_DIRECT && lv[0]->id == 0x3b && lv[0]->pc == CODE + 5);
+		CK(lv[0]->model == KGENOME_EMU_OBS_UNMODELLED && lv[0]->ret == 0xc000001cu &&
+		   lv[0]->outcome == KGENOME_EMU_OBS_FAILED);
+	}
+	kgenome_emu_free(e);
+}
+
+/* 4. A forced run's layer: observed before the callback answers, also when the answer stops the run there. */
+static void layer(uint32_t answer)
+{
+	static const uint8_t code[] = {
+		0xc6, 0x05, 0x01, 0, 0, 0, 0x90, /* 0x00 mov byte [rip+1], 0x90 (writes 0x08) */
+		0x90,                            /* 0x07 nop                                   */
+		0xf4,                            /* 0x08 hlt -> nop: a written byte runs        */
+		0xf4                             /* 0x09 hlt                                    */
+	};
+	static const struct kgenome_emu_rng lay = { CODE, CODE + 0x1000u };
+	static struct log L;
+	struct kgenome_emu_observer o;
+	struct kgenome_emu_events ev;
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_W | KGENOME_EMU_X);
+	enum kgenome_emu_stop st;
+	unsigned i, obs_at = ~0u, ev_at = ~0u;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	L.answer_layer = answer;
+	memset(&o, 0, sizeof o);
+	o.size = sizeof o;
+	o.fn = obs_fn;
+	o.user = &L;
+	memset(&ev, 0, sizeof ev);
+	ev.fn = ev_fn;
+	ev.user = &L;
+	ev.layout = &lay;
+	ev.n_layout = 1;
+	ev.obs = &o;                            /* installed with the events */
+	kgenome_emu_set_events(e, &ev);
+	st = kgenome_emu_run(e);
+	kgenome_emu_lay_run_end(e, st);
+	for (i = 0; i < L.n; i++) {
+		if (L.r[i].who == 'o' && L.r[i].ev.kind == KGENOME_EMU_OBS_EXEC &&
+		    L.r[i].ev.subkind == KGENOME_EMU_OBS_EXEC_LAYER && obs_at == ~0u)
+			obs_at = i;
+		if (L.r[i].who == 'e' && L.r[i].ev_kind == KGENOME_EMU_EV_EXEC_WRITTEN_SAME_REGION && ev_at == ~0u)
+			ev_at = i;
+	}
+	CK(obs_at != ~0u && ev_at != ~0u && obs_at < ev_at);
+	if (obs_at != ~0u) {
+		CK(L.r[obs_at].ev.subkind == KGENOME_EMU_OBS_EXEC_LAYER && L.r[obs_at].ev.pc == CODE + 8);
+		CK(L.r[obs_at].ev.src == CODE && L.r[obs_at].ev.from_label == 1 && L.r[obs_at].ev.to_label == 1);
+		/* in the object's layout, written by the run, never run before it was written: new code, not self-modified */
+		CK(L.r[obs_at].ev.flags == (KGENOME_EMU_OBS_X_IMAGE | KGENOME_EMU_OBS_X_WRITTEN | KGENOME_EMU_OBS_X_WRITTEN_PAGE |
+					    KGENOME_EMU_OBS_X_BYTES_KNOWN));
+		CK(L.r[obs_at].ev.region == 1 && L.r[obs_at].ev.va == CODE && L.r[obs_at].ev.span == 0x1000u);
+	}
+	CK(L.n >= 2 && L.r[L.n - 2].who == 'o' && L.r[L.n - 2].ev.kind == KGENOME_EMU_OBS_RUN_END && L.r[L.n - 2].ev.stopped);
+	CK(L.r[L.n - 1].who == 'e' && L.r[L.n - 1].ev_kind == KGENOME_EMU_EV_RUN_END);
+	if (answer == KGENOME_EMU_ACT_CAPTURE_STOP)
+		CK(st == KGENOME_EMU_STOP_HANDOFF && kgenome_emu_get_rip(e) == CODE + 8);
+	else
+		CK(kgenome_emu_get_rip(e) == CODE + 9);
+	kgenome_emu_free(e);
+}
+
+/* The next observer record of `kind` (and `sub`, 0 any) at or after *at; NULL when none. */
+static const struct kgenome_emu_obs_ev *next_of(const struct log *L, unsigned *at, uint32_t kind, uint32_t sub)
+{
+	for (; *at < L->n; (*at)++)
+		if (L->r[*at].who == 'o' && L->r[*at].ev.kind == kind && (!sub || L->r[*at].ev.subkind == sub))
+			return &L->r[(*at)++].ev;
+	return NULL;
+}
+
+/* 5. WHERE CODE RUNS (no forced run: no byte marks): a mapping the run made, the same address mapped again (another
+ *    region), the stack made executable; and the mapping records said with the call that made them. */
+static void exec_regions(void)
+{
+	static const uint8_t code[] = {
+		0xb8, 0x09, 0x00, 0x00, 0x00, 0x31, 0xff, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x07, 0x00, 0x00, 0x00, 0x41, 0xba, 0x22,
+		0x00, 0x00, 0x00, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05,       /* mmap(0, 4K, RWX)   */
+		0x48, 0x89, 0xc3, 0xc6, 0x03, 0xc3,                                                             /* rbx; [rbx] = ret   */
+		0xff, 0xd3,                                                                                     /* 0x29 call rbx      */
+		0xb8, 0x0b, 0x00, 0x00, 0x00, 0x48, 0x89, 0xdf, 0xbe, 0x00, 0x10, 0x00, 0x00, 0x0f, 0x05,       /* munmap(rbx, 4K)    */
+		0xb8, 0x09, 0x00, 0x00, 0x00, 0x48, 0x89, 0xdf, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x07, 0x00, 0x00, 0x00, 0x41, 0xba,
+		0x32, 0x00, 0x00, 0x00, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05, /* mmap(rbx, FIXED)   */
+		0xc6, 0x03, 0xc3, 0xff, 0xd3,                                                                   /* 0x61 call rbx      */
+		0xb8, 0x0a, 0x00, 0x00, 0x00, 0x48, 0x89, 0xdf, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x05, 0x00, 0x00, 0x00, 0x0f, 0x05,
+		/* mprotect(rbx, 4K, RX) */
+		0xb8, 0x0a, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x00, 0xf0, 0x7f, 0xbe, 0x00, 0x00, 0x01, 0x00, 0xba, 0x07, 0x00, 0x00, 0x00,
+		0x0f, 0x05,                                                                                     /* mprotect(STACK, RWX) */
+		0x6a, 0xc3, 0xff, 0xd4,                                                                         /* push ret; 0x8f call rsp */
+		0x58, 0xf4
+	};
+	static struct log L;
+	const struct kgenome_emu_obs_ev *a1, *a2, *x1, *x2, *b1, *f1, *p1, *p2, *xs, *bs;
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	unsigned at = 0;
+	uint64_t buf;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	kgenome_emu_set_stack_range(e, STACK, STACK + 0x10000u);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	CK(!L.over);
+	a1 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_ALLOC);
+	x1 = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	b1 = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	f1 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_FREE);
+	a2 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_ALLOC);
+	x2 = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	(void)next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	p1 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_PROTECT);
+	p2 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_PROTECT);
+	xs = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	bs = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	CK(a1 && x1 && b1 && f1 && a2 && x2 && p1 && p2 && xs && bs);
+	if (!(a1 && x1 && b1 && f1 && a2 && x2 && p1 && p2 && xs && bs)) {
+		kgenome_emu_free(e);
+		return;
+	}
+	buf = a1->va;
+	/* the allocation is the mmap's: inside call 1, at its call site, the record it made */
+	CK(a1->in_call == 1 && a1->pc == CODE + 0x21 && a1->span == 0x1000u && a1->prot == 7u && a1->region == 1 && !a1->flags);
+	/* the call into it: DYNAMIC, region 1, written by the guest (the page: no byte marks here), from the call */
+	CK(x1->pc == buf && x1->src == CODE + 0x29 && x1->region == 1 && x1->va == buf && x1->span == 0x1000u && x1->in_call == 0);
+	CK(x1->flags == (KGENOME_EMU_OBS_X_DYNAMIC | KGENOME_EMU_OBS_X_WRITTEN_PAGE));
+	/* back from it: the region the run began in, the ret its source */
+	CK(b1->pc == CODE + 0x2b && b1->src == buf && (b1->flags & KGENOME_EMU_OBS_X_WHERE) == KGENOME_EMU_OBS_X_OTHER);
+	CK(f1->va == buf && f1->span == 0x1000u && f1->in_call == 2);
+	/* the same address again is ANOTHER region: two generations are never one */
+	CK(a2->va == buf && a2->region == 2 && a2->in_call == 3);
+	CK(x2->pc == buf && x2->region == 2 && x2->src == CODE + 0x61 && (x2->flags & KGENOME_EMU_OBS_X_DYNAMIC));
+	/* RX over a page the guest wrote: no longer writable, was executable already */
+	CK(p1->va == buf && p1->prot == 5u && p1->flags == KGENOME_EMU_OBS_M_WRITTEN_BEFORE && p1->in_call == 4);
+	/* the stack made executable (it was not), over the return addresses the calls pushed */
+	CK(p2->va == STACK && p2->span == 0x10000u && p2->prot == 7u &&
+	   p2->flags == (KGENOME_EMU_OBS_M_EXEC_NOW | KGENOME_EMU_OBS_M_WRITTEN_BEFORE));
+	/* code on the stack, entered by `call rsp` */
+	CK(xs->src == CODE + 0x8f && (xs->flags & KGENOME_EMU_OBS_X_WHERE) == KGENOME_EMU_OBS_X_STACK &&
+	   (xs->flags & KGENOME_EMU_OBS_X_WRITTEN_PAGE) && xs->va == STACK && xs->span == 0x10000u && !xs->region);
+	CK(bs->pc == CODE + 0x91 && (bs->flags & KGENOME_EMU_OBS_X_WHERE) == KGENOME_EMU_OBS_X_OTHER);
+	kgenome_emu_free(e);
+}
+
+/* 5b. A PROTECT IS NOT ANOTHER ALLOCATION: a running buffer made RX is the region it was. A reservation never touched made
+ *     executable is said from the record (1 MiB, more than the run has pages: the snapshot test reads none of it, so no
+ *     page exists yet). A mapping over the page that runs changes the region of
+ *     the next instruction, with nothing branching there. */
+static void protect_and_remap(void)
+{
+	static const uint8_t code[] = {
+		0xb8, 0x09, 0x00, 0x00, 0x00, 0x31, 0xff, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x07, 0x00, 0x00, 0x00, 0x41, 0xba, 0x22,
+		0x00, 0x00, 0x00, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05, 0x48, 0x89, 0xc3, 0xc6, 0x03,
+		0xc3, 0xff, 0xd3, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0x48, 0x89, 0xdf, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x05, 0x00, 0x00,
+		0x00, 0x0f, 0x05, 0xff, 0xd3, 0xb8, 0x09, 0x00, 0x00, 0x00, 0x31, 0xff, 0xbe, 0x00, 0x00, 0x10, 0x00, 0xba, 0x03, 0x00,
+		0x00, 0x00, 0x41, 0xba, 0x22, 0x00, 0x00, 0x00, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05,
+		0x48, 0x89, 0xc7, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xbe, 0x00, 0x00, 0x10, 0x00, 0xba, 0x05, 0x00, 0x00, 0x00, 0x0f, 0x05,
+		0xb8, 0x09, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x40, 0x00, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x05, 0x00, 0x00, 0x00,
+		0x41, 0xba, 0x32, 0x00, 0x00, 0x00, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05, 0x90, 0xf4
+	};
+	static struct log L;
+	const struct kgenome_emu_obs_ev *x1, *x2, *pr, *xr;
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	unsigned at = 0;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	(void)next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);   /* the run's start */
+	x1 = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	(void)next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	x2 = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	(void)next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	at = 0;
+	(void)next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_PROTECT);
+	pr = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_PROTECT);
+	xr = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	CK(x1 && x2 && pr && xr);
+	if (x1 && x2 && pr && xr) {
+		CK(x1->src == CODE + 0x29 && x1->region == 1 && (x1->flags & KGENOME_EMU_OBS_X_DYNAMIC));
+		CK(x2->src == CODE + 0x3f && x2->region == 1 && x2->pc == x1->pc && x2->prot == 5u);
+		CK(pr->prot == 5u && pr->span == 0x100000u && pr->flags == KGENOME_EMU_OBS_M_EXEC_NOW);
+		CK(xr->pc == CODE + 0x9e && xr->src == 0 && (xr->flags & KGENOME_EMU_OBS_X_DYNAMIC) && xr->region == 5);   /* records 2 and 4 were the protects */
+	}
+	kgenome_emu_free(e);
+}
+
+/* 6. SELF-MODIFIED CODE (a forced run: byte marks): two bytes run, are written, run again. The first is the layer event's
+ *    and carries the flag; the second, same writer's candidate, has no event of its own and is REWRITTEN. */
+static void self_modified(void)
+{
+	static const uint8_t code[] = {
+		0xb9, 0x02, 0x00, 0x00, 0x00,                   /* 0x00 mov ecx, 2                   */
+		0x90, 0x90,                                     /* 0x05 T1, 0x06 T2                  */
+		0xc6, 0x05, 0xf7, 0xff, 0xff, 0xff, 0x90,       /* 0x07 mov byte [rip-9], 0x90 (T1)  */
+		0xc6, 0x05, 0xf1, 0xff, 0xff, 0xff, 0x90,       /* 0x0e mov byte [rip-15], 0x90 (T2) */
+		0xff, 0xc9, 0x75, 0xec,                         /* 0x15 dec ecx; jnz T1              */
+		0xf4
+	};
+	static const struct kgenome_emu_rng lay = { CODE, CODE + 0x1000u };
+	static struct log L;
+	struct kgenome_emu_observer o;
+	struct kgenome_emu_events ev;
+	const struct kgenome_emu_obs_ev *en, *ly, *rw;
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_W | KGENOME_EMU_X);
+	unsigned at = 0, n_rw = 0, i;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	memset(&o, 0, sizeof o);
+	o.size = sizeof o;
+	o.fn = obs_fn;
+	o.user = &L;
+	memset(&ev, 0, sizeof ev);
+	ev.layout = &lay;
+	ev.n_layout = 1;
+	ev.obs = &o;
+	kgenome_emu_set_events(e, &ev);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	en = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	ly = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_LAYER);
+	rw = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_REWRITTEN);
+	CK(en && ly && rw);
+	if (en)
+		CK(en->pc == CODE && en->flags == (KGENOME_EMU_OBS_X_IMAGE | KGENOME_EMU_OBS_X_BYTES_KNOWN) && en->region == 1);
+	if (ly) {
+		CK(ly->pc == CODE + 5 && ly->src == CODE + 0x0e);
+		CK(ly->flags == (KGENOME_EMU_OBS_X_IMAGE | KGENOME_EMU_OBS_X_WRITTEN | KGENOME_EMU_OBS_X_WRITTEN_PAGE |
+				 KGENOME_EMU_OBS_X_SELF_MODIFIED | KGENOME_EMU_OBS_X_BYTES_KNOWN));
+	}
+	if (rw) {
+		CK(rw->pc == CODE + 6 && rw->src == CODE + 0x0e && rw->from_written);
+		CK(rw->flags & KGENOME_EMU_OBS_X_SELF_MODIFIED);
+	}
+	for (i = 0; i < L.n; i++)
+		n_rw += L.r[i].ev.kind == KGENOME_EMU_OBS_EXEC && L.r[i].ev.subkind == KGENOME_EMU_OBS_EXEC_REWRITTEN;
+	CK(n_rw == 1);                          /* the first pass ran bytes nobody had written: no self-modification */
+	kgenome_emu_free(e);
+}
+
+/* 7. SEGMENTS: FS given a base by arch_prctl, two accesses through it (a read-modify-write said once), CS read. */
+static void segments(void)
+{
+	static const uint8_t code[] = {
+		0xb8, 0x9e, 0x00, 0x00, 0x00, 0xbf, 0x02, 0x10, 0x00, 0x00, 0xbe, 0x00, 0x00, 0x60, 0x00, 0x0f, 0x05,
+		0x64, 0x48, 0x8b, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00,           /* 0x11 mov rax, fs:[0x10]   */
+		0x64, 0x48, 0x83, 0x04, 0x25, 0x18, 0x00, 0x00, 0x00, 0x01,     /* 0x1a add qword fs:[0x18], 1 */
+		0x66, 0x8c, 0xc8,                                               /* 0x24 mov ax, cs           */
+		0xf4
+	};
+	static struct log L;
+	const struct kgenome_emu_obs_ev *b, *r1, *r2, *sl;
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	unsigned at = 0, i, n_seg = 0;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	b = next_of(&L, &at, KGENOME_EMU_OBS_SEGMENT, KGENOME_EMU_OBS_SEG_BASE);
+	r1 = next_of(&L, &at, KGENOME_EMU_OBS_SEGMENT, KGENOME_EMU_OBS_SEG_ACCESS);
+	r2 = next_of(&L, &at, KGENOME_EMU_OBS_SEGMENT, KGENOME_EMU_OBS_SEG_ACCESS);
+	sl = next_of(&L, &at, KGENOME_EMU_OBS_SEGMENT, KGENOME_EMU_OBS_SEG_SELECTOR);
+	CK(b && r1 && r2 && sl);
+	if (b && r1 && r2 && sl) {
+		CK(b->code == 4 && b->va == DATA && b->in_call == 1 && b->pc == CODE + 0x0f);
+		CK(r1->code == 4 && r1->va == 0x10 && r1->pc == CODE + 0x11 && !r1->in_call);
+		CK(r2->code == 4 && r2->va == 0x18 && r2->pc == CODE + 0x1a);
+		CK(sl->code == 1 && sl->va == 0x33 && sl->pc == CODE + 0x24);
+	}
+	for (i = 0; i < L.n; i++)
+		n_seg += L.r[i].ev.kind == KGENOME_EMU_OBS_SEGMENT;
+	CK(n_seg == 4);
+	kgenome_emu_free(e);
+}
+
+/* 8. EXCEPTIONS, Linux: a SIGSEGV handler moves rip past the fault and returns through rt_sigreturn; with no handler the
+ *    run ends at the fault. */
+static void linux_exceptions(void)
+{
+	static const uint8_t code[] = {
+		0xb8, 0x0d, 0x00, 0x00, 0x00, 0xbf, 0x0b, 0x00, 0x00, 0x00, 0xbe, 0x00, 0x01, 0x60, 0x00, 0x31, 0xd2, 0x41, 0xba, 0x08,
+		0x00, 0x00, 0x00, 0x0f, 0x05,                                   /* rt_sigaction(SIGSEGV, DATA+0x100) */
+		0x48, 0x8b, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00,                 /* 0x19 mov rax, [0x10]: the fault    */
+		0x31, 0xff, 0xb8, 0x3c, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xf4      /* 0x21 exit(0)                       */
+	};
+	static const uint8_t hnd[] = {
+		0x48, 0xc7, 0x82, 0xa8, 0x00, 0x00, 0x00, 0x21, 0x00, 0x40, 0x00, 0xc3,   /* 0x80 uc.rip = CODE+0x21; ret */
+		0x00, 0x00, 0x00, 0x00,
+		0xb8, 0x0f, 0x00, 0x00, 0x00, 0x0f, 0x05                                  /* 0x90 rt_sigreturn             */
+	};
+	static const uint8_t bare[] = { 0x48, 0x8b, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00, 0xf4 };
+	static struct log L;
+	uint8_t img[0xa0];
+	const uint64_t act[4] = { CODE + 0x80, 0x04000000u, CODE + 0x90, 0 };
+	const struct kgenome_emu_obs_ev *ra, *hd, *rs, *fe;
+	struct kgenome_emu *e;
+	unsigned at = 0;
+
+	memset(img, 0, sizeof img);
+	memcpy(img, code, sizeof code);
+	memcpy(img + 0x80, hnd, sizeof hnd);
+	e = mk(64, img, sizeof img, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_mem_wr(e, DATA + 0x100u, act, sizeof act);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_EXIT);
+	ra = next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, KGENOME_EMU_OBS_EXC_RAISED);
+	hd = next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, KGENOME_EMU_OBS_EXC_HANDLER);
+	rs = next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, KGENOME_EMU_OBS_EXC_RESUMED);
+	CK(ra && hd && rs && !next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, 0));
+	if (ra && hd && rs) {
+		CK(ra->code == 11 && ra->va == 0x10 && ra->pc == CODE + 0x19 && ra->exc_id == 1 && !ra->flags);
+		CK(ra->text && !strcmp(ra->text, "read"));
+		CK(hd->mech == KGENOME_EMU_OBS_E_SIGNAL && hd->target == CODE + 0x80 && hd->exc_id == 1);
+		CK(rs->exc_id == 1 && rs->pc == CODE + 0x21 && rs->in_call != 0);   /* said by rt_sigreturn, a call */
+	}
+	kgenome_emu_free(e);
+
+	e = mk(64, bare, sizeof bare, KGENOME_EMU_R | KGENOME_EMU_X);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_FAULT);
+	at = 0;
+	fe = next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, 0);
+	CK(fe && fe->subkind == KGENOME_EMU_OBS_EXC_FAULT_END && fe->exc_id == 1 && fe->va == 0x10 && fe->pc == CODE &&
+	   !fe->flags && fe->text && !strcmp(fe->text, "read"));
+	kgenome_emu_free(e);
+}
+
+/* 9. EXCEPTIONS, Windows: a vectored handler takes an access violation and continues; the dispatch's scratch pages are the
+ *    environment's own allocation (HOST: made outside any call). */
+static void windows_exception(void)
+{
+	uint8_t img[0xa0] = {
+		0xb8, 0, 0, 0, 0,                               /* 0x00 mov eax, AddVectoredExceptionHandler */
+		0xb9, 0x01, 0x00, 0x00, 0x00,                   /* 0x05 mov ecx, 1                           */
+		0xba, 0x80, 0x00, 0x40, 0x00,                   /* 0x0a mov edx, CODE+0x80                    */
+		0x0f, 0x05,                                     /* 0x0f syscall                              */
+		0x48, 0x8b, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00, /* 0x11 mov rax, [0x10]                       */
+		0xf4                                            /* 0x19 hlt                                   */
+	};
+	static const uint8_t hnd[] = {
+		0x48, 0x8b, 0x41, 0x08,                                         /* mov rax, [rcx+8] (ContextRecord) */
+		0x48, 0xc7, 0x80, 0xf8, 0x00, 0x00, 0x00, 0x19, 0x00, 0x40, 0x00, /* ctx.Rip = CODE+0x19             */
+		0xb8, 0xff, 0xff, 0xff, 0xff, 0xc3                              /* return CONTINUE_EXECUTION        */
+	};
+	const unsigned veh = api_id("AddVectoredExceptionHandler");
+	static struct log L;
+	const struct kgenome_emu_obs_ev *al, *ra, *hd, *rs;
+	struct kgenome_emu *e;
+	unsigned at = 0;
+
+	CK(veh != ~0u);
+	if (veh == ~0u)
+		return;
+	put32(img + 1, kgenome_emu_win_api_trap(veh));
+	memcpy(img + 0x80, hnd, sizeof hnd);
+	e = mk(64, img, sizeof img, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	e->win_k32_base = 0x7ff800000000ull;
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED && kgenome_emu_get_rip(e) == CODE + 0x19);   /* hlt */
+	al = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_ALLOC);
+	ra = next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, KGENOME_EMU_OBS_EXC_RAISED);
+	hd = next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, KGENOME_EMU_OBS_EXC_HANDLER);
+	rs = next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, KGENOME_EMU_OBS_EXC_RESUMED);
+	CK(al && ra && hd && rs);
+	if (al && ra && hd && rs) {
+		CK(al->flags == KGENOME_EMU_OBS_M_HOST && !al->in_call && al->pc == CODE + 0x11);
+		CK(ra->code == 0xc0000005u && ra->va == 0x10 && ra->exc_id == 1 && !(ra->flags & KGENOME_EMU_OBS_E_RAISE));
+		CK(hd->mech == KGENOME_EMU_OBS_E_VEH && hd->target == CODE + 0x80 && hd->exc_id == 1);
+		CK(rs->exc_id == 1 && rs->pc == CODE + 0x19);
+	}
+	kgenome_emu_free(e);
+}
+
+/* 10. IMAGE: the loader models' answers, by what they answered with, and the names they had read. */
+static void images(void)
+{
+	uint8_t code[] = {
+		0xb8, 0, 0, 0, 0, 0xb9, 0x00, 0x00, 0x60, 0x00, 0x0f, 0x05,    /* 0x00 LoadLibraryA("advapi32")  */
+		0x48, 0x89, 0xc3,                                               /* 0x0c mov rbx, rax              */
+		0xb8, 0, 0, 0, 0, 0xb9, 0x10, 0x00, 0x60, 0x00, 0x0f, 0x05,    /* 0x0f LoadLibraryA("sbiedll")   */
+		0xb8, 0, 0, 0, 0, 0x31, 0xc9, 0x0f, 0x05,                       /* 0x1b GetModuleHandleA(NULL)    */
+		0xb8, 0, 0, 0, 0, 0x48, 0x89, 0xd9, 0xba, 0x20, 0x00, 0x60, 0x00, 0x0f, 0x05, /* 0x24 GetProcAddress(rbx, "FooBar") */
+		0xf4
+	};
+	const unsigned ll = api_id("LoadLibraryA"), gm = api_id("GetModuleHandleA"), gp = api_id("GetProcAddress");
+	static struct log L;
+	const struct kgenome_emu_obs_ev *i1, *i2, *i3, *i4;
+	struct kgenome_emu *e;
+	unsigned at = 0;
+
+	CK(ll != ~0u && gm != ~0u && gp != ~0u);
+	if (ll == ~0u || gm == ~0u || gp == ~0u)
+		return;
+	put32(code + 1, kgenome_emu_win_api_trap(ll));
+	put32(code + 16, kgenome_emu_win_api_trap(ll));
+	put32(code + 28, kgenome_emu_win_api_trap(gm));
+	put32(code + 37, kgenome_emu_win_api_trap(gp));
+	e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	e->win_image_base = CODE;
+	kgenome_emu_mem_wr(e, DATA, "advapi32", 9);
+	kgenome_emu_mem_wr(e, DATA + 0x10u, "sbiedll", 8);
+	kgenome_emu_mem_wr(e, DATA + 0x20u, "FooBar", 7);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	i1 = next_of(&L, &at, KGENOME_EMU_OBS_IMAGE, 0);
+	i2 = next_of(&L, &at, KGENOME_EMU_OBS_IMAGE, 0);
+	i3 = next_of(&L, &at, KGENOME_EMU_OBS_IMAGE, 0);
+	i4 = next_of(&L, &at, KGENOME_EMU_OBS_IMAGE, 0);
+	CK(i1 && i2 && i3 && i4);
+	if (i1 && i2 && i3 && i4) {
+		CK(i1->subkind == KGENOME_EMU_OBS_IMG_LOAD && i1->text && !strcmp(i1->text, "advapi32") && i1->target &&
+		   i1->mech == KGENOME_EMU_OBS_I_NO_IMAGE && i1->in_call == 1);
+		CK(i2->subkind == KGENOME_EMU_OBS_IMG_LOAD && i2->text && !strcmp(i2->text, "sbiedll") && !i2->target &&
+		   i2->mech == KGENOME_EMU_OBS_I_ABSENT);
+		CK(i3->subkind == KGENOME_EMU_OBS_IMG_QUERY && !i3->text && i3->target == CODE && i3->mech == KGENOME_EMU_OBS_I_SELF);
+		CK(i4->subkind == KGENOME_EMU_OBS_IMG_RESOLVE && i4->text && !strcmp(i4->text, "FooBar") &&
+		   i4->mech == KGENOME_EMU_OBS_I_MISS && i4->target);
+	}
+	kgenome_emu_free(e);
+}
+
+/* 11. A library's stub is the caller's region still: the call through it is the CALL record, no ENTER either way. */
+static void module_stub(void)
+{
+	uint8_t code[] = {
+		0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0,   /* 0x00 mov rax, <kernel32 stub> */
+		0xff, 0xd0,                           /* 0x0a call rax                 */
+		0xf4                                  /* 0x0c hlt                      */
+	};
+	uint8_t stub[] = { 0xb8, 0, 0, 0, 0, 0x0f, 0x05, 0xc3 };       /* GetTickCount trap; ret */
+	const unsigned tick = api_id("GetTickCount");
+	const uint64_t mod = kgenome_emu_win_mod_base(KGENOME_EMU_WIN_MOD_K32, 64);
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[2] = { 0 }, *x;
+	struct kgenome_emu *e;
+	unsigned at = 0, i;
+
+	CK(tick != ~0u && mod != 0);
+	if (tick == ~0u || !mod)
+		return;
+	for (i = 0; i < 8; i++)
+		code[2 + i] = (uint8_t)(mod >> (8 * i));
+	put32(stub + 1, kgenome_emu_win_api_trap(tick));
+	e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_map(e, mod, stub, sizeof stub, 0x1000, KGENOME_EMU_R | KGENOME_EMU_X);
+	kgenome_emu_win_set_module(e, KGENOME_EMU_WIN_MOD_K32, mod);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt, back in the caller */
+	CK(pairs(&L, lv, 2) == 1);
+	x = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);
+	CK(x && x->pc == CODE && x->src == 0);                    /* the run's start */
+	CK(next_of(&L, &at, KGENOME_EMU_OBS_EXEC, 0) == NULL);    /* nothing for the stub, nothing for the way back */
+	kgenome_emu_free(e);
+}
+
+/* A guest's attempted port access is recorded before its ordinary privilege fault.
+ * Observing the instruction must neither grant access nor change the stop. */
+static void port_events(void)
+{
+	static const uint8_t insn[][2] = { { 0xe4, 0x42 }, { 0xe7, 0x41 } };
+	for (unsigned i = 0; i < 2; i++) {
+		struct kgenome_emu *e = mk(64, insn[i], 2, KGENOME_EMU_R | KGENOME_EMU_X);
+		struct log L = { 0 };
+		const struct kgenome_emu_obs_ev *ev;
+		unsigned at = 0;
+
+		CK(e != NULL);
+		if (!e)
+			continue;
+		observe(e, &L);
+		CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_FAULT);
+		ev = next_of(&L, &at, KGENOME_EMU_OBS_IO, 0);
+		CK(ev && ev->subkind == (i ? KGENOME_EMU_OBS_IO_PORT_OUT : KGENOME_EMU_OBS_IO_PORT_IN));
+		CK(ev && ev->pc == CODE && ev->code == insn[i][1] && ev->span == (i ? 4u : 1u));
+		CK(next_of(&L, &at, KGENOME_EMU_OBS_EXCEPTION, KGENOME_EMU_OBS_EXC_FAULT_END) != NULL);
+		kgenome_emu_free(e);
+	}
+}
+
+/* The observed copy covers only the completed bytes. No adjacent page is mapped. */
+static void copy_event(void)
+{
+	static const uint8_t data[] = { 0, 1, 2, 3 };
+	struct kgenome_emu *e = mk(64, data, sizeof data, KGENOME_EMU_R | KGENOME_EMU_W);
+	struct log L = { 0 };
+	const struct kgenome_emu_obs_ev *ev;
+	unsigned at = 0;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	observe(e, &L);
+	CK(kgenome_emu_mem_copy(e, CODE+1, CODE, 3) == 3);
+	ev = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY);
+	CK(ev && ev->buf == CODE && ev->va == CODE+1 && ev->len == 3 && ev->span == 3);
+	CK(!kgenome_emu_mem_copy(e, CODE, 0, 3));
+	CK(!next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY));
+	kgenome_emu_free(e);
+}
+
+/* 12. AN IMAGE IN AN ALLOCATION: a loader maps the header page and the code page as two adjacent mappings (UPX does), writes the
+ *     header, runs the code, then makes the header page executable. The ENTER into the code page says IMAGE_HEAD (the header is
+ *     at the start of the run of adjacent mappings, not of the record that runs) and so does the PROTECT; with the header
+ *     bytes zeroed neither does. Source /mnt/games/normtest/obs2/imghead.s. */
+static void image_head(int with_header)
+{
+	uint8_t code[] = {
+		0xb8, 0x09, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x50, 0x00, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x03, 0x00, 0x00, 0x00,
+		0x41, 0xba, 0x32, 0x00, 0x00, 0x00, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05,   /* mmap(0x500000, RW, FIXED) */
+		0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x7f, 0x45, 0x4c, 0x46,                                           /* 0x26 [0x500000] = "\177ELF" */
+		0xb8, 0x09, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x10, 0x50, 0x00, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x07, 0x00, 0x00, 0x00,
+		0x41, 0xba, 0x32, 0x00, 0x00, 0x00, 0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, 0x45, 0x31, 0xc9, 0x0f, 0x05,   /* mmap(0x501000, RWX, FIXED) */
+		0xc6, 0x04, 0x25, 0x00, 0x10, 0x50, 0x00, 0xc3,                                                             /* [0x501000] = ret */
+		0xb8, 0x00, 0x10, 0x50, 0x00, 0xff, 0xd0,                                                                   /* call 0x501000 */
+		0xb8, 0x0a, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x50, 0x00, 0xbe, 0x00, 0x10, 0x00, 0x00, 0xba, 0x05, 0x00, 0x00, 0x00,
+		0x0f, 0x05,                                                                                                 /* mprotect(0x500000, R-X) */
+		0xf4
+	};
+	static struct log L;
+	const struct kgenome_emu_obs_ev *x, *pr;
+	struct kgenome_emu *e;
+	unsigned at = 0;
+
+	if (!with_header)
+		memset(code + 0x2d, 0, 4);
+	e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	x = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);   /* the run's start (no layout: OTHER) */
+	CK(x && x->pc == CODE && !(x->flags & KGENOME_EMU_OBS_X_IMAGE_HEAD));
+	x = next_of(&L, &at, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_ENTER);   /* the code page */
+	CK(x && x->pc == 0x501000u && (x->flags & KGENOME_EMU_OBS_X_DYNAMIC) && x->va == 0x501000u);
+	if (x)
+		CK(!!(x->flags & KGENOME_EMU_OBS_X_IMAGE_HEAD) == with_header);
+	pr = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_PROTECT);
+	CK(pr && pr->va == 0x500000u && (pr->prot & KGENOME_EMU_X));
+	if (pr)
+		CK(!!(pr->flags & KGENOME_EMU_OBS_M_IMAGE_HEAD) == with_header);
+	kgenome_emu_free(e);
+}
+
+int main(void)
+{
+	copy_event();
+	port_events();
+	linux_calls();
+	refusals();
+	windows_calls();
+	layer(KGENOME_EMU_ACT_CONTINUE);
+	layer(KGENOME_EMU_ACT_CAPTURE_STOP);
+	exec_regions();
+	protect_and_remap();
+	self_modified();
+	segments();
+	linux_exceptions();
+	windows_exception();
+	images();
+	module_stub();
+	image_head(1);
+	image_head(0);
+	if (hk_fails)
+		printf("emu_obs: FAIL\n");
+	else
+		printf("emu_obs: ok\n");
+	return hk_fails != 0;
+}

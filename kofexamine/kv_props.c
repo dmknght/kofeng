@@ -315,6 +315,7 @@ void prop_build(struct view *v)
 		}
 	}
 	prop_object_rows(v, ob, 1);
+	kv_emu_rows(ob);
 	/* And when the process record IS the row in front of the reader, the
 	 * same panel in the same place - under the object it describes. */
 	if (ob->ctx.format == KOF_EVT_PROC && ob->info)

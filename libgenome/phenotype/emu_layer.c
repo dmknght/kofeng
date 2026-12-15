@@ -5,7 +5,9 @@
  * an event through the engine's callback and does what the callback answers.
  *
  * MARKS. Each byte the guest writes is marked twice: EVER written (the exact ranges the product is made of:
- * kgenome_emu_next_wrange, end state, no page rounding) and written SINCE IT LAST RAN (a layer candidate).
+ * kgenome_emu_next_wrange, end state, no page rounding) and written SINCE IT LAST RAN (a layer candidate). An OBSERVED
+ * run (emu_obs.c) also marks each byte that RAN, on every page it runs (a row is made for a page at its first fetch), so
+ * a byte that ran, was written and runs again is told apart from new code: self-modified code (design step 2).
  *
  * LABELS. Each written page carries the REGION it belongs to, decided when it is written: a program allocation
  * that is alive (the latest mmap / VirtualAlloc / heap that covers it: label n_layout + index + 1), else a range of
@@ -32,6 +34,8 @@
  * (two loops writing one page alternately read as one writer, then the other).
  */
 #include "emu_private.h"
+#include "emu_win_private.h"    /* kgenome_emu_lay_decomp's prototype */
+#include "emu_obs_private.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +81,8 @@ struct kgenome_emu_lay {
 	uint32_t f_lab, f_gen, last_lab;
 	uint64_t last_lab_at;                    /* the instruction that ran last in last_lab */
 	int      captured_stop;                  /* the callback ended the run (CAPTURE_STOP) */
+	int      smc_now;                        /* the byte at smc_rip ran, was written since, and is running again (observed runs) */
+	uint64_t smc_rip, ev_said;               /* ev_said: insn + 1 of the last fetch an event was reported at */
 };
 
 static struct kgenome_emu_lay_pg *lay_row(struct kgenome_emu *e, uint64_t pg1)
@@ -143,15 +149,16 @@ static struct kgenome_emu_lay_pg *lay_add(struct kgenome_emu *e, uint64_t pg1)
 		return r;
 	if ((!L->tab || (L->used + 1u) * 2u > L->mask + 1u) && !lay_grow(e))
 		return NULL;
-	/* two marks a byte: [0, LAY_BITS) the layer mark (cleared when run), [LAY_BITS, 2 LAY_BITS) EVER written */
-	if (!kgenome_emu_acct(e, 2u * LAY_BITS))
+	/* three marks a byte: [0, LAY_BITS) the layer mark (cleared when run), [LAY_BITS, 2 LAY_BITS) EVER written,
+	 * [2 LAY_BITS, 3 LAY_BITS) RAN (an observed run's only) */
+	if (!kgenome_emu_acct(e, 3u * LAY_BITS))
 		return NULL;
 	h = (uint32_t)(pg1 * 0x9e3779b97f4a7c15ull >> 32) & L->mask;
 	while (L->tab[h].pg1)
 		h = (h + 1u) & L->mask;
 	free(L->sorted);
 	L->sorted = NULL;
-	L->tab[h].bits = calloc(1, 2u * LAY_BITS);
+	L->tab[h].bits = calloc(1, 3u * LAY_BITS);
 	if (!L->tab[h].bits) {
 		KGENOME_EMU_REFUSED(e, KGENOME_EMU_HIT_MEM, "layer marks not allocated");
 		return NULL;
@@ -168,16 +175,13 @@ static uint32_t lay_label(struct kgenome_emu *e, uint64_t va)
 {
 	const struct kgenome_emu_lay *L = e->lay;
 	uint64_t xl = 0, xb = kgenome_emu_exc_scratch(e, &xl);
-	uint32_t i = e->n_vma;
+	const int vi = kgenome_emu_vma_at(e, va);
+	uint32_t i;
 
-	while (i--) {
-		const struct vma *v = &e->vma[i];
-
-		if (va < v->base || va - v->base >= v->len)
-			continue;
-		if (v->dead || (xb && v->base == xb))
+	if (vi >= 0) {
+		if (e->vma[vi].dead || (xb && e->vma[vi].base == xb))
 			return 0;               /* unmapped, or the host's exception scratch */
-		return L->ev.n_layout + i + 1u;
+		return L->ev.n_layout + (uint32_t)vi + 1u;
 	}
 	for (i = 0; i < L->ev.n_layout; i++)
 		if (va >= L->layout[i].lo && va < L->layout[i].hi)
@@ -203,9 +207,35 @@ void kgenome_emu_lay_unmap(struct kgenome_emu *e, uint64_t va, uint64_t len)
 	e->lay->vgen++;
 }
 
+static int lay_ever(const struct kgenome_emu_lay_pg *r, uint64_t va);
+
+uint32_t kgenome_emu_lay_obs_at(struct kgenome_emu *e, uint64_t va, uint64_t *lo, uint64_t *hi, int *marks, int *written,
+				int *smc)
+{
+	const struct kgenome_emu_lay *L = e->lay;
+	uint32_t i;
+
+	*marks = *written = *smc = 0;
+	if (!L)
+		return 0;
+	*marks = 1;
+	*written = lay_ever(lay_row(e, (va >> 12) + 1u), va);
+	*smc = L->smc_now && L->smc_rip == va;
+	for (i = 0; i < L->ev.n_layout; i++)
+		if (va >= L->layout[i].lo && va < L->layout[i].hi) {
+			*lo = L->layout[i].lo;
+			*hi = L->layout[i].hi;
+			return i + 1u;
+		}
+	return 0;
+}
+
 static uint32_t lay_call(struct kgenome_emu *e, struct kgenome_emu_event_info *ev)
 {
 	ev->insn = e->insn;
+	e->lay->ev_said = e->insn + 1u;
+	if (e->ob.o.fn)
+		kgenome_emu_obs_event(e, ev);   /* observed before the answer: an event the dispatch stops at is seen too */
 	if (!e->lay->ev.fn)
 		return KGENOME_EMU_ACT_CONTINUE;
 	return e->lay->ev.fn(e->lay->ev.user, e, ev);
@@ -218,6 +248,11 @@ void kgenome_emu_set_events(struct kgenome_emu *e, const struct kgenome_emu_even
 	kgenome_emu_lay_free(e);
 	if (!ev)
 		return;
+	if (ev->obs) {
+		kgenome_emu_set_observer(e, ev->obs);
+		if (e->ob.o.fn && ev->track_stores)
+			e->ob.wr_left = 1025u;  /* 1024 written ranges and one explicit gap */
+	}
 	if (!kgenome_emu_acct(e, sizeof *e->lay + (uint64_t)ev->n_layout * sizeof *e->lay->layout))
 		return;                 /* refused: the run is an ordinary one, and KGENOME_EMU_HIT_MEM says so */
 	e->lay = calloc(1, sizeof *e->lay);
@@ -353,8 +388,22 @@ int kgenome_emu_lay_fetch(struct kgenome_emu *e)
 	if (L->c_pg1 != pg1) {
 		L->c_pg1 = pg1;
 		L->c_row = lay_row(e, pg1);
+		if (!L->c_row && e->ob.o.fn)
+			L->c_row = lay_add(e, pg1);     /* an observed run marks what ran; refused: said by the account, no marks */
 	}
 	r = L->c_row;
+	/* SELF-MODIFIED: this byte ran before and was written since (observed runs: the RAN marks above). */
+	L->smc_now = 0;
+	if (r && e->ob.o.fn) {
+		const uint32_t o = (uint32_t)(rip & (KGENOME_EMU_PAGE - 1u));
+		const uint8_t m = (uint8_t)(1u << (o & 7u));
+
+		if ((r->bits[o >> 3] & m) && (r->bits[2u * LAY_BITS + (o >> 3)] & m)) {
+			L->smc_now = 1;
+			L->smc_rip = rip;
+		}
+		r->bits[2u * LAY_BITS + (o >> 3)] |= m;
+	}
 	if (L->f_pg1 != pg1 || L->f_gen != L->vgen) {
 		L->f_pg1 = pg1;
 		L->f_gen = L->vgen;
@@ -416,6 +465,9 @@ int kgenome_emu_lay_fetch(struct kgenome_emu *e)
 			}
 		}
 	}
+	/* REWRITTEN: self-modified code that no event above said (the same writer's candidate, or a region with no label) */
+	if (L->smc_now && L->ev_said != e->insn + 1u)
+		kgenome_emu_obs_rewritten(e, r ? r->writer : 0);
 	if (lab) {
 		L->last_lab = lab;
 		L->last_lab_at = rip;
@@ -466,7 +518,13 @@ int kgenome_emu_lay_decomp(struct kgenome_emu *e, struct kgenome_emu_decomp_req 
 {
 	if (!e->lay || !e->lay->ev.decomp)
 		return 0;
-	return e->lay->ev.decomp(e->lay->ev.user, e, rq);
+	{
+		const int ok = e->lay->ev.decomp(e->lay->ev.user, e, rq);
+
+		if (ok > 0 && rq->produced && rq->produced <= rq->dst_cap && e->ob.o.fn)
+			kgenome_emu_obs_decomp(e, rq);
+		return ok;
+	}
 }
 
 /* RUN_END: the run stopped for good. */
@@ -474,8 +532,18 @@ void kgenome_emu_lay_run_end(struct kgenome_emu *e, uint32_t stop)
 {
 	struct kgenome_emu_event_info ev;
 
-	if (!e || !e->lay)
+	if (!e)
 		return;
+	if (!e->lay) {
+		if (e->ob.o.fn) {                /* an observed run with no events: its end is still said */
+			memset(&ev, 0, sizeof ev);
+			ev.kind = KGENOME_EMU_EV_RUN_END;
+			ev.stop = stop;
+			ev.insn = e->insn;
+			kgenome_emu_obs_event(e, &ev);
+		}
+		return;
+	}
 	/*
 	 * A HANDOVER THE MACHINE'S OWN TEST STOPPED AT (a watched range, the balanced-stack tail: emu_run_private.h) is
 	 * reported as the event it is, before the end: the run stopped before the next fetch would have seen it. Into

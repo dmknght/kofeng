@@ -189,9 +189,9 @@ void emu_here(struct view *v)
 		 * which is a question for the dashboard; here there is one line
 		 * and the reader wants to know whether to try something else.
 		 */
-		v->act_ok = 0;
-		snprintf(v->act_msg, sizeof v->act_msg,
-			 "Nothing came out of this object");
+		v->act_ok = o->emu_report != NULL;
+		snprintf(v->act_msg, sizeof v->act_msg, "%s", o->emu_report ?
+			 "No child recovered. See Emulator behaviour in Dashboard." : "Nothing came out of this object");
 		return;
 	}
 	objects_examine_from(v, v->eng, before);

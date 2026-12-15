@@ -216,7 +216,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	 * path that is not. */
 	struct kofscfind_xmap xm = kofscfind_xcol_take(&v->xcol);
 
-	if (v->n_obj >= MAX_OBJ || !len) {
+	if ((v->n_obj >= MAX_OBJ && !v->skip_root) || !len) {
 		kofscfind_xmap_free(&xm);
 		return 0;
 	}
@@ -231,6 +231,9 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	 * and only this one is the echo.
 	 */
 	if (v->skip_root) {
+		/* The forced scan reports the selected object first, even when it produced
+		 * no child. The profile expires as soon as this callback returns. */
+		kv_emu_keep(cur_obj(v), res);
 		v->skip_root = 0;
 		kofscfind_xmap_free(&xm);
 		return 0;
@@ -279,6 +282,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	if (v->into_obj >= 0) {
 		o = &v->obj[v->into_obj];
 		v->into_obj = -1;
+		kv_emu_keep(o, res);
 		obj_keep_result(o, res);
 		diag_keep(o, res);
 		o->broken = res->broken;
@@ -291,6 +295,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	/* The slot may have held an object before - see the reset loop for what
 	 * one owns. */
 	free(o->carve);
+	free(o->emu_report);
 	free(o->diag);
 	free(o->lineage);
 	free(o->lineage_in);
@@ -303,6 +308,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	kofscfind_xmap_drop(&o->xmap);
 	dash_drop(o);
 	memset(o, 0, sizeof *o);
+	kv_emu_keep(o, res);
 	o->xmap = kofscfind_xmap_keep(&xm);
 	if (!o->xmap)
 		kofscfind_xmap_free(&xm);

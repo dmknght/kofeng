@@ -10,8 +10,8 @@
  * API. kofeng.h keeps the functions and includes this file, so a host still
  * needs only <kofeng.h>.
  *
- * The four parts, by purpose: kofobjname.h (the object-name vocabulary), kofresult.h
- * (what a scan answers with), kofstats.h (what it cost) and kofoption.h (what it is
+ * The parts, by purpose: kofobjname.h (the object-name vocabulary), kofresult.h
+ * (what a scan answers with), kofemuprof.h (what an emulated run did), kofstats.h (what it cost) and kofoption.h (what it is
  * asked with and the callbacks). This umbrella includes them all, so a host's include does not move.
  */
 
@@ -25,6 +25,7 @@
 
 #include "kofobjname.h"
 #include "kofresult.h"
+#include "kofemuprof.h"
 #include "kofstats.h"
 #include "kofoption.h"
 

@@ -7,6 +7,8 @@
  */
 #include <stdint.h>
 
+struct kgenome_emu_observer;
+
 /*
  * ---- A FORCED RUN: REGIONS AND EVENTS (routine v2, design_emu_routine_v2.md) -------------------------------------
  *
@@ -65,6 +67,8 @@ struct kgenome_emu_events {
 	const struct kgenome_emu_rng *layout;   /* the parent's ranges, relative to `base` */
 	uint32_t n_layout;
 	uint64_t base;                          /* the run's load base (kgenome_emu_unp_report.base) */
+	uint32_t track_stores;                 /* opt in to bounded write ranges with the observer below */
+	const struct kgenome_emu_observer *obs; /* NULL: none; else installed with the events (kgenome_emu_set_observer, emu_obs.h) */
 };
 /* On (NULL: off). The layout is copied. */
 void kgenome_emu_set_events(struct kgenome_emu *e, const struct kgenome_emu_events *ev);

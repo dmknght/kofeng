@@ -6,6 +6,7 @@
 
 #include "emu_x86_private.h"
 #include "emu_win_private.h"
+#include "emu_obs_private.h"
 #include "../kgenome_budget.h"   /* kgenome_grow_cap */
 
 /* ---- exception dispatch --------------------------------------------------
@@ -351,6 +352,7 @@ static int win_exc_table_call(struct kgenome_emu *e, uint64_t rec, uint64_t ctx)
 	for (i = 0; i < 8u; i++)
 		kgenome_emu_mem_wr(e, disp + 8u * i, &fill[i], 8u);
 	arg[0] = rec; arg[1] = e->gpr[KGENOME_EMU_RSP]; arg[2] = ctx; arg[3] = disp;
+	kgenome_emu_obs_exc_handler(e, KGENOME_EMU_OBS_E_TABLE, handler);
 	return win_call(e, handler, arg, 4u);
 }
 
@@ -380,6 +382,7 @@ static int win_exc_dispatch(struct kgenome_emu *e)
 				kgenome_emu_mem_wr(e, ptrs + 8u, &ctx, 8u);
 			}
 			arg[0] = ptrs;
+			kgenome_emu_obs_exc_handler(e, KGENOME_EMU_OBS_E_VEH, h);
 			return win_call(e, h, arg, 1u);
 		}
 		/* No vectored handler took it: fall through to the chain. */
@@ -425,6 +428,7 @@ static int win_exc_dispatch(struct kgenome_emu *e)
 		arg[1] = e->exc_seh_frame;
 		arg[2] = ctx;
 		arg[3] = 0;
+		kgenome_emu_obs_exc_handler(e, KGENOME_EMU_OBS_E_SEH, h);
 		return win_call(e, h, arg, 4u);
 	}
 
@@ -459,6 +463,7 @@ static int win_exc_dispatch(struct kgenome_emu *e)
 			kgenome_emu_mem_wr(e, ptrs + 8u, &ctx, 8u);
 		}
 		arg[0] = ptrs;
+		kgenome_emu_obs_exc_handler(e, KGENOME_EMU_OBS_E_TOP, e->win_top_filter);
 		return win_call(e, e->win_top_filter, arg, 1u);
 	}
 	return 0;                       /* nothing left to try */
@@ -630,6 +635,8 @@ int kgenome_emu_win_exc_begin(struct kgenome_emu *e)
 	e->exc_seh_depth = 0;
 	e->exc_depth++;
 	e->exc_raised++;
+	kgenome_emu_obs_exc_raised(e, e->exc_code ? e->exc_code : win_exc_code_of(e->fault_kind), e->exc_code ? 0 : e->fault_va,
+				   e->exc_code != 0);
 	if (win_exc_dispatch(e)) {
 		/*
 		 * CLEARED ONLY NOW, AND THAT ORDER IS THE POINT. The marks are
@@ -645,6 +652,7 @@ int kgenome_emu_win_exc_begin(struct kgenome_emu *e)
 	}
 	e->exc_phase = 0;
 	e->exc_depth--;
+	kgenome_emu_obs_exc_close(e, KGENOME_EMU_OBS_EXC_DECLINED);
 	return 0;
 }
 
@@ -668,6 +676,7 @@ int kgenome_emu_win_exc_return(struct kgenome_emu *e)
 	if (resume) {
 		e->exc_taken++;
 		ctx_load(e, e->exc_base + EXC_CTX_OFF);
+		kgenome_emu_obs_exc_close(e, KGENOME_EMU_OBS_EXC_RESUMED);
 		e->exc_phase = 0;
 		if (e->exc_depth)
 			e->exc_depth--;
@@ -678,6 +687,7 @@ int kgenome_emu_win_exc_return(struct kgenome_emu *e)
 		e->exc_phase = 0;
 		if (e->exc_depth)
 			e->exc_depth--;
+		kgenome_emu_obs_exc_close(e, KGENOME_EMU_OBS_EXC_DECLINED);
 		return 0;
 	}
 	if (e->exc_phase == 2u) {
@@ -695,6 +705,7 @@ int kgenome_emu_win_exc_return(struct kgenome_emu *e)
 	e->exc_phase = 0;
 	if (e->exc_depth)
 		e->exc_depth--;
+	kgenome_emu_obs_exc_close(e, KGENOME_EMU_OBS_EXC_DECLINED);
 	return 0;
 }
 

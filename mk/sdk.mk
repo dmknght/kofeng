@@ -14,6 +14,7 @@ SDK_HDR := $(SDK)/include/kofeng.h \
            $(SDK)/include/koftypes.h \
            $(SDK)/include/kofobjname.h \
            $(SDK)/include/kofresult.h \
+           $(SDK)/include/kofemuprof.h \
            $(SDK)/include/kofstats.h \
            $(SDK)/include/kofoption.h \
            $(SDK)/include/kofcore.h \
@@ -118,7 +119,7 @@ $(SDK)/include/koftypes.h: libkofeng/kofcore/koftypes.h
 
 # koftypes.h and kofplatform.h are umbrellas over parts that sit beside them; a host
 # includes the umbrella and the parts must be where it looks.
-$(SDK)/include/kofobjname.h $(SDK)/include/kofresult.h $(SDK)/include/kofstats.h $(SDK)/include/kofoption.h \
+$(SDK)/include/kofobjname.h $(SDK)/include/kofresult.h $(SDK)/include/kofemuprof.h $(SDK)/include/kofstats.h $(SDK)/include/kofoption.h \
 $(SDK)/include/kofplatform_os.h $(SDK)/include/kofplatform_file.h: \
 $(SDK)/include/%.h: libkofeng/kofcore/%.h
 	@$(call MKDIR,$(dir $@))

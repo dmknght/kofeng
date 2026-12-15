@@ -174,6 +174,7 @@ VIEWER_UNITS := kofexamine/kv_actions.c \
                 kofexamine/kv_mutation.c \
                 kofexamine/kv_page.c \
                 kofexamine/kv_paint.c \
+                kofexamine/kv_emu.c \
                 kofexamine/kv_props.c \
                 kofexamine/kv_props_obj.c \
                 kofexamine/kv_props_proc.c \

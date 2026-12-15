@@ -30,6 +30,7 @@
  * of being a faithful library and is paid by the run that asked.
  */
 #include "emu_win_private.h"
+#include "emu_obs_private.h"
 static const struct kgenome_emu_win_name names_kernel32[] = {
 	{ "AcquireSRWLockExclusive", 255 }, { "AcquireSRWLockShared", 255 }, { "ActivateActCtx", 255 },
 	{ "AddAtomA", 255 }, { "AddAtomW", 255 }, { "AddConsoleAliasA", 255 }, { "AddConsoleAliasW", 255 },
@@ -908,6 +909,10 @@ uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *st
 
 /* A Zw* alias, and the calls that answer through an out-parameter, are answered before this, by
  * kgenome_emu_win_export_do (emu_winapi.c, THM-6). */
+/* KNOWN DEFECT EMU-CRT-STUB (2026-12-15, M) [sev H]: a listed CRT export with no model (ntdll/msvcrt strlen, memset, memcpy, malloc, strcmp...) answers 0 and does nothing.
+ * Trigger: msfvenom evasion PE (GXcFWlT.exe, pyYTGr.exe): the RC4 key length is strlen(key). Effect: length 0, `idiv` in the KSA stops the run (divzero at 0x401111 /
+ * 0x4010f9) before VirtualAlloc and the call into the decrypted payload; a malloc answers NULL, a memset/memcpy writes nothing. Reproducer:
+ * /mnt/games/normtest/msfenc/msfprobe s/GXcFWlT.exe. Fix: model the CRT names with the k32 string/heap models (lstrlenA, HeapAlloc) behind the same trap ids. */
 uint64_t kgenome_emu_win_export_answer(unsigned flat)
 {
 	unsigned mod = 0;
@@ -959,8 +964,7 @@ unsigned kgenome_emu_win_argc_of_name(const char *name)
  */
 int kgenome_emu_win_direct_syscall(struct kgenome_emu *e)
 {
-	const uint32_t raw = (uint32_t)e->gpr[kgenome_emu_sysabi_of(e)->nr];
+	unsigned wid;
 
-	return e->win_k32_base &&
-	       !(raw >= KGENOME_EMU_WIN_API_BASE && raw < KGENOME_EMU_WIN_API_BASE + KGENOME_EMU_WIN_API_COUNT + kgenome_emu_win_export_total());
+	return e->win_k32_base && !kgenome_emu_obs_win_id(e, &wid);    /* the one range test of a trap id (emu_obs.c) */
 }

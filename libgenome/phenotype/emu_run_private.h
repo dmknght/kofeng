@@ -26,6 +26,7 @@
 #include "emu_win_private.h"
 #include "emu_sig_private.h"
 #include "emu_x86_private.h"   /* kgenome_emu_fault_trap */
+#include "emu_obs_private.h"
 
 /* The longest instruction text an entry writes, with its NUL (struct kgenome_emu_arch.text_max is no
  * more than this: emu_x86.c checks it at compile time). */
@@ -122,6 +123,7 @@ static inline void kgenome_emu_fail(struct kgenome_emu *e, const struct kgenome_
 	 * Trigger: 0afd9f... forced run: "read at 0x8000020eaaa8 from rip 0x41df5b" after 130129 insns. Effect: case NONE, no emulator
 	 * child. Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (unp DB s1 o only, DEBUG trace [emu] why). Fix: trace the value that built the address (emulator coverage). */
 	if (s == KGENOME_EMU_STOP_FAULT) {
+		kgenome_emu_obs_fault_end(e);   /* EXCEPTION FAULT_END: the run ends at a fault no handler took */
 		snprintf(e->detail, sizeof e->detail, "%s at %#llx from rip %#llx%s",
 			 e->fault_kind[0] ? e->fault_kind : "access",
 			 (unsigned long long)e->fault_va,
@@ -274,6 +276,10 @@ static inline int kgenome_emu_run_gate(struct kgenome_emu *e, const struct kgeno
 		kgenome_emu_fail(e, A, KGENOME_EMU_STOP_FAULT, NULL);
 		return KGENOME_EMU_GATE_STOP;
 	}
+	/* AN OBSERVED RUN: where the code runs, asked again only off the page last asked about (emu_obs.c); after the
+	 * handler's return above, whose address is the machine's and not code. */
+	if (e->ob.o.fn && (e->rip < e->ob.x_lo || e->rip >= e->ob.x_hi))
+		kgenome_emu_obs_fetch(e);
 
 	/*
 	 * A CALL TO ADDRESS ZERO IS AN IMPORT THIS ENVIRONMENT DOES
@@ -732,6 +738,11 @@ static inline int kgenome_emu_run_landed(struct kgenome_emu *e, const struct kge
 					  e->rip >= e->stub_lo &&
 					  e->rip < e->stub_hi);
 
+			/* KNOWN DEFECT EMU-OEP-FORCED (2026-12-15, M) [sev M]: this stop of the classic unpack run also ends a forced run (events on), a second
+			 * path deciding "done" beside the routine v2 dispatch. Trigger: msfvenom win_x86 bloxor, context_time, fnstenv_mov, jmp_call_additive:
+			 * stop=handoff with no HANDOFF event, at the layer candidate (jmp_call_additive: 0 layers counted). Effect: one-layer files lose nothing;
+			 * a nested encoder in a PE would stop at its outer layer (Inference, no sample). Reproducer: /mnt/games/normtest/msfenc/msfprobe
+			 * s/win_x86_jmp_call_additive. Fix: skip this stop when e->lay is set; the dispatch's CAPTURE_STOP and QUIET end a forced run. */
 			if (tail && t && t->gwritten &&
 			    (at < e->rip ||
 			     at < e->img_lo || at >= e->img_hi)) {

@@ -944,6 +944,8 @@ int kgenome_emu_next_snapshot(struct kgenome_emu *e, uint32_t *it, uint64_t *va,
 
 /* A forced run's regions and events (routine v2): emu_events.h. */
 #include "emu_events.h"
+/* The read-only observer of a run: emu_obs.h. */
+#include "emu_obs.h"
 
 /*
  * WHAT THE STUB WROTE, WHICH IS THE ENTIRE POINT.

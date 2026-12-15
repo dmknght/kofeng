@@ -311,6 +311,7 @@ void kof_scan_free(struct kof_scanner *sc)
 	kgenome_diag_apihash_free(sc->obj.diag.apihash);
 	sc->obj.diag.apihash = NULL;
 	oc_emu_kept_drop(sc);
+	oc_emu_obs_drop(sc);
 	kgenome_pe_imptab_free(&sc->obj.diag.pe_imp);
 	free(sc->diag.rep);
 	free(sc->diag.xm);
@@ -695,6 +696,7 @@ void sx_obj_begin(struct kof_scanner *sc)
 	}
 	kgenome_diag_apihash_free(sc->obj.diag.apihash);
 	oc_emu_kept_drop(sc);
+	oc_emu_obs_drop(sc);
 	kgenome_pe_imptab_free(&sc->obj.diag.pe_imp);
 	oc_meta_drop(sc);
 	/* The graph of the object that has just finished: held until here so

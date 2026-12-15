@@ -338,6 +338,7 @@ static void file_close(struct view *v)
 		struct object *o = &v->obj[i];
 
 		free(o->diag);
+		free(o->emu_report);
 		free(o->lineage);
 		free(o->lineage_in);
 		free(o->obf);

@@ -159,5 +159,20 @@ def pe_dashboard_offsets_are_hex():
         check(any('mapped by its sections' in l for l in lay), 'the PE layout does not say it has no segments')
 
 
+@case(A)
+def emulator_profile_survives_root_echo():
+    """The forced run of disfix has calls but no unpacked child."""
+    with Viewer(FIX('disfix.elf'), rows=65, cols=205, copy=False, bases=False) as v:
+        v.menu_open('Analysis')
+        item = v.popup_item('Unpack')
+        check(item and item[3], 'Unpack unavailable')
+        v.click(item[1] + 2, item[0])
+        v.pump_quiet(0.6, maxt=25)
+        v.esc()
+        page = '\n'.join(dashboard(v))
+        for text in ('Emulator behaviour', 'Run 1', 'write [1]', 'exit [60]'):
+            check(text in page, 'forced scan lost %r' % text)
+
+
 if __name__ == '__main__':
     main(A)

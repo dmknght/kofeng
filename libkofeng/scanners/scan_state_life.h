@@ -198,6 +198,11 @@ struct kof_scan_obj_diag {
  * objctx_emu.c, objctx_child.c, scan_unpack.c, scan.c, scan_forms.c.
  */
 struct kof_scan_obj_emu {
+	/* THE BEHAVIOUR PROFILES OF THIS OBJECT'S FORCED RUNS (objctx_emu_obs.c), one a run in the order run: published in
+	 * kof_result.emu_profile, freed by sx_obj_begin (oc_emu_obs_drop), charged to the ledger (`prof_held`). */
+	struct kof_emu_profile *prof;
+	uint32_t n_prof;
+	uint64_t prof_held;
 	/* Whether the emulator has produced a child from the object in hand.
 	 * Cleared per object and published in kof_result.emu_unpacked. */
 	uint8_t produced;

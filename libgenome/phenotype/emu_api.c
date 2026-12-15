@@ -6,6 +6,7 @@
 
 #include "emu_private.h"
 #include "emu_sig_private.h"
+#include "emu_obs_private.h"   /* kgenome_emu_env_page, which the observer asks too */
 
 /* ---- construction --------------------------------------------------------- */
 
@@ -913,9 +914,10 @@ int kgenome_emu_watch_exec_at(const struct kgenome_emu *e, uint32_t i, uint64_t 
  * those pages are then "written" and "made executable" exactly as a payload is. They are what the guest
  * did to the environment, not what it unpacked: taken as snapshots they came out as 212 of vdr's 222
  * snapshots and, folded into the child, as junk regions and a Limit report. One test, read by both the
- * snapshot taker and the written-memory walk, so the two harvests cannot disagree about it.
+ * snapshot taker and the written-memory walk, so the two harvests cannot disagree about it, and by the observer, for
+ * which a run through a library's stub is the call it already reports and not a move to another region (emu_obs.c).
  */
-static int emu_env_page(const struct kgenome_emu *e, uint64_t va)
+int kgenome_emu_env_page(const struct kgenome_emu *e, uint64_t va)
 {
 	unsigned i;
 
@@ -951,7 +953,7 @@ void kgenome_emu_snap_take(struct kgenome_emu *e, uint64_t va, uint64_t len)
 		return;
 	for (off = 0; off < n; off += KGENOME_EMU_PAGE) {
 		p = kgenome_emu_page_find(e, base + off);
-		if (p && p->written && !emu_env_page(e, base + off)) {
+		if (p && p->written && !kgenome_emu_env_page(e, base + off)) {
 			any = 1;
 			break;
 		}
@@ -1182,7 +1184,7 @@ int kgenome_emu_next_written(struct kgenome_emu *e, uint32_t *it, uint64_t *va,
 			return 0;
 		}
 		for (i = 0; i <= e->tab_mask; i++)
-			if (e->tab[i].va && e->tab[i].written && !emu_env_page(e, e->tab[i].va))
+			if (e->tab[i].va && e->tab[i].written && !kgenome_emu_env_page(e, e->tab[i].va))
 				e->sorted[n++] = e->tab[i].va;
 		qsort(e->sorted, n, sizeof *e->sorted, kof_cmp_u64);
 		e->n_sorted = n;

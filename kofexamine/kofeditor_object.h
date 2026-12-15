@@ -167,6 +167,7 @@ struct object {
 	 * object because the question is per object.
 	 */
 	int               emu_done;
+	struct kv_emu_report *emu_report; /* bounded rows owned by this object, never borrowed from kscan */
 	/*
 	 * SHA-256 OF THIS OBJECT'S BYTES, hex, or "" before it is computed.
 	 *

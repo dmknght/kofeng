@@ -6,6 +6,7 @@
 
 #include "emu_x86_private.h"
 #include "emu_win_private.h"   /* kgenome_emu_win_direct_syscall */
+#include "emu_obs_private.h"   /* kgenome_emu_obs_nt_direct */
 
 
 /*
@@ -787,7 +788,22 @@ int kgenome_emu_run_sys(struct kgenome_emu *e, struct kgenome_emu_insn *ixp)
 		break;
 	}
 
-	case KGENOME_X86_I_IN: case KGENOME_X86_I_OUT: case KGENOME_X86_I_CLI: case KGENOME_X86_I_STI:
+	/* KNOWN DEFECT EMU-INS-PRIV (2026-12-15, M) [sev L]: INS/OUTS (INSB...OUTSD) are not in this case and stop the run `unsupported` instead of the #GP a ring-3
+	 * process gets (SIGSEGV / an access violation a guest handler may catch). Trigger: msfvenom x86/unicode_mixed (ELF and PE) reaches an INSB at insn 107.
+	 * Effect: the run says "the emulator cannot" where the CPU says "fault"; a handler-driven guest is cut. Reproducer: /mnt/games/normtest/msfenc/msfprobe
+	 * s/x86_unicode_mixed. Fix: add the string port forms to this case (kgenome_emu_fault_priv). */
+	case KGENOME_X86_I_IN: case KGENOME_X86_I_OUT:
+		if (e->ob.o.fn) {
+			const unsigned out = ixp->h.id == KGENOME_X86_I_OUT;
+			const unsigned port = 1u - out;
+			const uint64_t v = ixp->op[port].type == KGENOME_X86_OP_IMM ?
+				(uint64_t)ixp->op[port].v : e->gpr[KGENOME_EMU_RDX];
+
+			kgenome_emu_obs_port(e, (int)out, (uint16_t)v, ixp->op[out].size);
+		}
+		kgenome_emu_fault_priv(e);
+		return KGENOME_EMU_RUN_FAULT;
+	case KGENOME_X86_I_CLI: case KGENOME_X86_I_STI:
 		kgenome_emu_fault_priv(e);
 		return KGENOME_EMU_RUN_FAULT;
 
@@ -799,7 +815,11 @@ int kgenome_emu_run_sys(struct kgenome_emu *e, struct kgenome_emu_insn *ixp)
 		if (kgenome_emu_win_direct_syscall(e)) {
 			/* A Windows guest's service number is an NT one, not Linux's (0x3b is NtCreateProcessEx here, execve there): no NT service
 			 * is modelled behind a direct syscall - the number is not one of the stubs' own trap ids - so it is refused as the kernel refuses a number it lacks (EMU-E9). */
+			const uint32_t nr = (uint32_t)e->gpr[kgenome_emu_sysabi_of(e)->nr];  /* before the answer: one register on amd64 */
+
 			e->gpr[kgenome_emu_sysabi_of(e)->ret] = 0xc000001cu;       /* STATUS_INVALID_SYSTEM_SERVICE */
+			if (e->ob.o.fn)
+				kgenome_emu_obs_nt_direct(e, nr, 0xc000001cu);
 			break;
 		}
 		ret = kgenome_emu_do_syscall(e, &s);

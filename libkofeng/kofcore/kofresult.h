@@ -776,7 +776,9 @@ struct kof_result {
 	/*
 	 * APPENDED (owner, 2026-11-18: a PE/ELF must never be shown as "not parsed"): THE IMAGE DESCRIPTION THE ENGINE HOLDS
 	 * for an ELF or PE object (ctx->file_header, a struct kgenome_elf_info or kgenome_pe_info of image_len bytes, the
-	 * format being image_fmt) and its entry's file offset (KGENOME_NA when it has none). For a normalised view it is the
+	 * format being image_fmt) and its entry's file offset (KGENOME_NA when it has none). A declared RAW child (an emulator layer
+	 * snapshot) has no description (image NULL, image_fmt KOF_FMT_UNKNOWN) but has an entry: where its layer began, as an offset
+	 * of the child's bytes, or KGENOME_NA (owner, 2026-12-15). For a normalised view it is the
 	 * parent's description moved through the view's own boundary table (kgenome_pe_info_remap / kgenome_elf_info_remap,
 	 * scan_norm.c), never a parse of the view's bytes, whose header still describes the parent. Valid for the duration of
 	 * the callback, as syms is, AND ITS TABLES WITH IT (seg, sec, sec_link, sec_info, or sec: pointers into a block the engine
@@ -803,6 +805,11 @@ struct kof_result {
 	uint8_t  level;
 	uint32_t xf, xf_method;
 	const char *made_by;
+	/* APPENDED 2026-12-15 (design kofeng-emulator-events-v1, step 1): WHAT EACH FORCED EMULATED RUN OF THIS OBJECT DID, one profile a
+	 * run in the order run (struct kof_emu_profile, kofemuprof.h). Borrowed for the callback, like `lineage`; NULL and 0 for an object
+	 * no forced run (KOF_EMU_ONLY) was made on. */
+	const struct kof_emu_profile *emu_profile;
+	uint32_t n_emu_profile;
 };
 
 /* enum kof_broken, why an object was not finished: <kofmod/kofbroken.h>, the one vocabulary the host and a module share. */

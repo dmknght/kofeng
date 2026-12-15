@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 199309L
 
 #include "emu_win_private.h"
+#include "emu_obs_private.h"
 
 /*
  * the sockets of the scripted peer.
@@ -323,8 +324,8 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 		 * resolves to the one module this environment has.
 		 */
 		if (!p) {
-			kgenome_emu_win_trace(e, "GetModuleHandle", "(self)",
-				  e->win_image_base);
+			kgenome_emu_win_said_img(e, KGENOME_EMU_OBS_IMG_QUERY, "GetModuleHandle", "(self)", NULL,
+						 e->win_image_base);
 			return e->win_image_base;
 		}
 		kgenome_emu_win_str(e, p, name, sizeof name, id == KGENOME_EMU_WIN_GetModuleHandleW);
@@ -334,7 +335,7 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 			/* a library LoadLibrary has made a handle for is loaded from then on */
 			if (!h)
 				h = kgenome_emu_win_fake_find(e, name);
-			kgenome_emu_win_trace(e, "GetModuleHandle", name, h);
+			kgenome_emu_win_said_img(e, KGENOME_EMU_OBS_IMG_QUERY, "GetModuleHandle", name, name, h);
 			return h;       /* zero is "not loaded", which is true */
 		}
 	}
@@ -348,7 +349,7 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 
 			if (!h)
 				h = kgenome_emu_win_fake_lib(e, name);
-			kgenome_emu_win_trace(e, "LoadLibrary", name, h);
+			kgenome_emu_win_said_img(e, KGENOME_EMU_OBS_IMG_LOAD, "LoadLibrary", name, name, h);
 			return h;
 		}
 	}
@@ -373,7 +374,8 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 					 * there is no table to look it up in. */
 					a = kgenome_emu_win_miss_thunk(e);
 				}
-				kgenome_emu_win_trace(e, "GetProcAddress", p >= 0x10000u ? name : "(by ordinal)", a);
+				kgenome_emu_win_said_img(e, KGENOME_EMU_OBS_IMG_RESOLVE, "GetProcAddress", p >= 0x10000u ? name : "(by ordinal)",
+							 p >= 0x10000u ? name : NULL, a);
 				return a;
 			}
 			if (!known) {
@@ -381,20 +383,20 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 				 * Silent until now, and a zero from here is
 				 * indistinguishable from a name that is not
 				 * exported - two different things to fix. */
-				kgenome_emu_win_trace(e, "GetProcAddress", "(handle?)", h);
+				kgenome_emu_win_said_img(e, KGENOME_EMU_OBS_IMG_RESOLVE, "GetProcAddress", "(handle?)", NULL, 0);
 				return 0;
 			}
 		}
 		/* An ordinal, not a name: the high bits are zero. */
 		if (p < 0x10000u) {
-			kgenome_emu_win_trace(e, "GetProcAddress", "(by ordinal)", p);
+			kgenome_emu_win_said_img(e, KGENOME_EMU_OBS_IMG_RESOLVE, "GetProcAddress", "(by ordinal)", NULL, 0);
 			return 0;
 		}
 		kgenome_emu_win_str(e, p, name, sizeof name, 0);
 		{
 			uint64_t a = kgenome_emu_win_resolve(e, name);
 
-			kgenome_emu_win_trace(e, "GetProcAddress", name, a);
+			kgenome_emu_win_said_img(e, KGENOME_EMU_OBS_IMG_RESOLVE, "GetProcAddress", name, name, a);
 			return a;
 		}
 	}
@@ -504,8 +506,7 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 		 * harvest reads afterwards. Freeing would throw away the thing
 		 * this whole interpreter exists to collect. A forced run's labels
 		 * do drop the allocation (emu_layer.c): it is not the program's now. */
-		if (e->lay)
-			kgenome_emu_lay_unmap(e, kgenome_emu_win_arg(e, 0), kgenome_emu_win_arg(e, 1) ? kgenome_emu_win_arg(e, 1) : 1u);
+		kgenome_emu_mem_unmapped(e, kgenome_emu_win_arg(e, 0), kgenome_emu_win_arg(e, 1) ? kgenome_emu_win_arg(e, 1) : 1u);
 		return 1;
 	default:
 		*mine = 0;

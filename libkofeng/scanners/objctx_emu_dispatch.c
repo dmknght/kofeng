@@ -38,6 +38,8 @@ uint32_t oc_emu_dispatch(uint32_t event, int from_written, uint32_t cur, uint32_
 		cur = n = OC_EMU_CASE_NONE;     /* not a case: start from none (a caller's bug, not a state) */
 	switch (event) {
 	case KGENOME_EMU_EV_HANDOFF:
+		/* The first handoff stops the run, and a call into a written helper that RETURNS is reported as one too, so the
+		 * capture can come before the program exists: UNP-2 (its sink is kgenome_emu_lay_fetch; kx_unppin.c pins it). */
 		if (cur != OC_EMU_CASE_UNPACK) {
 			n = OC_EMU_CASE_UNPACK;
 			act = KGENOME_EMU_ACT_CAPTURE_STOP;
@@ -48,6 +50,11 @@ uint32_t oc_emu_dispatch(uint32_t event, int from_written, uint32_t cur, uint32_
 			n = OC_EMU_CASE_DECRYPT;
 		break;
 	case KGENOME_EMU_EV_EXPORT_CALL:
+		/* KNOWN DEFECT EMU-EXPORT-BUF (2026-12-15, R) [sev M]: from_written is whether the CALLER's code was written
+		 * (kgenome_emu_lay_export), not whether the run wrote the buffer. Trigger: the file's own code decodes text into a
+		 * buffer, passes it out (WriteFile, CreateProcess) and wipes it before the run ends. Effect: no capture at the call and
+		 * no layer, so the decoded text is in no child. Reproducer: none yet (owner decides the capture policy first).
+		 * Fix: the event carries whether the run wrote any byte of [buf, buf+len), and that written buffer is captured too. */
 		if (from_written && cur != OC_EMU_CASE_UNPACK) {
 			n = OC_EMU_CASE_DECRYPT;
 			act = KGENOME_EMU_ACT_CAPTURE;

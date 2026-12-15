@@ -308,6 +308,9 @@ struct kof_scan_pend {
 	struct kof_src_region *rgn;
 	uint32_t n_rgn, rgn_cap;
 	uint8_t rgn_fmt;
+	/* The guest address a declared RAW child's entry is at, resolved against `rgn` at the push (a layer snapshot gives its own:
+	 * kof_scan_emu_files_out); 0 when the producer gave none, and then the run's last exec_at is taken. Spent by the push. */
+	uint64_t raw_entry_va;
 	/* And whether the next child is one. Spent by kid_push like the rest. */
 	/*
 	 * AND THE SYMBOL RECORDS THE NEXT CHILD IS TO BE READ WITH.
@@ -539,14 +542,18 @@ struct kof_scan_emu {
 		uint32_t n_exp, cap_exp;
 		uint64_t v2_held;
 		/* The memory the run had written when a layer began to run (emu_dumps): each range at its guest address, the bytes one
-		 * buffer; delivered as children after the run (kof_scan_emu_files_out). `code` is the range that held the next instruction. */
+		 * buffer; delivered as children after the run (kof_scan_emu_files_out). `code` is the range that held the next instruction and
+		 * `at` the address the layer began at, which is the snapshot's own entry (EMU-DUMP-ENTRY), not the run's last exec_at. */
 		struct oc_emu_dump {
-			uint64_t insn, n;
+			uint64_t insn, n, at;
 			uint8_t *p;
 			struct oc_emu_dump_rng { uint64_t off, len, va; uint8_t code; } *rg;
 			uint32_t nrg;
 		} *dump;
 		uint32_t n_dump, cap_dump;
+		/* The run's behaviour profile while it runs, and the observer the emulator reports to (objctx_emu_obs.c). */
+		struct oc_emu_prof *prof;
+		struct kgenome_emu_observer observer;
 	} v2;
 	/*
 	 * WHAT THIS RUN HOLDS THAT THE LEDGER KNOWS ABOUT: `held` is the assembled image

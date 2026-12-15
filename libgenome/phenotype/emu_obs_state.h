@@ -1,0 +1,30 @@
+#ifndef KGENOME_EMU_OBS_STATE_H
+#define KGENOME_EMU_OBS_STATE_H
+/*
+ * emu_obs_state.h - the observer's state inside the machine (`ob` in struct kgenome_emu, emu_private.h): what it
+ * was given and what one run of it has counted so far. Private to the lib; emu_obs.c owns every member, and the
+ * sources (emu_sys.c, emu_mem.c, emu_layer.c, the run gate) read `o.fn` to know whether to say anything.
+ */
+#include "emu_obs.h"
+
+#define KGENOME_EMU_OBS_EXC_NEST 8u             /* open exceptions tracked by id; a deeper one shares the innermost's */
+
+struct kgenome_emu_obs_run {
+	struct kgenome_emu_observer o;          /* off when o.fn is NULL */
+	uint64_t seq;
+	uint64_t wr_va, wr_len, wr_pc;
+	uint32_t wr_left;                       /* optional store reports remaining, including the cut marker */
+	uint32_t call;                          /* the last call_id given */
+	uint32_t in_call;                       /* the call being answered now, 0 outside one */
+	uint64_t in_pc;                         /* and its call site */
+	/* THE REGION THE LAST FETCH WAS IN, so the run gate asks again only when rip leaves [x_lo, x_hi) or a mapping
+	 * changed (x_lo > x_hi: ask). */
+	uint64_t x_lo, x_hi;
+	uint32_t x_class, x_region;
+	int      x_known;                       /* a fetch has been classified in this run */
+	uint64_t seg_insn;                      /* insn + 1 of the last SEGMENT ACCESS said */
+	uint32_t exc;                           /* the last exception id given */
+	uint32_t exc_open[KGENOME_EMU_OBS_EXC_NEST], exc_depth;
+};
+
+#endif /* KGENOME_EMU_OBS_STATE_H */

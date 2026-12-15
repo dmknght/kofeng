@@ -30,8 +30,8 @@
 #include <ctype.h>
 
 #include "emu.h"
+#include "emu_obs_state.h"
 #include <genotype/x86/x86.h>
-
 
 /*
  * A DECODED INSTRUCTION WITH ITS OPERANDS BUILT, which is what the interpreter
@@ -82,7 +82,6 @@ struct kgenome_emu_insn {
 /* How far a write-then-execute snapshot reaches either way from the page that
  * fired it, in pages. A megabyte each side is past any one function. */
 #define KGENOME_EMU_WEX_SPAN_PAGES 256u
-
 
 /* ---- memory ---------------------------------------------------------------
  *
@@ -503,7 +502,7 @@ struct kgenome_emu {
 	 * becomes real one page at a time, when something actually reads or
 	 * writes it - which is what the kernel does too.
 	 */
-	struct vma { uint64_t base, len, off; unsigned prot; int backed; int dead; } *vma;   /* dead: unmapped (a forced run's labels) */
+	struct vma { uint64_t base, len, off; unsigned prot; int backed; int dead; uint32_t alloc; } *vma;   /* dead: unmapped (a forced run's labels); alloc: the allocation it belongs to (1-based record number; a protect's re-record keeps the clipped one's) */
 	uint32_t n_vma, max_vma;
 
 	/*
@@ -526,7 +525,6 @@ struct kgenome_emu {
 
 	/* The x86 entry's vector and FPU state - see struct kgenome_emu_x86. */
 	struct kgenome_emu_x86 x86;
-
 
 
 	/* The thread pointer, as arch_prctl set it - or, for a Windows guest,
@@ -757,9 +755,11 @@ struct kgenome_emu {
 	uint64_t       self_n, self_pos, proc_pos;   /* proc_pos: the position in a served /proc file + 1; 0 = none open (emu_sys_proc.c) */
 
 	/* Payload images caught at the mprotect that made them executable. */
-	/* `lay`: a forced run's regions and events, NULL when off (emu_layer.c). */
+	/* `lay`: a forced run's regions and events, NULL when off (emu_layer.c). `ob`: the observer and its run's state, off when ob.o.fn is
+	 * NULL (emu_obs_state.h), and `sys_refused`, the Linux calls answered ENOSYS for want of a model (emu_obs.c). */
 	struct snap { uint64_t va, len; uint8_t *bytes; } *snap;
 	uint32_t n_snap, max_snap; struct kgenome_emu_lay *lay;
+	struct kgenome_emu_obs_run ob; uint32_t sys_refused;
 
 	uint64_t watch_va;
 	int      watch_on;

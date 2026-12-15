@@ -7,6 +7,7 @@
 #include "emu_private.h"
 #include "emu_win_private.h"
 #include "emu_sig_private.h"
+#include "emu_obs_private.h"
 
 
 static uint32_t page_hash(uint64_t pn)
@@ -212,9 +213,9 @@ struct kgenome_emu_page *kgenome_emu_page_add_borrow(struct kgenome_emu *e, uint
 	return NULL;
 }
 
-/* Record a mapping without committing any of it. */
-int kgenome_emu_vma_add(struct kgenome_emu *e, uint64_t base, uint64_t len,
-		   uint64_t off, unsigned prot, int backed)
+/* Record a mapping without committing any of it: the record alone (mem_protect re-records ranges through this, which
+ * is not an allocation); kgenome_emu_vma_add is it observed. */
+static int vma_record(struct kgenome_emu *e, uint64_t base, uint64_t len, uint64_t off, unsigned prot, int backed)
 {
 	struct vma *v;
 
@@ -247,9 +248,41 @@ int kgenome_emu_vma_add(struct kgenome_emu *e, uint64_t base, uint64_t len,
 	v = &e->vma[e->n_vma++];
 	v->base = base; v->len = len; v->off = off;
 	v->prot = prot; v->backed = backed; v->dead = 0;
+	v->alloc = e->n_vma;                    /* an allocation of its own until a protect says whose it is */
 	if (e->lay)
 		kgenome_emu_lay_vma(e);         /* a forced run's labels are decided again (emu_layer.c) */
+	kgenome_emu_obs_remap(e);               /* and so is the region the observer last saw code in (emu_obs.c) */
 	return 1;
+}
+
+int kgenome_emu_vma_add(struct kgenome_emu *e, uint64_t base, uint64_t len, uint64_t off, unsigned prot, int backed)
+{
+	if (!vma_record(e, base, len, off, prot, backed))
+		return 0;
+	if (e->ob.o.fn)
+		kgenome_emu_obs_mem(e, KGENOME_EMU_OBS_MEM_ALLOC, base, len, prot, e->n_vma,
+				    backed ? KGENOME_EMU_OBS_M_FILE : 0u);
+	return 1;
+}
+
+/* The latest record that covers va (a later record is what the address means now), -1 when none. */
+int kgenome_emu_vma_at(const struct kgenome_emu *e, uint64_t va)
+{
+	uint32_t i = e->n_vma;
+
+	while (i--)
+		if (va >= e->vma[i].base && va - e->vma[i].base < e->vma[i].len)
+			return (int)i;
+	return -1;
+}
+
+void kgenome_emu_mem_unmapped(struct kgenome_emu *e, uint64_t va, uint64_t len)
+{
+	if (e->ob.o.fn)
+		kgenome_emu_obs_mem(e, KGENOME_EMU_OBS_MEM_FREE, va, len, 0, 0, 0);
+	if (e->lay)
+		kgenome_emu_lay_unmap(e, va, len);      /* a forced run's labels: the allocation is gone */
+	kgenome_emu_obs_remap(e);
 }
 
 /*
@@ -297,7 +330,7 @@ int kgenome_emu_mem_protect(struct kgenome_emu *e, uint64_t va, uint64_t len, un
 {
 	uint64_t lo = va & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
 	uint64_t hi = (va + len + KGENOME_EMU_PAGE - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
-	uint32_t k, n0 = e->n_vma, i;
+	uint32_t k, n0 = e->n_vma, i, fl = 0;
 	int ok = 1;
 
 	if (hi <= lo)
@@ -307,13 +340,25 @@ int kgenome_emu_mem_protect(struct kgenome_emu *e, uint64_t va, uint64_t len, un
 		uint64_t s = v.base > lo ? v.base : lo;
 		uint64_t t = v.base + v.len < hi ? v.base + v.len : hi;
 
-		if (!v.dead && s < t)
-			ok &= kgenome_emu_vma_add(e, s, t - s, v.off + (s - v.base), prot, v.backed);
+		if (!v.dead && s < t) {
+			if (vma_record(e, s, t - s, v.off + (s - v.base), prot, v.backed))
+				e->vma[e->n_vma - 1u].alloc = v.alloc;  /* the same allocation, with another permission */
+			else
+				ok = 0;
+			fl |= !(v.prot & KGENOME_EMU_X) ? KGENOME_EMU_OBS_M_EXEC_NOW : 0u;
+		}
 	}
 	for (i = 0; i <= e->tab_mask; i++)
-		if (e->tab[i].va && e->tab[i].va >= lo && e->tab[i].va < hi)
+		if (e->tab[i].va && e->tab[i].va >= lo && e->tab[i].va < hi) {
+			fl |= (!(e->tab[i].prot & KGENOME_EMU_X) ? KGENOME_EMU_OBS_M_EXEC_NOW : 0u) |
+			      (e->tab[i].gwritten ? KGENOME_EMU_OBS_M_WRITTEN_BEFORE : 0u);
 			e->tab[i].prot = prot;
+		}
 	e->fetch_page = ~(uint64_t)0;
+	kgenome_emu_obs_remap(e);
+	if (e->ob.o.fn)
+		kgenome_emu_obs_mem(e, KGENOME_EMU_OBS_MEM_PROTECT, va, len, prot, 0,
+				    (prot & KGENOME_EMU_X) ? fl : fl & ~KGENOME_EMU_OBS_M_EXEC_NOW);
 	return ok;
 }
 
@@ -505,6 +550,12 @@ uint64_t kgenome_emu_mem_copy(struct kgenome_emu *e, uint64_t dst, uint64_t src,
 			break;
 		done += m;
 	}
+	if (done && e->ob.o.fn) {
+		/* A backward copy that stopped early finished the suffix, not the prefix. */
+		const uint64_t start = back ? n - done : 0;
+
+		kgenome_emu_obs_copy(e, src + start, dst + start, done);
+	}
 	return done;
 }
 
@@ -531,6 +582,8 @@ int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, u
 
 		if (!p) {
 			e->fault_va = va + i;
+			if (e->running && e->ob.wr_left && i)
+				kgenome_emu_obs_store(e, va, i);
 			memcpy(e->fault_kind, "write", 6);
 			return 0;
 		}
@@ -540,6 +593,8 @@ int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, u
 
 			if (p->shared && !kgenome_emu_page_own(e, p)) {
 				e->fault_va = va + i;
+				if (e->running && e->ob.wr_left && i)
+					kgenome_emu_obs_store(e, va, i);
 				memcpy(e->fault_kind, "write", 6);
 				return 0;
 			}
@@ -632,5 +687,7 @@ int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, u
 			e->watch_n++;
 		}
 	}
+	if (e->running && e->ob.wr_left && n)
+		kgenome_emu_obs_store(e, va, n);
 	return 1;
 }

@@ -69,6 +69,7 @@ void oc_pend_clear(struct kof_scanner *sc)
 	sc->pend.subtype = sc->pend.subfam = 0;
 	sc->pend.n_rgn = 0;
 	sc->pend.rgn_fmt = 0;
+	sc->pend.raw_entry_va = 0;
 	sc->pend.n_syms = 0;
 	kgenome_funcs_free(&sc->pend.funcs);
 	sc->pend.n_fixed = 0;
@@ -488,15 +489,16 @@ if (sc->pend.fmt == KOF_FMT_DECLARED_RAW) {
 	}
 	/* The guest addresses of the child's bytes: each region's va, or the one declared base (RAWDUMP-EMU-LOSS, RAWDUMP-BASE-DROPPED). */
 	raw.info = kof_src_vsegs(sc->pend.rgn, sc->pend.n_rgn, sc->pend.as_base, kof_src_buf(kid).n, &raw.info_len);
-	/* The entry is where the guest was seen to run (the run's last exec_at, RAWDUMP-WALK-SEED), when that address is in one of the runs; else none. */
-	if (sc->emu.v2.exec_at) {
+	/* The entry: where the guest ran THESE bytes (a snapshot's own start, EMU-DUMP-ENTRY), else the run's last exec_at (RAWDUMP-WALK-SEED), in a run; else none. */
+	{
+		const uint64_t at = sc->pend.raw_entry_va ? sc->pend.raw_entry_va : sc->emu.v2.exec_at;
 		uint32_t i;
 
-		for (i = 0; i < sc->pend.n_rgn; i++) {
+		for (i = 0; at && i < sc->pend.n_rgn; i++) {
 			const struct kof_src_region *g = &sc->pend.rgn[i];
 
-			if (g->va && sc->emu.v2.exec_at >= g->va && sc->emu.v2.exec_at - g->va < g->len) {
-				raw.entry_off = g->off + (sc->emu.v2.exec_at - g->va);
+			if (g->va && at >= g->va && at - g->va < g->len) {
+				raw.entry_off = g->off + (at - g->va);
 				break;
 			}
 		}

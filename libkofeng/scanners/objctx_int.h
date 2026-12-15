@@ -113,6 +113,21 @@ uint32_t oc_emu_dispatch(uint32_t event, int from_written, uint32_t cur, uint32_
 uint32_t oc_emu_event(void *user, struct kgenome_emu *e, const struct kgenome_emu_event_info *ev);
 int      oc_emu_v2_begin(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struct kgenome_emu_events *ev);
 void     oc_emu_v2_end(struct kof_scanner *sc);
+/* The behaviour profile of a forced run (objctx_emu_obs.c): made with the run's events, closed when it is released,
+ * the object's profiles let go with the object. */
+int      oc_emu_obs_begin(struct kof_scanner *sc, struct kgenome_emu_events *ev);
+void     oc_emu_obs_end(struct kof_scanner *sc);
+void     oc_emu_obs_drop(struct kof_scanner *sc);
+/* The scan points of a forced run (objctx_emu_obs.c): an image, code run outside the object's image. Dummies today. */
+struct oc_emu_scan_point {
+	uint64_t seq, insn;
+	uint64_t pc, src;               /* the first instruction run there and where control came from (0: not a branch, or at release) */
+	uint64_t va, span;              /* the region (allocation, stack; 0 when nobody described it), or at release the image run */
+	uint32_t subkind, flags, region;
+	uint32_t at_release;            /* 1: found in the released run's written memory (oc_emu_rebuild), not told during the run */
+};
+void oc_emu_scan_image(struct kof_scanner *sc, const struct oc_emu_scan_point *pt);
+void oc_emu_scan_code(struct kof_scanner *sc, const struct oc_emu_scan_point *pt);
 uint32_t oc_emu_rebuild(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struct kgenome_emu *e,
 			const struct kgenome_emu_unp_report *rep);
 uint8_t *oc_emu_image_extras(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struct kgenome_emu *e, uint64_t base,
