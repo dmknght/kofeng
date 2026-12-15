@@ -8,6 +8,7 @@
 
 #include "emu_unpack_private.h"
 #include "emu_private.h"      /* kgenome_emu_arch_seed: the loader's register assumption is the architecture's */
+#include "emu_lin_private.h"  /* kgenome_emu_lin_imports */
 
 #define DYN_BIAS      0x555555554000ull
 
@@ -340,8 +341,10 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	}
 	kgenome_emu_set_self(e, file, n);
 	kgenome_emu_set_rip(e, entry);
-	if (m.mapped)
+	if (m.mapped) {
 		elf_init_thunk(e, info, bias, entry, cfg.bits);
+		(void)kgenome_emu_lin_imports(e, file, n, info, bias);  /* the GOT, as ld.so would fill it (emu_lin_libc.c) */
+	}
 
 	/*
 	 * THE GENERAL REGISTERS POINT AT THE ENTRY, not at zero.

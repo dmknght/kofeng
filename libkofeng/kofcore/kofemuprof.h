@@ -85,6 +85,7 @@
 #define KOF_EMU_C_WIDE           0x02u  /* CALL: `text` was UTF-16LE, its low bytes are kept */
 #define KOF_EMU_C_RESOLVED       0x04u  /* CALL: `text` is the name the emulator's resolver answered net_addr for, not an argument */
 #define KOF_EMU_C_DNS_QUERY      0x08u  /* CALL: `text` is the name the DNS query the call sent (to port 53) asks for, not an argument */
+#define KOF_EMU_C_CALLEE         0x10u  /* CALL: `text` is the called import's name (KOF_EMU_ABI_LIBC with no model; `name` NULL) */
 /* EXCEPTION: mech of a HANDLER, and flags */
 #define KOF_EMU_E_VEH    1u
 #define KOF_EMU_E_SEH    2u
@@ -105,6 +106,7 @@
 #define KOF_EMU_ABI_WINEXPORT  2u       /* a listed Windows export */
 #define KOF_EMU_ABI_LINUX      3u       /* a Linux system call */
 #define KOF_EMU_ABI_NT_DIRECT  4u       /* a Windows guest's own syscall instruction */
+#define KOF_EMU_ABI_LIBC       5u       /* an import of a dynamic ELF, answered by its stub */
 /* model (enum kgenome_emu_obs_model) */
 #define KOF_EMU_MODELLED       1u       /* a model of the call ran */
 #define KOF_EMU_PARTIAL        2u       /* a fixed answer with its out-parameters written */

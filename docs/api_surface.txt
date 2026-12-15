@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2491)
+== libkofeng.a (2499)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -702,6 +702,14 @@ kgenome_emu_libcmp_guarded
 kgenome_emu_libcmp_mem
 kgenome_emu_libcmp_pushf
 kgenome_emu_limit_insn
+kgenome_emu_lin_arg
+kgenome_emu_lin_argc
+kgenome_emu_lin_do
+kgenome_emu_lin_free
+kgenome_emu_lin_id
+kgenome_emu_lin_import
+kgenome_emu_lin_imports
+kgenome_emu_lin_name
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -2496,7 +2504,7 @@ sx_verdict_make
 sx_views_release
 sx_walk_check
 
-== libkgenome.a (1335)
+== libkgenome.a (1343)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -3147,6 +3155,14 @@ kgenome_emu_libcmp_guarded
 kgenome_emu_libcmp_mem
 kgenome_emu_libcmp_pushf
 kgenome_emu_limit_insn
+kgenome_emu_lin_arg
+kgenome_emu_lin_argc
+kgenome_emu_lin_do
+kgenome_emu_lin_free
+kgenome_emu_lin_id
+kgenome_emu_lin_import
+kgenome_emu_lin_imports
+kgenome_emu_lin_name
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -3875,7 +3891,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2959)
+== header-func (2967)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -4669,6 +4685,14 @@ kgenome_emu_libcmp_guarded
 kgenome_emu_libcmp_mem
 kgenome_emu_libcmp_pushf
 kgenome_emu_limit_insn
+kgenome_emu_lin_arg
+kgenome_emu_lin_argc
+kgenome_emu_lin_do
+kgenome_emu_lin_free
+kgenome_emu_lin_id
+kgenome_emu_lin_import
+kgenome_emu_lin_imports
+kgenome_emu_lin_name
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -6836,7 +6860,7 @@ wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (1008)
+== header-type (1009)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -7172,6 +7196,7 @@ kgenome_emu_insn
 kgenome_emu_iwatch
 kgenome_emu_libcmp
 kgenome_emu_libcmp_req
+kgenome_emu_lin
 kgenome_emu_obs_abi
 kgenome_emu_obs_ev
 kgenome_emu_obs_fn
@@ -7846,7 +7871,7 @@ pending
 sink_carry
 walk
 
-== header-member (6360)
+== header-member (6366)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -9549,6 +9574,7 @@ kgenome_emu.last_new_page
 kgenome_emu.last_wr_line
 kgenome_emu.lay
 kgenome_emu.lc
+kgenome_emu.lin
 kgenome_emu.lin_sock_n
 kgenome_emu.max_insn
 kgenome_emu.max_pages
@@ -9789,6 +9815,11 @@ kgenome_emu_libcmp_req.n_sec
 kgenome_emu_libcmp_req.name
 kgenome_emu_libcmp_req.sec
 kgenome_emu_libcmp_req.v2_by_sections
+kgenome_emu_lin.cap
+kgenome_emu_lin.main_ret
+kgenome_emu_lin.n
+kgenome_emu_lin.name
+kgenome_emu_lin.stubs
 kgenome_emu_obs_ev.abi
 kgenome_emu_obs_ev.arg
 kgenome_emu_obs_ev.arg_count_known

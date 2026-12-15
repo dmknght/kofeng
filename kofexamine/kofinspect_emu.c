@@ -205,7 +205,10 @@ static void put_call_name(struct txt *d, const struct kof_emu_obs_group *g, int 
 			return;
 		put(d, 0, " ");
 	}
-	put(d, KOF_INSPECT_F_NAME, "%s", g->name ? g->name : "?");
+	if (!g->name && (g->flags & KOF_EMU_C_CALLEE))    /* an import with no model: its name is the record's text */
+		put(d, KOF_INSPECT_F_NAME, "%s%s", g->text, g->text_cut ? "..." : "");
+	else
+		put(d, KOF_INSPECT_F_NAME, "%s", g->name ? g->name : "?");
 }
 
 /* The peer a socket call was given, as the engine read it (net_*): 192.0.2.7:4444, or [2001:db8::1]:443 with the longest run of
@@ -295,7 +298,7 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 			put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
 		}
 	}
-	if (g->text[0] && !(g->flags & (KOF_EMU_C_RESOLVED | KOF_EMU_C_DNS_QUERY))) {
+	if (g->text[0] && !(g->flags & (KOF_EMU_C_RESOLVED | KOF_EMU_C_DNS_QUERY | KOF_EMU_C_CALLEE))) {
 		put(d, 0, " %s[%u]=", g->arg_count_known ? "arg" : "slot", g->code);
 		put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
 		if (g->flags & KOF_EMU_C_WIDE)

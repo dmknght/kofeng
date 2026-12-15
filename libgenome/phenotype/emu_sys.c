@@ -9,6 +9,7 @@
 #include "emu_sig_private.h"
 #include "emu_sys_proc_private.h"
 #include "emu_sys_net_private.h"
+#include "emu_lin_private.h"
 
 /*
  * Roughly a cycle per instruction, which is what a real machine retires. The
@@ -1395,15 +1396,14 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 	uint64_t a0 = kgenome_emu_sys_arg(e, 0);
 	uint64_t a1 = kgenome_emu_sys_arg(e, 1);
 
-	/*
-	 * The Windows ids first, and against the RAW register rather than `nr`:
-	 * a 32-bit guest's number goes through kgenome_emu_sys_i386_nr, which maps i386 numbers
-	 * onto amd64 ones and would turn one of these into something else
-	 * entirely. See the Windows environment above for why the range is safe.
-	 */
+	/* The stub ids (a dynamic ELF's import stubs, emu_lin_libc.c; the Windows ones) first, against the RAW register and not `nr`:
+	 * kgenome_emu_sys_i386_nr maps i386 numbers onto amd64 ones and would turn one of these into something else entirely. See
+	 * the Windows environment above for why the range is safe. */
 	{
 		unsigned wid = 0;
 
+		if (kgenome_emu_lin_id(e, &wid))
+			return kgenome_emu_lin_do(e, wid, stop_out);
 		if (kgenome_emu_obs_win_id(e, &wid))
 			{
 				uint64_t r;

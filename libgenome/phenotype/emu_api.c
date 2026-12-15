@@ -7,6 +7,7 @@
 #include "emu_private.h"
 #include "emu_sig_private.h"
 #include "emu_obs_private.h"   /* kgenome_emu_env_page, which the observer asks too */
+#include "emu_lin_private.h"   /* kgenome_emu_lin_free */
 
 /* ---- construction --------------------------------------------------------- */
 
@@ -230,6 +231,7 @@ void kgenome_emu_free(struct kgenome_emu *e)
 	kgenome_emu_sig_free(e);
 	free(e->wev);
 	free(e->dns);
+	kgenome_emu_lin_free(e);
 	free(e->wev_tab);
 	free(e->hblk);
 	icache_free(&e->ic);
@@ -292,7 +294,7 @@ struct kgenome_emu *kgenome_emu_fork(const struct kgenome_emu *t)
 	uint32_t i;
 
 	if (!t || t->insn || t->itr || t->wev || t->runs ||
-	    t->snap || t->n_snap || t->lay)
+	    t->snap || t->n_snap || t->lay || t->lin)       /* the import stubs' names are the template's own */
 		return NULL;
 	e = malloc(sizeof *e);
 	if (!e)

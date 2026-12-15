@@ -34,6 +34,16 @@
  *             read (NULL by ordinal), `target` the handle or address answered, `mech` KGENOME_EMU_OBS_I_*.
  *   IO        subkind EXPORT: a buffer handed out (write to fd > 2, WriteFile), `buf`, `len`, `src` the caller.
  *   RUN_END   the stop (enum kgenome_emu_stop).
+ *
+ * NOT EMITTED YET (owner, 2026-12-15): RUNTIME ANOMALIES, a technique the run proved, said once per run with its evidence.
+ * The first missing one is API HASHING: the guest reads PEB.Ldr, walks a module's export name table and calls an address
+ * that neither the loader (IAT) nor GetProcAddress handed out. Today that call is a plain CALL, indistinguishable from an
+ * imported one, and the PEB read is only a SEGMENT ACCESS. (diag_apihash.c lists the APIs such a program resolves, behind
+ * a static gate that encoded code hides; it states no technique and is not part of this stream.)
+ * The second is EXECUTION OF AN IN-MEMORY IMAGE that no known unpacker produced (reflective or manual loading): control
+ * enters a PE or ELF the run built or wrote in memory. Today only the EXEC record's IMAGE_HEAD flag hints at it (a header at
+ * the start of the run of mappings), per event and with no "said once" fact, and nothing tells it apart from an unpacker's
+ * hand-over to its payload.
  */
 #include <stdint.h>
 
@@ -111,6 +121,8 @@ enum kgenome_emu_obs_kind {
 #define KGENOME_EMU_OBS_C_WIDE           0x02u  /* the string is UTF-16LE; `text` holds its low bytes */
 #define KGENOME_EMU_OBS_C_RESOLVED       0x04u  /* `text` is not an argument: the name the environment's resolver answered net_addr for */
 #define KGENOME_EMU_OBS_C_DNS_QUERY      0x08u  /* `text` is not an argument: the name the DNS query sent to port 53 asks for */
+#define KGENOME_EMU_OBS_C_CALLEE         0x10u  /* `text` is not an argument: the name of the called import, which has no static
+						 * name (ABI_LIBC with no model); no argument string is read for such a call */
 /* EXCEPTION: `mech` of a HANDLER; `flags` */
 #define KGENOME_EMU_OBS_E_VEH    1u             /* a vectored handler */
 #define KGENOME_EMU_OBS_E_SEH    2u             /* the FS:[0] chain (i386) */
@@ -133,7 +145,9 @@ enum kgenome_emu_obs_abi {
 	KGENOME_EMU_OBS_ABI_WINAPI = 1,         /* a modelled Windows API (id: kgenome_emu_win_api_name) */
 	KGENOME_EMU_OBS_ABI_WINEXPORT,          /* a listed export (id: kgenome_emu_win_export_at's flat index) */
 	KGENOME_EMU_OBS_ABI_LINUX,              /* a Linux system call (id: the number as the guest gave it; `bits` its table) */
-	KGENOME_EMU_OBS_ABI_NT_DIRECT           /* a Windows guest's own syscall instruction (id: the service number) */
+	KGENOME_EMU_OBS_ABI_NT_DIRECT,          /* a Windows guest's own syscall instruction (id: the service number) */
+	KGENOME_EMU_OBS_ABI_LIBC                /* an import of a dynamic ELF answered by its stub (id: the stub; `name` a modelled
+						 * one's, NULL with the import's own spelling in `text` and C_CALLEE for the rest) */
 };
 
 /* What answered it. */

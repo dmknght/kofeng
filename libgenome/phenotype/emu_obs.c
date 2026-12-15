@@ -22,6 +22,7 @@
  */
 #include "emu_obs_private.h"
 #include "emu_win_private.h"
+#include "emu_lin_private.h"
 #include <celllysis/nucleo.h>
 
 void kgenome_emu_set_observer(struct kgenome_emu *e, const struct kgenome_emu_observer *o)
@@ -621,7 +622,8 @@ static void obs_dns_query(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, 
 static void obs_call_net(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char txt[OBS_TEXT_CAP])
 {
 	const int lin = ev->abi == KGENOME_EMU_OBS_ABI_LINUX;
-	const int sendto = ev->name && !strcmp(ev->name, "sendto");
+	const int callee = (ev->flags & KGENOME_EMU_OBS_C_CALLEE) != 0;   /* `text` holds the import's name: nothing else goes there */
+	const int sendto = !strcmp(ev->name ? ev->name : callee ? ev->text : "", "sendto");
 	unsigned slot;
 	uint64_t sa;
 	uint8_t b[24];
@@ -652,19 +654,19 @@ static void obs_call_net(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, c
 
 		ev->net_family = KGENOME_EMU_OBS_NET_IPV4;
 		memcpy(ev->net_addr, b + 4, 4);
-		if (nm) {                       /* the address is the resolver's answer: the name is what the program asked for */
+		if (nm && !callee) {            /* the address is the resolver's answer: the name is what the program asked for */
 			ev->text = nm;
 			ev->code = slot;
 			ev->flags = KGENOME_EMU_OBS_C_RESOLVED;
 		}
-	} else if (fam == (lin ? 10u : 23u) && obs_bytes(e, sa, b, 24)) {
+	} else if (fam == (lin || ev->abi == KGENOME_EMU_OBS_ABI_LIBC ? 10u : 23u) && obs_bytes(e, sa, b, 24)) {
 		ev->net_family = KGENOME_EMU_OBS_NET_IPV6;
 		memcpy(ev->net_addr, b + 8, 16);
 	} else {
 		return;
 	}
 	ev->net_port = (uint16_t)(b[2] << 8 | b[3]);
-	if (slot == 4u && ev->net_port == 53u) {
+	if (slot == 4u && ev->net_port == 53u && !callee) {
 		uint64_t buf = ev->arg[1], len = ev->arg[2];
 
 		if (lin && ev->bits == 32 && ev->id == 102u) {
@@ -690,7 +692,32 @@ static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 	ev->phase = KGENOME_EMU_OBS_ENTER;
 	ev->call_id = ++e->ob.call;
 	ev->bits = e->bits;
-	if (kgenome_emu_obs_win_id(e, &wid)) {
+	if (kgenome_emu_lin_id(e, &wid)) {
+		/* a dynamic ELF's import (emu_lin_libc.c): System V arguments, the count a model knows */
+		argc = kgenome_emu_lin_argc(e, wid);
+		ev->abi = KGENOME_EMU_OBS_ABI_LIBC;
+		ev->id = wid;
+		ev->name = kgenome_emu_lin_name(e, wid);
+		ev->model = argc == KGENOME_EMU_LIN_ARGC_UNKNOWN ? KGENOME_EMU_OBS_UNMODELLED : KGENOME_EMU_OBS_MODELLED;
+		ev->arg_count_known = argc != KGENOME_EMU_LIN_ARGC_UNKNOWN;
+		ev->n_arg = (uint8_t)(argc == KGENOME_EMU_LIN_ARGC_UNKNOWN ? KGENOME_EMU_OBS_ARGS
+				      : argc < KGENOME_EMU_OBS_ARGS ? argc : KGENOME_EMU_OBS_ARGS);
+		for (k = 0; k < ev->n_arg; k++)
+			ev->arg[k] = kgenome_emu_lin_arg(e, k);
+		ev->pc = e->last_call_at;
+		ev->target = e->rip;
+		if (!ev->name) {        /* the import's spelling is this machine's: carried as text, which the record copies */
+			snprintf(txt, OBS_TEXT_CAP, "%s", kgenome_emu_lin_import(e, wid) ? kgenome_emu_lin_import(e, wid) : "?");
+			ev->text = txt;
+			ev->flags |= KGENOME_EMU_OBS_C_CALLEE;
+		}
+		{
+			const char *nm = ev->name ? ev->name : txt;
+
+			ev->cap = kgenome_nucleo_cap_of_call(KGENOME_NUCLEO_T_ELF, nm, ev->arg, &ev->cap_flags);
+			ev->row = kgenome_nucleo_row_of(KGENOME_NUCLEO_T_ELF, nm);
+		}
+	} else if (kgenome_emu_obs_win_id(e, &wid)) {
 		if (wid < KGENOME_EMU_WIN_API_COUNT) {
 			ev->abi = KGENOME_EMU_OBS_ABI_WINAPI;
 			ev->id = wid;
@@ -734,7 +761,8 @@ static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 		ev->model = KGENOME_EMU_OBS_MODELLED;   /* until LEAVE says it was refused */
 		ev->cap = kgenome_nucleo_cap_of_syscall(e->bits == 64 ? 64u : 32u, ev->id, ev->arg, &ev->cap_flags);
 	}
-	obs_call_text(e, ev, txt);
+	if (!(ev->flags & KGENOME_EMU_OBS_C_CALLEE))
+		obs_call_text(e, ev, txt);
 	obs_call_net(e, ev, txt);
 	ev->outcome = KGENOME_EMU_OBS_UNKNOWN;
 	obs_emit(e, ev);
