@@ -434,6 +434,7 @@ static void exec_regions(void)
 	buf = a1->va;
 	/* the allocation is the mmap's: inside call 1, at its call site, the record it made */
 	CK(a1->in_call == 1 && a1->pc == CODE + 0x21 && a1->span == 0x1000u && a1->prot == 7u && a1->region == 1 && !a1->flags);
+	CK(a1->abi == KGENOME_EMU_OBS_ABI_LINUX && a1->id == 9 && a1->name && !strcmp(a1->name, "mmap"));
 	/* the call into it: DYNAMIC, region 1, written by the guest (the page: no byte marks here), from the call */
 	CK(x1->pc == buf && x1->src == CODE + 0x29 && x1->region == 1 && x1->va == buf && x1->span == 0x1000u && x1->in_call == 0);
 	CK(x1->flags == (KGENOME_EMU_OBS_X_DYNAMIC | KGENOME_EMU_OBS_X_WRITTEN_PAGE));
@@ -817,6 +818,39 @@ static void port_events(void)
 	}
 }
 
+/* A modelled copy can write a read-only page. Its output crosses a
+ * permission boundary, and both fragments must retain the true input. */
+static void write_ranges(void)
+{
+	static const uint8_t data[] = { 1, 2, 3, 4 };
+	struct kgenome_emu *e = mk(64, data, sizeof data, KGENOME_EMU_R | KGENOME_EMU_X);
+	struct log L = { 0 };
+	const struct kgenome_emu_obs_ev *first, *second, *plain;
+	unsigned at = 0;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_map(e, DATA + 0x1000, NULL, 0, 0x1000, KGENOME_EMU_R);
+	observe(e, &L);
+	e->ob.wr_left = 8;
+	e->running = 1;
+	CK(kgenome_emu_mem_copy(e, DATA + 0xffe, CODE, 4) == 4);
+	CK(kgenome_emu_mem_wr(e, DATA, data, sizeof data));
+	/* A later permission change must not relabel the pending write. */
+	CK(kgenome_emu_mem_protect(e, DATA, 0x1000, KGENOME_EMU_R));
+	e->running = 0;
+	first = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE);
+	second = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE);
+	plain = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE);
+	CK(first && first->pc == CODE && first->va == DATA + 0xffe && first->span == 2 && first->prot == (KGENOME_EMU_R | KGENOME_EMU_W));
+	CK(first && (first->flags & KGENOME_EMU_OBS_M_COPY_SRC) && first->src == CODE);
+	CK(second && second->va == DATA + 0x1000 && second->span == 2 && second->prot == KGENOME_EMU_R);
+	CK(second && (second->flags & KGENOME_EMU_OBS_M_COPY_SRC) && second->src == CODE + 2);
+	CK(plain && !(plain->flags & KGENOME_EMU_OBS_M_COPY_SRC) && plain->src == 0 && plain->prot == (KGENOME_EMU_R | KGENOME_EMU_W));
+	kgenome_emu_free(e);
+}
+
 /* The observed copy covers only the completed bytes. No adjacent page is mapped. */
 static void copy_event(void)
 {
@@ -932,6 +966,7 @@ static void arg_text(void)
 
 int main(void)
 {
+	write_ranges();
 	copy_event();
 	port_events();
 	linux_calls();

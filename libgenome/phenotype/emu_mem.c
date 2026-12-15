@@ -528,6 +528,8 @@ static int mem_wr_ok(struct kgenome_emu *e, uint64_t va, unsigned n, unsigned ne
 	return 1;
 }
 
+static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need, const uint64_t *copy_src);
+
 /*
  * A copy the guest asked the system to make (RtlMoveMemory, WriteProcessMemory, process_vm_writev), inside its own process: the bytes are
  * read, then written as the system writes them - no permission asked of the destination page (the kernel writes a read-only page of its
@@ -544,9 +546,9 @@ uint64_t kgenome_emu_mem_copy(struct kgenome_emu *e, uint64_t dst, uint64_t src,
 
 	while (done < n) {
 		const unsigned m = (unsigned)(n - done < COPY_CHUNK ? n - done : COPY_CHUNK);
-		const uint64_t off = back ? n - done - m : done;
+		const uint64_t off = back ? n - done - m : done, from = src + off;
 
-		if (!kgenome_emu_mem_rd(e, src + off, buf, m) || !kgenome_emu_mem_wr_as(e, dst + off, buf, m, 0u))
+		if (!kgenome_emu_mem_rd(e, from, buf, m) || !mem_write_from(e, dst + off, buf, m, 0u, &from))
 			break;
 		done += m;
 	}
@@ -566,6 +568,11 @@ int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsi
 
 int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need)
 {
+	return mem_write_from(e, va, src, n, need, NULL);
+}
+
+static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need, const uint64_t *copy_src)
+{
 	const uint8_t *s = src;
 	unsigned i;
 
@@ -583,7 +590,7 @@ int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, u
 		if (!p) {
 			e->fault_va = va + i;
 			if (e->running && e->ob.wr_left && i)
-				kgenome_emu_obs_store(e, va, i);
+				kgenome_emu_obs_store(e, va, i, copy_src);
 			memcpy(e->fault_kind, "write", 6);
 			return 0;
 		}
@@ -594,7 +601,7 @@ int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, u
 			if (p->shared && !kgenome_emu_page_own(e, p)) {
 				e->fault_va = va + i;
 				if (e->running && e->ob.wr_left && i)
-					kgenome_emu_obs_store(e, va, i);
+					kgenome_emu_obs_store(e, va, i, copy_src);
 				memcpy(e->fault_kind, "write", 6);
 				return 0;
 			}
@@ -688,6 +695,6 @@ int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, u
 		}
 	}
 	if (e->running && e->ob.wr_left && n)
-		kgenome_emu_obs_store(e, va, n);
+		kgenome_emu_obs_store(e, va, n, copy_src);
 	return 1;
 }

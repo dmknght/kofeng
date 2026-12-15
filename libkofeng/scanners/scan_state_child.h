@@ -127,6 +127,7 @@ struct kof_scan_cur {
 	 * keeps the object tree off the C stack.
 	 */
 	struct kof_objsrc *src;
+	const char *name;   /* object path borrowed from the walk for synchronous callbacks */
 	/* And the one that derived the object being SCANNED, so it can be
 	 * skipped - see unp_eligible. */
 	const struct kof_module *derived_by;

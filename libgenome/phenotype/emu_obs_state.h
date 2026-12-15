@@ -12,11 +12,11 @@
 struct kgenome_emu_obs_run {
 	struct kgenome_emu_observer o;          /* off when o.fn is NULL */
 	uint64_t seq;
-	uint64_t wr_va, wr_len, wr_pc;
+	uint64_t wr_va, wr_len, wr_pc, wr_src;
+	uint32_t wr_prot, wr_flags;             /* snapshot at the store, before a later protect or unmap */
 	uint32_t wr_left;                       /* optional store reports remaining, including the cut marker */
 	uint32_t call;                          /* the last call_id given */
-	uint32_t in_call;                       /* the call being answered now, 0 outside one */
-	uint64_t in_pc;                         /* and its call site */
+	const struct kgenome_emu_obs_ev *active; /* borrowed while the synchronous syscall model runs */
 	/* THE REGION THE LAST FETCH WAS IN, so the run gate asks again only when rip leaves [x_lo, x_hi) or a mapping
 	 * changed (x_lo > x_hi: ask). */
 	uint64_t x_lo, x_hi;

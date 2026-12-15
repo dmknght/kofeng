@@ -416,7 +416,7 @@ static void usage(const char *argv0)
 		"             function, window count, and each unit's block (its\n"
 		"             smallest window hashes, the values a rule carries). With\n"
 		"             --db, the normalised view of a file is listed too.\n"
-		"  --emu      run the object in the emulator instead of the unpackers\n"
+		"  --emu      emulate and stream events (--debug includes stack writes)\n"
 		"             (the viewer's Unpack) and print what the run did: calls,\n"
 		"             code entered, memory, exceptions, images. Needs --db.\n"
 		"  --scfind   where a shellcode loader keeps its payload, for an ELF\n"

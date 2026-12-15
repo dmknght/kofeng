@@ -518,6 +518,9 @@ void kscan_trim(kof_scanner *, unsigned flags);
 
 void kscan_on_debug(kof_scanner *, kof_on_debug, void *user);
 
+/* Observe KOF_EMU_ONLY runs on this scanner. Pass NULL to unsubscribe. */
+void kscan_on_emu(kof_scanner *, kof_on_emu, void *user);
+
 /*
  * WHERE A PRODUCED OBJECT TOO BIG FOR MEMORY GOES, SAID BY THE HOST.
  *

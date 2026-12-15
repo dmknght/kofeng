@@ -279,6 +279,7 @@ static void tree_scan_object(struct walk *w, const struct layer *cur,
 	 * kof_result.stands_for_parent. */
 	res->stands_for_parent = (uint8_t)kof_src_stands_for_parent_of(src);
 	w->sc->cur.src = src;
+	w->sc->cur.name = cur->name;
 	/*
 	 * And the regions, if the producer named any - the one object
 	 * that does is a normalised view. Pointed at from the scanner here
@@ -309,6 +310,7 @@ static void tree_scan_object(struct walk *w, const struct layer *cur,
 	w->sc->cur.derived_by = cur->derived_by;
 	sx_scan_object(w->sc, kof_src_buf(src), w->opt, res, cur->pdepth,
 		    cur->inherit_predict, kof_src_fmt_of(src));
+	w->sc->cur.name = NULL;
 	/*
 	 * A FILE THAT WAS NOT READ IN FULL: it ended before the size the system reported
 	 * (truncated while it was read) or a read failed - DAMAGED - or it was larger than

@@ -529,6 +529,14 @@ void kscan_on_debug(kof_scanner *sc, kof_on_debug cb, void *user)
 	sc->debug_user = user;
 }
 
+void kscan_on_emu(kof_scanner *sc, kof_on_emu cb, void *user)
+{
+	if (!sc)
+		return;
+	sc->emu_cb = cb;
+	sc->emu_user = user;
+}
+
 void kscan_free(kof_scanner *sc)
 {
 	kof_scan_free(sc);

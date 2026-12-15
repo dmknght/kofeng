@@ -8,7 +8,7 @@
  *
  * GROUPS. A record is folded into the group of its KEY - kind, subkind, interface, id, model, capability and its flags, the
  * place (pc, src), the regions (from, to), the record's flags, code, mechanism and text, and per kind what tells two
- * behaviours apart: an EXEC's region (two generations of one address are two groups), a MEMORY range's permission, an
+ * behaviours apart: an EXEC's region (two generations of one address are two groups), an EXEC or MEMORY page's permission, an
  * EXCEPTION handler's address - compared field by field, never by its hash alone. What is NOT in the key is counted or kept
  * from the first event: the outcome (a call site that succeeds and then fails is one group with both counts), an
  * allocation's address and record (a loop of allocations is one group), an exception's id. A CALL is grouped at its
@@ -47,7 +47,9 @@ _Static_assert(KOF_EMU_X_STACK == KGENOME_EMU_OBS_X_STACK && KOF_EMU_X_DYNAMIC =
 	       KOF_EMU_X_IMAGE_HEAD == KGENOME_EMU_OBS_X_IMAGE_HEAD && KOF_EMU_M_IMAGE_HEAD == KGENOME_EMU_OBS_M_IMAGE_HEAD &&
 	       KOF_EMU_M_FILE == KGENOME_EMU_OBS_M_FILE && KOF_EMU_M_HOST == KGENOME_EMU_OBS_M_HOST &&
 	       KOF_EMU_M_EXEC_NOW == KGENOME_EMU_OBS_M_EXEC_NOW && KOF_EMU_M_WRITTEN_BEFORE == KGENOME_EMU_OBS_M_WRITTEN_BEFORE &&
-	       KOF_EMU_M_STACK == KGENOME_EMU_OBS_M_STACK && KOF_EMU_C_WRITTEN == KGENOME_EMU_OBS_C_WRITTEN &&
+	       KOF_EMU_M_COPY_SRC == KGENOME_EMU_OBS_M_COPY_SRC &&
+	       KOF_EMU_M_STACK == KGENOME_EMU_OBS_M_STACK && KOF_EMU_M_IN_ALLOC == KGENOME_EMU_OBS_M_IN_ALLOC &&
+	       KOF_EMU_M_IN_IMAGE == KGENOME_EMU_OBS_M_IN_IMAGE && KOF_EMU_C_WRITTEN == KGENOME_EMU_OBS_C_WRITTEN &&
 	       KOF_EMU_C_WIDE == KGENOME_EMU_OBS_C_WIDE,
 	       "kofemuprof.h flags follow emu_obs.h");
 _Static_assert(KOF_EMU_E_VEH == KGENOME_EMU_OBS_E_VEH && KOF_EMU_E_SEH == KGENOME_EMU_OBS_E_SEH &&
@@ -86,6 +88,7 @@ struct oc_emu_prof {
 	uint32_t cap_g, cap_trace;
 	struct kof_emu_trace *trace;
 	uint16_t slot[OC_PROF_SLOTS];                   /* 1-based group index, 0 empty */
+	uint32_t mem_call, mem_prot;                    /* the call a mapping or protect happened inside, and its permission */
 	uint64_t held;                                  /* charged to the ledger: this struct and the groups */
 };
 
@@ -105,7 +108,7 @@ static uint32_t key_region(const struct kgenome_emu_obs_ev *ev)
 
 static uint32_t key_prot(const struct kgenome_emu_obs_ev *ev)
 {
-	return ev->kind == KGENOME_EMU_OBS_MEMORY ? ev->prot : 0u;
+	return ev->kind == KGENOME_EMU_OBS_MEMORY || ev->kind == KGENOME_EMU_OBS_EXEC ? ev->prot : 0u;
 }
 
 static uint64_t key_target(const struct kgenome_emu_obs_ev *ev)
@@ -132,7 +135,7 @@ static int key_eq(const struct kof_emu_obs_group *g, const struct kgenome_emu_ob
 	       g->src == ev->src && g->from_label == ev->from_label && g->to_label == ev->to_label &&
 	       g->flags == ev->flags && g->code == ev->code && g->mech == ev->mech &&
 	       (ev->kind != KGENOME_EMU_OBS_EXEC || g->region == ev->region) &&
-	       (ev->kind != KGENOME_EMU_OBS_MEMORY || g->prot == ev->prot) &&
+	       ((ev->kind != KGENOME_EMU_OBS_MEMORY && ev->kind != KGENOME_EMU_OBS_EXEC) || g->prot == ev->prot) &&
 	       (ev->kind != KGENOME_EMU_OBS_EXCEPTION || g->target == ev->target) &&
 	       !g->text[n] && (!n || !memcmp(g->text, ev->text, n));
 }
@@ -164,41 +167,10 @@ static void drop(struct oc_emu_prof *p, uint32_t kind)
 	p->out.overflow = 1;
 }
 
-/* The group of the record's key, made when new and there is room; NULL when it was dropped (said). */
-static struct kof_emu_obs_group *group_of(struct kof_scanner *sc, struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+static void group_init(struct kof_emu_obs_group *g, const struct kgenome_emu_obs_ev *ev)
 {
-	uint32_t i = key_hash(ev) & (OC_PROF_SLOTS - 1u), k;
-	struct kof_emu_obs_group *g;
+	unsigned k;
 
-	for (k = 0; k < OC_PROF_PROBES; k++, i = (i + 1u) & (OC_PROF_SLOTS - 1u)) {
-		if (!p->slot[i])
-			break;
-		g = &p->g[p->slot[i] - 1u];
-		if (key_eq(g, ev)) {
-			p->out.repeats++;
-			return g;
-		}
-	}
-	if (k == OC_PROF_PROBES || p->out.n_group >= KOF_EMU_PROF_GROUPS) {
-		drop(p, ev->kind);
-		return NULL;
-	}
-	if (p->out.n_group == p->cap_g) {
-		const uint32_t nc = p->cap_g ? p->cap_g * 2u : OC_PROF_FIRST;
-		const uint64_t add = (uint64_t)(nc - p->cap_g) * sizeof *p->g;
-		struct kof_emu_obs_group *ng;
-
-		if (oc_scan_room(sc) < add || !(ng = realloc(p->g, (size_t)nc * sizeof *ng))) {
-			drop(p, ev->kind);
-			return NULL;
-		}
-		scan_charge(sc, add);
-		p->held += add;
-		p->g = ng;
-		p->cap_g = nc;
-	}
-	g = &p->g[p->out.n_group++];
-	p->slot[i] = (uint16_t)p->out.n_group;
 	memset(g, 0, sizeof *g);
 	g->kind = ev->kind;
 	g->subkind = ev->subkind;
@@ -241,6 +213,78 @@ static struct kof_emu_obs_group *group_of(struct kof_scanner *sc, struct oc_emu_
 			memcpy(g->text, ev->text, n);
 		g->text_cut = (uint8_t)(n == KOF_EMU_PROF_TEXT - 1u && ev->text[n] != 0);
 	}
+}
+
+static void group_update(struct kof_emu_obs_group *g, const struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+{
+	/* a call's permission is the memory it mapped or protected, said by the MEMORY record inside it (the first call's) */
+	if (ev->kind == KGENOME_EMU_OBS_CALL && !g->count && p->mem_call && p->mem_call == ev->call_id)
+		g->prot = p->mem_prot;
+	sat_inc(&g->count, g);
+	g->last_seq = ev->seq;
+	g->last_insn = ev->insn;
+	if (ev->kind == KGENOME_EMU_OBS_CALL) {
+		g->ret_last = ev->ret;
+		switch (ev->outcome) {
+		case KGENOME_EMU_OBS_SUCCESS:   sat_inc(&g->n_success, g); break;
+		case KGENOME_EMU_OBS_FAILED:    sat_inc(&g->n_failed, g); break;
+		case KGENOME_EMU_OBS_NO_RETURN: sat_inc(&g->n_noret, g); break;
+		default:                        sat_inc(&g->n_unknown, g); break;
+		}
+	}
+	if (ev->stopped) {
+		g->stopped = 1;
+		g->stop = ev->stop;
+	}
+}
+
+/* A repeated event can have new arguments, addresses or results. Publish
+ * its own values even if the profile will fold it into an earlier group. */
+static void publish(struct kof_scanner *sc, const struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+{
+	struct kof_emu_obs_group one;
+
+	group_init(&one, ev);
+	group_update(&one, p, ev);
+	sc->emu_cb(sc->cur.name, p->out.run, &one, sc->emu_user);
+}
+
+/* The group of the record's key, made when new and there is room; NULL when it was dropped (said). */
+static struct kof_emu_obs_group *group_of(struct kof_scanner *sc, struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+{
+	uint32_t i = key_hash(ev) & (OC_PROF_SLOTS - 1u), k;
+	struct kof_emu_obs_group *g;
+
+	for (k = 0; k < OC_PROF_PROBES; k++, i = (i + 1u) & (OC_PROF_SLOTS - 1u)) {
+		if (!p->slot[i])
+			break;
+		g = &p->g[p->slot[i] - 1u];
+		if (key_eq(g, ev)) {
+			p->out.repeats++;
+			return g;
+		}
+	}
+	if (k == OC_PROF_PROBES || p->out.n_group >= KOF_EMU_PROF_GROUPS) {
+		drop(p, ev->kind);
+		return NULL;
+	}
+	if (p->out.n_group == p->cap_g) {
+		const uint32_t nc = p->cap_g ? p->cap_g * 2u : OC_PROF_FIRST;
+		const uint64_t add = (uint64_t)(nc - p->cap_g) * sizeof *p->g;
+		struct kof_emu_obs_group *ng;
+
+		if (oc_scan_room(sc) < add || !(ng = realloc(p->g, (size_t)nc * sizeof *ng))) {
+			drop(p, ev->kind);
+			return NULL;
+		}
+		scan_charge(sc, add);
+		p->held += add;
+		p->g = ng;
+		p->cap_g = nc;
+	}
+	g = &p->g[p->out.n_group++];
+	p->slot[i] = (uint16_t)p->out.n_group;
+	group_init(g, ev);
 	return g;
 }
 
@@ -348,6 +392,8 @@ static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 
 	if (!p)
 		return;
+	if (sc->emu_cb && !(ev->kind == KGENOME_EMU_OBS_CALL && ev->phase == KGENOME_EMU_OBS_ENTER))
+		publish(sc, p, ev);
 	p->out.events_seen++;
 	p->out.insn = ev->insn;                 /* the last record's: what a run closed without an end is said at */
 	if (ev->kind == KGENOME_EMU_OBS_RUN_END) {
@@ -360,6 +406,11 @@ static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 	if (ev->kind == KOF_EMU_OBS_MEMORY && ev->subkind == KOF_EMU_OBS_MEM_WRITE && !ev->span) {
 		drop(p, ev->kind);
 		return;
+	}
+	if (ev->kind == KGENOME_EMU_OBS_MEMORY && ev->in_call &&
+	    (ev->subkind == KGENOME_EMU_OBS_MEM_ALLOC || ev->subkind == KGENOME_EMU_OBS_MEM_PROTECT)) {
+		p->mem_call = ev->in_call;
+		p->mem_prot = ev->prot;
 	}
 	if (ev->kind == KGENOME_EMU_OBS_CALL && ev->phase == KGENOME_EMU_OBS_ENTER) {
 		p->out.calls_started++;
@@ -375,22 +426,7 @@ static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 		return;
 	if (t)
 		t->group = (uint32_t)(g - p->g) + 1u;
-	sat_inc(&g->count, g);
-	g->last_seq = ev->seq;
-	g->last_insn = ev->insn;
-	if (ev->kind == KGENOME_EMU_OBS_CALL) {
-		g->ret_last = ev->ret;
-		switch (ev->outcome) {
-		case KGENOME_EMU_OBS_SUCCESS:   sat_inc(&g->n_success, g); break;
-		case KGENOME_EMU_OBS_FAILED:    sat_inc(&g->n_failed, g); break;
-		case KGENOME_EMU_OBS_NO_RETURN: sat_inc(&g->n_noret, g); break;
-		default:                        sat_inc(&g->n_unknown, g); break;
-		}
-	}
-	if (ev->stopped) {
-		g->stopped = 1;
-		g->stop = ev->stop;
-	}
+	group_update(g, p, ev);
 }
 
 /* Before a forced run: the profile and the observer the run is to report to (installed with the events). 0 when the

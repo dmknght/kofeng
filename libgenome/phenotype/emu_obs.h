@@ -102,6 +102,9 @@ enum kgenome_emu_obs_kind {
 #define KGENOME_EMU_OBS_M_WRITTEN_BEFORE 0x08u
 #define KGENOME_EMU_OBS_M_IMAGE_HEAD     0x10u  /* a PROTECT to executable of a range that begins with an MZ or ELF header */
 #define KGENOME_EMU_OBS_M_STACK          0x20u  /* a WRITE whose range begins inside the stack the run was given */
+#define KGENOME_EMU_OBS_M_IN_ALLOC       0x40u  /* a WRITE into a program mapping; `buf` is the mapping's start */
+#define KGENOME_EMU_OBS_M_IN_IMAGE       0x80u  /* a WRITE into the object's image; `buf` is the image's (or its range's) start */
+#define KGENOME_EMU_OBS_M_COPY_SRC       0x100u /* WRITE: src is the guest address read by the copy */
 /* CALL: `text` is the first argument that reads as a string when the call is made (at least 4 printable characters, ending
  * in a NUL or cut at the record's text; pages already present only), `code` its index. Said at ENTER and kept on LEAVE. */
 #define KGENOME_EMU_OBS_C_WRITTEN        0x01u  /* the run wrote the string's page: built or decoded while it ran */
@@ -156,8 +159,8 @@ struct kgenome_emu_obs_ev {
 	uint64_t seq;                           /* 1, 2, ... in the order emitted, per run */
 	uint64_t insn;                          /* instructions run when emitted */
 	uint32_t call_id;                       /* CALL: 1, 2, ... per run, shared by ENTER and LEAVE; 0 otherwise */
-	uint32_t abi, id, bits;                 /* CALL: enum kgenome_emu_obs_abi, its id, the guest's width at the call */
-	const char *name, *module;              /* CALL: the lib's own table strings (static, valid for the process); NULL when none */
+	uint32_t abi, id, bits;                 /* CALL or in_call: interface and id. bits is the guest width. */
+	const char *name, *module;              /* CALL or in_call: the lib's own table strings (static, valid for the process); NULL when none */
 	uint16_t cap, row;                      /* CALL: nucleo capability (refined by the arguments) and row, 0 when none */
 	uint8_t  cap_flags;                     /* CALL: the flow flags the arguments imply (nucleo) */
 	uint8_t  n_arg;                         /* CALL: arguments read into arg[] */
@@ -165,15 +168,15 @@ struct kgenome_emu_obs_ev {
 	uint8_t  stopped;                       /* LEAVE: the call ended the run; RUN_END: 1. `stop` says how */
 	uint32_t model, outcome;                /* CALL: set on ENTER (model as far as known) and final on LEAVE */
 	uint64_t pc;                            /* CALL: the call site (Windows: the CALL into the stub; Linux: the syscall instruction);
-	                                         * EXEC: the instruction about to run */
+	                                         * EXEC: the instruction about to run. WRITE: the store or call site. */
 	uint64_t target;                        /* CALL: the stub's address (Windows), else 0 */
-	uint64_t src;                           /* EXEC: where control came from / the writer; IO: the caller */
+	uint64_t src;                           /* EXEC: branch site, prior region PC or page writer by subkind. WRITE: source if M_COPY_SRC */
 	uint64_t arg[KGENOME_EMU_OBS_ARGS];
 	uint64_t ret;                           /* LEAVE */
 	uint32_t stop;                          /* when `stopped`: enum kgenome_emu_stop */
 	uint32_t from_label, to_label;          /* EXEC */
 	int      from_written;                  /* EXEC, IO: the code that did it was written by the run */
-	uint64_t buf, len;                      /* IO */
+	uint64_t buf, len;                      /* IO; COPY, DECOMP: the input; WRITE: buf the start of what it landed in (M_IN_*) */
 	/* the members below were added with the EXEC, MEMORY, SEGMENT, EXCEPTION and IMAGE sources (`size` covers them) */
 	uint32_t flags;                         /* EXEC: X_*; MEMORY: M_*; EXCEPTION: E_RAISE, E_LOOP; CALL: C_* */
 	uint32_t region;                        /* EXEC, MEMORY: the mapping record (1-based), 0 when none */

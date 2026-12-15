@@ -44,9 +44,21 @@ static void obs_send(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev)
 	ev->size = (uint32_t)sizeof *ev;
 	ev->seq = ++e->ob.seq;
 	ev->insn = e->insn;
-	if (ev->kind != KGENOME_EMU_OBS_CALL)
-		ev->in_call = e->ob.in_call;
+	if (ev->kind != KGENOME_EMU_OBS_CALL && e->ob.active) {
+		const struct kgenome_emu_obs_ev *call = e->ob.active;
+
+		ev->in_call = call->call_id;
+		ev->abi = call->abi;
+		ev->id = call->id;
+		ev->name = call->name;
+		ev->module = call->module;
+	}
 	e->ob.o.fn(e->ob.o.user, ev);
+}
+
+static uint64_t obs_pc(const struct kgenome_emu *e)
+{
+	return e->ob.active ? e->ob.active->pc : e->rip;
 }
 
 /* A record of `kind` at `pc`, the rest zero. */
@@ -59,6 +71,27 @@ static void obs_init(const struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 	ev->pc = pc;
 }
 
+static void obs_where(struct kgenome_emu *e, uint64_t va, struct kgenome_emu_obs_ev *ev);
+
+/* WHAT A WRITE LANDED IN, by the one placement EXEC uses (obs_where): the start of the program mapping, the image or the
+ * stack that holds `va` (0: none of them) and the flag that says which (KGENOME_EMU_OBS_M_IN_ALLOC, _IN_IMAGE, _STACK). */
+static uint64_t obs_write_place(struct kgenome_emu *e, uint64_t va, uint32_t *flags)
+{
+	struct kgenome_emu_obs_ev w;
+
+	memset(&w, 0, sizeof w);
+	obs_where(e, va, &w);
+	if (w.flags & KGENOME_EMU_OBS_X_DYNAMIC)
+		*flags |= KGENOME_EMU_OBS_M_IN_ALLOC;
+	else if (w.flags & KGENOME_EMU_OBS_X_IMAGE)
+		*flags |= KGENOME_EMU_OBS_M_IN_IMAGE;
+	else if (w.flags & KGENOME_EMU_OBS_X_STACK)
+		*flags |= KGENOME_EMU_OBS_M_STACK;
+	else
+		return 0;
+	return w.va;
+}
+
 /* Seal the preceding writes before any use or mapping change. Once full, report the first
  * missing range with zero span and stop generating store traffic for this run. */
 static void store_flush(struct kgenome_emu *e)
@@ -69,9 +102,11 @@ static void store_flush(struct kgenome_emu *e)
 		return;
 	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE, e->ob.wr_pc);
 	ev.va = e->ob.wr_va;
+	ev.prot = e->ob.wr_prot;
+	ev.flags = e->ob.wr_flags;
+	ev.src = e->ob.wr_src;
 	ev.span = --e->ob.wr_left ? e->ob.wr_len : 0;
-	if (e->stack_hi > e->stack_lo && ev.va >= e->stack_lo && ev.va < e->stack_hi)
-		ev.flags |= KGENOME_EMU_OBS_M_STACK;
+	ev.buf = obs_write_place(e, ev.va, &ev.flags);
 	e->ob.wr_len = 0;
 	obs_send(e, &ev);
 }
@@ -81,20 +116,39 @@ static void store_flush(struct kgenome_emu *e)
  * Effect: the trace is cut ("Trace incomplete"), later uses (recv buffer, VirtualAlloc payload) have no source.
  * Reproducer: samples/msfvenom-encr/win_x64_xor_dynamic in kofviewer Analysis > Unpack: first_missing_seq 1028.
  * Fix: keep a few open ranges keyed by pc (or by page), flushed in seq order at the next use or mapping change. */
-void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n)
+void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n, const uint64_t *copy_src)
 {
-	const uint64_t pc = e->ob.in_call ? e->ob.in_pc : e->rip;
+	const uint64_t pc = obs_pc(e);
+	const uint32_t flags = copy_src ? KGENOME_EMU_OBS_M_COPY_SRC : 0u;
+	uint64_t src = copy_src ? *copy_src : 0;
 
-	if (e->ob.wr_len && pc == e->ob.wr_pc && va >= e->ob.wr_va &&
-	    va - e->ob.wr_va == e->ob.wr_len && n <= UINT64_MAX - e->ob.wr_len) {
-		e->ob.wr_len += n;
-		return;
-	}
-	store_flush(e);
-	if (e->ob.wr_left) {
-		e->ob.wr_pc = pc;
-		e->ob.wr_va = va;
-		e->ob.wr_len = n;
+	/* The write has already succeeded. Sample existing pages now, since a
+	 * protection change can precede the flush. Merge only like permissions
+	 * and, for a copy, contiguous input as well as contiguous output. */
+	while (n && e->ob.wr_left) {
+		const unsigned room = KGENOME_EMU_PAGE - (unsigned)(va & (KGENOME_EMU_PAGE - 1u));
+		const unsigned part = n < room ? n : room;
+		const struct kgenome_emu_page *page = kgenome_emu_page_lookup(e, va);
+		const uint32_t prot = page ? page->prot : 0;
+
+		if (e->ob.wr_len && pc == e->ob.wr_pc && prot == e->ob.wr_prot && flags == e->ob.wr_flags &&
+		    va >= e->ob.wr_va && va - e->ob.wr_va == e->ob.wr_len && part <= UINT64_MAX - e->ob.wr_len &&
+		    (!copy_src || (src >= e->ob.wr_src && src - e->ob.wr_src == e->ob.wr_len))) {
+			e->ob.wr_len += part;
+		} else {
+			store_flush(e);
+			if (!e->ob.wr_left)
+				break;
+			e->ob.wr_pc = pc;
+			e->ob.wr_va = va;
+			e->ob.wr_len = part;
+			e->ob.wr_prot = prot;
+			e->ob.wr_flags = flags;
+			e->ob.wr_src = copy_src ? src : 0;
+		}
+		va += part;
+		src += part;
+		n -= part;
 	}
 }
 
@@ -108,7 +162,7 @@ void kgenome_emu_obs_copy(struct kgenome_emu *e, uint64_t src, uint64_t dst, uin
 {
 	struct kgenome_emu_obs_ev ev;
 
-	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY, e->ob.in_call ? e->ob.in_pc : e->rip);
+	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY, obs_pc(e));
 	ev.buf = src;
 	ev.va = dst;
 	ev.len = ev.span = n;
@@ -119,7 +173,7 @@ void kgenome_emu_obs_decomp(struct kgenome_emu *e, const struct kgenome_emu_deco
 {
 	struct kgenome_emu_obs_ev ev;
 
-	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_DECOMP, e->ob.in_pc);
+	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_DECOMP, obs_pc(e));
 	ev.buf = rq->src;
 	ev.len = rq->src_n;
 	ev.va = rq->dst;
@@ -258,12 +312,12 @@ void kgenome_emu_obs_mem(struct kgenome_emu *e, uint32_t sub, uint64_t va, uint6
 
 	if (!e->ob.o.fn)
 		return;
-	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, sub, e->ob.in_call ? e->ob.in_pc : e->rip);
+	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, sub, obs_pc(e));
 	ev.va = va;
 	ev.span = len;
 	ev.prot = prot;
 	ev.region = region;
-	ev.flags = flags | (e->ob.in_call ? 0u : KGENOME_EMU_OBS_M_HOST);
+	ev.flags = flags | (e->ob.active ? 0u : KGENOME_EMU_OBS_M_HOST);
 	if (sub == KGENOME_EMU_OBS_MEM_PROTECT && (prot & KGENOME_EMU_X) && obs_image_head(e, va, len))
 		ev.flags |= KGENOME_EMU_OBS_M_IMAGE_HEAD;
 	obs_emit(e, &ev);
@@ -281,7 +335,7 @@ void kgenome_emu_obs_seg(struct kgenome_emu *e, uint32_t sub, unsigned seg, uint
 			return;
 		e->ob.seg_insn = e->insn + 1u;
 	}
-	obs_init(e, &ev, KGENOME_EMU_OBS_SEGMENT, sub, e->ob.in_call ? e->ob.in_pc : e->rip);
+	obs_init(e, &ev, KGENOME_EMU_OBS_SEGMENT, sub, obs_pc(e));
 	ev.code = seg;
 	ev.va = v;
 	obs_emit(e, &ev);
@@ -371,7 +425,7 @@ void kgenome_emu_win_said_img(struct kgenome_emu *e, uint32_t sub, const char *a
 	kgenome_emu_win_trace(e, api, arg, ret);
 	if (!e->ob.o.fn)
 		return;
-	obs_init(e, &ev, KGENOME_EMU_OBS_IMAGE, sub, e->ob.in_call ? e->ob.in_pc : e->rip);
+	obs_init(e, &ev, KGENOME_EMU_OBS_IMAGE, sub, obs_pc(e));
 	ev.text = name;
 	ev.target = ret;
 	if (!ret)
@@ -587,16 +641,13 @@ uint64_t kgenome_emu_obs_syscall(struct kgenome_emu *e, int *stop_out, uint64_t 
 	const uint32_t um0 = e->unmodelled, rf0 = e->sys_refused;
 	uint64_t ret;
 
-	const uint32_t outer = e->ob.in_call;
-	const uint64_t outer_pc = e->ob.in_pc;
+	const struct kgenome_emu_obs_ev *outer = e->ob.active;
 
 	obs_call_enter(e, &ev, txt);
-	e->ob.in_call = ev.call_id;             /* what the answer does (a mapping, a load) is said as this call's */
-	e->ob.in_pc = ev.pc;
+	e->ob.active = &ev;
 	ret = answer(e, stop_out);
 	store_flush(e);  /* attribute pending writes to the call that produced them */
-	e->ob.in_call = outer;
-	e->ob.in_pc = outer_pc;
+	e->ob.active = outer;
 	obs_call_leave(e, &ev, ret, *stop_out, e->unmodelled != um0, e->sys_refused != rf0);
 	return ret;
 }

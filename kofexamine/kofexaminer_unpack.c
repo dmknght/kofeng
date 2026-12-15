@@ -46,6 +46,7 @@ int kex_g_emu;
 /* What the last unpacker said about itself, for the object it is about to
  * produce. See on_debug and on_unpacked. */
 struct unp_run {
+	uint32_t emu_lines, emu_run;
 	const char *dump_dir;     /* NULL when not dumping */
 	/*
 	 * The producing module's name, and only that.
@@ -346,10 +347,7 @@ static int unpacked_one(const char *name, const void *bytes, uint64_t len,
 	return 0;
 }
 
-/* THE MAP OF THE OBJECT, around its examine: the engine reports an object after its walk and before the next one's, so what the collector holds is this object's. */
-/* One line of the forced run's report (kof_inspect_emu_report), under the object it is about. Plain text is the terminal's
- * own colour; a summary is bold, a gap in the report yellow, a lead red, argument registers grey; inside a line each field
- * the report marked has its colour (blank colours under --no-color, so the text is the report's). */
+/* Colour the fields of a single live event. */
 static const char *emu_field_colour(unsigned f)
 {
 	switch (f) {
@@ -370,35 +368,80 @@ static const char *emu_field_colour(unsigned f)
 	}
 }
 
+/* A line of the report: the role gives the colour of a whole line (a heading, a warning, a lead), a span the colour of its
+ * field; every coloured run is closed where it ends, so no colour leaks into the next. */
+static void emu_put(const char *colour, const char *s, int n)
+{
+	if (n <= 0)
+		return;
+	if (*colour)
+		printf("%s%.*s%s", colour, n, s, kex_C_OFF);
+	else
+		printf("%.*s", n, s);
+}
+
 static int emu_line(void *u, const struct kof_inspect_line *ln)
 {
-	const char *base;
+	const char *base = ln->role == KOF_INSPECT_EMU_RUN ? kex_C_NAME : ln->role == KOF_INSPECT_EMU_WARN ? kex_C_WARN :
+			   ln->role == KOF_INSPECT_EMU_LEAD ? kex_C_BAD : "";
 	unsigned i, at = 0;
 
 	(void)u;
-	switch (ln->role) {
-	case KOF_INSPECT_EMU_RUN:    base = kex_C_NAME; break;
-	case KOF_INSPECT_EMU_WARN:   base = kex_C_WARN; break;
-	case KOF_INSPECT_EMU_LEAD:   base = kex_C_BAD;  break;
-	case KOF_INSPECT_EMU_DETAIL: base = kex_C_DIM;  break;
-	default:                     base = "";         break;
-	}
-	printf("      %s", base);
+	printf("      ");
 	for (i = 0; i < ln->n_span; i++) {
 		const struct kof_inspect_span *f = &ln->span[i];
 		const char *c = emu_field_colour(f->field);
 
-		printf("%.*s", (int)(f->off - at), ln->text + at);
-		if (*c)
-			printf("%s%s%.*s%s%s", *base ? kex_C_OFF : "", c, (int)f->len, ln->text + f->off, kex_C_OFF, base);
-		else
-			printf("%.*s", (int)f->len, ln->text + f->off);
+		emu_put(base, ln->text + at, (int)(f->off - at));
+		emu_put(*c ? c : base, ln->text + f->off, (int)f->len);
 		at = (unsigned)f->off + f->len;
 	}
-	printf("%s%s%s\n", ln->text + at, ln->cut ? "..." : "", *base || ln->n_span ? kex_C_OFF : "");
+	emu_put(base, ln->text + at, (int)strlen(ln->text + at));
+	if (ln->cut)
+		emu_put(kex_C_DIM, "...", 3);
+	putchar('\n');
 	return 1;
 }
 
+/* Keep output bounded independently of the profile and scan callbacks.
+ * A new object can start at run 1 even if the previous run was cut short. */
+static void on_emu(const char *object, uint32_t run, const struct kof_emu_obs_group *event, void *user)
+{
+	struct unp_run *u = user;
+	const int end = event->kind == KOF_EMU_OBS_RUN_END;
+
+	if (event->first_seq == 1 || u->emu_run != run) {
+		u->emu_run = run;
+		u->emu_lines = 0;
+	}
+	if (!g_debug && event->kind == KOF_EMU_OBS_MEMORY && event->subkind == KOF_EMU_OBS_MEM_WRITE &&
+	    event->span && (event->flags & KOF_EMU_M_STACK))
+		return;
+	if (!u->emu_lines) {
+		const char *tail = object ? strstr(object, KOF_OBJ_SEP) : NULL;
+
+		printf("  emulator  %s", tail ? tail : object ? "(the file)" : "(unnamed)");
+		if (run > 1)
+			printf(" (run %u)", run);
+		putchar('\n');
+		kof_inspect_emu_event(NULL, emu_line, NULL);
+	}
+	if (!end && u->emu_lines >= KOF_EMU_TRACE_MAX) {
+		if (u->emu_lines == KOF_EMU_TRACE_MAX) {
+			printf("      [output truncated after %u events]\n", u->emu_lines++);
+			fflush(stdout);
+		}
+		return;
+	}
+	kof_inspect_emu_event(event, emu_line, NULL);
+	if (end)
+		u->emu_lines = 0;
+	else
+		u->emu_lines++;
+	fflush(stdout);
+}
+
+/* The object callback still owns the collected map and verdict. */
 static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 		       const struct kof_result *res, void *user)
 {
@@ -406,14 +449,9 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 	struct kofscfind_xmap xm = kofscfind_xcol_take(&u->xcol);
 	int rc;
 
+	u->emu_lines = 0;
 	kex_g_xmap = &xm;
 	rc = unpacked_one(name, bytes, len, res, u);
-	if (kex_g_emu && res->n_emu_profile) {
-		const char *tail = strstr(name, KOF_OBJ_SEP);
-
-		printf("  emulator  %s\n", tail ? tail : "(the file)");
-		kof_inspect_emu_report(res, NULL, emu_line, NULL);   /* the profile is borrowed for this callback only */
-	}
 	kex_g_xmap = NULL;
 	kofscfind_xmap_free(&xm);
 	return rc;
@@ -537,6 +575,8 @@ int kex_unpack_pass(kof_engine *eng, const char *path, const char *dump_dir,
 		return 0;
 	}
 	kscan_on_debug(sc, on_debug, &u);
+	if (kex_g_emu)
+		kscan_on_emu(sc, on_emu, &u);
 	kscan_path(sc, path, &opt, on_unpacked, &u);
 	kscan_free(sc);
 	if (u.verdicts)

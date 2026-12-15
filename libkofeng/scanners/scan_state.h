@@ -73,6 +73,8 @@ struct kof_scanner {
 	 */
 	kof_on_debug debug_cb;
 	void *debug_user;
+	kof_on_emu emu_cb;
+	void *emu_user;
 	struct kof_stats st;
 	/*
 	 * Scans running on this scanner (nested ones count: a callback may scan), so that a

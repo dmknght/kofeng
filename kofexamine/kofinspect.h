@@ -587,6 +587,8 @@ struct kof_inspect_line {
 	unsigned n_span;
 };
 typedef int (*kof_inspect_line_fn)(void *u, const struct kof_inspect_line *ln);
+/* Format one live observation, or the column headings for a NULL event. */
+void kof_inspect_emu_event(const struct kof_emu_obs_group *event, kof_inspect_line_fn line, void *u);
 void kof_inspect_emu_report(const struct kof_result *res, const uint8_t *caps, kof_inspect_line_fn line, void *u);
 
 #endif /* KOFENG_KOFINSPECT_H */

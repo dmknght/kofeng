@@ -1,10 +1,5 @@
-/*
- * kx_emurep.c - `kofexaminer --emu` prints the forced run's report the engine's result makes (kof_inspect_emu_report over
- * kof_result.emu_profile), every line and in order, and without --emu prints none of it (owner 2026-12-15: the examiner runs
- * the object in the emulator and shows the report). The expected lines are not written here: the engine is asked in this
- * process (kscan_bytes, KOF_EMU_ONLY, the options the examiner uses) and the tool's output must carry exactly them.
- * The object is a 0x200-byte ELF built here: mmap(0, 4096, RWX, PRIVATE|ANON) then exit(0).
- */
+/* Check live callback order against the CLI, including the final event.
+ * The fixture is a small ELF that calls mmap then exit. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +13,8 @@ static int failures;
 
 #define MAXL 256
 static char want[MAXL][200];
-static unsigned n_want;
+static unsigned n_want, objects, ended;
+static uint64_t seq;
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *p, uint32_t v) { put16(p, (uint16_t)v); put16(p + 2, (uint16_t)(v >> 16)); }
@@ -64,14 +60,101 @@ static int keep(void *u, const struct kof_inspect_line *ln)
 	return 1;
 }
 
+static void on_live(const char *object, uint32_t run, const struct kof_emu_obs_group *g, void *u)
+{
+	CK(object && u && strcmp(object, u) == 0, "wrong object path");
+	CK(run == 1 && !objects && !ended, "event outside the live run");
+	CK(g->count == 1 && g->first_seq == g->last_seq && g->first_seq > seq, "event folded or out of order");
+	seq = g->first_seq;
+	if (g->kind == KOF_EMU_OBS_RUN_END)
+		ended++;
+	if (g->kind == KOF_EMU_OBS_MEMORY && g->subkind == KOF_EMU_OBS_MEM_WRITE && (g->flags & KOF_EMU_M_STACK))
+		return;
+	kof_inspect_emu_event(g, keep, NULL);
+}
+
 static int on_obj(const char *name, const void *b, uint64_t n, const struct kof_result *r, void *u)
 {
 	(void)b;
 	(void)n;
 	(void)u;
-	if (!strstr(name, KOF_OBJ_SEP))
-		kof_inspect_emu_report(r, NULL, keep, NULL);
+	if (!strstr(name, KOF_OBJ_SEP)) {
+		objects++;
+		CK(ended == 1, "object delivered before RUN_END");
+		CK(r->n_emu_profile == 1 && r->emu_profile[0].events_seen == seq, "profile and live sequence disagree");
+	}
 	return 0;
+}
+
+static void check_description(void)
+{
+	struct kof_emu_obs_group g = { 0 };
+
+	g.kind = KOF_EMU_OBS_EXEC;
+	g.subkind = KOF_EMU_OBS_EXEC_LAYER;
+	g.pc = 0x400091;
+	g.va = 0x400000;
+	g.span = 0x1000;
+	g.src = 0x400088;
+	g.prot = 7;
+	g.flags = KOF_EMU_X_IMAGE | KOF_EMU_X_WRITTEN_PAGE;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[0], "Image+0x91 RWX [written page]") && !strstr(want[0], "decoded"), "page evidence: %s", want[0]);
+	g.flags = KOF_EMU_X_IMAGE | KOF_EMU_X_BYTES_KNOWN | KOF_EMU_X_WRITTEN;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[1], "Image+0x91 RWX [written] same region, page writer=0x400088") && !strstr(want[1], "decoded"), "byte evidence: %s", want[1]);
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_CALL;
+	g.id = 41;
+	g.abi = KOF_EMU_ABI_LINUX;
+	g.model = KOF_EMU_UNMODELLED;
+	g.name = "socket";
+	g.bits = 32;
+	g.ret_first = 0xffffffda;
+	g.n_failed = 1;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[2], "syscall[41] socket(...) = -ENOSYS [unmodelled]"), "32-bit errno: %s", want[2]);
+	g.bits = 64;
+	g.ret_first = (uint64_t)-38;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[3], "syscall[41] socket(...) = -ENOSYS [unmodelled]"), "64-bit errno: %s", want[3]);
+	g.ret_first = 0xffffffda;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[4], " = 0xffffffda"), "64-bit pointer truncated: %s", want[4]);
+	g.kind = KOF_EMU_OBS_SEGMENT;
+	g.subkind = KOF_EMU_OBS_SEG_ACCESS;
+	g.code = 5;
+	g.va = 0x60;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[5], "gs:[0x60]") && !strstr(want[5], "read"), "segment access: %s", want[5]);
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_MEMORY;
+	g.subkind = KOF_EMU_OBS_MEM_WRITE;
+	g.pc = 0x400088;
+	g.buf = 0x400000;
+	g.va = 0x40008f;
+	g.span = 4;
+	g.prot = 7;
+	g.flags = KOF_EMU_M_IN_IMAGE;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[6], "0x400088") && strstr(want[6], "dst=Image[0x40008f..0x400092] RWX (4 bytes)") &&
+	   !strstr(want[6], "src="), "writer and write range: %s", want[6]);
+	g.flags |= KOF_EMU_M_COPY_SRC;
+	g.src = 0x501234;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[7], "src=0x501234 -> dst=Image["), "copy source: %s", want[7]);
+	g.span = 0;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[8], "trace truncated") && !strstr(want[8], "0 bytes"), "write limit: %s", want[8]);
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_EXEC;
+	g.subkind = KOF_EMU_OBS_EXEC_ENTER;
+	g.prot = 5;
+	g.flags = KOF_EMU_X_STACK;
+	g.src = 0x2030;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[9], "Stack R-X enter, branch from 0x2030") && !strstr(want[9], "writer"), "branch: %s", want[9]);
+	n_want = 0;
 }
 
 static char *run(const char *cmd)
@@ -110,6 +193,7 @@ int main(void)
 		printf("kx_emurep: kofexaminer or %s not built\n", db);
 		return 2;
 	}
+	check_description();
 	elf(f, sizeof f);
 	snprintf(dir, sizeof dir, "build/kof_kxemu_XXXXXX");
 	if (!mkdtemp(dir)) {
@@ -128,7 +212,12 @@ int main(void)
 	memset(&o, 0, sizeof o);
 	o.heur_level = KOF_HEUR_LEVEL_MAX;
 	o.emu_use = KOF_EMU_ONLY;
+	kof_inspect_emu_event(NULL, keep, NULL);
+	kscan_on_emu(sc, on_live, path);
 	(void)kscan_bytes(sc, f, sizeof f, path, &o, on_obj, NULL);
+	CK(objects == 1 && ended == 1, "missing live observations or root object");
+	kscan_on_emu(sc, NULL, NULL);
+	(void)kscan_bytes(sc, f, sizeof f, path, &o, NULL, NULL);
 	kscan_free(sc);
 	keng_close(eng);
 	for (i = 0; i < n_want; i++)
@@ -141,14 +230,22 @@ int main(void)
 	if (out) {
 		at = strstr(out, "\n  emulator  (the file)\n");
 		CK(at != NULL, "no emulator block for the file:\n%s", out);
+		CK(strstr(out, "via syscall[9] mmap") && strstr(out, "syscall[9] mmap(...) = 0x") &&
+		   strstr(out, "syscall[60] exit(...)") && !strstr(out, "exit(...) ="),
+		   "missing call, pointer result or unexpected exit result");
+		CK(!strstr(out, "Where the bytes came from") && !strstr(out, "Lead:") && !strstr(out, "completed"),
+		   "profile summary leaked into --emu");
 		for (i = 0; at && i < n_want; i++) {
 			char line[220];
 
 			snprintf(line, sizeof line, "\n      %s\n", want[i]);
-			at = strstr(at, line);
+			if (!i)
+				at = strchr(at + 1, '\n');
+			if (!at || strncmp(at, line, strlen(line)))
+				at = NULL;
 			CK(at != NULL, "line %u of the engine's report is not printed in order: %s", i, want[i]);
 			if (at)
-				at++;
+				at += strlen(line) - 1;
 		}
 		free(out);
 	}
@@ -166,6 +263,6 @@ int main(void)
 	}
 	unlink(path);
 	rmdir(dir);
-	printf("kx_emurep: %u report lines; %s\n", n_want, failures ? "FAIL" : "ok");
+	printf("kx_emurep: %u live lines; %s\n", n_want, failures ? "FAIL" : "ok");
 	return failures != 0;
 }

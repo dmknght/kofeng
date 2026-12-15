@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2483)
+== libkofeng.a (2484)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -2140,6 +2140,7 @@ kscan_new
 kscan_new_ex
 kscan_new_why_str
 kscan_on_debug
+kscan_on_emu
 kscan_path
 kscan_path_mt
 kscan_set_spill
@@ -3861,7 +3862,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2951)
+== header-func (2952)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -6423,6 +6424,7 @@ kscan_new
 kscan_new_ex
 kscan_new_why_str
 kscan_on_debug
+kscan_on_emu
 kscan_path
 kscan_path_mt
 kscan_set_spill
@@ -6814,7 +6816,7 @@ wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (1007)
+== header-type (1008)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -7584,6 +7586,7 @@ kof_obf_set
 kof_obj_ctx
 kof_obj_latch
 kof_on_debug
+kof_on_emu
 kof_on_event_detected
 kof_on_insn
 kof_on_insn_done
@@ -7823,7 +7826,7 @@ pending
 sink_carry
 walk
 
-== header-member (6333)
+== header-member (6338)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -9805,18 +9808,20 @@ kgenome_emu_obs_ev.target
 kgenome_emu_obs_ev.text
 kgenome_emu_obs_ev.to_label
 kgenome_emu_obs_ev.va
+kgenome_emu_obs_run.active
 kgenome_emu_obs_run.call
 kgenome_emu_obs_run.exc
 kgenome_emu_obs_run.exc_depth
 kgenome_emu_obs_run.exc_open
-kgenome_emu_obs_run.in_call
-kgenome_emu_obs_run.in_pc
 kgenome_emu_obs_run.o
 kgenome_emu_obs_run.seg_insn
 kgenome_emu_obs_run.seq
+kgenome_emu_obs_run.wr_flags
 kgenome_emu_obs_run.wr_left
 kgenome_emu_obs_run.wr_len
 kgenome_emu_obs_run.wr_pc
+kgenome_emu_obs_run.wr_prot
+kgenome_emu_obs_run.wr_src
 kgenome_emu_obs_run.wr_va
 kgenome_emu_obs_run.x_class
 kgenome_emu_obs_run.x_hi
@@ -13011,6 +13016,7 @@ kof_scan_cur.derived_by
 kof_scan_cur.heur_lvl
 kof_scan_cur.lang
 kof_scan_cur.n_rgn
+kof_scan_cur.name
 kof_scan_cur.present
 kof_scan_cur.prod
 kof_scan_cur.prod_borrowed
@@ -13395,6 +13401,8 @@ kof_scanner.debug_cb
 kof_scanner.debug_user
 kof_scanner.diag
 kof_scanner.emu
+kof_scanner.emu_cb
+kof_scanner.emu_user
 kof_scanner.eng
 kof_scanner.file_held
 kof_scanner.ledger

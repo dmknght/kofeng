@@ -63,7 +63,7 @@ uint32_t kgenome_emu_lay_obs_at(struct kgenome_emu *e, uint64_t va, uint64_t *lo
 				int *smc);
 
 void kgenome_emu_obs_port(struct kgenome_emu *e, int out, uint16_t port, unsigned width);
-void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n);
+void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n, const uint64_t *copy_src);
 void kgenome_emu_obs_copy(struct kgenome_emu *e, uint64_t src, uint64_t dst, uint64_t n);
 void kgenome_emu_obs_decomp(struct kgenome_emu *e, const struct kgenome_emu_decomp_req *rq);
 

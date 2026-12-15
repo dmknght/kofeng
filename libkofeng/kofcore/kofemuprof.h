@@ -37,7 +37,7 @@
 #define KOF_EMU_OBS_KINDS      9u       /* arrays indexed by kind have this many rows; row 0 is unused */
 /* subkind */
 #define KOF_EMU_OBS_EXEC_HANDOFF   1u   /* a forced run handed over to a region it wrote */
-#define KOF_EMU_OBS_EXEC_LAYER     2u   /* a layer decoded in place ran */
+#define KOF_EMU_OBS_EXEC_LAYER     2u   /* execution reached a written byte in the same region */
 #define KOF_EMU_OBS_EXEC_ENTER     3u   /* control is in another region than the instruction before */
 #define KOF_EMU_OBS_EXEC_REWRITTEN 4u   /* a byte that ran, was written since, runs again */
 #define KOF_EMU_OBS_MEM_ALLOC      1u
@@ -78,6 +78,9 @@
 #define KOF_EMU_M_WRITTEN_BEFORE 0x08u  /* PROTECT over pages the guest had written */
 #define KOF_EMU_M_IMAGE_HEAD     0x10u  /* PROTECT to executable of a range that begins with an MZ or ELF header */
 #define KOF_EMU_M_STACK          0x20u  /* WRITE: the range begins inside the run's stack (spills and frames, listed apart) */
+#define KOF_EMU_M_IN_ALLOC       0x40u  /* WRITE: into a program mapping; `buf` is the mapping's start */
+#define KOF_EMU_M_IN_IMAGE       0x80u  /* WRITE: into the object's image; `buf` is the image's (or its range's) start */
+#define KOF_EMU_M_COPY_SRC       0x100u /* WRITE: src is the guest address read by the copy */
 #define KOF_EMU_C_WRITTEN        0x01u  /* CALL: the run wrote the page of `text` (the argument string): built or decoded */
 #define KOF_EMU_C_WIDE           0x02u  /* CALL: `text` was UTF-16LE, its low bytes are kept */
 /* EXCEPTION: mech of a HANDLER, and flags */
@@ -112,14 +115,14 @@
 
 struct kof_emu_obs_group {
 	uint32_t kind, subkind;
-	uint32_t abi, id;               /* CALL: the interface and its id (a Linux number as the guest gave it) */
+	uint32_t abi, id;               /* CALL or in_call: interface and id, including the guest syscall number */
 	uint32_t model;                 /* CALL */
 	uint16_t cap;                   /* CALL: the capability (nucleo), 0 when the call carries none */
 	uint8_t  cap_flags;             /* CALL: the flow flags the first call's arguments implied */
 	uint8_t  bits;                  /* the guest's width at the first event */
-	const char *name, *module;      /* CALL: static text of the emulator's tables, valid for the process; NULL when none */
-	uint64_t pc;                    /* CALL: the call site; EXEC: the instruction about to run */
-	uint64_t src;                   /* EXEC: where control came from / the writer; IO: the caller */
+	const char *name, *module;      /* CALL or in_call: static text of the emulator's tables, valid for the process; NULL when none */
+	uint64_t pc;                    /* CALL: call site. EXEC: fetch address. WRITE: store or call site. */
+	uint64_t src;                   /* EXEC: branch site, prior region PC or page writer by subkind. WRITE: source if M_COPY_SRC */
 	uint32_t from_label, to_label;  /* EXEC: the regions (0: none) */
 	uint32_t count;                 /* events in the group (CALL: completed calls) */
 	uint32_t n_success, n_failed, n_unknown, n_noret;   /* CALL: what the calls were told */
@@ -131,11 +134,12 @@ struct kof_emu_obs_group {
 	uint64_t first_seq, last_seq, first_insn, last_insn;
 	uint64_t arg[6];
 	uint64_t ret_first, ret_last;   /* CALL */
-	uint64_t buf, len;              /* IO: the first buffer handed out */
+	uint64_t buf, len;              /* IO: the first buffer handed out; WRITE: buf the start of what it landed in (KOF_EMU_M_IN_*) */
 	/* the kinds of design step 2 (EXEC where and what, MEMORY, SEGMENT, EXCEPTION, IMAGE): see emu_obs.h for each */
 	uint32_t flags;                 /* EXEC: KOF_EMU_X_*; MEMORY: KOF_EMU_M_*; EXCEPTION: KOF_EMU_E_RAISE, _LOOP; CALL: KOF_EMU_C_* */
 	uint32_t region;                /* EXEC, MEMORY: the mapping record (DYNAMIC) or layout range (IMAGE), 1-based; 0 none */
-	uint32_t prot;                  /* EXEC: the page's; MEMORY: the range's */
+	uint32_t prot;                  /* EXEC: the page's; MEMORY: the range's; CALL: of the memory the first call mapped or
+	                                 * protected (0: it did neither) */
 	uint32_t code;                  /* EXCEPTION: the status or signal; SEGMENT: the register (0..5 = ES..GS); CALL: the index of `text` */
 	uint32_t mech;                  /* EXCEPTION HANDLER: KOF_EMU_E_VEH...; IMAGE: KOF_EMU_I_* */
 	uint32_t exc_id;                /* EXCEPTION: the first event's exception */
@@ -146,6 +150,13 @@ struct kof_emu_obs_group {
 	                                     * when the call was made; "" when none (part of the key) */
 	uint8_t  text_cut;              /* the text was longer than the group keeps */
 };
+
+/* Synchronous, read-only observations of a forced run, before grouping. Each
+ * event has count == 1. Calls are delivered once at LEAVE, so sequence numbers
+ * can skip ENTER. RUN_END is delivered even when profile storage filled up.
+ * The object path (NULL if unavailable) and event are borrowed for this callback.
+ * Do not re-enter the scanner from this callback. */
+typedef void (*kof_on_emu)(const char *object, uint32_t run, const struct kof_emu_obs_group *event, void *user);
 
 /* Ordered evidence survives grouping. seq is the revision of a WRITE, COPY or DECOMP range.
  * ALLOC/FREE delimit generations even when the next allocation uses the same address.

@@ -98,7 +98,7 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 		take(&g[i], sizeof g[i], &in, &n);
 		g[i].kind = 1u + g[i].kind % 7u;               /* a kind the report draws (CALL..EXCEPTION), else no row is reached */
 		g[i].subkind %= 8u;
-				g[i].name = (g[i].kind & 1u) ? "name" : NULL;   /* the engine's static text, or none */
+		g[i].name = (g[i].kind & 1u) ? "name" : NULL;   /* the engine's static text, or none */
 		g[i].module = (g[i].kind & 2u) ? "module.dll" : NULL;
 		g[i].text[sizeof g[i].text - 1u] = 0;          /* the engine always ends it */
 	}
@@ -120,9 +120,11 @@ static int run(struct fz_ctx *c, const uint8_t *in, size_t n)
 	memset(&res, 0, sizeof res);
 	res.n_emu_profile = 1;
 	res.emu_profile = &p;
+	for (i = 0; i < ng; i++)
+		kof_inspect_emu_event(&g[i], line, &(struct rd){ .c = c });
 	kof_inspect_emu_report(&res, NULL, line, &r);
 	FZ_CHECK(c, r.after_stop == 0, "the reader was called after it said no more");
 	return 0;
 }
 
-FZ_ADAPTER(kx_emurep, .name = "kofexamine/emurep", .covers = "kof_inspect_emu_report", .shape = FZ_REQ, .seeds = seeds, .run = run);
+FZ_ADAPTER(kx_emurep, .name = "kofexamine/emurep", .covers = "kof_inspect_emu_report kof_inspect_emu_event", .shape = FZ_REQ, .seeds = seeds, .run = run);
