@@ -77,6 +77,9 @@
 #define KOF_EMU_M_EXEC_NOW       0x04u  /* PROTECT made the range executable */
 #define KOF_EMU_M_WRITTEN_BEFORE 0x08u  /* PROTECT over pages the guest had written */
 #define KOF_EMU_M_IMAGE_HEAD     0x10u  /* PROTECT to executable of a range that begins with an MZ or ELF header */
+#define KOF_EMU_M_STACK          0x20u  /* WRITE: the range begins inside the run's stack (spills and frames, listed apart) */
+#define KOF_EMU_C_WRITTEN        0x01u  /* CALL: the run wrote the page of `text` (the argument string): built or decoded */
+#define KOF_EMU_C_WIDE           0x02u  /* CALL: `text` was UTF-16LE, its low bytes are kept */
 /* EXCEPTION: mech of a HANDLER, and flags */
 #define KOF_EMU_E_VEH    1u
 #define KOF_EMU_E_SEH    2u
@@ -130,16 +133,17 @@ struct kof_emu_obs_group {
 	uint64_t ret_first, ret_last;   /* CALL */
 	uint64_t buf, len;              /* IO: the first buffer handed out */
 	/* the kinds of design step 2 (EXEC where and what, MEMORY, SEGMENT, EXCEPTION, IMAGE): see emu_obs.h for each */
-	uint32_t flags;                 /* EXEC: KOF_EMU_X_*; MEMORY: KOF_EMU_M_*; EXCEPTION: KOF_EMU_E_RAISE, _LOOP */
+	uint32_t flags;                 /* EXEC: KOF_EMU_X_*; MEMORY: KOF_EMU_M_*; EXCEPTION: KOF_EMU_E_RAISE, _LOOP; CALL: KOF_EMU_C_* */
 	uint32_t region;                /* EXEC, MEMORY: the mapping record (DYNAMIC) or layout range (IMAGE), 1-based; 0 none */
 	uint32_t prot;                  /* EXEC: the page's; MEMORY: the range's */
-	uint32_t code;                  /* EXCEPTION: the status or signal; SEGMENT: the register (0..5 = ES..GS) */
+	uint32_t code;                  /* EXCEPTION: the status or signal; SEGMENT: the register (0..5 = ES..GS); CALL: the index of `text` */
 	uint32_t mech;                  /* EXCEPTION HANDLER: KOF_EMU_E_VEH...; IMAGE: KOF_EMU_I_* */
 	uint32_t exc_id;                /* EXCEPTION: the first event's exception */
 	uint32_t in_call;               /* the call (call_id) the first event happened inside, 0 none */
 	uint64_t va, span;              /* the first event's: EXEC the region, MEMORY the range, SEGMENT the value, EXCEPTION the address */
 	uint64_t target;                /* CALL: the stub; EXCEPTION: the handler; IMAGE: the handle or address answered */
-	char     text[KOF_EMU_PROF_TEXT];   /* IMAGE: the name; EXCEPTION: the fault's kind; "" when none (part of the key) */
+	char     text[KOF_EMU_PROF_TEXT];   /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: the first argument that read as a string
+	                                     * when the call was made; "" when none (part of the key) */
 	uint8_t  text_cut;              /* the text was longer than the group keeps */
 };
 

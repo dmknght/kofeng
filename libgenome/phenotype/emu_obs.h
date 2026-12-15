@@ -101,6 +101,11 @@ enum kgenome_emu_obs_kind {
 #define KGENOME_EMU_OBS_M_EXEC_NOW       0x04u
 #define KGENOME_EMU_OBS_M_WRITTEN_BEFORE 0x08u
 #define KGENOME_EMU_OBS_M_IMAGE_HEAD     0x10u  /* a PROTECT to executable of a range that begins with an MZ or ELF header */
+#define KGENOME_EMU_OBS_M_STACK          0x20u  /* a WRITE whose range begins inside the stack the run was given */
+/* CALL: `text` is the first argument that reads as a string when the call is made (at least 4 printable characters, ending
+ * in a NUL or cut at the record's text; pages already present only), `code` its index. Said at ENTER and kept on LEAVE. */
+#define KGENOME_EMU_OBS_C_WRITTEN        0x01u  /* the run wrote the string's page: built or decoded while it ran */
+#define KGENOME_EMU_OBS_C_WIDE           0x02u  /* the string is UTF-16LE; `text` holds its low bytes */
 /* EXCEPTION: `mech` of a HANDLER; `flags` */
 #define KGENOME_EMU_OBS_E_VEH    1u             /* a vectored handler */
 #define KGENOME_EMU_OBS_E_SEH    2u             /* the FS:[0] chain (i386) */
@@ -170,15 +175,16 @@ struct kgenome_emu_obs_ev {
 	int      from_written;                  /* EXEC, IO: the code that did it was written by the run */
 	uint64_t buf, len;                      /* IO */
 	/* the members below were added with the EXEC, MEMORY, SEGMENT, EXCEPTION and IMAGE sources (`size` covers them) */
-	uint32_t flags;                         /* EXEC: X_*; MEMORY: M_*; EXCEPTION: E_RAISE, E_LOOP */
+	uint32_t flags;                         /* EXEC: X_*; MEMORY: M_*; EXCEPTION: E_RAISE, E_LOOP; CALL: C_* */
 	uint32_t region;                        /* EXEC, MEMORY: the mapping record (1-based), 0 when none */
 	uint64_t va, span;                      /* EXEC: the region; MEMORY: the range; SEGMENT, EXCEPTION: see the kinds above */
 	uint32_t prot;                          /* EXEC: the page's; MEMORY: the range's (KGENOME_EMU_R / W / X) */
-	uint32_t code;                          /* EXCEPTION: the status or signal; SEGMENT: the register */
+	uint32_t code;                          /* EXCEPTION: the status or signal; SEGMENT: the register; CALL: the index of `text` */
 	uint32_t exc_id;                        /* EXCEPTION: 1, 2, ... per run, shared by the phases of one */
 	uint32_t mech;                          /* EXCEPTION HANDLER: E_VEH...; IMAGE: I_* */
 	uint32_t in_call;                       /* the call_id being answered when this happened, 0 when none */
-	const char *text;                       /* IMAGE: the name; EXCEPTION: the fault's kind. Valid during the callback only */
+	const char *text;                       /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: an argument string (C_*).
+	                                         * Valid during the callback only */
 };
 
 struct kgenome_emu;

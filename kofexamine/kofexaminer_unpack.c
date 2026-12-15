@@ -9,6 +9,8 @@
 #include "kofexaminer_private.h"
 #include "../libkofeng/analyzers/parsers/scripts/script_route.h"
 
+int kex_g_emu;
+
 /* ---- what the unpackers recover -------------------------------------------- */
 
 /*
@@ -345,6 +347,58 @@ static int unpacked_one(const char *name, const void *bytes, uint64_t len,
 }
 
 /* THE MAP OF THE OBJECT, around its examine: the engine reports an object after its walk and before the next one's, so what the collector holds is this object's. */
+/* One line of the forced run's report (kof_inspect_emu_report), under the object it is about. Plain text is the terminal's
+ * own colour; a summary is bold, a gap in the report yellow, a lead red, argument registers grey; inside a line each field
+ * the report marked has its colour (blank colours under --no-color, so the text is the report's). */
+static const char *emu_field_colour(unsigned f)
+{
+	switch (f) {
+	case KOF_INSPECT_F_SEQ:
+	case KOF_INSPECT_F_MINOR:      return kex_C_DIM;
+	case KOF_INSPECT_F_ADDR_IMAGE: return kex_C_ID;
+	case KOF_INSPECT_F_ADDR_ALLOC: return kex_C_WARN;
+	case KOF_INSPECT_F_ADDR_STACK:
+	case KOF_INSPECT_F_PROT_WX:
+	case KOF_INSPECT_F_FLAG:
+	case KOF_INSPECT_F_BAD:        return kex_C_BAD;
+	case KOF_INSPECT_F_PROT_X:     return kex_C_WARN;
+	case KOF_INSPECT_F_PROT:       return kex_C_SIZE;
+	case KOF_INSPECT_F_NAME:       return kex_C_NAME;
+	case KOF_INSPECT_F_CAP:        return kex_C_NOTE;
+	case KOF_INSPECT_F_STRING:     return kex_C_SIZE;
+	default:                       return "";       /* ADDR: an address nobody placed stays plain */
+	}
+}
+
+static int emu_line(void *u, const struct kof_inspect_line *ln)
+{
+	const char *base;
+	unsigned i, at = 0;
+
+	(void)u;
+	switch (ln->role) {
+	case KOF_INSPECT_EMU_RUN:    base = kex_C_NAME; break;
+	case KOF_INSPECT_EMU_WARN:   base = kex_C_WARN; break;
+	case KOF_INSPECT_EMU_LEAD:   base = kex_C_BAD;  break;
+	case KOF_INSPECT_EMU_DETAIL: base = kex_C_DIM;  break;
+	default:                     base = "";         break;
+	}
+	printf("      %s", base);
+	for (i = 0; i < ln->n_span; i++) {
+		const struct kof_inspect_span *f = &ln->span[i];
+		const char *c = emu_field_colour(f->field);
+
+		printf("%.*s", (int)(f->off - at), ln->text + at);
+		if (*c)
+			printf("%s%s%.*s%s%s", *base ? kex_C_OFF : "", c, (int)f->len, ln->text + f->off, kex_C_OFF, base);
+		else
+			printf("%.*s", (int)f->len, ln->text + f->off);
+		at = (unsigned)f->off + f->len;
+	}
+	printf("%s%s%s\n", ln->text + at, ln->cut ? "..." : "", *base || ln->n_span ? kex_C_OFF : "");
+	return 1;
+}
+
 static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 		       const struct kof_result *res, void *user)
 {
@@ -354,6 +408,12 @@ static int on_unpacked(const char *name, const void *bytes, uint64_t len,
 
 	kex_g_xmap = &xm;
 	rc = unpacked_one(name, bytes, len, res, u);
+	if (kex_g_emu && res->n_emu_profile) {
+		const char *tail = strstr(name, KOF_OBJ_SEP);
+
+		printf("  emulator  %s\n", tail ? tail : "(the file)");
+		kof_inspect_emu_report(res, NULL, emu_line, NULL);   /* the profile is borrowed for this callback only */
+	}
 	kex_g_xmap = NULL;
 	kofscfind_xmap_free(&xm);
 	return rc;
@@ -457,6 +517,9 @@ int kex_unpack_pass(kof_engine *eng, const char *path, const char *dump_dir,
 	opt.heur_level = KOF_HEUR_LEVEL_MAX;
 	/* --blocks / --scfind list what the normalised view holds; a pack with no reader of it makes none unless the caller says it is looking (scan_norm.c). */
 	opt.reader = kex_g_blocks || kex_g_scfind;
+	/* --emu: the interpreter instead of the packer modules, ungated - what the viewer's Unpack asks (kv_actions.c, emu_here) */
+	if (kex_g_emu)
+		opt.emu_use = KOF_EMU_ONLY;
 	u.dump_dir = dump_dir;
 	u.eng = eng;
 	if (kex_g_scfind) {

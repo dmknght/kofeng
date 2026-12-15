@@ -157,7 +157,7 @@ static void linux_calls(void)
 		CK(lv[0]->abi == KGENOME_EMU_OBS_ABI_LINUX && lv[0]->id == 1 && lv[0]->bits == 64);
 		CK(lv[0]->name && !strcmp(lv[0]->name, "write"));
 		CK(lv[0]->pc == CODE + 0x14 && lv[0]->arg[0] == 1 && lv[0]->arg[1] == DATA && lv[0]->arg[2] == 3);
-		CK(lv[0]->n_arg == 6 && lv[0]->arg_count_known);
+		CK(lv[0]->n_arg == 6 && !lv[0]->arg_count_known);   /* six registers: a syscall's arity is not known */
 		CK(lv[0]->cap == kgenome_nucleo_cap_of_syscall(64, 1, lv[0]->arg, &fl) && lv[0]->cap != 0);
 		CK(lv[0]->model == KGENOME_EMU_OBS_MODELLED && lv[0]->ret == 3 && lv[0]->outcome == KGENOME_EMU_OBS_SUCCESS);
 		CK(!lv[0]->stopped);
@@ -883,6 +883,53 @@ static void image_head(int with_header)
 	kgenome_emu_free(e);
 }
 
+/* A call's argument that reads as a string is said with the call (text, `code` its index) at ENTER and LEAVE, and whether the run
+ * wrote its page (C_WRITTEN: built or decoded while it ran) or it is UTF-16 (C_WIDE). Source: /mnt/games/normtest/obs3/argtext.s:
+ * open("/dev/watchdog") built in a data page, open("/etc/passwd") from the code bytes, open(L"abcd"), open("ab") (too short). */
+static void arg_text(void)
+{
+	static const uint8_t code[] = {
+		0xc7, 0x04, 0x25, 0x00, 0x00, 0x60, 0x00, 0x2f, 0x64, 0x65, 0x76, 0xc7, 0x04, 0x25, 0x04, 0x00, 0x60, 0x00, 0x2f,
+		0x77, 0x61, 0x74, 0xc7, 0x04, 0x25, 0x08, 0x00, 0x60, 0x00, 0x63, 0x68, 0x64, 0x6f, 0xc7, 0x04, 0x25, 0x0c, 0x00,
+		0x60, 0x00, 0x67, 0x00, 0x00, 0x00, 0xc7, 0x04, 0x25, 0x00, 0x01, 0x60, 0x00, 0x61, 0x00, 0x62, 0x00, 0xc7, 0x04,
+		0x25, 0x04, 0x01, 0x60, 0x00, 0x63, 0x00, 0x64, 0x00, 0xc7, 0x04, 0x25, 0x00, 0x02, 0x60, 0x00, 0x61, 0x62, 0x00,
+		0x00, 0xb8, 0x02, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x60, 0x00, 0x31, 0xf6, 0x31, 0xd2, 0x0f, 0x05, 0xb8, 0x02,
+		0x00, 0x00, 0x00, 0x48, 0x8d, 0x3d, 0x1b, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xb8, 0x02, 0x00, 0x00, 0x00, 0xbf, 0x00,
+		0x01, 0x60, 0x00, 0x0f, 0x05, 0xb8, 0x02, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x02, 0x60, 0x00, 0x0f, 0x05, 0xf4, 0x2f,
+		0x65, 0x74, 0x63, 0x2f, 0x70, 0x61, 0x73, 0x73, 0x77, 0x64, 0x00
+	};
+	static const struct { const char *text; uint32_t flags; } want[4] = {
+		{ "/dev/watchdog", KGENOME_EMU_OBS_C_WRITTEN }, { "/etc/passwd", 0 },
+		{ "abcd", KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE }, { NULL, 0 } };
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[8];
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+	unsigned n, i, enter = 0;
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	n = pairs(&L, lv, 8);
+	CK(n == 4);
+	for (i = 0; i < n && i < 4; i++) {
+		if (!want[i].text) {
+			CK(lv[i]->text == NULL);
+			continue;
+		}
+		CK(lv[i]->text && !strcmp(lv[i]->text, want[i].text));
+		CK(lv[i]->code == 0 && (lv[i]->flags & (KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE)) == want[i].flags);
+	}
+	for (i = 0; i < L.n; i++)       /* ENTER carries it too: a call that never returns is still said */
+		if (L.r[i].who == 'o' && L.r[i].ev.kind == KGENOME_EMU_OBS_CALL && L.r[i].ev.phase == KGENOME_EMU_OBS_ENTER &&
+		    L.r[i].ev.text && !strcmp(L.r[i].ev.text, "/dev/watchdog"))
+			enter++;
+	CK(enter == 1);
+	kgenome_emu_free(e);
+}
+
 int main(void)
 {
 	copy_event();
@@ -902,6 +949,7 @@ int main(void)
 	module_stub();
 	image_head(1);
 	image_head(0);
+	arg_text();
 	if (hk_fails)
 		printf("emu_obs: FAIL\n");
 	else

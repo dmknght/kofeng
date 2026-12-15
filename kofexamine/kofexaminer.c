@@ -398,7 +398,7 @@ static int examine(const char *path, int dump)
 static void usage(const char *argv0)
 {
 	fprintf(stderr,
-		"usage: %s [--dump] [--blocks|--hashes] [--scfind] [--db <dir>] [--bases <dir>] <file>...\n"
+		"usage: %s [--dump] [--blocks|--hashes] [--scfind] [--emu] [--db <dir>] [--bases <dir>] <file>...\n"
 		"\n"
 		"  --dump     also write each region of each file into a directory\n"
 		"             beside it: <path>/_<name>_dump/<region enum name>\n"
@@ -416,6 +416,9 @@ static void usage(const char *argv0)
 		"             function, window count, and each unit's block (its\n"
 		"             smallest window hashes, the values a rule carries). With\n"
 		"             --db, the normalised view of a file is listed too.\n"
+		"  --emu      run the object in the emulator instead of the unpackers\n"
+		"             (the viewer's Unpack) and print what the run did: calls,\n"
+		"             code entered, memory, exceptions, images. Needs --db.\n"
 		"  --scfind   where a shellcode loader keeps its payload, for an ELF\n"
 		"             object: a place and how it was found, not a verdict.\n"
 		"  --hashes   as --blocks, and also every distinct window hash of each\n"
@@ -456,6 +459,8 @@ int main(int argc, char **argv)
 			kex_g_blocks = 1;
 		} else if (strcmp(argv[i], "--scfind") == 0) {
 			kex_g_scfind = 1;
+		} else if (strcmp(argv[i], "--emu") == 0) {
+			kex_g_emu = 1;
 		} else if (strcmp(argv[i], "--hashes") == 0) {
 			kex_g_blocks = 1;
 			kex_g_hashes = 1;
@@ -503,6 +508,10 @@ int main(int argc, char **argv)
 		colour = kex_stdout_is_tty();
 	kex_colour_enable(colour);
 
+	if (kex_g_emu && !db) {
+		fprintf(stderr, "%s: --emu needs --db (the run is the engine's)\n", argv[0]);
+		return 2;
+	}
 	if (db) {
 		eng = keng_open(db);
 		if (!eng) {

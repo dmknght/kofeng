@@ -70,6 +70,8 @@ static void store_flush(struct kgenome_emu *e)
 	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE, e->ob.wr_pc);
 	ev.va = e->ob.wr_va;
 	ev.span = --e->ob.wr_left ? e->ob.wr_len : 0;
+	if (e->stack_hi > e->stack_lo && ev.va >= e->stack_lo && ev.va < e->stack_hi)
+		ev.flags |= KGENOME_EMU_OBS_M_STACK;
 	e->ob.wr_len = 0;
 	obs_send(e, &ev);
 }
@@ -395,8 +397,81 @@ int kgenome_emu_obs_win_id(const struct kgenome_emu *e, unsigned *wid)
 	return 1;
 }
 
-/* ENTER of the system call about to be answered: what it is, its arguments, nucleo's word for it. */
-static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev)
+/* A STRING AN ARGUMENT POINTS AT, read when the call is made: that is when a string the run built or decoded is whole (the
+ * model may write over its input, the run may wipe it after). Pages already present only, like obs_image_head: the question
+ * never makes one. At least OBS_TEXT_MIN printable characters, then a NUL, or cut at the buffer (all printable); UTF-16LE when
+ * every high byte is zero. A pointer to anything else (a structure, a buffer still empty) reads as no string. */
+#define OBS_TEXT_CAP 64u
+#define OBS_TEXT_MIN 4u
+static int obs_byte(struct kgenome_emu *e, uint64_t va, const struct kgenome_emu_page **pg, uint64_t *base, int *written)
+{
+	const uint64_t b = va & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
+
+	if (!*pg || *base != b) {
+		*pg = kgenome_emu_page_lookup(e, b);
+		*base = b;
+		if (!*pg || !(*pg)->data)
+			return -1;
+		if ((*pg)->gwritten)
+			*written = 1;
+	}
+	return (*pg)->data ? (*pg)->data[va - b] : -1;
+}
+
+static unsigned obs_text_at(struct kgenome_emu *e, uint64_t va, char out[OBS_TEXT_CAP], uint32_t *flags)
+{
+	unsigned wide, n;
+
+	if (va < KGENOME_EMU_PAGE || va > UINT64_MAX - 2u * OBS_TEXT_CAP)
+		return 0;
+	for (wide = 0; wide < 2u; wide++) {
+		const struct kgenome_emu_page *pg = NULL;
+		uint64_t base = 0;
+		int written = 0, end = 0;
+
+		for (n = 0; n < OBS_TEXT_CAP - 1u; n++) {
+			const uint64_t at = va + (uint64_t)n * (wide + 1u);
+			const int c = obs_byte(e, at, &pg, &base, &written);
+			const int hi = wide ? obs_byte(e, at + 1u, &pg, &base, &written) : 0;
+
+			if (c < 0 || hi != 0)
+				break;
+			if (!c) {
+				end = 1;
+				break;
+			}
+			if (c < 32 || c > 126)
+				break;
+			out[n] = (char)c;
+		}
+		if (n >= OBS_TEXT_MIN && (end || n == OBS_TEXT_CAP - 1u)) {
+			out[n] = 0;
+			*flags = (written ? KGENOME_EMU_OBS_C_WRITTEN : 0u) | (wide ? KGENOME_EMU_OBS_C_WIDE : 0u);
+			return n;
+		}
+	}
+	return 0;
+}
+
+/* The first argument that reads as a string, said with the call (KGENOME_EMU_OBS_C_*, emu_obs.h). Limit: a Linux call's arity
+ * is not known (the syscall tables carry names only, and nucleo's shapes name few PATH arguments: open has none), so a stale
+ * register that still points at an earlier string is read too (measured: fork, setsid, close after a prctl on Mirai 7f06c47b).
+ * Next: an arity, or the string role, per syscall name in nucleo's ELF table; then only those arguments are read. */
+static void obs_call_text(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char txt[OBS_TEXT_CAP])
+{
+	unsigned k;
+
+	for (k = 0; k < ev->n_arg && k < KGENOME_EMU_OBS_ARGS; k++)
+		if (obs_text_at(e, ev->arg[k], txt, &ev->flags)) {
+			ev->text = txt;
+			ev->code = k;
+			return;
+		}
+}
+
+/* ENTER of the system call about to be answered: what it is, its arguments, nucleo's word for it, a string it was given
+ * (`txt`: the caller's, so the LEAVE that reuses the record still points at it). */
+static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char txt[OBS_TEXT_CAP])
 {
 	unsigned wid = 0, k, argc;
 
@@ -440,13 +515,16 @@ static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev)
 		ev->id = (uint32_t)e->gpr[kgenome_emu_sysabi_of(e)->nr];
 		ev->name = kgenome_nucleo_sys_name_all(e->bits == 64 ? 64u : 32u, ev->id);
 		ev->n_arg = KGENOME_EMU_OBS_ARGS;
-		ev->arg_count_known = 1;
+		/* The six argument registers as they were: the syscall tables give a number its name, not its arity, so how many of
+		 * them are arguments is not known here (open(2) takes 3; the rest are whatever the registers held). */
+		ev->arg_count_known = 0;
 		for (k = 0; k < KGENOME_EMU_OBS_ARGS; k++)
 			ev->arg[k] = kgenome_emu_sys_arg(e, k);
 		ev->pc = e->rip;
 		ev->model = KGENOME_EMU_OBS_MODELLED;   /* until LEAVE says it was refused */
 		ev->cap = kgenome_nucleo_cap_of_syscall(e->bits == 64 ? 64u : 32u, ev->id, ev->arg, &ev->cap_flags);
 	}
+	obs_call_text(e, ev, txt);
 	ev->outcome = KGENOME_EMU_OBS_UNKNOWN;
 	obs_emit(e, ev);
 }
@@ -505,13 +583,14 @@ static void obs_call_leave(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 uint64_t kgenome_emu_obs_syscall(struct kgenome_emu *e, int *stop_out, uint64_t (*answer)(struct kgenome_emu *, int *))
 {
 	struct kgenome_emu_obs_ev ev;
+	char txt[OBS_TEXT_CAP];
 	const uint32_t um0 = e->unmodelled, rf0 = e->sys_refused;
 	uint64_t ret;
 
 	const uint32_t outer = e->ob.in_call;
 	const uint64_t outer_pc = e->ob.in_pc;
 
-	obs_call_enter(e, &ev);
+	obs_call_enter(e, &ev, txt);
 	e->ob.in_call = ev.call_id;             /* what the answer does (a mapping, a load) is said as this call's */
 	e->ob.in_pc = ev.pc;
 	ret = answer(e, stop_out);

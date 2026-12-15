@@ -3,7 +3,7 @@
 # tests/unit/kx_*.c: the terminal-free API of kofexamine/ (kofinspect*, kofscfind, goto_parse.h, codec_ui, the pure parts
 # of the viewer). Linked like codec_forms: the units under test compiled beside the engine archive. Included from
 # mk/tests.mk next to tests_orbit.mk and extended into UNIT_EXTRA after it is set.
-KX_TESTS := kx_inspect kx_dump kx_viewpure kx_find kx_spl kx_dash kx_dashdata kx_dashapi kx_famdata kx_tagdata kx_formdata kx_popup kx_input kx_form kx_identify kx_clip kx_dlgsel kx_obfdlg kx_graph kx_graph_chain kx_cadd kx_unppin kx_keys
+KX_TESTS := kx_inspect kx_dump kx_viewpure kx_find kx_spl kx_dash kx_dashdata kx_dashapi kx_famdata kx_tagdata kx_formdata kx_popup kx_input kx_form kx_identify kx_clip kx_dlgsel kx_obfdlg kx_graph kx_graph_chain kx_cadd kx_unppin kx_keys kx_emurep
 
 $(foreach t,$(KX_TESTS),$(eval UT_SRC_$(t) := $$(KOFINSPECT_SRC) $$(KOFEVT_SRC)))
 $(foreach t,$(KX_TESTS),$(eval UT_INC_$(t) := -I$$(SDK)/include -Ilibkoforbit/evt))

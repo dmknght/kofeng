@@ -533,4 +533,60 @@ uint32_t kof_declared_regions(const struct kof_scan_region *rgn, uint32_t n_rgn,
  * counts against every caller's field width.
  */
 
+/* ---- the forced run's report (kofinspect_emu.c) -----------------------------
+ *
+ * The behaviour profiles of a result (kof_result.emu_profile, a KOF_EMU_ONLY scan) as lines, in run order: `line` is called
+ * once a line (struct kof_inspect_line: printable text, its role and its fields) and answers 0 to take no more. `caps` is a
+ * bit per Nucleo capability the static lineage of the object holds, or NULL when the caller has none. The profile is
+ * borrowed for the result's callback only, so this is called from inside it. `role` says what the line is about, so a
+ * front end may colour it; the text is the same whatever the role.
+ */
+enum kof_inspect_emu_role {
+	KOF_INSPECT_EMU_RUN,            /* a run's summary */
+	KOF_INSPECT_EMU_WARN,           /* the report is incomplete */
+	KOF_INSPECT_EMU_LEAD,           /* a lead for a reader */
+	KOF_INSPECT_EMU_CALL,
+	KOF_INSPECT_EMU_DETAIL,         /* under a group: its arguments, data uses */
+	KOF_INSPECT_EMU_STRING,         /* a string a call was given */
+	KOF_INSPECT_EMU_EXEC,
+	KOF_INSPECT_EMU_MEMORY,
+	KOF_INSPECT_EMU_IO,
+	KOF_INSPECT_EMU_IMAGE,
+	KOF_INSPECT_EMU_EXCEPTION,
+	KOF_INSPECT_EMU_SEGMENT
+};
+/* A FIELD of a line, so a front end may colour it apart from the rest (an address of the image unlike one of an allocation,
+ * a permission by what it allows): [off, off+len) of `text`, in order and not overlapping. An address is marked by what the
+ * engine said it is (the region kind of an EXEC, a mapping it made, the stack); one it said nothing of is plain ADDR. */
+enum kof_inspect_emu_field {
+	KOF_INSPECT_F_SEQ = 1,          /* "#123": an event of the run */
+	KOF_INSPECT_F_ADDR,             /* an address the engine placed nowhere */
+	KOF_INSPECT_F_ADDR_IMAGE,       /* in the object's image */
+	KOF_INSPECT_F_ADDR_ALLOC,       /* in a mapping the run made */
+	KOF_INSPECT_F_ADDR_STACK,       /* in the run's stack */
+	KOF_INSPECT_F_PROT,             /* a permission without execute */
+	KOF_INSPECT_F_PROT_X,           /* executable, not writable */
+	KOF_INSPECT_F_PROT_WX,          /* writable and executable */
+	KOF_INSPECT_F_FLAG,             /* what the run did to code (image-header, written, self-modified, now-executable...) */
+	KOF_INSPECT_F_NAME,             /* the call's name */
+	KOF_INSPECT_F_CAP,              /* the capability */
+	KOF_INSPECT_F_STRING,           /* a string the guest handed over */
+	KOF_INSPECT_F_BAD,              /* a failure, a fault, a call nobody modelled, the stop of the run */
+	KOF_INSPECT_F_MINOR             /* context a reader rarely needs (made by the environment, inside a call, a file view) */
+};
+#define KOF_INSPECT_SPANS 24u
+struct kof_inspect_span {
+	uint16_t off, len;
+	uint8_t  field;                 /* enum kof_inspect_emu_field */
+};
+struct kof_inspect_line {
+	const char *text;               /* printable, at most 175 characters */
+	int cut;                        /* the text was longer than a line holds */
+	enum kof_inspect_emu_role role;
+	const struct kof_inspect_span *span;
+	unsigned n_span;
+};
+typedef int (*kof_inspect_line_fn)(void *u, const struct kof_inspect_line *ln);
+void kof_inspect_emu_report(const struct kof_result *res, const uint8_t *caps, kof_inspect_line_fn line, void *u);
+
 #endif /* KOFENG_KOFINSPECT_H */
