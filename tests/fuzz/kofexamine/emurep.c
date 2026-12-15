@@ -37,7 +37,7 @@ static int line(void *u, const struct kof_inspect_line *ln)
 	for (i = 0; i < ln->n_span && i < KOF_INSPECT_SPANS; i++) {
 		const struct kof_inspect_span *f = &ln->span[i];
 
-		FZ_CHECK(r->c, f->field >= KOF_INSPECT_F_SEQ && f->field <= KOF_INSPECT_F_MINOR, "a field of no kind");
+		FZ_CHECK(r->c, f->field >= KOF_INSPECT_F_SEQ && f->field <= KOF_INSPECT_F_KIND, "a field of no kind");
 		FZ_CHECK(r->c, f->len && f->off >= end && (size_t)f->off + f->len <= (size_t)(s - text),
 			 "a field is empty, out of order or past the text");
 		end = (unsigned)f->off + f->len;

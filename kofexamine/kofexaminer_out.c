@@ -70,6 +70,7 @@ const char *kex_C_DIM  = "";
 const char *kex_C_ID   = "";
 const char *kex_C_LOC  = "";
 const char *kex_C_SIZE = "";
+const char *kex_C_KIND = "";   /* an event's own word beside a capability's (kofexaminer --emu): magenta, no other use */
 
 int kex_stdout_is_tty(void)
 {
@@ -109,6 +110,7 @@ void kex_colour_enable(int on)
 	kex_C_ID   = "\033[34m";
 	kex_C_LOC  = "\033[36m";
 	kex_C_SIZE = "\033[32m";
+	kex_C_KIND = "\033[35m";
 }
 
 /* The two notes every parser prints, so a call site says which it is rather than

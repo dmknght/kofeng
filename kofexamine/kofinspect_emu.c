@@ -213,7 +213,11 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 	struct txt *d = &w->c[3];
 	unsigned i;
 
-	put(&w->c[2], KOF_INSPECT_F_CAP, "%s", g->cap ? kgenome_nucleo_cap_name(g->cap) : "call");
+	/* a capability nucleo names is coloured as one; the plain word "call" (or an id with no name) as the event's own */
+	if (g->cap && kgenome_nucleo_cap_named(g->cap))
+		put(&w->c[2], KOF_INSPECT_F_CAP, "%s", kgenome_nucleo_cap_name(g->cap));
+	else
+		put(&w->c[2], KOF_INSPECT_F_KIND, "%s", g->cap ? kgenome_nucleo_cap_name(g->cap) : "call");
 	put_call_name(d, g, caps != NULL);
 	put(d, 0, "(");
 	/* Registers beyond the actual arguments may contain unrelated values. */
@@ -255,7 +259,7 @@ static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 	struct txt *d = &w->c[3];
 	const int outside = !(g->flags & KOF_EMU_X_IMAGE);
 
-	put(&w->c[2], outside ? KOF_INSPECT_F_BAD : KOF_INSPECT_F_CAP, "%s", outside ? "in-memory-exec" : "exec");
+	put(&w->c[2], outside ? KOF_INSPECT_F_BAD : KOF_INSPECT_F_KIND, "%s", outside ? "in-memory-exec" : "exec");
 	if (g->flags & KOF_EMU_X_IMAGE)
 		put(d, KOF_INSPECT_F_ADDR_IMAGE, "Image");
 	else if (g->flags & KOF_EMU_X_DYNAMIC)
@@ -307,6 +311,11 @@ static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 		}
 		break;
 	}
+	/* The engine's text of the instruction that branched here: after the branch site when the row names it, else "via". */
+	if (g->text[0]) {
+		put(d, 0, "%s", g->subkind == KOF_EMU_OBS_EXEC_ENTER && g->src ? ": " : " via ");
+		put(d, KOF_INSPECT_F_NAME, "%s%s", g->text, g->text_cut ? "..." : "");
+	}
 }
 
 static void put_range(struct txt *d, uint64_t va, uint64_t n)
@@ -320,7 +329,7 @@ static void row_memory(struct row *w, const struct kof_emu_obs_group *g)
 	struct txt *d = &w->c[3];
 	static const char *const word[] = { "mem", "mem-alloc", "mem-protect", "mem-free", "mem-write", "mem-decompress", "mem-copy" };
 
-	put(&w->c[2], KOF_INSPECT_F_CAP, "%s", g->subkind < sizeof word / sizeof word[0] ? word[g->subkind] : "mem");
+	put(&w->c[2], KOF_INSPECT_F_KIND, "%s", g->subkind < sizeof word / sizeof word[0] ? word[g->subkind] : "mem");
 	if (g->subkind == KOF_EMU_OBS_MEM_WRITE) {
 		/* The PC is the writer or call site. Only a modelled copy gives
 		 * the input address. buf is the destination mapping base. */
@@ -379,23 +388,23 @@ static void row_other(struct row *w, const struct kof_emu_obs_group *g)
 	switch (g->kind) {
 	case KOF_EMU_OBS_RUN_END:
 		w->role = KOF_INSPECT_EMU_RUN;
-		put(ev, KOF_INSPECT_F_CAP, "run-end");
+		put(ev, KOF_INSPECT_F_KIND, "run-end");
 		put(d, 0, "%s (%llu instructions)", kgenome_emu_stop_name((enum kgenome_emu_stop)g->stop),
 		    (unsigned long long)g->first_insn);
 		break;
 	case KOF_EMU_OBS_IO:
 		if (g->subkind == KOF_EMU_OBS_IO_EXPORT) {
-			put(ev, KOF_INSPECT_F_CAP, "io-export");
+			put(ev, KOF_INSPECT_F_KIND, "io-export");
 			put_range(d, g->buf, g->len);
 		} else {
-			put(ev, KOF_INSPECT_F_CAP, "io-port");
+			put(ev, KOF_INSPECT_F_KIND, "io-port");
 			put(d, 0, "%s port %#x (%llu byte%s)", g->subkind == KOF_EMU_OBS_IO_PORT_IN ? "IN" : "OUT", g->code,
 			    (unsigned long long)g->span, g->span == 1 ? "" : "s");
 			put(d, KOF_INSPECT_F_BAD, " [fault]");
 		}
 		break;
 	case KOF_EMU_OBS_IMAGE:
-		put(ev, KOF_INSPECT_F_CAP, "%s", g->subkind == KOF_EMU_OBS_IMG_LOAD ? "image-load" :
+		put(ev, KOF_INSPECT_F_KIND, "%s", g->subkind == KOF_EMU_OBS_IMG_LOAD ? "image-load" :
 		    g->subkind == KOF_EMU_OBS_IMG_QUERY ? "image-query" : "image-resolve");
 		put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
 		put(d, 0, " -> ");
@@ -436,7 +445,7 @@ static void row_other(struct row *w, const struct kof_emu_obs_group *g)
 		}
 		break;
 	case KOF_EMU_OBS_SEGMENT:
-		put(ev, KOF_INSPECT_F_CAP, "segment");
+		put(ev, KOF_INSPECT_F_KIND, "segment");
 		if (g->subkind == KOF_EMU_OBS_SEG_BASE)
 			put(d, 0, "%s.base = %#llx", seg_name(g->code), (unsigned long long)g->va);
 		else if (g->subkind == KOF_EMU_OBS_SEG_SELECTOR)
@@ -445,7 +454,7 @@ static void row_other(struct row *w, const struct kof_emu_obs_group *g)
 			put(d, 0, "%s:[%#llx]", seg_name(g->code), (unsigned long long)g->va);
 		break;
 	default:
-		put(ev, KOF_INSPECT_F_CAP, "event");
+		put(ev, KOF_INSPECT_F_KIND, "event");
 		break;
 	}
 }
@@ -499,7 +508,8 @@ static void emit_row(struct rep *r, const struct row *w, const size_t width[3])
 
 void kof_inspect_emu_event(const struct kof_emu_obs_group *event, kof_inspect_line_fn line, void *u)
 {
-	static const size_t width[3] = { 5, 18, 18 };
+	/* "#1234", "0x140005000" (a 64-bit image address; a wider one pushes only its own row), "mem-alloc-exec" */
+	static const size_t width[3] = { 5, 12, 14 };
 	struct rep r = { line, u, 0 };
 	struct row w;
 

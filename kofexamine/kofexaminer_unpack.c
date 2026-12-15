@@ -174,6 +174,10 @@ static int unpacked_one(const char *name, const void *bytes, uint64_t len,
 
 			kof_packer_label(res->opened_by, res->packer_build, pk, sizeof pk);
 			printf("  packer    %s%s%s\n", kex_C_BAD, pk, kex_C_OFF);
+			/* --emu: say which mechanism opened it, from the engine's own word (emu_unpacked): a static unpacker
+			 * that knew the packer, so the run was not made, or the emulator. */
+			if (kex_g_emu && !res->emu_unpacked)
+				printf("  unpacker  static: %s recognised and unpacked by its module; the emulator was not run\n", pk);
 		}
 		print_verdict(u, res);
 		return 0;
@@ -363,6 +367,7 @@ static const char *emu_field_colour(unsigned f)
 	case KOF_INSPECT_F_PROT:       return kex_C_SIZE;
 	case KOF_INSPECT_F_NAME:       return kex_C_NAME;
 	case KOF_INSPECT_F_CAP:        return kex_C_NOTE;
+	case KOF_INSPECT_F_KIND:       return kex_C_KIND;
 	case KOF_INSPECT_F_STRING:     return kex_C_SIZE;
 	default:                       return "";       /* ADDR: an address nobody placed stays plain */
 	}
@@ -555,9 +560,10 @@ int kex_unpack_pass(kof_engine *eng, const char *path, const char *dump_dir,
 	opt.heur_level = KOF_HEUR_LEVEL_MAX;
 	/* --blocks / --scfind list what the normalised view holds; a pack with no reader of it makes none unless the caller says it is looking (scan_norm.c). */
 	opt.reader = kex_g_blocks || kex_g_scfind;
-	/* --emu: the interpreter instead of the packer modules, ungated - what the viewer's Unpack asks (kv_actions.c, emu_here) */
+	/* --emu: a packer module that knows the object first, the forced run (ungated, observed) on what none opened -
+	 * what the viewer's Unpack asks (kv_actions.c, emu_here) */
 	if (kex_g_emu)
-		opt.emu_use = KOF_EMU_ONLY;
+		opt.emu_use = KOF_EMU_STATIC_FIRST;
 	u.dump_dir = dump_dir;
 	u.eng = eng;
 	if (kex_g_scfind) {

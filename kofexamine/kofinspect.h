@@ -572,7 +572,8 @@ enum kof_inspect_emu_field {
 	KOF_INSPECT_F_CAP,              /* the capability */
 	KOF_INSPECT_F_STRING,           /* a string the guest handed over */
 	KOF_INSPECT_F_BAD,              /* a failure, a fault, a call nobody modelled, the stop of the run */
-	KOF_INSPECT_F_MINOR             /* context a reader rarely needs (made by the environment, inside a call, a file view) */
+	KOF_INSPECT_F_MINOR,            /* context a reader rarely needs (made by the environment, inside a call, a file view) */
+	KOF_INSPECT_F_KIND              /* the event's own word where no nucleo capability names it (exec, mem-write, call...) */
 };
 #define KOF_INSPECT_SPANS 24u
 struct kof_inspect_span {

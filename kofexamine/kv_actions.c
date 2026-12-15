@@ -157,11 +157,9 @@ void emu_here(struct view *v)
 	 * button could never show the interpreter's answer on exactly the objects a reader presses it on. ONLY skips
 	 * the static packer modules and runs the interpreter ungated; the reasoning above for AUTO is superseded.
 	 */
-	/* KNOWN DEFECT UNP-3 (2026-11-29, R) [sev H]: the button never applies the static unpacker that already works.
-	 * Trigger: Unpack on a UPX ELF (Mirai e61f27..., eb45cd...). Effect: KOF_EMU_ONLY skips every packer module, so the
-	 * emulator's capture (UNP-2) replaces a static child byte-identical to upx -d. Reproducer: /mnt/games/normtest/fix_unpbug/w/unp.c (auto vs only).
-	 * Fix: run the static unpack modules first and the emulator only when none opened the object (owner rule). */
-	opt.emu_use = KOF_EMU_ONLY;
+	/* STATIC FIRST (owner, 2026-12-15; UNP-3 fixed): a packer a module knows is unpacked by that module, and the forced,
+	 * ungated run is the fallback on what no packer module opened (an unknown version, a custom stub). */
+	opt.emu_use = KOF_EMU_STATIC_FIRST;
 	v->skip_root = 1;
 	/* Everything already in the list belongs to the first pass - see the
 	 * dedup in on_object. Zero afterwards, because an ordinary collect

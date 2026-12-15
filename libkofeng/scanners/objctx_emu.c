@@ -417,8 +417,8 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	 * every other run, asked or vouched or guessed, is the run it was (owner, 2026-11-24: the gate and the scan stay
 	 * as they are).
 	 */
-	/* Layer snapshots (emu_dumps) are taken on this event path only, which only a forced run (KOF_EMU_ONLY) takes; that mode
-	 * also skips the static unpackers AUTO would run (UNP-3), so a forced run's products say nothing about what AUTO finds. */
+	/* Layer snapshots (emu_dumps) are taken on this event path only, which only a forced run (KOF_EMU_ONLY, or
+	 * KOF_EMU_STATIC_FIRST on what no packer module opened) takes. */
 	layers = kof_emu_stance_only(sc->obj.emu.stance);
 	memset(&ev, 0, sizeof ev);
 	if (layers && !oc_emu_v2_begin(ctx, sc, &ev))
@@ -712,8 +712,8 @@ uint32_t oc_emu_run(const struct kof_obj_ctx *ctx, uint32_t vouch)
 	/* A packer already opened this, so the payload is in hand and running
 	 * it as well is peeling it and then running it anyway. Under
 	 * KOF_EMU_ONLY the interpreter stands in for the packer modules, so
-	 * that is not a refusal. */
-	if (sc->obj.open.packed_here && !kof_emu_stance_only(sc->obj.emu.stance))
+	 * that is not a refusal; under KOF_EMU_STATIC_FIRST it is. */
+	if (sc->obj.open.packed_here && (!kof_emu_stance_only(sc->obj.emu.stance) || sc->obj.emu.after_static))
 		return 0;
 	/*
 	 * NOBODY SPOKE FOR IT AND UNASKED RUNS ARE OFF. A module that vouches

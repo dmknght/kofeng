@@ -7826,7 +7826,7 @@ pending
 sink_carry
 walk
 
-== header-member (6338)
+== header-member (6339)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -13191,6 +13191,7 @@ kof_scan_obj_diag.use_cut
 kof_scan_obj_diag.walk
 kof_scan_obj_diag.walk_in_scan
 kof_scan_obj_diag.walk_led
+kof_scan_obj_emu.after_static
 kof_scan_obj_emu.cipher_decrypted
 kof_scan_obj_emu.dumps
 kof_scan_obj_emu.full

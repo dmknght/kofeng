@@ -251,7 +251,7 @@ int on_object(const char *name, const void *bytes, uint64_t len,
 	 * of Unpack with emulator.
 	 *
 	 * NOT FIXED BY ASKING THE ENGINE FOR EMULATOR OUTPUT ONLY. It already
-	 * is asked that - opt.emu_use is KOF_EMU_ONLY - and that governs which
+	 * is asked that - opt.emu_use is KOF_EMU_STATIC_FIRST - and that governs which
 	 * UNPACKER runs, not which producers do; and a child the interpreter
 	 * genuinely recovers may be one another module could also have found,
 	 * so producer is the wrong thing to filter on anyway. What makes a row
@@ -781,7 +781,7 @@ static void scan_option(const struct view *v, struct kof_scan_option *opt)
 	 * useful to a scan - would be the one setting whose output nobody could
 	 * attribute to either.
 	 */
-	opt->emu_use = v->emu_mode ? KOF_EMU_ONLY : KOF_EMU_NEVER;
+	opt->emu_use = v->emu_mode ? KOF_EMU_STATIC_FIRST : KOF_EMU_NEVER;
 }
 
 /* Registers the viewer's collector of the engine's walk on a scan that reports objects (on_object takes what it collected). Not on an explain scan: nothing takes it there. */

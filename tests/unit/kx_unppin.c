@@ -13,7 +13,8 @@
  *          into the program built in memory.
  *   UNP-4  (fixed 2026-12-15, the row asserts the right behaviour) that capture is the parent plus the stub's bytes as a
  *          SECTION and a PT_LOAD, with e_entry in both.
- *   UNP-3  the button's mode (KOF_EMU_ONLY) skips a static unpack module that opens the object under AUTO.
+ *   UNP-3  (fixed 2026-12-15, the row asserts the right behaviour) the button's mode skipped a static unpack module that
+ *          opens the object under AUTO; the button now asks KOF_EMU_STATIC_FIRST, and the static child is among its children.
  *   UNP-5  (also LGE-2) the static child and the emulator child are both root//0, and the by-name lookup in the root's
  *          explain run (view_explain's kdet_run_find) answers with the STATIC child for the emulator one.
  *   FNC-1  a code piece inside a function (no `first`) is NAMED after the function by kof_unit_name, and the Blocks table
@@ -181,7 +182,7 @@ static void opts(struct kof_scan_option *o, int button)
 	memset(o, 0, sizeof *o);
 	o->heur_level = KOF_HEUR_LEVEL_MAX;
 	o->reader = 1;
-	o->emu_use = button ? KOF_EMU_ONLY : KOF_EMU_AUTO;
+	o->emu_use = button == 2 ? KOF_EMU_STATIC_FIRST : button ? KOF_EMU_ONLY : KOF_EMU_AUTO;
 }
 
 static void scan(kof_engine *eng, const uint8_t *f, uint64_t n, int button, struct got *g)
@@ -311,7 +312,7 @@ static void unp3_unp5_lge1(kof_engine *eng)
 {
 	static uint8_t f[0x400];
 	const uint32_t n = stub_object(f, sizeof f);
-	struct got au, bu;
+	struct got au, bu, fu;
 	const struct kid *st, *em;
 	kof_scanner *sc;
 	struct kof_scan_option o;
@@ -319,19 +320,20 @@ static void unp3_unp5_lge1(kof_engine *eng)
 	int i, same = 0;
 
 	scan(eng, f, n, 0, &au);           /* the viewer's first pass */
-	scan(eng, f, n, 1, &bu);           /* the Unpack button */
+	scan(eng, f, n, 1, &bu);           /* the forced run alone (KOF_EMU_ONLY), which UNP-5 compares */
+	scan(eng, f, n, 2, &fu);           /* the Unpack button (KOF_EMU_STATIC_FIRST) */
 	st = named(&au, "root//0");
 	em = named(&bu, "root//0");
 	printf("  UNP-3/5: auto kids=%d (root//0 xf=%#x n=%llu), button kids=%d (root//0 xf=%#x n=%llu verdict=%u)\n", au.n,
 	       st ? st->xf : 0u, st ? (unsigned long long)st->n : 0ull, bu.n, em ? em->xf : 0u,
 	       em ? (unsigned long long)em->n : 0ull, em ? em->verdict : 0u);
 	CK(st != NULL && em != NULL);
-	/* UNP-3: the static module's child is not among the button's children. Right: the button applies the static unpacker
-	 * first, so its child is there. */
-	for (i = 0; st && i < bu.n; i++)
-		same += bu.k[i].n == st->n && !memcmp(bu.k[i].b, st->b, (size_t)st->n);
-	/* KNOWN DEFECT UNP-3 (2026-11-29, M): this row pins it, green until fixed. */
-	CK(st && same == 0);
+	/* UNP-3 (fixed): the button applies the static unpacker first, so its child is among the button's children, and the
+	 * emulator, refused once a packer module opened the object, made no child of its own (every child is the static one's). */
+	for (i = 0; st && i < fu.n; i++)
+		same += fu.k[i].n == st->n && !memcmp(fu.k[i].b, st->b, (size_t)st->n);
+	CK(st && same > 0);
+	CK(fu.n == au.n);
 	/* UNP-5 (also LGE-2): the emulator child has the static child's name. Right: two objects, two names (or a lookup by
 	 * identity). */
 	CK(st && em && em->n != st->n);                                           /* two different objects ... */
@@ -365,6 +367,7 @@ static void unp3_unp5_lge1(kof_engine *eng)
 	kscan_free(sc);
 	got_free(&au);
 	got_free(&bu);
+	got_free(&fu);
 }
 
 /* ---- FNC-1: a piece inside a function, as the Blocks table names it (kv_mutation.c mtn_take_cb) ---- */

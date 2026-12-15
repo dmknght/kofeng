@@ -23,6 +23,7 @@
 #include "emu_obs_private.h"
 #include "emu_win_private.h"
 #include <celllysis/nucleo.h>
+#include <genotype/x86/x86.h>
 
 void kgenome_emu_set_observer(struct kgenome_emu *e, const struct kgenome_emu_observer *o)
 {
@@ -72,6 +73,9 @@ static void obs_init(const struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 }
 
 static void obs_where(struct kgenome_emu *e, uint64_t va, struct kgenome_emu_obs_ev *ev);
+
+#define OBS_VIA_CAP 48u
+static void obs_exec_via(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char via[OBS_VIA_CAP]);
 
 /* WHAT A WRITE LANDED IN, by the one placement EXEC uses (obs_where): the start of the program mapping, the image or the
  * stack that holds `va` (0: none of them) and the flag that says which (KGENOME_EMU_OBS_M_IN_ALLOC, _IN_IMAGE, _STACK). */
@@ -275,6 +279,7 @@ static uint64_t obs_branch_src(const struct kgenome_emu *e)
 void kgenome_emu_obs_fetch(struct kgenome_emu *e)
 {
 	struct kgenome_emu_obs_ev ev;
+	char via[OBS_VIA_CAP];
 	const uint64_t pg = e->rip & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
 	uint32_t where;
 
@@ -288,6 +293,8 @@ void kgenome_emu_obs_fetch(struct kgenome_emu *e)
 	if (e->ob.x_known && where == e->ob.x_class && ev.region == e->ob.x_region)
 		return;
 	ev.src = e->ob.x_known ? obs_branch_src(e) : 0;
+	if (ev.src)
+		obs_exec_via(e, &ev, via);
 	e->ob.x_known = 1;
 	e->ob.x_class = where;
 	e->ob.x_region = ev.region;
@@ -297,9 +304,11 @@ void kgenome_emu_obs_fetch(struct kgenome_emu *e)
 void kgenome_emu_obs_rewritten(struct kgenome_emu *e, uint64_t writer)
 {
 	struct kgenome_emu_obs_ev ev;
+	char via[OBS_VIA_CAP];
 
 	obs_init(e, &ev, KGENOME_EMU_OBS_EXEC, KGENOME_EMU_OBS_EXEC_REWRITTEN, e->rip);
 	obs_where(e, e->rip, &ev);
+	obs_exec_via(e, &ev, via);
 	ev.src = writer;
 	ev.from_written = 1;
 	obs_emit(e, &ev);
@@ -470,6 +479,45 @@ static int obs_byte(struct kgenome_emu *e, uint64_t va, const struct kgenome_emu
 			*written = 1;
 	}
 	return (*pg)->data ? (*pg)->data[va - b] : -1;
+}
+
+/*
+ * THE INSTRUCTION THAT BROUGHT CONTROL HERE, for an EXEC record: the taken branch, call or return the instruction before
+ * this one was (obs_branch_src), decoded from guest memory as it is now and written as the disassembler spells it, runs
+ * of blanks folded to one. Nothing when the instruction before fell through, or its bytes are not all mapped. Paid only
+ * on an EXEC record (a region change, a handover), never per branch: the run records the branch's address and nothing more.
+ */
+static void obs_exec_via(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char via[OBS_VIA_CAP])
+{
+	const uint64_t at = obs_branch_src(e);
+	const struct kgenome_emu_page *pg = NULL;
+	struct kgenome_x86_insn in;
+	char t[KGENOME_X86_TEXT];
+	uint8_t b[15];
+	uint64_t base = 0;
+	unsigned n, i, k = 0;
+	int written = 0;
+
+	if (!at || (e->bits != 32 && e->bits != 64))
+		return;
+	for (n = 0; n < sizeof b && at + n >= at; n++) {
+		const int c = obs_byte(e, at + n, &pg, &base, &written);
+
+		if (c < 0)
+			break;
+		b[n] = (uint8_t)c;
+	}
+	if (!n || kgenome_x86_decode(&in, b, n, (int)e->bits) != KGENOME_OK || !kgenome_x86_format(&in, at, t, sizeof t))
+		return;
+	kgenome_x86_shorten(t);
+	for (i = 0; t[i] && k + 1u < OBS_VIA_CAP; i++)
+		if (t[i] != ' ' || (k && via[k - 1u] != ' '))
+			via[k++] = t[i];
+	while (k && via[k - 1u] == ' ')
+		k--;
+	via[k] = 0;
+	if (k)
+		ev->text = via;
 }
 
 static unsigned obs_text_at(struct kgenome_emu *e, uint64_t va, char out[OBS_TEXT_CAP], uint32_t *flags)
@@ -678,6 +726,7 @@ void kgenome_emu_obs_nt_direct(struct kgenome_emu *e, uint32_t nr, uint64_t ret)
 void kgenome_emu_obs_event(struct kgenome_emu *e, const struct kgenome_emu_event_info *in)
 {
 	struct kgenome_emu_obs_ev ev;
+	char via[OBS_VIA_CAP];
 
 	memset(&ev, 0, sizeof ev);
 	switch (in->kind) {
@@ -701,8 +750,11 @@ void kgenome_emu_obs_event(struct kgenome_emu *e, const struct kgenome_emu_event
 	}
 	ev.bits = e->bits;
 	ev.pc = in->at;
-	if (ev.kind == KGENOME_EMU_OBS_EXEC)
+	if (ev.kind == KGENOME_EMU_OBS_EXEC) {
 		obs_where(e, in->at, &ev);
+		if (in->at == e->rip)
+			obs_exec_via(e, &ev, via);
+	}
 	ev.src = in->src;
 	ev.from_label = in->from_label;
 	ev.to_label = in->to_label;

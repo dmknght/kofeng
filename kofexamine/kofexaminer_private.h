@@ -138,6 +138,7 @@ extern const char *kex_C_DIM;
 extern const char *kex_C_ID;
 extern const char *kex_C_LOC;
 extern const char *kex_C_SIZE;
+extern const char *kex_C_KIND;
 extern const uint8_t *kex_g_decl_syms;
 extern uint32_t kex_g_decl_syms_n;
 extern const struct kof_range *kex_g_decl_fixed;

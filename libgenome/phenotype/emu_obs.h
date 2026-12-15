@@ -186,7 +186,8 @@ struct kgenome_emu_obs_ev {
 	uint32_t exc_id;                        /* EXCEPTION: 1, 2, ... per run, shared by the phases of one */
 	uint32_t mech;                          /* EXCEPTION HANDLER: E_VEH...; IMAGE: I_* */
 	uint32_t in_call;                       /* the call_id being answered when this happened, 0 when none */
-	const char *text;                       /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: an argument string (C_*).
+	const char *text;                       /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: an argument string (C_*);
+	                                         * EXEC: the branch, call or return that brought control here, when the one before was one.
 	                                         * Valid during the callback only */
 };
 

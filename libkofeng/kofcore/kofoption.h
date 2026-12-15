@@ -123,7 +123,8 @@ typedef void (*kof_on_insn_done)(int cut, void *user);
 enum kof_emu_use {
 	KOF_EMU_NEVER = 0,  /* interpret nothing, whatever the object looks like */
 	KOF_EMU_AUTO  = 1,  /* after every unpacker declined, if the gate fires */
-	KOF_EMU_ONLY  = 2   /* interpret instead of the packer modules, ungated */
+	KOF_EMU_ONLY  = 2,  /* interpret instead of the packer modules, ungated */
+	KOF_EMU_STATIC_FIRST = 3   /* the packer modules first; a forced run (as ONLY) on what none of them opened */
 };
 
 /*
@@ -361,6 +362,13 @@ struct kof_scan_option {
 	 * than what a module says about it. Comparing the two answers is the
 	 * whole point of having it - a static unpacker and an interpreter
 	 * disagreeing about the same file is a finding.
+	 *
+	 * KOF_EMU_STATIC_FIRST is what a person examining one file wants by default
+	 * (owner, 2026-12-15): a packer a module knows is unpacked by that module, and
+	 * the interpreter runs - forced and observed exactly as under ONLY - only on an
+	 * object no packer module opened: an unknown version, a custom stub, a module
+	 * that recognised its packer and failed. A module that opened the object only
+	 * in part (its child KOF_BROKEN_*) still counts as opened.
 	 */
 	uint32_t emu_use;
 

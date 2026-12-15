@@ -147,7 +147,7 @@ struct kof_emu_obs_group {
 	uint64_t va, span;              /* the first event's: EXEC the region, MEMORY the range, SEGMENT the value, EXCEPTION the address */
 	uint64_t target;                /* CALL: the stub; EXCEPTION: the handler; IMAGE: the handle or address answered */
 	char     text[KOF_EMU_PROF_TEXT];   /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: the first argument that read as a string
-	                                     * when the call was made; "" when none (part of the key) */
+	                                     * when the call was made; EXEC: the instruction that branched here; "" when none (part of the key) */
 	uint8_t  text_cut;              /* the text was longer than the group keeps */
 };
 

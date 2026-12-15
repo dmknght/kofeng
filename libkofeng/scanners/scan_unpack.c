@@ -211,7 +211,7 @@ static int open_gate(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		 */
 		if (opt->emu_forbidden || pdepth > EMU_MAX_PACKER_DEPTH)
 			sc->obj.emu.stance = KOF_EMU_STANCE_BANNED;
-		else if (opt->emu_use == KOF_EMU_ONLY)
+		else if (opt->emu_use == KOF_EMU_ONLY || opt->emu_use == KOF_EMU_STATIC_FIRST)
 			sc->obj.emu.stance = ask ? KOF_EMU_STANCE_ONLY_ASKED
 					     : KOF_EMU_STANCE_ONLY;
 		else if (ask)
@@ -220,6 +220,8 @@ static int open_gate(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 			sc->obj.emu.stance = default_ok ? KOF_EMU_STANCE_GUESS
 						    : KOF_EMU_STANCE_NOBODY;
 		sc->obj.emu.dumps = opt->emu_dumps != 0;
+		/* STATIC_FIRST: the run is ONLY's, but a packer module that opened the object comes first (oc_emu_run). */
+		sc->obj.emu.after_static = opt->emu_use == KOF_EMU_STATIC_FIRST;
 	}
 
 	/*
@@ -377,23 +379,39 @@ static int open_pass(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		     struct kof_result *res,
 		     const char *predict, enum kof_analyze step, int *applies)
 {
-	uint32_t i;
+	uint32_t i, last = sc->eng->n_unp;
 
 	KOF_TRACE("[unpack] general pass: step=%u, %u module(s) in the database\n", (unsigned)step, (unsigned)sc->eng->n_unp);
-	for (i = 0; i < sc->eng->n_unp; i++) {
-		const struct kof_module *m = &sc->eng->unp[i];
+	/* STATIC_FIRST: the interpreter's receiver takes its turn after every other module of the step, whatever the database
+	 * order, so a packer a module knows is unpacked by it and the run (refused by oc_emu_run once one did) is the fallback. */
+	for (i = 0; i <= sc->eng->n_unp; i++) {
+		const struct kof_module *m;
+
+		if (i == sc->eng->n_unp) {
+			if (last == sc->eng->n_unp)
+				break;
+			m = &sc->eng->unp[last];
+			last = sc->eng->n_unp;
+		} else {
+			m = &sc->eng->unp[i];
+			if (sc->obj.emu.after_static && m->step == (uint32_t)step && sx_unp_is_interpreter(sc, m) &&
+			    last == sc->eng->n_unp) {
+				last = i;
+				continue;
+			}
+		}
 
 		if (m->step != (uint32_t)step)
 			continue;
 		if (!sx_unp_eligible(sc, m, ctx, opt)) {
-			KOF_TRACE("[unpack] module %u not eligible (precondition/emu-only/own-output)\n", (unsigned)i);
+			KOF_TRACE("[unpack] module %u not eligible (precondition/emu-only/own-output)\n", (unsigned)(m - sc->eng->unp));
 			continue;
 		}
 		/* Skip what the family pass already tried. Guarded on `predict`
 		 * so the resolve-and-compare is not paid on the overwhelming
 		 * majority of objects, which no rule spoke for. */
 		if (predict && sx_unp_is_family(sc, m, predict)) {
-			KOF_TRACE("[unpack] module %u skipped: already tried by the family pass\n", (unsigned)i);
+			KOF_TRACE("[unpack] module %u skipped: already tried by the family pass\n", (unsigned)(m - sc->eng->unp));
 			continue;
 		}
 
@@ -423,7 +441,7 @@ static int open_pass(struct kof_scanner *sc, struct kof_obj_ctx *ctx,
 		 */
 		if (sc->obj.open.stop) {
 			KOF_TRACE("[unpack] general pass stopped early: the tree's budget is gone (module %u not tried)\n",
-				  (unsigned)i);
+				  (unsigned)(m - sc->eng->unp));
 			return 0;       /* nothing left to spend on this tree */
 		}
 		unpack_turn(sc, ctx, res, m);
