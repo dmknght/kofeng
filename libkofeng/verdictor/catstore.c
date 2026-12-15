@@ -244,6 +244,41 @@ static int name_cmp(const void *a, const void *b)
 	return strcmp(a, b);
 }
 
+/* A max-heap of file names (strcmp order), root at 0: what kof_catstore_load keeps while it reads the directory. */
+static void name_swap(char (*h)[KOF_CATSTORE_FILENAME_MAX + 1u], uint32_t a, uint32_t b)
+{
+	char t[KOF_CATSTORE_FILENAME_MAX + 1u];
+
+	memcpy(t, h[a], sizeof t);
+	memcpy(h[a], h[b], sizeof t);
+	memcpy(h[b], t, sizeof t);
+}
+
+static void name_heap_up(char (*h)[KOF_CATSTORE_FILENAME_MAX + 1u], uint32_t i)
+{
+	while (i > 0u && strcmp(h[(i - 1u) / 2u], h[i]) < 0) {
+		name_swap(h, (i - 1u) / 2u, i);
+		i = (i - 1u) / 2u;
+	}
+}
+
+static void name_heap_down(char (*h)[KOF_CATSTORE_FILENAME_MAX + 1u], uint32_t n)
+{
+	uint32_t i = 0, c;
+
+	for (;;) {
+		c = 2u * i + 1u;
+		if (c >= n)
+			return;
+		if (c + 1u < n && strcmp(h[c + 1u], h[c]) > 0)
+			c++;
+		if (strcmp(h[c], h[i]) <= 0)
+			return;
+		name_swap(h, i, c);
+		i = c;
+	}
+}
+
 static int is_regular(const char *path)
 {
 	struct stat st;
@@ -355,13 +390,20 @@ enum kof_catstore_io kof_catstore_load(struct kof_catstore *s, const char *dir, 
 				why[s->n_bad] = big;
 			}
 			s->n_bad++;
-		} else if (n_name < KOF_CATSTORE_FILES_MAX) {
-			/* KNOWN DEFECT CAT-SELECT-ORDER (2026-12-15, M) [sev M]: kof_catstore_load applies the file limit in directory order before sorting.
-			 * Trigger: reversing readdir order for 257 files changed the 256 loaded names. The second run included 257.c and dropped 1.c.
-			 * Fix: Keep the lexically first names in a bounded max-heap before sorting, or reject an over-limit catalog. */
-			memcpy(names[n_name++], de->d_name, l + 1u);
 		} else {
-			over++;
+			/* The first KOF_CATSTORE_FILES_MAX BY NAME, whatever order readdir gives (CAT-SELECT-ORDER: a cut in directory order
+			 * loaded a different set on another file system). `names` is a max-heap until the sort: a name past the limit replaces
+			 * the largest held when it sorts before it, and the one it displaces is the file over the limit. */
+			if (n_name < KOF_CATSTORE_FILES_MAX) {
+				memcpy(names[n_name], de->d_name, l + 1u);
+				name_heap_up(names, n_name++);
+			} else {
+				over++;
+				if (strcmp(de->d_name, names[0]) < 0) {
+					memcpy(names[0], de->d_name, l + 1u);
+					name_heap_down(names, n_name);
+				}
+			}
 		}
 	}
 	closedir(d);

@@ -53,36 +53,52 @@ static int vm_same(const struct kof_vmatch_fired *a, const struct kof_vmatch_fir
 	return a->family == b->family && a->variant == b->variant;
 }
 
-/* Merge two sorted sets: counts per kind, and the elements of M, U, N written at positions pos.. when they are below cap. */
+/* Which of M (0), U (1), N (2) the element at the head of the merge is, and the element; advances i and j. */
+static uint32_t vm_step(const struct kof_vmatch_elem *x, uint32_t nx, const struct kof_vmatch_elem *v, uint32_t nv, uint32_t *i,
+			uint32_t *j, const struct kof_vmatch_elem **e)
+{
+	if (*j >= nv || (*i < nx && vm_lt(&x[*i], &v[*j]))) {
+		*e = &x[(*i)++];
+		return 2u;
+	}
+	if (*i >= nx || vm_lt(&v[*j], &x[*i])) {
+		*e = &v[(*j)++];
+		return 1u;
+	}
+	*e = &x[(*i)++];
+	(*j)++;
+	return 0u;
+}
+
+/*
+ * Merge two sorted sets: counts per kind, and the elements of M, U, N written at positions pos.. when they are below cap.
+ * ONE walk classifies and counts; the elements are written by a second walk only when some position is below the cap, each
+ * class through its own cursor (M at pos, U after |M|, N after |M|+|U|), so each list stays ascending and the three are
+ * contiguous. Three walks, one per class, was the old shape: 3072 merge steps for two sets of 1024 and a count-only caller
+ * (sx_catalog, elems_cap 0); it is 1024 now, 2048 when the elements are asked for.
+ */
 static void vm_merge(const struct kof_vmatch_elem *x, uint32_t nx, const struct kof_vmatch_elem *v, uint32_t nv,
 		     struct kof_vmatch_score *s, struct kof_vmatch_elem *out, uint32_t cap, uint32_t pos)
 {
-	uint32_t i, j, k, pass;
+	uint32_t i = 0, j = 0, k, c, cur[3], tot[3] = { 0, 0, 0 };
 	uint32_t *cnt[3] = { s->kmatched, s->kunseen, s->kextra };
+	const struct kof_vmatch_elem *e;
 
-	/* pass 0: M, pass 1: U, pass 2: N; each is one walk, so each list is ascending and the three are contiguous */
-	/* KNOWN DEFECT VMATCH-COUNT-PASSES (2026-12-15, M) [sev L]: vm_merge walks both sets three times even when the caller requests only counts.
-	 * Trigger: elems_cap is zero in sx_catalog. Two identical sets of 1024 elements took 3072 merge iterations for one score.
-	 * Fix: When pos >= cap on entry, classify each element once and update the three counters without materializing lists. */
-	for (pass = 0; pass < 3u; pass++) {
+	while (i < nx || j < nv) {
+		c = vm_step(x, nx, v, nv, &i, &j, &e);
+		cnt[c][e->kind]++;
+		tot[c]++;
+	}
+	if (pos < cap) {
+		cur[0] = pos;
+		cur[1] = pos + tot[0];
+		cur[2] = cur[1] + tot[1];
 		i = j = 0;
 		while (i < nx || j < nv) {
-			int in_x, in_v;
-			const struct kof_vmatch_elem *e;
-
-			if (j >= nv || (i < nx && vm_lt(&x[i], &v[j]))) {
-				e = &x[i++]; in_x = 1; in_v = 0;
-			} else if (i >= nx || vm_lt(&v[j], &x[i])) {
-				e = &v[j++]; in_x = 0; in_v = 1;
-			} else {
-				e = &x[i++]; j++; in_x = in_v = 1;
-			}
-			if (pass == 0u ? (in_x && in_v) : pass == 1u ? (!in_x && in_v) : (in_x && !in_v)) {
-				if (pos < cap)
-					out[pos] = *e;
-				pos++;
-				cnt[pass][e->kind]++;
-			}
+			c = vm_step(x, nx, v, nv, &i, &j, &e);
+			if (cur[c] < cap)
+				out[cur[c]] = *e;
+			cur[c]++;
 		}
 	}
 	for (k = 0; k < KOF_VMATCH_KINDS; k++) {

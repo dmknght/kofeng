@@ -85,12 +85,13 @@ static int ei_grow(struct ei_ctx *c, void **v, uint32_t *cap, uint32_t n, size_t
 	return 0;
 }
 
-static void ei_gather(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, const char *name)
+static void ei_gather(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, uint32_t stt, const char *name)
 {
 	struct ei_ctx *c = user;
 	uint16_t cap, row;
 	int nr;
 
+	(void)stt;
 	kgenome_cell_plt_import(&c->plt, slot, type);
 	cap = kgenome_nucleo_name_lookup(KGENOME_NUCLEO_T_ELF, name, &row);
 	nr = cap == KGENOME_NUCLEO_NONE && kgenome_nucleo_row_res(row) == KGENOME_NUCLEO_RES_NORET;

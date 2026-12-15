@@ -15,14 +15,16 @@
  * The weak hooks a C runtime tests for NULL before calling (__gmon_start__, the transactional-memory clone tables, the Java
  * class registry) are left 0: glibc does not define them, so on Linux the slot is 0 and the program skips the call.
  *
- * MODELS (more are added as samples need them; the owner asked for stubs first, 2026-12-15):
- *   __libc_start_main(main, argc, argv, ...) runs main(argc, argv, envp) and exit(main's answer): main is entered with the
- *     stack aligned as the ABI says and returns into a thunk that calls exit. The initialisers are not called here: the run
- *     already calls DT_PREINIT_ARRAY, DT_INIT and DT_INIT_ARRAY before the entry, as ld.so does (elf_init_thunk).
- *   exit, _exit end the run (KGENOME_EMU_STOP_EXIT), as the system call does.
- *   __cxa_finalize answers 0.
- * Limits: x86 and x86-64 only (kgenome_elf_imports); a program that resolves with dlsym, or reads a libc data symbol
- * (stdout, environ) through a GLOB_DAT slot, gets a stub address where data was expected.
+ * MODELS: emu_lin_libc_model.c (which, and why those, and the RULES that answer a name with no model of its own). __libc_start_main runs main(argc, argv, envp) and exit(main's answer);
+ *   the initialisers are not called there: the run already calls DT_PREINIT_ARRAY, DT_INIT and DT_INIT_ARRAY before the
+ *   entry, as ld.so does (elf_init_thunk).
+ * DATA. A slot whose symbol .dynsym declares OBJECT (or COMMON) names a variable of a library, not a function: it gets the address
+ * of a zeroed writable cell of KGENOME_EMU_LIN_CELL bytes, one per distinct name, mapped after the stubs. A stub's address there was
+ * read-only code: gccgo's main writes `runtime_isarchive` through its slot and faulted (sample 40c849f4, EMU-DATA-IMPORT,
+ * tests/lib/genome/emu_libc.c). Zero is a library variable before its library's initialiser ran; a cell does not hold what the
+ * library would have put there (stdout's FILE, a gccgo function descriptor's code pointer), and a variable longer than the cell
+ * reaches the next one.
+ * Limits: x86 and x86-64 only (kgenome_elf_imports); a program that resolves with dlsym gets nothing.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -33,36 +35,8 @@
 #include <genotype/image/elf_types.h>
 #include <kofdebug.h>
 
-enum { LIN_CXA_FINALIZE, LIN_START_MAIN, LIN__EXIT, LIN_EXIT, LIN_MODELS };
-
-/* Sorted (strcmp): a binary search. The index is the trap id of the modelled name. */
-static const struct { const char *name; uint8_t argc; } lin_model[LIN_MODELS] = {
-	[LIN_CXA_FINALIZE] = { "__cxa_finalize", 1 },
-	[LIN_START_MAIN]   = { "__libc_start_main", 7 },
-	[LIN__EXIT]        = { "_exit", 1 },
-	[LIN_EXIT]         = { "exit", 1 },
-};
-
 static const char *const lin_weak[] = { "_ITM_deregisterTMCloneTable", "_ITM_registerTMCloneTable", "_Jv_RegisterClasses",
 					"__gmon_start__" };
-
-static int lin_model_of(const char *nm)
-{
-	unsigned lo = 0, hi = LIN_MODELS;
-
-	while (lo < hi) {
-		const unsigned mid = (lo + hi) / 2u;
-		const int c = strcmp(lin_model[mid].name, nm);
-
-		if (!c)
-			return (int)mid;
-		if (c < 0)
-			lo = mid + 1u;
-		else
-			hi = mid;
-	}
-	return -1;
-}
 
 static int lin_is_weak(const char *nm)
 {
@@ -74,8 +48,9 @@ static int lin_is_weak(const char *nm)
 	return 0;
 }
 
-struct lin_slot { uint64_t va; uint32_t id; };
+struct lin_slot { uint64_t va; uint32_t id; uint32_t data; };
 struct lin_walk {
+	const struct kgenome_emu *e;
 	struct kgenome_emu_lin *L;
 	struct lin_slot *slot;
 	uint32_t n_slot, cap_slot;
@@ -84,16 +59,16 @@ struct lin_walk {
 };
 
 /* The id of `nm`: its model's, or the stub of an earlier slot of the same name, or a new one. */
-static int lin_id_of(struct kgenome_emu_lin *L, const char *nm, uint32_t *id)
+static int lin_id_of(const struct kgenome_emu *e, struct kgenome_emu_lin *L, const char *nm, uint32_t *id)
 {
-	const int m = lin_model_of(nm);
+	const int m = kgenome_emu_lin_model_of(nm);
 	uint32_t i;
 
 	if (m >= 0) {
 		*id = (uint32_t)m;
 		return 1;
 	}
-	for (i = LIN_MODELS; i < L->n; i++)
+	for (i = kgenome_emu_lin_n_models(); i < L->n; i++)
 		if (!strcmp(L->name[i], nm)) {
 			*id = i;
 			return 1;
@@ -101,11 +76,16 @@ static int lin_id_of(struct kgenome_emu_lin *L, const char *nm, uint32_t *id)
 	if (L->n == L->cap) {
 		const uint32_t c = L->cap * 2u;
 		char **t = realloc(L->name, c * sizeof *t);
+		uint32_t *r;
 
 		if (!t)
 			return 0;
 		memset(t + L->cap, 0, (c - L->cap) * sizeof *t);
 		L->name = t;
+		if (!(r = realloc(L->rule, c * sizeof *r)))
+			return 0;
+		memset(r + L->cap, 0, (c - L->cap) * sizeof *r);
+		L->rule = r;
 		L->cap = c;
 	}
 	{
@@ -116,11 +96,12 @@ static int lin_id_of(struct kgenome_emu_lin *L, const char *nm, uint32_t *id)
 			return 0;
 		memcpy(L->name[L->n], nm, len);
 	}
+	L->rule[L->n] = kgenome_emu_lin_rule_of(e, nm);
 	*id = L->n++;
 	return 1;
 }
 
-static void lin_on_import(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, const char *name)
+static void lin_on_import(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, uint32_t stt, const char *name)
 {
 	struct lin_walk *w = user;
 	uint32_t id;
@@ -140,11 +121,11 @@ static void lin_on_import(void *user, uint64_t slot, uint64_t nameoff, uint32_t 
 		w->slot = t;
 		w->cap_slot = c;
 	}
-	if (!lin_id_of(w->L, name, &id)) {
+	if (!lin_id_of(w->e, w->L, name, &id)) {
 		w->nomem = 1;
 		return;
 	}
-	w->slot[w->n_slot++] = (struct lin_slot){ slot + w->bias, id };
+	w->slot[w->n_slot++] = (struct lin_slot){ slot + w->bias, id, stt == 1u || stt == 5u };   /* STT_OBJECT, STT_COMMON */
 }
 
 /* The stubs, then the thunk main returns to (exit with main's answer). */
@@ -177,7 +158,7 @@ static int lin_map_stubs(struct kgenome_emu *e, struct kgenome_emu_lin *L)
 		p[0] = 0x50; p[1] = 0x50;               /* push eax; push eax: [esp+4] is the argument */
 	}
 	p[2] = 0xb8;
-	kof_st_le32(p + 3, KGENOME_EMU_LIN_BASE + LIN_EXIT);
+	kof_st_le32(p + 3, KGENOME_EMU_LIN_BASE + kgenome_emu_lin_exit_id());
 	if (w64) {
 		p[7] = 0x0f; p[8] = 0x05;
 	} else {
@@ -191,11 +172,39 @@ static int lin_map_stubs(struct kgenome_emu *e, struct kgenome_emu_lin *L)
 	return ok;
 }
 
+/* The cells of the DATA imports (header): the address of each distinct name's cell, by stub id, 0 for a name that is code; NULL
+ * when there is none or they could not be mapped (the slots then keep the stub's address, as before). */
+static uint64_t *lin_map_cells(struct kgenome_emu *e, const struct kgenome_emu_lin *L, const struct lin_walk *w)
+{
+	const uint64_t stub_end = L->stubs + (((uint64_t)L->n * KGENOME_EMU_LIN_STUB + 16u + KGENOME_EMU_PAGE - 1u) &
+					     ~(uint64_t)(KGENOME_EMU_PAGE - 1u));
+	uint64_t *cell, size;
+	uint32_t i, n = 0;
+
+	for (i = 0; i < w->n_slot && !w->slot[i].data; i++)
+		;
+	if (i == w->n_slot)
+		return NULL;
+	cell = calloc(L->n, sizeof *cell);
+	if (!cell)
+		return NULL;
+	for (i = 0; i < w->n_slot; i++)
+		if (w->slot[i].data && !cell[w->slot[i].id])
+			cell[w->slot[i].id] = stub_end + KGENOME_EMU_PAGE + (uint64_t)n++ * KGENOME_EMU_LIN_CELL;
+	size = ((uint64_t)n * KGENOME_EMU_LIN_CELL + KGENOME_EMU_PAGE - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
+	if (!kgenome_emu_map(e, stub_end + KGENOME_EMU_PAGE, NULL, 0, size, KGENOME_EMU_R | KGENOME_EMU_W)) {
+		free(cell);
+		return NULL;
+	}
+	return cell;
+}
+
 uint32_t kgenome_emu_lin_imports(struct kgenome_emu *e, const uint8_t *file, uint64_t n, const struct kgenome_elf_info *info,
 				 uint64_t bias)
 {
 	struct kgenome_emu_lin *L;
 	struct lin_walk w;
+	uint64_t *cells;
 	uint32_t i, filled = 0;
 
 	if (!e || e->lin || !info || !kgenome_elf_kind_interp(info->kind) || (e->bits != 32 && e->bits != 64))
@@ -203,14 +212,20 @@ uint32_t kgenome_emu_lin_imports(struct kgenome_emu *e, const uint8_t *file, uin
 	L = calloc(1, sizeof *L);
 	if (!L)
 		return 0;
-	L->cap = 2u * LIN_MODELS;
+	L->cap = 2u * kgenome_emu_lin_n_models();
 	L->name = calloc(L->cap, sizeof *L->name);
-	if (!L->name) {
+	L->nr = calloc(kgenome_emu_lin_n_models(), sizeof *L->nr);
+	L->rule = calloc(L->cap, sizeof *L->rule);
+	if (!L->name || !L->nr || !L->rule) {
+		free(L->name);
+		free(L->nr);
+		free(L->rule);
 		free(L);
 		return 0;
 	}
-	L->n = LIN_MODELS;
+	L->n = kgenome_emu_lin_n_models();
 	memset(&w, 0, sizeof w);
+	w.e = e;
 	w.L = L;
 	w.bias = bias;
 	(void)kgenome_elf_imports(kof_buf_make(file, n), info, lin_on_import, &w, NULL);
@@ -221,12 +236,16 @@ uint32_t kgenome_emu_lin_imports(struct kgenome_emu *e, const uint8_t *file, uin
 		kgenome_emu_lin_free(e);
 		return 0;
 	}
+	cells = lin_map_cells(e, L, &w);
 	for (i = 0; i < w.n_slot; i++) {
-		const uint64_t v = L->stubs + (uint64_t)w.slot[i].id * KGENOME_EMU_LIN_STUB;
+		uint64_t v = L->stubs + (uint64_t)w.slot[i].id * KGENOME_EMU_LIN_STUB;
 		const unsigned ws = e->bits == 64 ? 8u : 4u;
 
+		if (w.slot[i].data && cells && cells[w.slot[i].id])
+			v = cells[w.slot[i].id];
 		filled += kgenome_emu_mem_wr_as(e, w.slot[i].va, &v, ws, 0) != 0;   /* the loader's write: no permission needed */
 	}
+	free(cells);
 	free(w.slot);
 	KOF_TRACE("[emu] libc stubs=%u slots filled=%u\n", L->n, filled);
 	return filled;
@@ -256,69 +275,9 @@ uint64_t kgenome_emu_lin_arg(struct kgenome_emu *e, unsigned k)
 	return v;
 }
 
-/* main(argc, argv, envp) entered from the stub's own `ret`, returning into main_ret: the frame is rebuilt below the caller's,
- * aligned as the ABI wants it at a function's first instruction (rsp+8, esp+4 a multiple of 16). _start's frame is not
- * returned to (__libc_start_main does not return). */
-static uint64_t lin_start_main(struct kgenome_emu *e)
-{
-	const uint64_t main_va = kgenome_emu_lin_arg(e, 0), argc = kgenome_emu_lin_arg(e, 1), argv = kgenome_emu_lin_arg(e, 2);
-	const uint64_t sp = e->gpr[KGENOME_EMU_RSP];
-
-	if (e->bits == 64) {
-		const uint64_t envp = argv + 8u * (argc + 1u), P = (sp - 64u) & ~(uint64_t)15u;
-
-		if (!kgenome_emu_mem_wr(e, P, &main_va, 8u) || !kgenome_emu_mem_wr(e, P + 8u, &e->lin->main_ret, 8u))
-			return 0;
-		e->gpr[KGENOME_EMU_RSP] = P;
-		e->gpr[KGENOME_EMU_RDI] = argc;
-		e->gpr[KGENOME_EMU_RSI] = argv;
-		e->gpr[KGENOME_EMU_RDX] = envp;
-	} else {
-		const uint32_t P = (uint32_t)(((sp - 64u) & ~(uint64_t)15u) + 8u);
-		const uint32_t f[5] = { (uint32_t)main_va, (uint32_t)e->lin->main_ret, (uint32_t)argc, (uint32_t)argv,
-					(uint32_t)(argv + 4u * (argc + 1u)) };
-
-		if (!kgenome_emu_mem_wr(e, P, f, (unsigned)sizeof f))
-			return 0;
-		e->gpr[KGENOME_EMU_RSP] = P;
-	}
-	return 0;
-}
-
-uint64_t kgenome_emu_lin_do(struct kgenome_emu *e, unsigned id, int *stop_out)
-{
-	*stop_out = 0;
-	switch (id) {
-	case LIN_START_MAIN:
-		return lin_start_main(e);
-	case LIN_EXIT:
-	case LIN__EXIT:
-		snprintf(e->detail, sizeof e->detail, "%s", lin_model[id].name);
-		*stop_out = KGENOME_EMU_STOP_EXIT + 1;
-		return 0;
-	case LIN_CXA_FINALIZE:
-		return 0;
-	default:
-		e->unmodelled++;
-		return 0;
-	}
-}
-
-const char *kgenome_emu_lin_name(const struct kgenome_emu *e, unsigned id)
-{
-	(void)e;
-	return id < LIN_MODELS ? lin_model[id].name : NULL;
-}
-
 const char *kgenome_emu_lin_import(const struct kgenome_emu *e, unsigned id)
 {
-	return e->lin && id >= LIN_MODELS && id < e->lin->n ? e->lin->name[id] : kgenome_emu_lin_name(e, id);
-}
-
-unsigned kgenome_emu_lin_argc(const struct kgenome_emu *e, unsigned id)
-{
-	(void)e;
-	return id < LIN_MODELS ? lin_model[id].argc : KGENOME_EMU_LIN_ARGC_UNKNOWN;
+	return e->lin && id >= kgenome_emu_lin_n_models() && id < e->lin->n ? e->lin->name[id] : kgenome_emu_lin_name(e, id);
 }
 
 void kgenome_emu_lin_free(struct kgenome_emu *e)
@@ -330,6 +289,9 @@ void kgenome_emu_lin_free(struct kgenome_emu *e)
 	for (i = 0; i < e->lin->n; i++)
 		free(e->lin->name[i]);
 	free(e->lin->name);
+	free(e->lin->nr);
+	free(e->lin->rule);
+	free(e->lin->key);
 	free(e->lin);
 	e->lin = NULL;
 }

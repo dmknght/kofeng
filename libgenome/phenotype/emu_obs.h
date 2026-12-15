@@ -115,14 +115,17 @@ enum kgenome_emu_obs_kind {
 #define KGENOME_EMU_OBS_M_IN_ALLOC       0x40u  /* a WRITE into a program mapping; `buf` is the mapping's start */
 #define KGENOME_EMU_OBS_M_IN_IMAGE       0x80u  /* a WRITE into the object's image; `buf` is the image's (or its range's) start */
 #define KGENOME_EMU_OBS_M_COPY_SRC       0x100u /* WRITE: src is the guest address read by the copy */
-/* CALL: `text` is the first argument that reads as a string when the call is made (at least 4 printable characters, ending
- * in a NUL or cut at the record's text; pages already present only), `code` its index. Said at ENTER and kept on LEAVE. */
+/* CALL: `text` is the first KNOWN argument (arg_known) that reads as a string when the call is made (at least 4 printable
+ * characters, ending in a NUL or cut at the record's text; pages already present only), `code` its index. Said at ENTER; on
+ * LEAVE it is read again, and when the call changed those bytes it is what the call wrote there (C_OUT), or gone. */
 #define KGENOME_EMU_OBS_C_WRITTEN        0x01u  /* the run wrote the string's page: built or decoded while it ran */
 #define KGENOME_EMU_OBS_C_WIDE           0x02u  /* the string is UTF-16LE; `text` holds its low bytes */
 #define KGENOME_EMU_OBS_C_RESOLVED       0x04u  /* `text` is not an argument: the name the environment's resolver answered net_addr for */
 #define KGENOME_EMU_OBS_C_DNS_QUERY      0x08u  /* `text` is not an argument: the name the DNS query sent to port 53 asks for */
 #define KGENOME_EMU_OBS_C_CALLEE         0x10u  /* `text` is not an argument: the name of the called import, which has no static
 						 * name (ABI_LIBC with no model); no argument string is read for such a call */
+#define KGENOME_EMU_OBS_C_OUT            0x20u  /* LEAVE: `text` is what the call wrote at argument `code` (read's buffer), not its
+						 * input: the bytes there before the call were not the call's argument */
 /* EXCEPTION: `mech` of a HANDLER; `flags` */
 #define KGENOME_EMU_OBS_E_VEH    1u             /* a vectored handler */
 #define KGENOME_EMU_OBS_E_SEH    2u             /* the FS:[0] chain (i386) */
@@ -217,6 +220,12 @@ struct kgenome_emu_obs_ev {
 	 * address in network order (4 bytes used for IPV4, 16 for IPV6). */
 	uint16_t net_family, net_port;
 	uint8_t  net_addr[16];
+	/* CALL: bit k set when argument k is known to be one of the call's: every one below n_arg when arg_count_known, otherwise
+	 * those nucleo's shape of the call gives a role (read: fd 0, buffer 1). A position not set is not known to be an argument. */
+	uint8_t  arg_known;
+	/* CALL: 1 + the argument that IS the socket address net_* was read from (connect 2, sendto 5), 0 when the address is no
+	 * argument of the call (i386 socketcall: a word of the array its second argument points at) or none was read. */
+	uint8_t  net_arg;
 };
 
 #define KGENOME_EMU_OBS_NET_IPV4 4u

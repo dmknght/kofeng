@@ -13,6 +13,8 @@ struct kgenome_elf_info;
 /* Where the stubs are mapped: below the 64-bit mmap arena (0x7f0000000000) and below the i386 one (0xb7000000). */
 #define KGENOME_EMU_LIN_STUBS_64 0x7e0000000000ull
 #define KGENOME_EMU_LIN_STUBS_32 0xb6000000ull
+#define KGENOME_EMU_LIN_KEYS 1024u      /* glibc's PTHREAD_KEYS_MAX: the next pthread_key_create is EAGAIN, as there */
+#define KGENOME_EMU_LIN_CELL 256u      /* bytes of the zeroed, writable cell a DATA import's slot points at (emu_lin_libc.c) */
 #define KGENOME_EMU_LIN_STUB 8u         /* bytes a stub: mov eax, id; syscall; ret (i386: int 0x80; ret) */
 
 /* What a GOT slot is filled with: one stub per distinct import name (a modelled name keeps its fixed id), and the thunk main
@@ -23,6 +25,11 @@ struct kgenome_emu_lin {
 	uint64_t main_ret;              /* the thunk main returns to */
 	uint32_t n, cap;                /* stubs, the modelled ones first */
 	char   **name;                  /* NULL for a modelled id: its name is the table's */
+	uint32_t *rule;                 /* per stub, as name: the rule that answers an import with no model of its own, 0 none */
+	uint16_t *nr;                   /* per model: its system call's amd64 number + 1, 0xffff none, 0 not yet asked */
+	uint64_t errno_va;              /* the page errno and strerror's text live in, 0 until asked */
+	uint64_t *key;                  /* pthread_key_create's values, KGENOME_EMU_LIN_KEYS of them, made on the first key */
+	uint32_t n_key;                 /* keys made */
 };
 
 /* Fill the GOT of a dynamically linked x86 or x86-64 program (kgenome_elf_imports) with stubs, after its segments are mapped at
@@ -33,14 +40,34 @@ uint32_t kgenome_emu_lin_imports(struct kgenome_emu *e, const uint8_t *file, uin
 int kgenome_emu_lin_id(const struct kgenome_emu *e, unsigned *id);
 /* The answer of stub `id` (the trap's dispatch, from syscall_do): a model, or 0 for an import with none (said unmodelled). */
 uint64_t kgenome_emu_lin_do(struct kgenome_emu *e, unsigned id, int *stop_out);
-/* For the observer: the static name of a modelled id (NULL for an import with no model, whose spelling is _import), its
- * argument count (KGENOME_EMU_LIN_ARGC_UNKNOWN for no model), whether it is modelled, and argument `k` by the System V
- * convention (rdi rsi rdx rcx r8 r9; i386 the stack above the return address). */
+/* For the observer: the static name of a modelled id (NULL for an import with no model of its own, whose spelling is
+ * _import), its argument count (KGENOME_EMU_LIN_ARGC_UNKNOWN when not known: no model, or a rule that forwards a system call,
+ * whose roles nucleo has), and argument `k` by the System V convention (rdi rsi rdx rcx r8 r9; i386 the stack above the
+ * return address). */
 #define KGENOME_EMU_LIN_ARGC_UNKNOWN 0xffu
 const char *kgenome_emu_lin_name(const struct kgenome_emu *e, unsigned id);
 const char *kgenome_emu_lin_import(const struct kgenome_emu *e, unsigned id);
 unsigned    kgenome_emu_lin_argc(const struct kgenome_emu *e, unsigned id);
 uint64_t    kgenome_emu_lin_arg(struct kgenome_emu *e, unsigned k);
 void        kgenome_emu_lin_free(struct kgenome_emu *e);
+/* The model table (emu_lin_libc_model.c): how many (their ids come first), exit's id, the id of a name (-1 none); the rule
+ * that answers a name with no model (KGENOME_EMU_LIN_R_* << 24 | its value; 0 none), and whether a stub has an answer. */
+#define KGENOME_EMU_LIN_R_SYS  1u       /* the system call of the same name; value: its amd64 number */
+#define KGENOME_EMU_LIN_R_AS   2u       /* __X_chk answered as X; value: X's model id */
+#define KGENOME_EMU_LIN_R_DTOR 3u       /* a C++ destructor: nothing to undo here */
+unsigned    kgenome_emu_lin_n_models(void);
+unsigned    kgenome_emu_lin_exit_id(void);
+int         kgenome_emu_lin_model_of(const char *nm);
+uint32_t    kgenome_emu_lin_rule_of(const struct kgenome_emu *e, const char *nm);
+int         kgenome_emu_lin_modelled(const struct kgenome_emu *e, unsigned id);
+/* The printf family's expansion (emu_lin_libc_fmt.c): the format is the call's argument `fmt_arg`, its values the arguments
+ * after it or (va_arg) the va_list that is the argument after it; the text goes to `out` (0: counted only), at most `cap`
+ * bytes with the NUL. Answers the length of the whole text, as snprintf does. */
+struct kgenome_emu_lin_fmt_req { uint64_t out, cap; unsigned fmt_arg; uint8_t va_arg; };
+uint64_t    kgenome_emu_lin_format(struct kgenome_emu *e, const struct kgenome_emu_lin_fmt_req *q);
+/* The Linux calls' answers by amd64 number (emu_sys.c): what a `syscall` instruction reaches, and a wrapper with its arguments
+ * put where the convention passes a system call's and every register put back after. */
+uint64_t    kgenome_emu_sys_chain(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t a1, int *stop_out);
+uint64_t    kgenome_emu_sys_forward(struct kgenome_emu *e, uint32_t nr, const uint64_t a[6], int *stop_out);
 
 #endif /* KGENOME_EMU_LIN_PRIVATE_H */

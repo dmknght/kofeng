@@ -80,9 +80,9 @@ static void eimp_build(struct eimp *e)
 	memset(b + e->text, 0x90, 16);
 
 	{
-		uint8_t *sy = b + e->dynsym + 24u;             /* index 1: puts, undefined */
+		uint8_t *sy = b + e->dynsym + 24u;             /* index 1: puts, undefined, declared OBJECT (as data is: stdout) */
 
-		w32(sy, 1); sy[4] = 0x12; sy[5] = 0; w16(sy + 6, 0); w64(sy + 8, 0); w64(sy + 16, 0);
+		w32(sy, 1); sy[4] = 0x11; sy[5] = 0; w16(sy + 6, 0); w64(sy + 8, 0); w64(sy + 16, 0);
 		sy = b + e->dynsym + 48u;                      /* index 2: exit, undefined */
 		w32(sy, 6); sy[4] = 0x12; sy[5] = 0; w16(sy + 6, 0); w64(sy + 8, 0); w64(sy + 16, 0);
 	}
@@ -122,15 +122,15 @@ static int eparse(const uint8_t *b, uint32_t n, struct kgenome_elf_info *ei, str
 	return 1;
 }
 
-struct hit { uint64_t slot, nameoff; uint32_t type; char name[32]; };
+struct hit { uint64_t slot, nameoff; uint32_t type, stt; char name[32]; };
 static struct hit hits[8];
 static unsigned n_hits;
 
-static void on_import(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, const char *name)
+static void on_import(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, uint32_t stt, const char *name)
 {
 	(void)user;
 	if (n_hits < 8) {
-		hits[n_hits].slot = slot; hits[n_hits].nameoff = nameoff; hits[n_hits].type = type;
+		hits[n_hits].slot = slot; hits[n_hits].nameoff = nameoff; hits[n_hits].type = type; hits[n_hits].stt = stt;
 		snprintf(hits[n_hits].name, sizeof hits[n_hits].name, "%s", name ? name : "");
 	}
 	n_hits++;
@@ -163,6 +163,7 @@ int main(void)
 		CK(r == 2 && st == KGENOME_OK);
 		CK(hits[0].slot == 0x500000u && hits[0].type == 6u && !strcmp(hits[0].name, "puts"));
 		CK(hits[1].slot == 0x500008u && hits[1].type == 7u && !strcmp(hits[1].name, "exit"));
+		CK(hits[0].stt == 1u && hits[1].stt == 2u);    /* the symbol's type: OBJECT, FUNC */
 	}
 
 	/* NULL safety: no crash, 0 reported */

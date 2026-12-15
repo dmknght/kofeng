@@ -48,6 +48,7 @@
 #include "objctx_int.h"
 #include "objtree.h"
 #include <dirent.h>
+#include <errno.h>
 #include "../kofcore/kofplatform.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1049,12 +1050,23 @@ void sx_read_dir(struct walk *w, const char *dir, uint32_t depth)
 		sx_note_unreadable(w);
 		return;
 	}
-	/* KNOWN DEFECT WALK-READDIR-IO (2026-12-15, M) [sev M]: sx_read_dir treats a directory read error as end of input.
-	 * Trigger: forcing EIO on the first readdir for a 20-file walk returned zero objects and zero unreadable entries.
-	 * Fix: Clear errno before each readdir and call sx_note_unreadable on a null result with nonzero errno. */
-	while (!w->aborted && !w->out_of_memory && (de = readdir(d)) != NULL) {
+	/* readdir answers NULL both at the end and on an error; errno is what tells
+	 * them apart, so it is cleared before every call. An error is counted like a
+	 * directory that did not open: the rest of it was not seen
+	 * (tests/unit/scan_walk_fail.c, WALK-READDIR-IO). */
+	for (;;) {
 		size_t nl, total;
 		struct stat sb;
+
+		if (w->aborted || w->out_of_memory)
+			break;
+		errno = 0;
+		de = readdir(d);
+		if (!de) {
+			if (errno)
+				sx_note_unreadable(w);
+			break;
+		}
 
 		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
 			continue;
@@ -1113,7 +1125,7 @@ void sx_read_dir(struct walk *w, const char *dir, uint32_t depth)
  * Trigger: a single file whose verdict the cache holds (0 objects, the file opened fine). Effect: `none` (KOF_ERR_OPEN) is returned and
  * kofscanner prints "cannot scan <file>" for a file it did not need to scan. Reproducer: kofscanner --db D --scan-files F twice (the
  * second run: "cached 1 file(s) unchanged since the last scan" and "cannot scan F"). Fix: count the files the host skipped, answer 0. */
-static int walk_result(struct walk *w, int none)
+int sx_walk_result(struct walk *w, int none)
 {
 	if (w->out_of_memory) {
 		if (w->objects == w->undelivered)
@@ -1223,7 +1235,7 @@ int kof_scan_bytes(struct kof_scanner *sc, const void *bytes, uint64_t n,
 	scan_tree(&w, src, name ? name : "");
 	kof_src_unref(src);
 	free(w.path_buf);
-	return walk_result(&w, 0);
+	return sx_walk_result(&w, 0);
 }
 
 int kof_scan_walk(struct kof_scanner *sc, const char *path,
@@ -1253,7 +1265,7 @@ int kof_scan_walk(struct kof_scanner *sc, const char *path,
 			sx_scan_file(&w, sq);
 		else
 			sx_scan_file(&w, path);
-		rc = walk_result(&w, KOF_ERR_OPEN);
+		rc = sx_walk_result(&w, KOF_ERR_OPEN);
 		free(w.path_buf);
 		return rc;
 	}
@@ -1288,5 +1300,5 @@ done:
 	free(w.path_buf);
 	/* Running out of heap mid-walk is reported, not fatal: what was scanned before
 	 * it is still a result, and the caller can tell the walk was cut short. */
-	return walk_result(&w, 0);
+	return sx_walk_result(&w, 0);
 }

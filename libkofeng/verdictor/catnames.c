@@ -107,14 +107,16 @@ static void free_tabs(struct kof_catnames *n)
 #define TAG_MIN_BYTES 48u
 #define VAR_MIN_BYTES 32u
 
-static void *trim(void *p, uint32_t n, size_t each)
+/* The table cut to n rows; *cap is what it then holds: n, or the bound it had when the shrink was refused (the block is kept, and
+ * the charge follows the block, not the row count). */
+static void *trim(void *p, uint32_t n, uint32_t *cap, size_t each)
 {
 	void *q = realloc(p, (n ? n : 1u) * each);
 
-	/* KNOWN DEFECT CAT-TRIM-CHARGE (2026-12-15, R) [sev M]: trim returns the original allocation on failure but the loaders record the smaller capacity.
-	 * Trigger: a shrinking realloc fails after loading a sparse catalog. The retained bytes exceed the charge computed from the row counts.
-	 * Fix: Return the actual capacity along with the pointer and use it when calculating room and the final charge. */
-	return q ? q : p;
+	if (!q)
+		return p;
+	*cap = n;
+	return q;
 }
 
 static uint32_t load_fams(struct kof_catnames *n, const char *dir, uint64_t room)
@@ -145,11 +147,8 @@ static uint32_t load_fams(struct kof_catnames *n, const char *dir, uint64_t room
 		n->info.files_refused += files - KOF_CATSTORE_FILES_MAX;      /* the loader reads the first 256 by name */
 		flags |= KOF_CATNAMES_FILES_REFUSED;
 	}
-	/* KNOWN DEFECT CAT-REFUSED-COUNT (2026-12-15, M) [sev L]: load_fams and load_tags double-count files beyond the directory limit when no rows fit.
-	 * Trigger: with 257 files and one byte left in the budget, both loaders reported 258 refusals. The overflow file was counted twice.
-	 * Fix: On the zero-capacity path add only the files within the limit, or count overflow after this guard. */
 	if (!nf || !nv) {
-		n->info.files_refused += files;
+		n->info.files_refused += files < KOF_CATSTORE_FILES_MAX ? files : KOF_CATSTORE_FILES_MAX;   /* the rest were counted above */
 		return flags | KOF_CATNAMES_OVER_BUDGET | KOF_CATNAMES_FILES_REFUSED;
 	}
 	st = calloc(1, sizeof *st);
@@ -173,10 +172,8 @@ static uint32_t load_fams(struct kof_catnames *n, const char *dir, uint64_t room
 		n->info.files_refused += st->n_bad;
 	}
 	/* Keep what was read, trimmed: the budget is charged for the names and not for the bound. */
-	c.fam = trim(fam, c.n_fam, sizeof *fam);
-	c.var = trim(var, c.n_var, sizeof *var);
-	c.cap_fam = c.n_fam;
-	c.cap_var = c.n_var;
+	c.fam = trim(fam, c.n_fam, &c.cap_fam, sizeof *fam);
+	c.var = trim(var, c.n_var, &c.cap_var, sizeof *var);
 	n->fams = c;
 	free(st);
 	return flags;
@@ -205,7 +202,7 @@ static uint32_t load_tags(struct kof_catnames *n, const char *dir, uint64_t room
 		flags |= KOF_CATNAMES_FILES_REFUSED;
 	}
 	if (!nt) {
-		n->info.files_refused += files;
+		n->info.files_refused += files < KOF_CATSTORE_FILES_MAX ? files : KOF_CATSTORE_FILES_MAX;   /* the rest were counted above */
 		return flags | KOF_CATNAMES_OVER_BUDGET | KOF_CATNAMES_FILES_REFUSED;
 	}
 	st = calloc(1, sizeof *st);
@@ -225,8 +222,7 @@ static uint32_t load_tags(struct kof_catnames *n, const char *dir, uint64_t room
 		flags |= KOF_CATNAMES_FILES_REFUSED | (reduced ? KOF_CATNAMES_OVER_BUDGET : 0u);
 		n->info.files_refused += st->n_bad;
 	}
-	c.tag = trim(tag, c.n, sizeof *tag);
-	c.cap = c.n;
+	c.tag = trim(tag, c.n, &c.cap, sizeof *tag);
 	n->tags = c;
 	free(st);
 	return flags;

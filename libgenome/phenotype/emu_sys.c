@@ -9,6 +9,7 @@
 #include "emu_sig_private.h"
 #include "emu_sys_proc_private.h"
 #include "emu_sys_net_private.h"
+#include "emu_sys_state_private.h"
 #include "emu_lin_private.h"
 
 /*
@@ -96,7 +97,7 @@ uint64_t kgenome_emu_do_syscall(struct kgenome_emu *e, int *stop_out)
 	 * numbers. What it was translated to is the dispatcher's business. */
 	s->nr = sysnr_raw(e);
 	for (k = 0; k < 6u; k++)
-		s->arg[k] = kgenome_emu_sys_arg(e, k);
+		s->arg[k] = kgenome_emu_sys_reg(e, k);
 	ret = e->ob.o.fn ? kgenome_emu_obs_syscall(e, stop_out, syscall_do) : syscall_do(e, stop_out);
 	/* A call the system answered is progress, within the credit a store to a new cache line earns from (emu_mem.c; restored only by a new page): a
 	 * guest that asks the clock or the kernel a million times is waiting on an answer, not stuck. Past the credit the stall test is the old one. */
@@ -1377,6 +1378,44 @@ static uint64_t old_mmap(struct kgenome_emu *e, int *stop_out)
 	e->gpr[a->nr] = nr;
 	return r;
 }
+uint64_t kgenome_emu_sys_chain(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint64_t a1, int *stop_out)
+{
+	int mine = (*stop_out = 0);
+	uint64_t r = sys_proc_mem(e, nr, a0, a1, stop_out, &mine);    /* the first answer that is `mine` is the call's */
+
+	if (!mine)
+		r = sys_runtime(e, nr, a0, a1, stop_out, &mine);
+	if (!mine)
+		r = sys_files(e, nr, a0, a1, &mine);
+	if (!mine)
+		r = sys_ident(e, nr, a0, a1, &mine);
+	if (!mine)
+		r = kgenome_emu_sys_net(e, nr, &mine);   /* before sys_io: a read or write on a socket is the socket's */
+	if (!mine)
+		r = kgenome_emu_sys_state(e, nr, &mine);
+	if (!mine)
+		r = sys_io(e, nr, a0, a1, stop_out, &mine);
+	if (mine)
+		return r;
+	/* KNOWN DEFECT EMU-UNKSYS-1 (2026-12-01, R) [sev L]: the list of distinct unknown system call numbers keeps KGENOME_EMU_UNKSYS (8) and a 9th
+	 * distinct number is dropped with no flag and no count (rule 4: a cap must not delete evidence; a hit cap is said). Trigger: a run that makes more
+	 * than 8 distinct unknown calls. Effect: kgenome_emu_unknown_syscalls answers 8 and cannot say more were made. Reproducer: tests/lib/genome/api_emu.c
+	 * t_unksys_cap. Fix: count what was dropped beside the list (one more field read by the same accessor) or grow the list by the run's budget. */
+	if (e->n_unksys < KGENOME_EMU_UNKSYS) {
+		uint32_t i;
+
+		for (i = 0; i < e->n_unksys; i++)
+			if (e->unksys[i] == (uint32_t)nr)
+				break;
+		if (i == e->n_unksys)
+			e->unksys[e->n_unksys++] = (uint32_t)nr;
+	}
+	/* KNOWN DEFECT EMU-FORK-HALF (2026-12-15, M) [sev M]: amd64 fork (57) and vfork (58) reach no answer and are ENOSYS, while i386 fork is getpid (1, the parent)
+	 * and a libc fork is 0 (the child, emu_lin_libc_model.c). Trigger: a static amd64 program that forks. Effect: it takes its "fork failed" path and exits.
+	 * Reproducer: a raw `mov eax,57; syscall` (14a33415... through libc did exactly this). Fix: answer 57/58 here with the child's half, i386 2 likewise. */
+	e->sys_refused++;
+	return (uint64_t)-38;                           /* ENOSYS */
+}
 
 static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 {
@@ -1393,8 +1432,8 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 	 * returns.
 	 */
 	uint64_t nr = abi->canon ? abi->canon(sysnr_raw(e)) : sysnr_raw(e);
-	uint64_t a0 = kgenome_emu_sys_arg(e, 0);
-	uint64_t a1 = kgenome_emu_sys_arg(e, 1);
+	uint64_t a0 = kgenome_emu_sys_reg(e, 0);   /* every answer is handed both: not a claim that the call takes them */
+	uint64_t a1 = kgenome_emu_sys_reg(e, 1);
 
 	/* The stub ids (a dynamic ELF's import stubs, emu_lin_libc.c; the Windows ones) first, against the RAW register and not `nr`:
 	 * kgenome_emu_sys_i386_nr maps i386 numbers onto amd64 ones and would turn one of these into something else entirely. See
@@ -1456,44 +1495,5 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 				return r;
 			}
 	}
-
-	*stop_out = 0;
-	{
-		int mine;
-		uint64_t r;
-
-		r = sys_proc_mem(e, nr, a0, a1, stop_out, &mine);
-		if (mine)
-			return r;
-		r = sys_runtime(e, nr, a0, a1, stop_out, &mine);
-		if (mine)
-			return r;
-		r = sys_files(e, nr, a0, a1, &mine);
-		if (mine)
-			return r;
-		r = sys_ident(e, nr, a0, a1, &mine);
-		if (mine)
-			return r;
-		r = kgenome_emu_sys_net(e, nr, &mine);     /* before sys_io: a read or write on a socket is the socket's */
-		if (mine)
-			return r;
-		r = sys_io(e, nr, a0, a1, stop_out, &mine);
-		if (mine)
-			return r;
-	}
-	/* KNOWN DEFECT EMU-UNKSYS-1 (2026-12-01, R) [sev L]: the list of distinct unknown system call numbers keeps KGENOME_EMU_UNKSYS (8) and a 9th
-	 * distinct number is dropped with no flag and no count (rule 4: a cap must not delete evidence; a hit cap is said). Trigger: a run that makes more
-	 * than 8 distinct unknown calls. Effect: kgenome_emu_unknown_syscalls answers 8 and cannot say more were made. Reproducer: tests/lib/genome/api_emu.c
-	 * t_unksys_cap. Fix: count what was dropped beside the list (one more field read by the same accessor) or grow the list by the run's budget. */
-	if (e->n_unksys < KGENOME_EMU_UNKSYS) {
-		uint32_t i;
-
-		for (i = 0; i < e->n_unksys; i++)
-			if (e->unksys[i] == (uint32_t)nr)
-				break;
-		if (i == e->n_unksys)
-			e->unksys[e->n_unksys++] = (uint32_t)nr;
-	}
-	e->sys_refused++;
-	return (uint64_t)-38;                           /* ENOSYS */
+	return kgenome_emu_sys_chain(e, nr, a0, a1, stop_out);
 }

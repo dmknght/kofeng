@@ -40,11 +40,12 @@ struct cn_ctx {
 	struct kgenome_diag_code_run_stats st;
 };
 
-static void cn_elf_gather(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, const char *name)
+static void cn_elf_gather(void *user, uint64_t slot, uint64_t nameoff, uint32_t type, uint32_t stt, const char *name)
 {
 	struct cn_ctx *c = user;
 
 	(void)name;
+	(void)stt;
 	kgenome_cell_plt_import(&c->plt, slot, type);
 	if (!nameoff || nameoff >= c->size || c->fail)
 		return;         /* an import with no name, or whose name is past the end of the object (a string table the file does not hold), has nothing to say */

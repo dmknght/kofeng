@@ -225,13 +225,16 @@ int oc_emu_v2_begin(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struc
 	uint32_t i, n = 0, cap;
 
 	oc_emu_v2_end(sc);
-	cap = ctx->format == KOF_FMT_PE ? kof_pe(ctx)->sec_count : kof_elf(ctx)->seg_count;
+	cap = !oc_emu_is_image(ctx) ? (ctx->vseg ? ctx->n_vseg : 1u)
+	      : ctx->format == KOF_FMT_PE ? kof_pe(ctx)->sec_count : kof_elf(ctx)->seg_count;
 	sc->emu.v2.layout = calloc((size_t)cap + 1u, sizeof *sc->emu.v2.layout);
 	if (!sc->emu.v2.layout) {
 		oc_scan_limit(sc);
 		return 0;
 	}
-	if (ctx->format == KOF_FMT_PE) {
+	if (!oc_emu_is_image(ctx)) {
+		n = oc_emu_raw_layout(ctx, kof_src_buf(sc->cur.src), sc->emu.v2.layout, cap);
+	} else if (ctx->format == KOF_FMT_PE) {
 		const struct kgenome_pe_info *pi = kof_pe(ctx);
 
 		for (i = 0; i < pi->sec_count && i < KGENOME_PE_MAX_SECTIONS; i++) {
@@ -1030,6 +1033,12 @@ uint32_t oc_emu_rebuild(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, s
 	int charged = 0;
 
 	if (cas == OC_EMU_CASE_NONE)
+		return 0;
+	/* KNOWN DEFECT EMU-RAW-CAPTURE (2026-12-15, R) [sev M]: a forced run of a raw object (no PE or ELF header) captures nothing at its done point.
+	 * Trigger: KOF_EMU_ONLY on shellcode or on a decoder's raw child. Effect: the decoded state is no child unless emu_dumps is on (the layer
+	 * snapshots are); the activities are kept. Reproducer: tests/unit/emu_routine_v2.c CR (kids=0 without dumps). Fix: build the raw parent's
+	 * capture from the raw layout (rb_collect with sc->emu.v2.layout and file offsets from ctx->vseg) as a DECLARED_RAW child at its guest addresses. */
+	if (!oc_emu_is_image(ctx))
 		return 0;
 	memset(&r, 0, sizeof r);
 	rb_alloc_image_runs(sc, e, &r, rb_scan_image, NULL);   /* the scan point, before any child is made from them */

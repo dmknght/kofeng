@@ -8,6 +8,9 @@
 #include "emu_sys_proc_private.h"
 
 /* What a process of this machine's own pid (getpid answers 1), with no parent and no tracer, reads. */
+/* KNOWN DEFECT EMU-PROC-UID (2026-12-16, R) [sev L]: Uid and Gid here are 0 while getuid/geteuid/getgid answer 1000 (emu_sys.c sys_ident).
+ * Trigger: a guest that reads /proc/self/status and also calls getuid. Effect: it sees root in one and an ordinary user in the other.
+ * Reproducer: open("/proc/self/status") then getuid() in one raw run. Fix: write 1000 in the Uid and Gid lines. */
 static const char proc_status[] =
 	"Name:\tkofeng\nUmask:\t0022\nState:\tR (running)\nTgid:\t1\nNgid:\t0\nPid:\t1\nPPid:\t0\nTracerPid:\t0\n"
 	"Uid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nFDSize:\t64\nThreads:\t1\n";

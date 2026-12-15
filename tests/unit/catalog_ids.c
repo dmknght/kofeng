@@ -10,6 +10,15 @@
  *             value, and a value outside it is left alone
  *   NAMES     kof_catnames_load over catalog directories names every id the oracle computes (family, variant "Family.A", tag), spells an id
  *             it does not hold as hex, and an engine's table is per engine (it does not know a name that is only in another's directory)
+ *   LIMITS    three defects of an audit (2026-12-15), red first:
+ *             CAT-REFUSED-COUNT  with 257 files and no room for one row, the files over the limit were counted twice (258 refused):
+ *                                every leftover budget from 0 to 16 KiB says at most 257, for the family and the tag loader
+ *             CAT-SELECT-ORDER   the 256 files read of 257 were the first 256 readdir gave, not the first by name: readdir is wrapped
+ *                                and serves the directory forward and reversed, and both loads hold the same, lexically first, names
+ *             CAT-TRIM-CHARGE    a shrinking realloc that fails keeps the bound-sized block and the charge was of the row count: the
+ *                                realloc of the table is refused and the charge must cover the blocks kept
+ *             Why missed: (b) no test ran a catalog past KOF_CATSTORE_FILES_MAX with a tight budget, in another readdir order, or
+ *             with the shrink refused.
  * Why the old tests missed it: (c) ids were random and stored, so a test could only compare an id with itself after a round trip.
  * Files live under build/kof_catalog_ids_XXXXXX and are removed at the end.
  */
@@ -22,7 +31,9 @@
 #include <unistd.h>
 
 #include <kofmod/kofsig.h>
+#include "../../libkofeng/kofcore/kofbudget.h"
 #include "../../libkofeng/verdictor/catnames.h"
+#include "../../libkofeng/verdictor/catstore.h"
 #include "../../libkofeng/verdictor/famcat.h"
 #include "../../libkofeng/verdictor/tagcat.h"
 #include "catid_oracle.h"
@@ -32,6 +43,70 @@ static int fails;
 #define CK(c) do { if (!(c)) { printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
 static char dir[128];
+
+/* Wrapped (mk/tests.mk UNIT_LIBS_catalog_ids): readdir can serve a directory reversed; while `cat_armed`, every calloc is
+ * remembered and a realloc of a remembered block is refused (the shrink of a catalog table). */
+struct dirent *__real_readdir(DIR *d);
+struct dirent *__wrap_readdir(DIR *d);
+void *__real_calloc(size_t n, size_t each);
+void *__wrap_calloc(size_t n, size_t each);
+void *__real_realloc(void *p, size_t n);
+void *__wrap_realloc(void *p, size_t n);
+
+static int rd_reverse;
+static DIR *rd_dir;
+static struct dirent rd_ent[600];
+static unsigned rd_n, rd_at;
+
+struct dirent *__wrap_readdir(DIR *d)
+{
+	struct dirent *e;
+
+	if (!rd_reverse)
+		return __real_readdir(d);
+	if (d != rd_dir) {
+		rd_dir = d;
+		rd_n = rd_at = 0;
+		while (rd_n < 600u && (e = __real_readdir(d)) != NULL)
+			rd_ent[rd_n++] = *e;
+		if (rd_reverse == 2 && rd_n % 7919u == 0u)
+			rd_n--;
+	}
+	if (rd_at >= rd_n)
+		return NULL;
+	if (rd_reverse == 2)                    /* scrambled: a stride coprime with the count */
+		return &rd_ent[(rd_at++ * 7919u) % rd_n];
+	return &rd_ent[rd_n - 1u - rd_at++];
+}
+
+static int cat_armed;
+static struct { void *p; size_t size; } cal[64];
+static unsigned n_cal;
+static size_t refused_bytes;
+
+void *__wrap_calloc(size_t n, size_t each)
+{
+	void *p = __real_calloc(n, each);
+
+	if (cat_armed && p && n_cal < 64u) {
+		cal[n_cal].p = p;
+		cal[n_cal++].size = n * each;
+	}
+	return p;
+}
+
+void *__wrap_realloc(void *p, size_t n)
+{
+	unsigned i;
+
+	if (cat_armed)
+		for (i = 0; i < n_cal; i++)
+			if (cal[i].p == p && p) {
+				refused_bytes += cal[i].size;
+				return NULL;
+			}
+	return __real_realloc(p, n);
+}
 
 /* NULL-safe: a wrong answer must be a FAIL line, not a crash */
 static int streq(const char *a, const char *b)
@@ -266,6 +341,135 @@ static void names(void)
 	}
 }
 
+static int take_all(void *user, const char *text, size_t len, uint32_t *ignored, const char **why)
+{
+	(void)user; (void)text; (void)len; (void)why;
+	*ignored = 0;
+	return 1;
+}
+
+static void limits(void)
+{
+	char many[300], manys[300], sparse[300];
+	unsigned i;
+
+	for (i = 1; i <= 257u; i++) {
+		char fn[32], body[200];
+
+		snprintf(fn, sizeof fn, "%u.c", i);
+		snprintf(body, sizeof body, "KOF_MALWARE_FAMILY_NAME(\"F%u\");\nKOF_MALWARE_VARIANT(\"A\", KOF_MALTYPE_BOTNET);\n", i);
+		put("many", fn, body);
+		snprintf(body, sizeof body, "KOF_TAG_NAME(\"t%u\");\nKOF_TAG_ACTS(KOF_DISEASE_ACT_SCAN);\n", i);
+		put("manys", fn, body);
+	}
+	snprintf(many, sizeof many, "%s/many", dir);
+	snprintf(manys, sizeof manys, "%s/manys", dir);
+
+	/* CAT-REFUSED-COUNT: whatever is left of the budget, no more files are refused than there are */
+	{
+		uint64_t left;
+		unsigned bad_f = 0, bad_t = 0, tight = 0;
+
+		for (left = 0; left <= 16384u; left += 16u) {
+			struct kof_budget b;
+			struct kof_catnames_info info;
+			kof_catnames *n;
+
+			kof_budget_init(&b, 1u << 20);
+			atomic_store(&b.used, (uint64_t)(1u << 20) - left);
+			n = kof_catnames_load(many, NULL, &b, &info);
+			if (n) {
+				tight += (info.flags & KOF_CATNAMES_OVER_BUDGET) && info.families == 0;
+				bad_f += info.files_refused > 257u;
+			}
+			kof_catnames_free(n, &b);
+			kof_budget_init(&b, 1u << 20);
+			atomic_store(&b.used, (uint64_t)(1u << 20) - left);
+			n = kof_catnames_load(NULL, manys, &b, &info);
+			if (n)
+				bad_t += info.files_refused > 257u;
+			kof_catnames_free(n, &b);
+		}
+		CK(tight > 0u);                 /* the zero-room path ran */
+		CK(bad_f == 0u && bad_t == 0u);
+	}
+
+	/* CAT-SELECT-ORDER: forward and reversed readdir hold the same 256 names, the first by name */
+	{
+		static struct kof_catstore st[2];
+		static char want[257][16];
+		struct kof_catstore_in in = { NULL, take_all, "pathogens", "--pathogens" };
+		unsigned r, k;
+
+		for (i = 0; i < 257u; i++)
+			snprintf(want[i], sizeof want[i], "%u.c", i + 1u);
+		qsort(want, 257, sizeof want[0], (int (*)(const void *, const void *))strcmp);
+		for (r = 0; r < 2u; r++) {
+			rd_reverse = (int)r;
+			rd_dir = NULL;
+			CK(kof_catstore_load(&st[r], many, &in) == KOF_CATSTORE_IO_OK);
+			rd_reverse = 0;
+			CK(st[r].n_file == 256u);
+			for (k = 0; k < st[r].n_file && k < 256u; k++)
+				CK(!strcmp(st[r].file[k], want[k]));
+			CK(strstr(st[r].note, "1 files over the limit") != NULL);
+		}
+	}
+	/* ... and 400 files read in a scrambled order: 144 displaced through the heap, the first 256 by name are held */
+	{
+		static struct kof_catstore st;
+		static char want[400][16];
+		struct kof_catstore_in in = { NULL, take_all, "pathogens", "--pathogens" };
+		char wide[300];
+		unsigned k;
+
+		for (i = 0; i < 400u; i++) {
+			snprintf(want[i], sizeof want[i], "w%u.c", i * 37u % 1000u);
+			put("wide", want[i], "/* empty */\n");
+		}
+		qsort(want, 400, sizeof want[0], (int (*)(const void *, const void *))strcmp);
+		snprintf(wide, sizeof wide, "%s/wide", dir);
+		rd_reverse = 2;
+		rd_dir = NULL;
+		CK(kof_catstore_load(&st, wide, &in) == KOF_CATSTORE_IO_OK);
+		rd_reverse = 0;
+		CK(st.n_file == 256u && strstr(st.note, "144 files over the limit") != NULL);
+		for (k = 0; k < st.n_file && k < 256u; k++)
+			CK(!strcmp(st.file[k], want[k]));
+	}
+
+	/* CAT-TRIM-CHARGE: a sparse catalog (comments are bytes that hold no row) whose shrink is refused is charged for what it keeps */
+	{
+		static char body[8192];
+		struct kof_budget b;
+		struct kof_catnames_info info;
+		kof_catnames *n;
+		size_t at;
+
+		at = (size_t)snprintf(body, sizeof body, "KOF_MALWARE_FAMILY_NAME(\"Sparse\");\nKOF_MALWARE_VARIANT(\"A\", KOF_MALTYPE_BOTNET);\n");
+		while (at + 80u < sizeof body)
+			at += (size_t)snprintf(body + at, sizeof body - at, "/* a comment line that holds no variant at all, only bytes */\n");
+		put("sparse", "s.c", body);
+		snprintf(sparse, sizeof sparse, "%s/sparse", dir);
+		kof_budget_init(&b, 0);
+		n_cal = 0;
+		refused_bytes = 0;
+		cat_armed = 1;
+		n = kof_catnames_load(sparse, NULL, &b, &info);
+		cat_armed = 0;
+		CK(n && info.families == 1u && info.variants == 1u);
+		CK(refused_bytes > 1000u);      /* the shrink was asked for and refused */
+		CK(n && info.bytes >= refused_bytes);
+		CK(atomic_load(&b.used) == info.bytes);
+		kof_catnames_free(n, &b);
+		CK(atomic_load(&b.used) == 0u);
+		/* the same load with the shrink allowed is charged for the rows it kept, less than the bound it was refused */
+		n = kof_catnames_load(sparse, NULL, &b, &info);
+		CK(n && info.bytes < refused_bytes);
+		kof_catnames_free(n, &b);
+	}
+}
+
 int main(void)
 {
 	char tmpl[] = "build/kof_catalog_ids_XXXXXX";
@@ -280,6 +484,7 @@ int main(void)
 	edges();
 	reserved();
 	names();
+	limits();
 	rmtree();
 	printf("catalog_ids: %d failure(s)\n", fails);
 	return fails != 0;

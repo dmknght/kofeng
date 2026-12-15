@@ -244,6 +244,10 @@ uint64_t kgenome_emu_win_proc_do(struct kgenome_emu *e, const char *name, int *s
 #define KGENOME_EMU_WIN_DNS_MAX  256u   /* names a run resolves; the next is "host not found" (said by the call's string) */
 #define KGENOME_EMU_WIN_DNS_NAME 256u   /* bytes of a name, the NUL included (a DNS name is at most 253) */
 uint64_t kgenome_emu_win_net_do(struct kgenome_emu *e, const char *name, int *mine);
+/* The same answers for any caller (a Linux import too: emu_lin_libc_model.c): the name, its first four arguments read by the
+ * caller's convention, and whether glibc's layouts and errors apply (lin 1) or ws2_32's (0). */
+struct kgenome_emu_net_req { const char *name; uint64_t a[4]; uint8_t lin; };
+uint64_t kgenome_emu_net_do(struct kgenome_emu *e, const struct kgenome_emu_net_req *q, int *mine);
 const char *kgenome_emu_win_dns_name(const struct kgenome_emu *e, const uint8_t a[4]);
 
 #endif /* KGENOME_EMU_WIN_PRIVATE_H */

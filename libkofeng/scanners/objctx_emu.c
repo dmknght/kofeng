@@ -398,19 +398,93 @@ int oc_rebuild_write_exact(const struct kof_obj_ctx *ctx, const uint8_t *p, uint
 }
 
 
+/* A PE or an ELF the parser described: run as the image it is. Anything else is run as raw bytes. */
+int oc_emu_is_image(const struct kof_obj_ctx *ctx)
+{
+	return (ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE) && ctx->file_header;
+}
+
+unsigned oc_emu_os_of(const struct kof_obj_ctx *ctx)
+{
+	const struct kof_scanner *sc = kof_scan_of(ctx);
+	const struct kof_src_desc *d = sc ? kof_src_desc_of(sc->cur.src) : NULL;
+
+	if (ctx->format == KOF_FMT_PE)
+		return KGENOME_EMU_UNP_OS_WINDOWS;
+	if (ctx->format == KOF_FMT_ELF)
+		return KGENOME_EMU_UNP_OS_LINUX;
+	return d && d->fmt == KOF_FMT_DECLARED_RAW ? d->os : KGENOME_EMU_UNP_OS_UNKNOWN;
+}
+
+/* The width a raw object is run at: its declared architecture, when it is one the interpreter decodes (x86, x86-64); 0 otherwise. */
+static unsigned emu_raw_bits(const struct kof_obj_ctx *ctx)
+{
+	return ctx->arch == KGENOME_ARCH_X86_64 ? 64u : ctx->arch == KGENOME_ARCH_X86 ? 32u : 0u;
+}
+
+/* The raw run's request: the object's bytes, its system, its table of guest addresses (ctx->vseg, RAWDUMP-BASE) and its entry. */
+static void emu_raw_req(const struct kof_obj_ctx *ctx, kof_buf b, unsigned bits, struct kgenome_emu_unp_raw_req *rq)
+{
+	memset(rq, 0, sizeof *rq);
+	rq->file = b.p;
+	rq->n = b.n;
+	rq->bits = bits;
+	rq->os = (enum kgenome_emu_unp_os)oc_emu_os_of(ctx);       /* the producer's, carried on the raw descriptor */
+	rq->seg = ctx->vseg;
+	rq->n_seg = ctx->vseg ? ctx->n_vseg : 0u;
+	rq->entry_off = ctx->entry_off == KOF_NA || ctx->entry_off >= b.n ? KGENOME_NA : ctx->entry_off;
+}
+
+/* The layout of a raw object for a forced run's events (oc_emu_v2_begin): each run of its table, or the whole object, relative to the
+ * address the raw run reports as its base (kgenome_emu_unp_raw_base). */
+uint32_t oc_emu_raw_layout(const struct kof_obj_ctx *ctx, kof_buf b, struct kgenome_emu_rng *out, uint32_t cap)
+{
+	struct kgenome_emu_unp_raw_req rq;
+	uint64_t base;
+	uint32_t i, n = 0;
+
+	emu_raw_req(ctx, b, emu_raw_bits(ctx), &rq);
+	base = kgenome_emu_unp_raw_base(&rq);
+	if (!rq.n_seg) {
+		if (cap) {
+			out[0].lo = 0;
+			out[0].hi = b.n;
+			n = 1;
+		}
+		return n;
+	}
+	for (i = 0; i < rq.n_seg && n < cap; i++) {
+		out[n].lo = rq.seg[i].va - base;
+		out[n].hi = out[n].lo + rq.seg[i].len;
+		n++;
+	}
+	return n;
+}
+
 uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 {
 	struct kof_scanner *sc = kof_scan_of(ctx);
 	struct kgenome_emu_unp_report rep;
 	struct kgenome_emu *e;
 	kof_buf b;
-	int is_pe, layers;
+	int is_pe, layers, img;
+	unsigned raw_bits;
 	struct kgenome_emu_events ev;
 	unsigned refused = KGENOME_EMU_UNP_RAN;
 	uint64_t kept_insn = 0;
 
-	if (!sc || !sc->cur.src || !ctx->file_header)
+	if (!sc || !sc->cur.src)
 		return 0;
+	/* Memory an emulated run already executed (its layer dumps, its end state, KOF_XF_EMULATED): running it again is the
+	 * same activities twice, and a dump of that run would be dumped and run again (tests/unit/emu_routine_v2.c CR). */
+	if (kof_src_xf_of(sc->cur.src, NULL) & KOF_XF_EMULATED)
+		return 0;
+	img = oc_emu_is_image(ctx);
+	raw_bits = img ? 0u : emu_raw_bits(ctx);
+	if (!img && !raw_bits) {
+		KOF_TRACE("[emu] not run: arch %u is not one the interpreter decodes\n", (unsigned)ctx->arch);
+		return 0;
+	}
 	/*
 	 * A RUN A PERSON FORCED (KOF_EMU_ONLY, the viewer's "unpack with the emulator") is routine v2: the run reports
 	 * events and the engine's one dispatch decides the case and the done point (oc_emu_event, objctx_emu_dispatch.c);
@@ -424,22 +498,37 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	if (layers && !oc_emu_v2_begin(ctx, sc, &ev))
 		layers = 0;             /* the layout could not be had (refused and said): an ordinary run */
 	/*
-	 * TWO FORMATS NOW, and the PE half arrived long after the ELF one.
-	 *
-	 * This read `ctx->format != KOF_FMT_ELF`, which was right when the
-	 * bridge could only build an ELF process image. emu_unpack.h carries
-	 * the argument for running a PE with no Windows API behind it; what
-	 * matters here is that the two are the same shape from this side - a
-	 * gate, a run, and a set of written pages to harvest - so the only
-	 * thing that forks is which pair is called.
+	 * THE PE-OR-ELF GATE IS GONE (owner, 2026-12-15): removed so that the activities of what is not a PE or an ELF -
+	 * shellcode, a payload a decoder module took out (a raw child), a remote-loaded stage - are had. Such an object is
+	 * run as raw bytes at its guest addresses (kgenome_emu_unp_build_raw); what is left is the interpreter's own
+	 * instruction set (emu_raw_bits). The detailed logic comes later: the producer's system is not carried to the child
+	 * (the raw process is both systems'), and a forced run's end state is not rebuilt into a child (oc_emu_rebuild).
 	 */
-	if (ctx->format != KOF_FMT_ELF && ctx->format != KOF_FMT_PE)
-		return 0;
 	if (!oc_can_produce(sc))
 		return 0;
-	is_pe = ctx->format == KOF_FMT_PE;
+	is_pe = img && ctx->format == KOF_FMT_PE;
 	b = kof_src_buf(sc->cur.src);
-	if (is_pe) {
+	if (!img) {
+		const uint64_t grant = emu_grant(sc, emu_insn(b.n), 1);
+		struct kgenome_emu_unp_raw_req rq;
+		struct kgenome_budget kb;
+
+		if (!grant) {
+			oc_emu_denied(sc);
+			return 0;
+		}
+		kb = emu_budget(sc, b.n, grant);
+		emu_raw_req(ctx, b, raw_bits, &rq);
+		rq.bud = &kb;
+		rq.rep = &rep;
+		KOF_TRACE("[emu] start raw bits=%u base=%#llx\n", raw_bits, (unsigned long long)kgenome_emu_unp_raw_base(&rq));
+		e = kgenome_emu_unp_build_raw(&rq);
+		if (layers && e) {
+			ev.base = rep.base;
+			kgenome_emu_set_events(e, &ev);
+		}
+		e = kgenome_emu_unp_go(e, &rep);
+	} else if (is_pe) {
 		const struct kgenome_pe_info *info = kof_pe(ctx);
 
 		const struct kgenome_obj *gobj;
@@ -736,8 +825,7 @@ uint32_t oc_emu_run(const struct kof_obj_ctx *ctx, uint32_t vouch)
 	}
 	/* The tree's instruction allowance (see emu_grant): an ELF or PE that would be run
 	 * and cannot be is refused here, before the ask is counted as a run. */
-	if ((ctx->format == KOF_FMT_ELF || ctx->format == KOF_FMT_PE) && sc->cur.src &&
-	    !emu_grant(sc, emu_insn(kof_src_buf(sc->cur.src).n), 0)) {
+	if (sc->cur.src && !emu_grant(sc, emu_insn(kof_src_buf(sc->cur.src).n), 0)) {
 		oc_emu_denied(sc);
 		return 0;
 	}

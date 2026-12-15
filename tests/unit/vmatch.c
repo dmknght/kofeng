@@ -129,6 +129,26 @@ static void oracle(void)
 						nxo += (uint32_t)x[u];
 					CK(rs.n_x == nxo && rs.n_xk[0] + rs.n_xk[1] + rs.n_xk[2] == nxo);
 				}
+				/* VMATCH-COUNT-PASSES: the same request asking for counts only, and with a cap that cuts the list, scores the
+				 * same; the cut list is the prefix of the whole one and nothing is written past the cap */
+				{
+					static struct kof_vmatch_elem full[3 * NU], cut[3 * NU + 1];
+					struct kof_vmatch_score s0 = sc[0];
+					struct kof_vmatch_res r2;
+					uint32_t cap2 = rs.n_elems / 2u;
+
+					memcpy(full, out, sizeof full);
+					rq.elems = NULL; rq.elems_cap = 0;
+					kof_vmatch(&rq, &r2);
+					CK(r2.status == (rs.n_elems ? KOF_VMATCH_TRUNCATED : KOF_VMATCH_OK) && r2.n_elems == rs.n_elems &&
+					   !memcmp(&sc[0], &s0, sizeof s0));
+					memset(cut, 0xA5, sizeof cut);
+					rq.elems = cut; rq.elems_cap = cap2;
+					kof_vmatch(&rq, &r2);
+					CK(r2.n_elems == rs.n_elems && !memcmp(&sc[0], &s0, sizeof s0) && !memcmp(cut, full, cap2 * sizeof cut[0]));
+					for (u = cap2 * (uint32_t)sizeof cut[0]; u < (uint32_t)sizeof cut; u++)
+						CK(((const unsigned char *)cut)[u] == 0xA5);
+				}
 			}
 		}
 	}

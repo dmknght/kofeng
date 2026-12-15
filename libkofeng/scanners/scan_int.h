@@ -76,7 +76,7 @@ struct walk {
 	int      out_of_memory;
 	uint64_t objects;
 	/* Of `objects`, the ones whose name could not be allocated: counted, scanned, and
-	 * never handed to the callback - see walk_result. */
+	 * never handed to the callback - see sx_walk_result. */
 	uint64_t undelivered;
 	/* Unreadable names the PRODUCER of a parallel walk met. It may not write a
 	 * worker's scanner while that worker is scanning with it, so it counts here
@@ -111,6 +111,8 @@ struct walk {
 /* ---- the walk (scan_walk.c, for now scan.c) ------------------------------- */
 int  sx_push_dir(struct walk *w, const char *path, size_t len, uint32_t depth);
 void sx_read_dir(struct walk *w, const char *dir, uint32_t depth);
+/* What a walk answers from its count and whether memory ran out in it. */
+int  sx_walk_result(struct walk *w, int none);
 void sx_scan_file(struct walk *w, const char *path);
 
 /* Whether the object in hand opened into something - a container's member, an

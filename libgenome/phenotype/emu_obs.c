@@ -24,6 +24,7 @@
 #include "emu_win_private.h"
 #include "emu_lin_private.h"
 #include <celllysis/nucleo.h>
+#include <phenotype/diag_vocab.h>     /* KGENOME_DIAG_ROLE_BUFFER: the memory a call fills */
 
 void kgenome_emu_set_observer(struct kgenome_emu *e, const struct kgenome_emu_observer *o)
 {
@@ -531,16 +532,46 @@ static unsigned obs_text_at(struct kgenome_emu *e, uint64_t va, char out[OBS_TEX
 	return 0;
 }
 
-/* The first argument that reads as a string, said with the call (KGENOME_EMU_OBS_C_*, emu_obs.h). Limit: a Linux call's arity
- * is not known (the syscall tables carry names only, and nucleo's shapes name few PATH arguments: open has none), so a stale
- * register that still points at an earlier string is read too (measured: fork, setsid, close after a prctl on Mirai 7f06c47b).
- * Next: an arity, or the string role, per syscall name in nucleo's ELF table; then only those arguments are read. */
+/*
+ * WHICH ARGUMENTS ARE THE CALL'S (arg_known, emu_obs.h). A modelled import or API has its count: all of them. A Linux system
+ * call's count is not known here (the syscall tables carry names only), and the registers past it hold whatever they held, so
+ * only the positions nucleo's shape of the call gives a role are known (read: the descriptor 0 and the buffer 1); a report
+ * writes the rest as "..." (owner, 2026-12-15: write what is known, in its place). Next: the arity per syscall in the
+ * generated syscall table, which would make every position known.
+ */
+static uint8_t obs_arg_known(const struct kgenome_emu_obs_ev *ev)
+{
+	uint8_t m = 0;
+	unsigned k, o;
+
+	if (ev->arg_count_known)
+		return (uint8_t)((1u << ev->n_arg) - 1u);
+	for (k = 0; k < ev->n_arg && k < KGENOME_EMU_OBS_ARGS; k++)
+		if (kgenome_nucleo_call_role(ev->cap, ev->row, k))
+			m = (uint8_t)(m | 1u << k);
+	if (ev->row) {
+		for (k = 0; k < 2u; k++)
+			if ((o = kgenome_nucleo_row_out(ev->row, k)) < ev->n_arg)
+				m = (uint8_t)(m | 1u << o);
+		if ((o = kgenome_nucleo_row_release(ev->row)) < ev->n_arg)
+			m = (uint8_t)(m | 1u << o);
+		if ((o = kgenome_nucleo_entry_arg(ev->row, NULL)) < ev->n_arg)
+			m = (uint8_t)(m | 1u << o);
+	}
+	return m;
+}
+
+/* The first argument register that reads as a string, said with the call (KGENOME_EMU_OBS_C_*, emu_obs.h): ENTER's guess,
+ * which LEAVE keeps only at a known argument whose bytes the call did not write (obs_call_out; before it, a stale register
+ * gave fork, setsid and close a prctl's name on Mirai 7f06c47b). Never nucleo's BUFFER: that is the memory the call fills
+ * (read, recv), and what it holds before the call is whatever was there. */
 static void obs_call_text(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char txt[OBS_TEXT_CAP])
 {
 	unsigned k;
 
 	for (k = 0; k < ev->n_arg && k < KGENOME_EMU_OBS_ARGS; k++)
-		if (obs_text_at(e, ev->arg[k], txt, &ev->flags)) {
+		if (kgenome_nucleo_call_role(ev->cap, ev->row, k) != KGENOME_DIAG_ROLE_BUFFER &&
+		    obs_text_at(e, ev->arg[k], txt, &ev->flags)) {
 			ev->text = txt;
 			ev->code = k;
 			return;
@@ -666,6 +697,10 @@ static void obs_call_net(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, c
 		return;
 	}
 	ev->net_port = (uint16_t)(b[2] << 8 | b[3]);
+	if (!(lin && ev->bits == 32 && ev->id == 102u)) {    /* the address is the argument itself: the peer is written in its place */
+		ev->net_arg = (uint8_t)(slot + 1u);
+		ev->arg_known = (uint8_t)(ev->arg_known | 1u << slot);
+	}
 	if (slot == 4u && ev->net_port == 53u && !callee) {
 		uint64_t buf = ev->arg[1], len = ev->arg[2];
 
@@ -698,7 +733,7 @@ static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 		ev->abi = KGENOME_EMU_OBS_ABI_LIBC;
 		ev->id = wid;
 		ev->name = kgenome_emu_lin_name(e, wid);
-		ev->model = argc == KGENOME_EMU_LIN_ARGC_UNKNOWN ? KGENOME_EMU_OBS_UNMODELLED : KGENOME_EMU_OBS_MODELLED;
+		ev->model = kgenome_emu_lin_modelled(e, wid) ? KGENOME_EMU_OBS_MODELLED : KGENOME_EMU_OBS_UNMODELLED;
 		ev->arg_count_known = argc != KGENOME_EMU_LIN_ARGC_UNKNOWN;
 		ev->n_arg = (uint8_t)(argc == KGENOME_EMU_LIN_ARGC_UNKNOWN ? KGENOME_EMU_OBS_ARGS
 				      : argc < KGENOME_EMU_OBS_ARGS ? argc : KGENOME_EMU_OBS_ARGS);
@@ -756,11 +791,12 @@ static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 		 * them are arguments is not known here (open(2) takes 3; the rest are whatever the registers held). */
 		ev->arg_count_known = 0;
 		for (k = 0; k < KGENOME_EMU_OBS_ARGS; k++)
-			ev->arg[k] = kgenome_emu_sys_arg(e, k);
+			ev->arg[k] = kgenome_emu_sys_reg(e, k);
 		ev->pc = e->rip;
 		ev->model = KGENOME_EMU_OBS_MODELLED;   /* until LEAVE says it was refused */
 		ev->cap = kgenome_nucleo_cap_of_syscall(e->bits == 64 ? 64u : 32u, ev->id, ev->arg, &ev->cap_flags);
 	}
+	ev->arg_known = obs_arg_known(ev);
 	if (!(ev->flags & KGENOME_EMU_OBS_C_CALLEE))
 		obs_call_text(e, ev, txt);
 	obs_call_net(e, ev, txt);
@@ -802,9 +838,73 @@ static uint32_t obs_outcome(const struct kgenome_emu_obs_ev *ev)
 	}
 }
 
+/*
+ * THE ARGUMENTS AFTER THE CALL, from what the call's answer TOUCHED (`a`: the span of every byte it read and of every byte it
+ * wrote, kgenome_emu_obs_call_read/_wrote). A register whose value is an address the answer read or wrote is one of the call's
+ * arguments: it joins arg_known (open's path: nucleo's shape of open names none). The string ENTER saw is kept only at such a
+ * known position, and only as input when the answer did not write those bytes (owner, 2026-12-15: read(...) = 0x400
+ * slot[1]="vertical-tab" was the old contents of the buffer the call was about to fill; a stale register that still points at
+ * an earlier string is no argument either). Bytes the answer wrote at a known argument are said as what the call put there
+ * (C_OUT: read's buffer, readlink's), or not at all when they are no string. Limit: each span is one range over all the
+ * call's reads (or writes), so an untouched string between two touched ones is taken as touched.
+ */
+struct obs_after {
+	char *txt;                              /* [OBS_TEXT_CAP], the ENTER's text buffer */
+	uint64_t rlo, rhi, wlo, whi;            /* what the answer read and wrote; lo >= hi: nothing */
+	uint32_t used;                          /* 1 + the highest argument the answer read (kgenome_emu_sys_arg), 0 none */
+};
+
+static int obs_in(uint64_t lo, uint64_t hi, uint64_t va, uint64_t n)
+{
+	return lo < hi && va < hi && (va + n < va || lo < va + n);
+}
+
+static void obs_call_out(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, const struct obs_after *a)
+{
+	const unsigned na = ev->n_arg < KGENOME_EMU_OBS_ARGS ? ev->n_arg : KGENOME_EMU_OBS_ARGS;
+	char now[OBS_TEXT_CAP];
+	uint32_t f = 0;
+	unsigned n, k;
+
+	if (!ev->arg_count_known) {
+		for (k = 0; k < na; k++) {
+			if (k < a->used)                /* the answer took argument used-1: it and every one before it are the call's */
+				ev->arg_known = (uint8_t)(ev->arg_known | 1u << k);
+			else if (ev->arg[k] >= KGENOME_EMU_PAGE &&
+				 (obs_in(a->rlo, a->rhi, ev->arg[k], 1) || obs_in(a->wlo, a->whi, ev->arg[k], 1)))
+				ev->arg_known = (uint8_t)(ev->arg_known | 1u << k);
+		}
+	}
+	if (ev->text == a->txt && !(ev->flags & (KGENOME_EMU_OBS_C_RESOLVED | KGENOME_EMU_OBS_C_DNS_QUERY | KGENOME_EMU_OBS_C_CALLEE))) {
+		const uint64_t len = ((uint64_t)strlen(a->txt) + 1u) << ((ev->flags & KGENOME_EMU_OBS_C_WIDE) ? 1 : 0);
+
+		if (!(ev->arg_known >> ev->code & 1u)) {
+			ev->text = NULL;                /* a register past the arguments, pointing at an earlier string */
+			ev->code = 0;
+			ev->flags &= ~(KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE);
+		} else if (!obs_in(a->wlo, a->whi, ev->arg[ev->code], len)) {
+			return;                         /* the call's input */
+		} else {
+			ev->text = NULL;                /* the call wrote it: said below as its output */
+			ev->code = 0;
+			ev->flags &= ~(KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE);
+		}
+	}
+	if (ev->text)
+		return;
+	for (k = 0; k < na; k++)
+		if ((ev->arg_known >> k & 1u) && obs_in(a->wlo, a->whi, ev->arg[k], 1) && (n = obs_text_at(e, ev->arg[k], now, &f))) {
+			memcpy(a->txt, now, (size_t)n + 1u);
+			ev->text = a->txt;
+			ev->code = k;
+			ev->flags |= (f & KGENOME_EMU_OBS_C_WIDE) | KGENOME_EMU_OBS_C_OUT;
+			return;
+		}
+}
+
 /* LEAVE of the call ENTER opened: the answer, the stop it caused, and the model as the dispatch found it (`unmodelled`
  * moved: a listed name with no model; `refused` moved: a Linux number nothing answers). */
-static void obs_call_leave(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, uint64_t ret, int stop,
+static void obs_call_leave(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, const struct obs_after *a, uint64_t ret, int stop,
 			   int unmodelled, int refused)
 {
 	ev->phase = KGENOME_EMU_OBS_LEAVE;
@@ -813,9 +913,10 @@ static void obs_call_leave(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 	ev->stop = stop ? (uint32_t)(stop - 1) : 0u;
 	if (ev->abi == KGENOME_EMU_OBS_ABI_WINEXPORT)
 		ev->model = unmodelled ? KGENOME_EMU_OBS_STUB : KGENOME_EMU_OBS_PARTIAL;
-	else if (ev->abi == KGENOME_EMU_OBS_ABI_LINUX && refused)
-		ev->model = KGENOME_EMU_OBS_UNMODELLED;
+	else if ((ev->abi == KGENOME_EMU_OBS_ABI_LINUX && refused) || (ev->abi == KGENOME_EMU_OBS_ABI_LIBC && unmodelled))
+		ev->model = KGENOME_EMU_OBS_UNMODELLED;         /* a libc model whose system call has no answer here says so */
 	ev->outcome = obs_outcome(ev);
+	obs_call_out(e, ev, a);
 	obs_emit(e, ev);
 }
 
@@ -827,13 +928,36 @@ uint64_t kgenome_emu_obs_syscall(struct kgenome_emu *e, int *stop_out, uint64_t 
 	uint64_t ret;
 
 	const struct kgenome_emu_obs_ev *outer = e->ob.active;
+	/* an outer call's spans: what this one touches, the outer's answer touched too */
+	const uint64_t r0 = e->ob.cr_lo, r1 = e->ob.cr_hi, w0 = e->ob.cw_lo, w1 = e->ob.cw_hi;
+	const uint32_t u0 = e->ob.sys_used;
+	struct obs_after a;
 
 	obs_call_enter(e, &ev, txt);
 	e->ob.active = &ev;
+	e->ob.cr_lo = e->ob.cr_hi = e->ob.cw_lo = e->ob.cw_hi = 0;
+	e->ob.sys_used = 0;
 	ret = answer(e, stop_out);
 	store_flush(e);  /* attribute pending writes to the call that produced them */
 	e->ob.active = outer;
-	obs_call_leave(e, &ev, ret, *stop_out, e->unmodelled != um0, e->sys_refused != rf0);
+	a.txt = txt;
+	a.rlo = e->ob.cr_lo;
+	a.rhi = e->ob.cr_hi;
+	a.wlo = e->ob.cw_lo;
+	a.whi = e->ob.cw_hi;
+	a.used = ev.abi == KGENOME_EMU_OBS_ABI_LINUX ? e->ob.sys_used : 0u;   /* a stub's own registers are not the import's arguments */
+	e->ob.sys_used = u0;
+	e->ob.cr_lo = r0;
+	e->ob.cr_hi = r1;
+	e->ob.cw_lo = w0;
+	e->ob.cw_hi = w1;
+	if (outer) {
+		if (a.rlo < a.rhi)
+			kgenome_emu_obs_call_read(e, a.rlo, a.rhi - a.rlo);
+		if (a.wlo < a.whi)
+			kgenome_emu_obs_call_wrote(e, a.wlo, a.whi - a.wlo);
+	}
+	obs_call_leave(e, &ev, &a, ret, *stop_out, e->unmodelled != um0, e->sys_refused != rf0);
 	return ret;
 }
 

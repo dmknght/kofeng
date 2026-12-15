@@ -398,7 +398,7 @@ static int examine(const char *path, int dump)
 static void usage(const char *argv0)
 {
 	fprintf(stderr,
-		"usage: %s [--dump] [--blocks|--hashes] [--scfind] [--emu] [--db <dir>] [--bases <dir>] <file>...\n"
+		"usage: %s [--dump] [--blocks|--hashes] [--scfind] [--emu] [--db <dir>] [--bases <dir>] [--log <file>] <file>...\n"
 		"\n"
 		"  --dump     also write each region of each file into a directory\n"
 		"             beside it: <path>/_<name>_dump/<region enum name>\n"
@@ -419,6 +419,9 @@ static void usage(const char *argv0)
 		"  --emu      emulate and stream events (--debug includes stack writes)\n"
 		"             (the viewer's Unpack) and print what the run did: calls,\n"
 		"             code entered, memory, exceptions, images. Needs --db.\n"
+		"  --log <file>  write what would be printed into that file instead\n"
+		"             (made or emptied; uncoloured unless --color). Errors\n"
+		"             still go to stderr.\n"
 		"  --scfind   where a shellcode loader keeps its payload, for an ELF\n"
 		"             object: a place and how it was found, not a verdict.\n"
 		"  --hashes   as --blocks, and also every distinct window hash of each\n"
@@ -439,7 +442,7 @@ static void usage(const char *argv0)
  */
 int main(int argc, char **argv)
 {
-	const char *db = NULL, *bases = NULL;
+	const char *db = NULL, *bases = NULL, *log = NULL;
 	kof_engine *eng = NULL;
 	int dump = 0, verbose = 0, colour = -1;
 	int i, files = 0, bad = 0;
@@ -484,6 +487,13 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			bases = argv[i];
+		} else if (strcmp(argv[i], "--log") == 0) {
+			if (++i >= argc) {
+				fprintf(stderr, "%s: --log needs a file\n",
+					argv[0]);
+				return 2;
+			}
+			log = argv[i];
 		} else if (strcmp(argv[i], "--help") == 0 ||
 			   strcmp(argv[i], "-h") == 0) {
 			usage(argv[0]);
@@ -504,6 +514,12 @@ int main(int argc, char **argv)
 	 * takes behaviour from the environment (see trace_on in
 	 * libkoforbit/grille/wwalk.c), and the variable said nothing the tty
 	 * test and --no-colour did not already say between them. */
+	/* --log: stdout IS the file from here on, so every printer is unchanged and the tty test below answers "not a
+	 * terminal" (no colour) without a case of its own. */
+	if (log && !freopen(log, "w", stdout)) {
+		fprintf(stderr, "%s: cannot write %s\n", argv[0], log);
+		return 2;
+	}
 	if (colour < 0)
 		colour = kex_stdout_is_tty();
 	kex_colour_enable(colour);
@@ -528,7 +544,7 @@ int main(int argc, char **argv)
 	for (i = 1; i < argc; i++) {
 		int r;
 
-		if (strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--bases") == 0) {
+		if (strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--bases") == 0 || strcmp(argv[i], "--log") == 0) {
 			i++;               /* its value, already taken */
 			continue;
 		}

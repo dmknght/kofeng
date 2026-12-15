@@ -427,6 +427,8 @@ int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n
 	uint8_t *d = dst;
 	unsigned i;
 
+	if (e->ob.active && n)
+		kgenome_emu_obs_call_read(e, va, n);
 	if (e->gd.on)
 		guard_note(e, va);
 	if (e->lc.tb)
@@ -696,5 +698,7 @@ static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, u
 	}
 	if (e->running && e->ob.wr_left && n)
 		kgenome_emu_obs_store(e, va, n, copy_src);
+	if (e->ob.active && n)
+		kgenome_emu_obs_call_wrote(e, va, n);
 	return 1;
 }

@@ -976,6 +976,46 @@ static void arg_text(void)
 	kgenome_emu_free(e);
 }
 
+/* 11b. WHICH ARGUMENTS, AND WHICH STRING (owner, 2026-12-15: "read(...) = 0x400 slot[1]="vertical-tab"" was the old contents of the
+ * buffer read was about to fill). read(3, DATA, 16) over a buffer holding "old-text": the text is what the call wrote there (the
+ * file's bytes, C_OUT), never the old contents; fd and buffer are known (nucleo: fd0 buf1, and the answer wrote the buffer), the
+ * count is not. write(1, DATA+0x100, 8): its source "out-text" is its input, at argument 1. read(0, DATA, 8) is end of file and
+ * writes nothing: no text, though the buffer still holds the file's bytes. */
+static void arg_out(void)
+{
+	static const uint8_t code[] = {
+		0xc7, 0x04, 0x25, 0x00, 0x00, 0x60, 0x00, 0x6f, 0x6c, 0x64, 0x2d, 0xc7, 0x04, 0x25, 0x04, 0x00, 0x60, 0x00, 0x74, 0x65,
+		0x78, 0x74, 0xc7, 0x04, 0x25, 0x00, 0x01, 0x60, 0x00, 0x6f, 0x75, 0x74, 0x2d, 0xc7, 0x04, 0x25, 0x04, 0x01, 0x60, 0x00,
+		0x74, 0x65, 0x78, 0x74, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xbf, 0x03, 0x00, 0x00, 0x00, 0xbe, 0x00, 0x00, 0x60, 0x00, 0xba,
+		0x10, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xbe, 0x00, 0x01, 0x60,
+		0x00, 0xba, 0x08, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x31, 0xff, 0xbe, 0x00, 0x00, 0x60, 0x00,
+		0xba, 0x08, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xf4
+	};      /* mov [DATA],"old-text"; mov [DATA+0x100],"out-text"; read(3,DATA,16); write(1,DATA+0x100,8); read(0,DATA,8); hlt */
+	static const uint8_t file[] = "file-bytes-here";
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[4] = { 0 };
+	struct kgenome_emu *e = mk(64, code, sizeof code, KGENOME_EMU_R | KGENOME_EMU_X);
+
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_set_self(e, file, sizeof file);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_UNSUPPORTED);   /* hlt */
+	CK(pairs(&L, lv, 4) == 3);
+	if (lv[0] && lv[1] && lv[2]) {
+		/* fd and buffer (nucleo: fd0 buf1), and the count: the answer took argument 2, so 0..2 are the call's; 3.. are not */
+		CK(lv[0]->ret == 16 && lv[0]->arg_known == 7u && !lv[0]->arg_count_known);
+		CK(lv[0]->text && !strcmp(lv[0]->text, "file-bytes-here") && lv[0]->code == 1 &&
+		   (lv[0]->flags & KGENOME_EMU_OBS_C_OUT));
+		CK(lv[1]->text && !strcmp(lv[1]->text, "out-text") && lv[1]->code == 1 && !(lv[1]->flags & KGENOME_EMU_OBS_C_OUT) &&
+		   (lv[1]->arg_known & 3u) == 3u);
+		CK(lv[2]->ret == 0 && lv[2]->text == NULL);
+	}
+	kgenome_emu_free(e);
+}
+
 /* 12. The peer a socket call was given (net_*), read at ENTER: Linux amd64 (its own socket model: emu_sys_net.c), i386
  * through socketcall's argument array, Windows connect; IPv4 and IPv6 (Linux family 10, Windows 23); a descriptor that is
  * not a socket is refused (-ENOTSOCK) and its address is still read; a read of a socket is the end of the stream. */
@@ -1049,6 +1089,8 @@ static void sockets(void)
 		CK(lv[3]->ret == (uint64_t)-88 && peer4(lv[3]));            /* not a socket: refused, the address still said */
 		CK(lv[4]->ret == 0 && !lv[4]->net_family);                  /* read of a socket: the end of the stream */
 		CK(lv[5]->ret == 3 && peer4(lv[5]));                        /* sendto: argument 4 */
+		/* the address IS the argument: the report writes the peer in its place (owner, 2026-12-15) */
+		CK(lv[1]->net_arg == 2 && (lv[1]->arg_known & 2u) && lv[5]->net_arg == 5 && (lv[5]->arg_known & 16u));
 	}
 	kgenome_emu_free(e);
 
@@ -1076,6 +1118,7 @@ static void sockets(void)
 	if (lv[0] && lv[1]) {
 		CK(lv[0]->id == 102 && lv[0]->ret == 16 && !lv[0]->net_family);
 		CK(lv[1]->id == 102 && lv[1]->cap == KGENOME_NUCLEO_NET_CONNECT && lv[1]->ret == 0 && peer4(lv[1]));
+		CK(lv[1]->net_arg == 0);    /* a word of socketcall's array, no argument of the call: said beside it */
 	}
 	kgenome_emu_free(e);
 
@@ -1107,6 +1150,109 @@ static void sockets(void)
 		CK(lv[0]->abi == KGENOME_EMU_OBS_ABI_WINAPI && peer4(lv[0]));
 		CK(lv[1]->net_family == KGENOME_EMU_OBS_NET_IPV6 && lv[1]->net_port == 443 && !memcmp(lv[1]->net_addr, V6, 16));
 		CK(!lv[2]->net_family);
+	}
+	kgenome_emu_free(e);
+}
+
+/* 12b. What a program asks of its own socket (emu_sys_net.c): getsockname answers an IPv4 address with no address and no port
+ * yet (16 bytes, cut to the caller's length, the length set to 16), getsockopt answers the int 0 (SO_ERROR: the connect
+ * went through), a descriptor that is not a socket is -ENOTSOCK; i386 reaches both through socketcall's array (6, 15). */
+static void sock_ask_check(struct kgenome_emu *e, const struct kgenome_emu_obs_ev *const *lv)
+{
+	uint8_t sa[16], want[16] = { 2, 0 };
+	uint32_t len = 0, val = ~0u, vlen = 0;
+
+	CK(lv[1]->ret == 0 && lv[2]->ret == 0);
+	CK(kgenome_emu_mem_rd(e, DATA + 0x300, sa, sizeof sa) && !memcmp(sa, want, sizeof sa));
+	CK(kgenome_emu_mem_rd(e, DATA + 0x340, &len, 4) && len == 16u);
+	CK(kgenome_emu_mem_rd(e, DATA + 0x380, &val, 4) && val == 0u);
+	CK(kgenome_emu_mem_rd(e, DATA + 0x390, &vlen, 4) && vlen == 4u);
+}
+
+static void sock_ask(void)
+{
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[8] = { 0 };
+	struct asm_buf a = { .n = 0 };
+	struct kgenome_emu *e;
+	static const uint8_t junk[16] = { 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee };
+	const uint32_t l16 = 16, l4 = 4;
+
+	/* amd64: socket, getsockname(fd, DATA+0x300, DATA+0x340), getsockopt(fd, SOL_SOCKET, SO_ERROR, DATA+0x380, DATA+0x390),
+	 * getsockname(5, ...) */
+	op_imm(&a, 0xb8, 41); op_imm(&a, 0xbf, 2); op_imm(&a, 0xbe, 1); op_raw(&a, "31 d2 0f 05 89 c3");
+	op_imm(&a, 0xb8, 51); op_raw(&a, "89 df"); op_imm(&a, 0xbe, DATA + 0x300); op_imm(&a, 0xba, DATA + 0x340); op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, 55); op_raw(&a, "89 df"); op_imm(&a, 0xbe, 1); op_imm(&a, 0xba, 4);
+	op_raw(&a, "41 ba"); put32(a.b + a.n, DATA + 0x380); a.n += 4; op_raw(&a, "41 b8"); put32(a.b + a.n, DATA + 0x390); a.n += 4;
+	op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, 51); op_imm(&a, 0xbf, 5); op_imm(&a, 0xbe, DATA + 0x300); op_imm(&a, 0xba, DATA + 0x340); op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, 46); op_raw(&a, "89 df"); op_imm(&a, 0xbe, DATA + 0x400); op_raw(&a, "31 d2 0f 05");   /* sendmsg */
+	op_imm(&a, 0xb8, 231); op_raw(&a, "31 ff 0f 05 f4");
+	e = mk(64, a.b, a.n, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_mem_wr(e, DATA + 0x300, junk, sizeof junk);
+	kgenome_emu_mem_wr(e, DATA + 0x340, &l16, 4);
+	kgenome_emu_mem_wr(e, DATA + 0x380, junk, 4);
+	kgenome_emu_mem_wr(e, DATA + 0x390, &l4, 4);
+	{       /* msghdr {name 0, 0, iov DATA+0x480, iovlen 2, ...}, iovec {DATA, 5}, {DATA, 7} */
+		const uint64_t mh[7] = { 0, 0, DATA + 0x480, 2, 0, 0, 0 }, iov[4] = { DATA, 5, DATA, 7 };
+
+		kgenome_emu_mem_wr(e, DATA + 0x400, mh, sizeof mh);
+		kgenome_emu_mem_wr(e, DATA + 0x480, iov, sizeof iov);
+	}
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_EXIT);
+	CK(pairs(&L, lv, 8) == 6);
+	if (lv[1] && lv[2] && lv[3] && lv[4]) {
+		sock_ask_check(e, lv);
+		CK(lv[3]->ret == (uint64_t)-88);
+		CK(lv[4]->ret == 12u);          /* sendmsg: every byte of its two pieces taken */
+	}
+	kgenome_emu_free(e);
+
+	/* i386: socketcall(SYS_SOCKET), socketcall(SYS_GETSOCKNAME, {fd, sa, &len}), socketcall(SYS_GETSOCKOPT, {fd, 1, 4, &v, &vlen}) */
+	a.n = 0;
+	op_imm(&a, 0xb8, 102); op_imm(&a, 0xbb, 1); op_imm(&a, 0xb9, DATA + 0x200); op_raw(&a, "cd 80");
+	op_imm(&a, 0xa3, DATA + 0x210); op_imm(&a, 0xa3, DATA + 0x220);
+	op_imm(&a, 0xb8, 102); op_imm(&a, 0xbb, 6); op_imm(&a, 0xb9, DATA + 0x210); op_raw(&a, "cd 80");
+	op_imm(&a, 0xb8, 102); op_imm(&a, 0xbb, 15); op_imm(&a, 0xb9, DATA + 0x220); op_raw(&a, "cd 80");
+	op_imm(&a, 0xa1, DATA + 0x210); op_imm(&a, 0xa3, DATA + 0x240);                       /* the socket into sendmsg's array */
+	op_imm(&a, 0xb8, 102); op_imm(&a, 0xbb, 16); op_imm(&a, 0xb9, DATA + 0x240); op_raw(&a, "cd 80");   /* sendmsg */
+	op_imm(&a, 0xb8, 1); op_raw(&a, "31 db cd 80 f4");
+	e = mk(32, a.b, a.n, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	{
+		const uint32_t sock_args[3] = { 2, 1, 0 }, name_args[3] = { 0, (uint32_t)DATA + 0x300, (uint32_t)DATA + 0x340 },
+			       opt_args[5] = { 0, 1, 4, (uint32_t)DATA + 0x380, (uint32_t)DATA + 0x390 };
+
+		kgenome_emu_mem_wr(e, DATA + 0x200, sock_args, sizeof sock_args);
+		kgenome_emu_mem_wr(e, DATA + 0x210, name_args, sizeof name_args);
+		kgenome_emu_mem_wr(e, DATA + 0x220, opt_args, sizeof opt_args);
+	}
+	{       /* socketcall's {fd, msg, 0}: fd is copied into word 0 at run time */
+		const uint32_t msg_args[3] = { 0, (uint32_t)DATA + 0x400, 0 }, mh[7] = { 0, 0, (uint32_t)DATA + 0x480, 1, 0, 0, 0 },
+			       iov[2] = { (uint32_t)DATA, 9 };
+
+		kgenome_emu_mem_wr(e, DATA + 0x240, msg_args, sizeof msg_args);
+		kgenome_emu_mem_wr(e, DATA + 0x400, mh, sizeof mh);
+		kgenome_emu_mem_wr(e, DATA + 0x480, iov, sizeof iov);
+	}
+	kgenome_emu_mem_wr(e, DATA + 0x300, junk, sizeof junk);
+	kgenome_emu_mem_wr(e, DATA + 0x340, &l16, 4);
+	kgenome_emu_mem_wr(e, DATA + 0x380, junk, 4);
+	kgenome_emu_mem_wr(e, DATA + 0x390, &l4, 4);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_EXIT);
+	CK(pairs(&L, lv, 8) == 5);
+	if (lv[1] && lv[2] && lv[3]) {
+		sock_ask_check(e, lv);
+		CK(lv[3]->ret == 9u);           /* i386 sendmsg: the 32-bit msghdr and iovec */
 	}
 	kgenome_emu_free(e);
 }
@@ -1263,7 +1409,9 @@ int main(void)
 	image_head(1);
 	image_head(0);
 	arg_text();
+	arg_out();
 	sockets();
+	sock_ask();
 	resolved();
 	dns_query();
 	if (hk_fails)

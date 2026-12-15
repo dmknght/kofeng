@@ -9,6 +9,7 @@
 #include "emu_unpack_private.h"
 #include "emu_private.h"      /* kgenome_emu_arch_seed: the loader's register assumption is the architecture's */
 #include "emu_lin_private.h"  /* kgenome_emu_lin_imports */
+#include <genotype/image/elf_image.h>   /* kgenome_elf_seg_align: the PT_TLS alignment */
 
 #define DYN_BIAS      0x555555554000ull
 
@@ -190,6 +191,52 @@ static void elf_init_thunk(struct kgenome_emu *e, const struct kgenome_elf_info 
 }
 
 /*
+ * THE THREAD BLOCK ld.so GIVES AN x86-64 PROCESS. A dynamic program finds %fs pointing at glibc's tcbhead_t with the static TLS
+ * block just below it (variant II), and code reads and writes it from its first instruction: the stack protector reads fs:0x28,
+ * libgcc's __stack_split_initialize writes fs:0x70 (__private_ss). With fs base 0 that was address 0x70, and a gccgo program
+ * faulted 73 instructions in (sample 40c849f4, EMU-TCB64, tests/lib/genome/emu_libc.c). Two pages under the aux pages: the
+ * lower is the TLS room, the block starts the upper one. +0 and +0x10 are the block itself (tcb, self), +0x28 the stack
+ * guard and +0x30 the pointer guard, fixed patterns (a run must repeat) with the guard's low byte 0 as glibc makes it. The
+ * PT_TLS initial image (.tdata) is copied to tp - roundup(memsz, align) when it fits the page; a larger one leaves the room
+ * zeroed (its accesses below the page fault, honestly). A static program sets its own (arch_prctl) and is left alone.
+ */
+enum { ELF_TLS_PAGE = 4, ELF_PT_TLS = 7 };
+
+static void elf_tcb64(struct kgenome_emu *e, const uint8_t *file, uint64_t n, const struct kgenome_elf_info *info)
+{
+	const uint64_t top = KGENOME_EMU_UNP_STACK_TOP;
+	const uint64_t lo = top - ((uint64_t)KGENOME_EMU_UNP_STACK_PAGES + ELF_TLS_PAGE) * KGENOME_EMU_PAGE;
+	const uint64_t tp = lo + KGENOME_EMU_PAGE;
+	uint8_t blk[2u * KGENOME_EMU_PAGE];
+	uint32_t i;
+
+	if (!kgenome_elf_kind_interp(info->kind) || info->e_machine != EM_X86_64 || info->elf_class != KGENOME_ELFCLASS_64)
+		return;
+	memset(blk, 0, sizeof blk);
+	kgenome_emu_unp_thunk_put(blk, KGENOME_EMU_PAGE, tp, 8);               /* tcb */
+	kgenome_emu_unp_thunk_put(blk, KGENOME_EMU_PAGE + 0x10u, tp, 8);       /* self */
+	kgenome_emu_unp_thunk_put(blk, KGENOME_EMU_PAGE + 0x28u, 0x5a17c3e92b6d4f00ull, 8);    /* stack_guard */
+	kgenome_emu_unp_thunk_put(blk, KGENOME_EMU_PAGE + 0x30u, 0x3c91e07a5d28b6f4ull, 8);    /* pointer_guard */
+	for (i = 0; i < info->seg_count && info->seg; i++) {
+		const struct kgenome_elf_seg *g = &info->seg[i];
+		uint64_t align = 0, off;
+
+		if (g->type != ELF_PT_TLS)
+			continue;
+		if (!kgenome_elf_seg_align(kof_buf_make(file, n), info, i, &align) || !align || (align & (align - 1u)))
+			align = 1;
+		if (g->mem_size > KGENOME_EMU_PAGE || align > KGENOME_EMU_PAGE)
+			break;
+		off = (g->mem_size + align - 1u) & ~(align - 1u);
+		if (off <= KGENOME_EMU_PAGE && g->file_size <= g->mem_size && g->file_off <= n && n - g->file_off >= g->file_size)
+			memcpy(blk + KGENOME_EMU_PAGE - off, file + g->file_off, (size_t)g->file_size);
+		break;
+	}
+	if (kgenome_emu_map(e, lo, blk, sizeof blk, sizeof blk, KGENOME_EMU_R | KGENOME_EMU_W))
+		kgenome_emu_set_seg_base(e, 4u, tp);
+}
+
+/*
  * BUILDING THE IMAGE AND RUNNING IT ARE TWO JOBS, AND A SECOND CALLER WANTED
  * ONLY THE FIRST.
  *
@@ -202,6 +249,11 @@ static void elf_init_thunk(struct kgenome_emu *e, const struct kgenome_elf_info 
  * So the build is here and the run is in kgenome_emu_unp_run, which is this plus
  * kgenome_emu_run and the harvest. Nothing else moved.
  */
+/* KNOWN DEFECT EMU-PIE-RELATIVE (2026-12-16, M) [sev H]: kgenome_emu_unp_build maps a PIE at a bias and applies no R_*_RELATIVE relocation.
+ * Trigger: Linux-Malware-Samples/9cb46340... (C++ PIE, 23014 RELATIVE): std::__num_base::_S_atoms_out still holds file value 0xa2b708.
+ * Effect: the first read through such a pointer faults (insn 1681, 0x896420): the run ends, "unpacked nothing - Limit reached".
+ * Only the init thunk adds the bias itself, so DT_INIT_ARRAY calls work and every data pointer does not.
+ * Fix: after mapping, walk DT_RELA/DT_REL (kgenome_elf_reloc_table) and add the bias to each RELATIVE word (addend or word in place). */
 struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 				  const struct kgenome_elf_info *info,
 				  const struct kgenome_budget *bud,
@@ -343,6 +395,7 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	kgenome_emu_set_rip(e, entry);
 	if (m.mapped) {
 		elf_init_thunk(e, info, bias, entry, cfg.bits);
+		elf_tcb64(e, file, n, info);
 		(void)kgenome_emu_lin_imports(e, file, n, info, bias);  /* the GOT, as ld.so would fill it (emu_lin_libc.c) */
 	}
 

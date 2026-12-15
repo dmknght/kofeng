@@ -951,13 +951,13 @@ static inline const struct kgenome_emu_sysabi *kgenome_emu_sysabi_of(const struc
 {
 	return &e->arch->sys[e->bits == 32 ? 0 : 1];
 }
-
-/* Argument `i` (0-5) of the system call being made, as the convention passes it. */
-static inline uint64_t kgenome_emu_sys_arg(const struct kgenome_emu *e, unsigned i)
+static inline uint64_t kgenome_emu_sys_reg(const struct kgenome_emu *e, unsigned i)   /* register i of the call: record, log */
+{ return i < 6u ? e->gpr[kgenome_emu_sysabi_of(e)->arg[i]] & kgenome_emu_sysabi_of(e)->mask : 0; }
+/* Argument `i` (0-5) read by the call's ANSWER: it and every one before it are the call's (ob.sys_used -> record's arg_known). */
+static inline uint64_t kgenome_emu_sys_arg(struct kgenome_emu *e, unsigned i)
 {
-	const struct kgenome_emu_sysabi *a = kgenome_emu_sysabi_of(e);
-
-	return i < 6u ? e->gpr[a->arg[i]] & a->mask : 0;
+	e->ob.sys_used = e->ob.active && i < 6u && i + 1u > e->ob.sys_used ? i + 1u : e->ob.sys_used;
+	return kgenome_emu_sys_reg(e, i);
 }
 
 /* Point the entry's seed registers at `entry`: the loader's assumption about the general registers at

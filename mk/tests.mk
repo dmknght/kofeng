@@ -148,6 +148,7 @@ UNIT_LIBS_parse_once := -Wl,--wrap=kgenome_elf_image_parse -Wl,--wrap=kgenome_pe
 # how many times the wrapper fixpoint asked whether a function could come out differently (C1), and every
 # mem*/qsort call that was handed a NULL pointer, whatever the length (U1: memcmp(NULL, NULL, 0)).
 # imptab_one_owner counts every build of a PE import table by wrapping the two builders (PIPE-2: no reader builds one of its own)
+UNIT_LIBS_catalog_ids := -Wl,--wrap=readdir -Wl,--wrap=calloc -Wl,--wrap=realloc
 UNIT_LIBS_subtype_one := -Wl,--wrap=kof_genome_obj
 UNIT_LIBS_imptab_one_owner := -Wl,--wrap=kgenome_pe_imptab_build -Wl,--wrap=kgenome_pe_imptab_build_led
 # tables_once counts every parse of an ELF symbol record by wrapping the record reader (PIPE-5: one parse per record, by the one walker)
@@ -194,6 +195,7 @@ OOM_WRAP := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=fr
 UNIT_LIBS_mem_oom_open := $(OOM_WRAP)
 # mem_api applies the same harness to every public API row (oom + flat + hostile packs); mem_oom_open keeps the open/scan/close path with its own match assertion.
 UNIT_LIBS_mem_api := $(OOM_WRAP)
+UNIT_LIBS_scan_walk_fail := -Wl,--wrap=malloc -Wl,--wrap=readdir
 UNIT_LIBS_api_tables_hostile := $(OOM_WRAP)
 UNIT_LIBS_api_kix_hostile := $(OOM_WRAP)
 # diag_bin_oom does the same for the BINARY route (the sweep, symbol, emulate, API-hash and lineage routes, the function table, the code map): every allocation refused in turn,

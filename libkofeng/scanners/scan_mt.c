@@ -71,6 +71,19 @@ static char *mtq_take(struct mtq *q)
 	return p;
 }
 
+/* The walk is over for everyone: no worker takes another path and the producer, asleep on a full queue, wakes and
+ * stops putting. Both a cancelling callback and a stop (should_stop) end the walk this way: a worker that only left its
+ * loop let the others drain the queue, and when every worker had left, the producer slept on can_put for good
+ * (MT-STOP-QUEUE: two workers, should_stop answering 1, 20 files: hung; tests/unit/scan_walk_fail.c). */
+static void mtq_abort(struct mtq *q)
+{
+	pthread_mutex_lock(&q->lock);
+	q->aborted = 1;
+	pthread_cond_broadcast(&q->can_take);
+	pthread_cond_broadcast(&q->can_put);
+	pthread_mutex_unlock(&q->lock);
+}
+
 /*
  * What a worker sees. Its own walk - so its own path buffer, its own object
  * count and its own scanner - plus the queue and the lock that serialises the
@@ -103,13 +116,8 @@ static int worker_cb(const char *name, const void *bytes, uint64_t len,
 	pthread_mutex_lock(wk->cb_lock);
 	rc = wk->cb ? wk->cb(name, bytes, len, res, wk->user) : 0;
 	pthread_mutex_unlock(wk->cb_lock);
-	if (rc) {
-		pthread_mutex_lock(&wk->q->lock);
-		wk->q->aborted = 1;
-		pthread_cond_broadcast(&wk->q->can_take);
-		pthread_cond_broadcast(&wk->q->can_put);
-		pthread_mutex_unlock(&wk->q->lock);
-	}
+	if (rc)
+		mtq_abort(wk->q);
 	return rc;
 }
 
@@ -121,11 +129,10 @@ static void *worker_main(void *arg)
 	while ((path = mtq_take(wk->q)) != NULL) {
 		sx_scan_file(&wk->w, path);
 		free(path);
-		/* KNOWN DEFECT MT-STOP-QUEUE (2026-12-15, M) [sev M]: worker_main can leave the producer asleep on can_put.
-		 * Trigger: should_stop always true. Reproducer: two workers and 20 files. Both workers exit while sx_mtq_put waits on the full queue.
-		 * Fix: Set q->aborted under the queue lock and wake both conditions as worker_cb does for cancellation. */
-		if (wk->w.aborted)
+		if (wk->w.aborted) {
+			mtq_abort(wk->q);
 			break;
+		}
 	}
 	return NULL;
 }
@@ -261,6 +268,9 @@ int kof_scan_walk_mt(struct kof_scanner **scs, unsigned n_sc, const char *path,
 	for (i = 0; i < started; i++) {
 		pthread_join(wk[i].id, NULL);
 		total += wk[i].w.objects;
+		prod.undelivered += wk[i].w.undelivered;
+		if (wk[i].w.out_of_memory)
+			prod.out_of_memory = 1;
 		/* A worker's own walk allocated a path buffer and a directory
 		 * stack, and nothing freed them. */
 		while (wk[i].w.n > 0)
@@ -291,10 +301,12 @@ int kof_scan_walk_mt(struct kof_scanner **scs, unsigned n_sc, const char *path,
 			scs[i]->share = 1;
 	scs[0]->share = 1;
 
-	/* KNOWN DEFECT MT-WALK-STATUS (2026-12-15, M) [sev M]: kof_scan_walk_mt loses producer and worker allocation failures.
-	 * Trigger: failing the first queued path allocation in a two-worker, one-file walk returned 0 instead of KOF_ERR_NOMEM with no limit hits.
-	 * Fix: Merge out_of_memory and undelivered at join and apply the partial-result rules of walk_result. */
-	rc = (int)total;
+	/* The walk's answer is the single walk's rule over the merged counts: memory
+	 * that ran out in the producer or any worker is KOF_ERR_NOMEM when nothing
+	 * was delivered, and a limit hit on the first scanner otherwise. */
+	prod.objects = total;
+	prod.sc = scs[0];
+	rc = sx_walk_result(&prod, 0);
 	KOF_TRACE("[mt] walk done: %llu object(s) across %u worker(s)\n", (unsigned long long)total,
 		  (unsigned)started);
 	return rc;

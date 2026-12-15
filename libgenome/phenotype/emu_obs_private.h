@@ -64,6 +64,31 @@ uint32_t kgenome_emu_lay_obs_at(struct kgenome_emu *e, uint64_t va, uint64_t *lo
 
 void kgenome_emu_obs_port(struct kgenome_emu *e, int out, uint16_t port, unsigned width);
 void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n, const uint64_t *copy_src);
+/* What the answer of the call being observed (e->ob.active set) touched: every read widens (cr_lo, cr_hi), every write
+ * (cw_lo, cw_hi), whatever the store reports have left. The call's arguments are told by them (obs_call_out): an argument
+ * whose bytes the answer read is one of its arguments, and a string there that it did not write is its input. */
+static inline void kgenome_emu_obs_span(uint64_t *lo, uint64_t *hi, uint64_t va, uint64_t n)
+{
+	const uint64_t end = va + n < va ? UINT64_MAX : va + n;
+
+	if (*lo >= *hi) {
+		*lo = va;
+		*hi = end;
+		return;
+	}
+	if (va < *lo)
+		*lo = va;
+	if (end > *hi)
+		*hi = end;
+}
+static inline void kgenome_emu_obs_call_wrote(struct kgenome_emu *e, uint64_t va, uint64_t n)
+{
+	kgenome_emu_obs_span(&e->ob.cw_lo, &e->ob.cw_hi, va, n);
+}
+static inline void kgenome_emu_obs_call_read(struct kgenome_emu *e, uint64_t va, uint64_t n)
+{
+	kgenome_emu_obs_span(&e->ob.cr_lo, &e->ob.cr_hi, va, n);
+}
 void kgenome_emu_obs_copy(struct kgenome_emu *e, uint64_t src, uint64_t dst, uint64_t n);
 void kgenome_emu_obs_decomp(struct kgenome_emu *e, const struct kgenome_emu_decomp_req *rq);
 

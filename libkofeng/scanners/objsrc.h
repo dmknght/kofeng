@@ -336,6 +336,7 @@ struct kof_src_desc {
 	uint8_t     fmt;          /* enum kof_format of the image            */
 	uint8_t     arch;
 	uint8_t     subtype;
+	uint8_t     os;           /* DECLARED_RAW: the system of the program the bytes came from (enum kgenome_emu_unp_os), the producer's; what a run of them is given */
 	uint64_t    entry_off;    /* in THIS object; KGENOME_NA/BROKEN as given */
 	const void *info;
 	uint32_t    info_len;

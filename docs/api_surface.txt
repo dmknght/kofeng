@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2499)
+== libkofeng.a (2515)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -705,11 +705,17 @@ kgenome_emu_limit_insn
 kgenome_emu_lin_arg
 kgenome_emu_lin_argc
 kgenome_emu_lin_do
+kgenome_emu_lin_exit_id
+kgenome_emu_lin_format
 kgenome_emu_lin_free
 kgenome_emu_lin_id
 kgenome_emu_lin_import
 kgenome_emu_lin_imports
+kgenome_emu_lin_model_of
+kgenome_emu_lin_modelled
+kgenome_emu_lin_n_models
 kgenome_emu_lin_name
+kgenome_emu_lin_rule_of
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -721,6 +727,7 @@ kgenome_emu_mem_unmapped
 kgenome_emu_mem_wr
 kgenome_emu_mem_wr_as
 kgenome_emu_mod_reads
+kgenome_emu_net_do
 kgenome_emu_new
 kgenome_emu_next_snapshot
 kgenome_emu_next_vma
@@ -796,10 +803,13 @@ kgenome_emu_snap_written
 kgenome_emu_step
 kgenome_emu_stop_detail
 kgenome_emu_stop_name  [exports_kept]
+kgenome_emu_sys_chain
+kgenome_emu_sys_forward
 kgenome_emu_sys_i386_nr
 kgenome_emu_sys_net
 kgenome_emu_sys_proc_open
 kgenome_emu_sys_proc_read
+kgenome_emu_sys_state
 kgenome_emu_syscall_log  [exports_kept]
 kgenome_emu_trace
 kgenome_emu_tsc_read
@@ -809,6 +819,7 @@ kgenome_emu_unmodelled_calls
 kgenome_emu_unmodelled_guessed
 kgenome_emu_unp_build
 kgenome_emu_unp_build_module_pe
+kgenome_emu_unp_build_raw
 kgenome_emu_unp_build_stack_pe
 kgenome_emu_unp_build_teb_pe
 kgenome_emu_unp_emu_run_while_producing
@@ -828,6 +839,7 @@ kgenome_emu_unp_pe_image
 kgenome_emu_unp_pe_oep_file
 kgenome_emu_unp_pe_tm_handler
 kgenome_emu_unp_perm_of_pe
+kgenome_emu_unp_raw_base
 kgenome_emu_unp_refused_name
 kgenome_emu_unp_run
 kgenome_emu_unp_run_pe  [exports_kept]
@@ -2275,11 +2287,14 @@ oc_emu_dispatch
 oc_emu_event
 oc_emu_gather
 oc_emu_image_extras
+oc_emu_is_image
 oc_emu_kept_drop
 oc_emu_obs_begin
 oc_emu_obs_drop
 oc_emu_obs_end
+oc_emu_os_of
 oc_emu_patch
+oc_emu_raw_layout
 oc_emu_read
 oc_emu_rebuild
 oc_emu_reg
@@ -2503,8 +2518,9 @@ sx_verdict_gap
 sx_verdict_make
 sx_views_release
 sx_walk_check
+sx_walk_result
 
-== libkgenome.a (1343)
+== libkgenome.a (1355)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -3158,11 +3174,17 @@ kgenome_emu_limit_insn
 kgenome_emu_lin_arg
 kgenome_emu_lin_argc
 kgenome_emu_lin_do
+kgenome_emu_lin_exit_id
+kgenome_emu_lin_format
 kgenome_emu_lin_free
 kgenome_emu_lin_id
 kgenome_emu_lin_import
 kgenome_emu_lin_imports
+kgenome_emu_lin_model_of
+kgenome_emu_lin_modelled
+kgenome_emu_lin_n_models
 kgenome_emu_lin_name
+kgenome_emu_lin_rule_of
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -3174,6 +3196,7 @@ kgenome_emu_mem_unmapped
 kgenome_emu_mem_wr
 kgenome_emu_mem_wr_as
 kgenome_emu_mod_reads
+kgenome_emu_net_do
 kgenome_emu_new
 kgenome_emu_next_snapshot
 kgenome_emu_next_vma
@@ -3249,10 +3272,13 @@ kgenome_emu_snap_written
 kgenome_emu_step
 kgenome_emu_stop_detail
 kgenome_emu_stop_name  [exports_kept]
+kgenome_emu_sys_chain
+kgenome_emu_sys_forward
 kgenome_emu_sys_i386_nr
 kgenome_emu_sys_net
 kgenome_emu_sys_proc_open
 kgenome_emu_sys_proc_read
+kgenome_emu_sys_state
 kgenome_emu_syscall_log  [exports_kept]
 kgenome_emu_trace
 kgenome_emu_tsc_read
@@ -3262,6 +3288,7 @@ kgenome_emu_unmodelled_calls
 kgenome_emu_unmodelled_guessed
 kgenome_emu_unp_build
 kgenome_emu_unp_build_module_pe
+kgenome_emu_unp_build_raw
 kgenome_emu_unp_build_stack_pe
 kgenome_emu_unp_build_teb_pe
 kgenome_emu_unp_emu_run_while_producing
@@ -3281,6 +3308,7 @@ kgenome_emu_unp_pe_image
 kgenome_emu_unp_pe_oep_file
 kgenome_emu_unp_pe_tm_handler
 kgenome_emu_unp_perm_of_pe
+kgenome_emu_unp_raw_base
 kgenome_emu_unp_refused_name
 kgenome_emu_unp_run
 kgenome_emu_unp_run_pe  [exports_kept]
@@ -3891,7 +3919,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2967)
+== header-func (2988)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -4688,11 +4716,17 @@ kgenome_emu_limit_insn
 kgenome_emu_lin_arg
 kgenome_emu_lin_argc
 kgenome_emu_lin_do
+kgenome_emu_lin_exit_id
+kgenome_emu_lin_format
 kgenome_emu_lin_free
 kgenome_emu_lin_id
 kgenome_emu_lin_import
 kgenome_emu_lin_imports
+kgenome_emu_lin_model_of
+kgenome_emu_lin_modelled
+kgenome_emu_lin_n_models
 kgenome_emu_lin_name
+kgenome_emu_lin_rule_of
 kgenome_emu_map
 kgenome_emu_map_borrow
 kgenome_emu_mask_of
@@ -4704,6 +4738,7 @@ kgenome_emu_mem_unmapped
 kgenome_emu_mem_wr
 kgenome_emu_mem_wr_as
 kgenome_emu_mod_reads
+kgenome_emu_net_do
 kgenome_emu_new
 kgenome_emu_next_snapshot
 kgenome_emu_next_vma
@@ -4712,6 +4747,8 @@ kgenome_emu_next_written
 kgenome_emu_now_ms
 kgenome_emu_null_calls
 kgenome_emu_null_reads
+kgenome_emu_obs_call_read
+kgenome_emu_obs_call_wrote
 kgenome_emu_obs_copy
 kgenome_emu_obs_decomp
 kgenome_emu_obs_event
@@ -4726,6 +4763,7 @@ kgenome_emu_obs_port
 kgenome_emu_obs_remap
 kgenome_emu_obs_rewritten
 kgenome_emu_obs_seg
+kgenome_emu_obs_span
 kgenome_emu_obs_store
 kgenome_emu_obs_supported
 kgenome_emu_obs_syscall
@@ -4787,10 +4825,14 @@ kgenome_emu_step_fill
 kgenome_emu_stop_detail
 kgenome_emu_stop_name
 kgenome_emu_sys_arg
+kgenome_emu_sys_chain
+kgenome_emu_sys_forward
 kgenome_emu_sys_i386_nr
 kgenome_emu_sys_net
 kgenome_emu_sys_proc_open
 kgenome_emu_sys_proc_read
+kgenome_emu_sys_reg
+kgenome_emu_sys_state
 kgenome_emu_sysabi_of
 kgenome_emu_syscall_log
 kgenome_emu_trace
@@ -4801,6 +4843,7 @@ kgenome_emu_unmodelled_calls
 kgenome_emu_unmodelled_guessed
 kgenome_emu_unp_build
 kgenome_emu_unp_build_module_pe
+kgenome_emu_unp_build_raw
 kgenome_emu_unp_build_stack_pe
 kgenome_emu_unp_build_teb_pe
 kgenome_emu_unp_emu_run_while_producing
@@ -4820,6 +4863,7 @@ kgenome_emu_unp_pe_image
 kgenome_emu_unp_pe_oep_file
 kgenome_emu_unp_pe_tm_handler
 kgenome_emu_unp_perm_of_pe
+kgenome_emu_unp_raw_base
 kgenome_emu_unp_refused_name
 kgenome_emu_unp_run
 kgenome_emu_unp_run_pe
@@ -5708,6 +5752,7 @@ kof_elf_syms_declared
 kof_elf_type_from_name
 kof_elf_view_parse
 kof_elf_view_release
+kof_emu_obs_stack_write
 kof_emu_source_before
 kof_emu_stance_asked
 kof_emu_stance_only
@@ -6606,11 +6651,14 @@ oc_emu_dispatch
 oc_emu_event
 oc_emu_gather
 oc_emu_image_extras
+oc_emu_is_image
 oc_emu_kept_drop
 oc_emu_obs_begin
 oc_emu_obs_drop
 oc_emu_obs_end
+oc_emu_os_of
 oc_emu_patch
+oc_emu_raw_layout
 oc_emu_read
 oc_emu_rebuild
 oc_emu_reg
@@ -6855,12 +6903,13 @@ sx_verdict_gap
 sx_verdict_make
 sx_views_release
 sx_walk_check
+sx_walk_result
 wide_char
 wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (1009)
+== header-type (1013)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -7197,6 +7246,8 @@ kgenome_emu_iwatch
 kgenome_emu_libcmp
 kgenome_emu_libcmp_req
 kgenome_emu_lin
+kgenome_emu_lin_fmt_req
+kgenome_emu_net_req
 kgenome_emu_obs_abi
 kgenome_emu_obs_ev
 kgenome_emu_obs_fn
@@ -7222,7 +7273,9 @@ kgenome_emu_unp_extent
 kgenome_emu_unp_iat
 kgenome_emu_unp_kept
 kgenome_emu_unp_map
+kgenome_emu_unp_os
 kgenome_emu_unp_pe_req
+kgenome_emu_unp_raw_req
 kgenome_emu_unp_refusal
 kgenome_emu_unp_report
 kgenome_emu_unp_why
@@ -7871,7 +7924,7 @@ pending
 sink_carry
 walk
 
-== header-member (6366)
+== header-member (6400)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -9816,13 +9869,26 @@ kgenome_emu_libcmp_req.name
 kgenome_emu_libcmp_req.sec
 kgenome_emu_libcmp_req.v2_by_sections
 kgenome_emu_lin.cap
+kgenome_emu_lin.errno_va
+kgenome_emu_lin.key
 kgenome_emu_lin.main_ret
 kgenome_emu_lin.n
+kgenome_emu_lin.n_key
 kgenome_emu_lin.name
+kgenome_emu_lin.nr
+kgenome_emu_lin.rule
 kgenome_emu_lin.stubs
+kgenome_emu_lin_fmt_req.cap
+kgenome_emu_lin_fmt_req.fmt_arg
+kgenome_emu_lin_fmt_req.out
+kgenome_emu_lin_fmt_req.va_arg
+kgenome_emu_net_req.a
+kgenome_emu_net_req.lin
+kgenome_emu_net_req.name
 kgenome_emu_obs_ev.abi
 kgenome_emu_obs_ev.arg
 kgenome_emu_obs_ev.arg_count_known
+kgenome_emu_obs_ev.arg_known
 kgenome_emu_obs_ev.bits
 kgenome_emu_obs_ev.buf
 kgenome_emu_obs_ev.call_id
@@ -9844,6 +9910,7 @@ kgenome_emu_obs_ev.module
 kgenome_emu_obs_ev.n_arg
 kgenome_emu_obs_ev.name
 kgenome_emu_obs_ev.net_addr
+kgenome_emu_obs_ev.net_arg
 kgenome_emu_obs_ev.net_family
 kgenome_emu_obs_ev.net_port
 kgenome_emu_obs_ev.outcome
@@ -9871,12 +9938,17 @@ kgenome_emu_obs_ev.via_len
 kgenome_emu_obs_ev.via_mode
 kgenome_emu_obs_run.active
 kgenome_emu_obs_run.call
+kgenome_emu_obs_run.cr_hi
+kgenome_emu_obs_run.cr_lo
+kgenome_emu_obs_run.cw_hi
+kgenome_emu_obs_run.cw_lo
 kgenome_emu_obs_run.exc
 kgenome_emu_obs_run.exc_depth
 kgenome_emu_obs_run.exc_open
 kgenome_emu_obs_run.o
 kgenome_emu_obs_run.seg_insn
 kgenome_emu_obs_run.seq
+kgenome_emu_obs_run.sys_used
 kgenome_emu_obs_run.via
 kgenome_emu_obs_run.via_insn
 kgenome_emu_obs_run.wr_flags
@@ -10001,6 +10073,15 @@ kgenome_emu_unp_pe_req.oep
 kgenome_emu_unp_pe_req.oep_file
 kgenome_emu_unp_pe_req.rep
 kgenome_emu_unp_pe_req.resume
+kgenome_emu_unp_raw_req.bits
+kgenome_emu_unp_raw_req.bud
+kgenome_emu_unp_raw_req.entry_off
+kgenome_emu_unp_raw_req.file
+kgenome_emu_unp_raw_req.n
+kgenome_emu_unp_raw_req.n_seg
+kgenome_emu_unp_raw_req.os
+kgenome_emu_unp_raw_req.rep
+kgenome_emu_unp_raw_req.seg
 kgenome_emu_unp_report.base
 kgenome_emu_unp_report.decl_cut
 kgenome_emu_unp_report.detail
@@ -11871,6 +11952,7 @@ kof_elf_view.tabs
 kof_emu_obs_group.abi
 kof_emu_obs_group.arg
 kof_emu_obs_group.arg_count_known
+kof_emu_obs_group.arg_known
 kof_emu_obs_group.bits
 kof_emu_obs_group.buf
 kof_emu_obs_group.cap
@@ -11899,11 +11981,14 @@ kof_emu_obs_group.n_success
 kof_emu_obs_group.n_unknown
 kof_emu_obs_group.name
 kof_emu_obs_group.net_addr
+kof_emu_obs_group.net_arg
 kof_emu_obs_group.net_family
 kof_emu_obs_group.net_port
 kof_emu_obs_group.pc
 kof_emu_obs_group.prot
 kof_emu_obs_group.region
+kof_emu_obs_group.repeat
+kof_emu_obs_group.repeat_len
 kof_emu_obs_group.ret_first
 kof_emu_obs_group.ret_last
 kof_emu_obs_group.saturated
@@ -13347,6 +13432,7 @@ kof_scan_option.stop_user
 kof_scan_pend.as_arch
 kof_scan_pend.as_base
 kof_scan_pend.as_fmt
+kof_scan_pend.as_os
 kof_scan_pend.cipher_emu
 kof_scan_pend.crc
 kof_scan_pend.crc_len
@@ -13548,6 +13634,7 @@ kof_src_desc.entry_off
 kof_src_desc.fmt
 kof_src_desc.info
 kof_src_desc.info_len
+kof_src_desc.os
 kof_src_desc.subtype
 kof_src_file_req.budget
 kof_src_file_req.io

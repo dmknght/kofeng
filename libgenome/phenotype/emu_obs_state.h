@@ -18,6 +18,9 @@ struct kgenome_emu_obs_run {
 	uint32_t wr_left;                       /* optional store reports remaining, including the cut marker */
 	uint32_t call;                          /* the last call_id given */
 	const struct kgenome_emu_obs_ev *active; /* borrowed while the synchronous syscall model runs */
+	uint64_t cw_lo, cw_hi;                  /* the bytes the active call's answer wrote, as one span (cw_lo >= cw_hi: none) */
+	uint64_t cr_lo, cr_hi;                  /* and the bytes it read */
+	uint32_t sys_used;                      /* 1 + the highest system call argument the answer read (kgenome_emu_sys_arg) */
 	/* THE REGION THE LAST FETCH WAS IN, so the run gate asks again only when rip leaves [x_lo, x_hi) or a mapping
 	 * changed (x_lo > x_hi: ask). */
 	uint64_t x_lo, x_hi;

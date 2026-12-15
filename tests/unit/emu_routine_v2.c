@@ -202,6 +202,7 @@ static int on_obj(const char *name, const void *b, uint64_t n, const struct kof_
 
 static struct kof_stats st;
 static uint32_t opt_dumps;      /* kof_scan_option.emu_dumps for the next scan */
+static const struct kof_raw_view *opt_raw;      /* the next scan's root is declared raw with this view (as_format KOF_FMT_DECLARED_RAW) */
 static double secs;
 
 static void scan(kof_engine *eng, const uint8_t *f, uint32_t n, struct got *g)
@@ -219,6 +220,11 @@ static void scan(kof_engine *eng, const uint8_t *f, uint32_t n, struct got *g)
 	o.emu_dumps = opt_dumps;
 	o.heur_level = KOF_HEUR_LEVEL_MAX;
 	o.reader = 1;
+	if (opt_raw) {
+		o.as_format = KOF_FMT_DECLARED_RAW;
+		o.as_view = opt_raw;
+		o.as_view_len = (uint32_t)sizeof *opt_raw;
+	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	(void)kscan_bytes(sc, f, n, "emu_v2", &o, on_obj, g);
 	clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -344,6 +350,58 @@ static void c2_layers(kof_engine *eng)
 		}
 		CK(with == 2 && count(g.k[1].b, g.k[1].n, marker, sizeof marker - 1u) == 0);   /* the product and the last layer's state; the first layer's state still has it encoded */
 	}
+	got_free(&g);
+}
+
+/* ---- CR: a declared-raw root (shellcode, no PE or ELF around it) is run, and what its run dumps is not run again ----
+ * The emulator ran only a PE or an ELF (owner 2026-12-15: the gate went, so that the activities of shellcode and of a decoded payload are had).
+ * A root a host declared raw has no producer, so its system is UNKNOWN and it runs as a Linux process (emu_unpack_raw.c; the Windows
+ * process is tests/lib/genome/emu_raw.c): it writes and exits. Under one XOR layer, so that with dumps on the run leaves raw children
+ * of its own: those are memory the run already executed, and are not run again. */
+static void cr_raw(kof_engine *eng)
+{
+	static uint8_t f[0x200];
+	static const char msg[] = "KOF-RAW";
+	struct asm_ a = { f, 0 };
+	struct kof_raw_view v;
+	uint32_t l0, m_at;
+	struct got g;
+	int w, x;
+
+	memset(f, 0x90, sizeof f);
+	l0 = layer(&a, 0x3c);
+	B(&a, 1, 0xbf); I32(&a, 1);                                     /* mov edi, 1 */
+	m_at = a.p;
+	lea_rsi(&a, 0);                                                 /* patched below */
+	B(&a, 1, 0xba); I32(&a, (uint32_t)sizeof msg - 1u);
+	B(&a, 1, 0xb8); I32(&a, 1);
+	B(&a, 2, 0x0f, 0x05);                                           /* write(1, msg, 7) */
+	exit_(&a);
+	put32(f + m_at + 3u, a.p - (m_at + 7u));
+	memcpy(f + a.p, msg, sizeof msg);
+	a.p += (uint32_t)sizeof msg;
+	layer_close(&a, l0, 0x3c);
+
+	memset(&v, 0, sizeof v);
+	v.arch = 2;                     /* x86-64 (KGENOME_ARCH_X86_64, celllysis/arch.h: this test includes only the API) */
+	v.count = 1;
+	v.region[0].mask = KOF_SCAN_CODE;
+	v.region[0].off = 0;
+	v.region[0].len = sizeof f;
+	opt_raw = &v;
+	scan(eng, f, sizeof f, &g);
+	w = grp_find(&g, KOF_EMU_OBS_CALL, "write");
+	x = grp_find(&g, KOF_EMU_OBS_CALL, "exit");
+	printf("  CR raw root: profiles=%u write=%d exit=%d kids=%d\n", g.n_prof, w, x, g.n);
+	CK(g.n_prof == 1 && w >= 0 && x >= 0 && g.prof.stop == 1u);    /* KGENOME_EMU_STOP_EXIT */
+	got_free(&g);
+
+	opt_dumps = 1;
+	scan(eng, f, sizeof f, &g);
+	opt_dumps = 0;
+	opt_raw = NULL;
+	printf("  CR raw root with dumps: profiles=%u kids=%d kid_profiles=%u\n", g.n_prof, g.n, g.kid_prof);
+	CK(g.n_prof == 1 && g.n >= 1 && g.kid_prof == 0);
 	got_free(&g);
 }
 
@@ -1349,6 +1407,7 @@ int main(int argc, char **argv)
 	cp_pie(eng);
 	cs_sparse(eng);
 	h_hostile(eng);
+	cr_raw(eng);
 	keng_close(eng);
 	printf(failures ? "emu_routine_v2: %d failure(s)\n" : "emu_routine_v2: ok%.0d\n", failures);
 	return failures ? 1 : 0;

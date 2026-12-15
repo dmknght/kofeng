@@ -236,6 +236,7 @@ struct kof_scan_pend {
 	 * means "the parent's format", which is what a packer wants.
 	 */
 	uint8_t                   as_fmt, as_arch;
+	uint8_t                   as_os;        /* DECLARED_RAW: the producer's system (oc_rebuild_as), to the raw descriptor's `os` */
 	/* The format of the object a declared image was built ON, kept for the
 	 * region vocabulary - see decl_sec_to_regions. */
 	uint8_t img_fmt;

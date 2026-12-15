@@ -277,6 +277,39 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 struct kgenome_emu *kgenome_emu_unp_go(struct kgenome_emu *e, struct kgenome_emu_unp_report *rep);
 
 /*
+ * ---- BYTES THAT ARE NOT A PE OR AN ELF (emu_unpack_raw.c) -----------------
+ *
+ * Shellcode, a payload a decoder took out, a dump: laid at its guest addresses (each run of `seg`, or the whole object
+ * at KGENOME_EMU_UNP_RAW_BASE when there is no table), RWX, in a process of the system `os` names (a Windows thread,
+ * or a Linux process). Started at `entry_off` (KGENOME_NA: byte
+ * 0). STOPPED AT ITS ENTRY, as kgenome_emu_unp_build: the caller arms it (events) and runs it with kgenome_emu_unp_go.
+ * rep->base is the address of the lowest run, which kgenome_emu_unp_raw_base answers before the build.
+ */
+#define KGENOME_EMU_UNP_RAW_BASE 0x0000000010000000ull   /* below 4 GB, so a 32-bit payload's own arithmetic holds it */
+
+/* The system the bytes are run in: the producer's (a PE's payload is a Windows one), said by the caller. The interpreter tells a Windows
+ * process by its modules (kgenome_emu_win_direct_syscall: with kernel32 mapped a `syscall` is an NT service), so a process cannot be both. */
+enum kgenome_emu_unp_os {
+	KGENOME_EMU_UNP_OS_UNKNOWN = 0,         /* run as LINUX: no Windows environment is invented for bytes nothing placed in one */
+	KGENOME_EMU_UNP_OS_WINDOWS,             /* a thread of a host program: TEB, PEB, loader list, the resident modules */
+	KGENOME_EMU_UNP_OS_LINUX                /* system calls answered as an ELF's are */
+};
+
+struct kgenome_emu_unp_raw_req {
+	const uint8_t *file;
+	uint64_t n;
+	unsigned bits;                          /* 32 or 64: the object's declared architecture */
+	enum kgenome_emu_unp_os os;
+	const struct kgenome_vseg *seg;         /* the object's guest addresses, NULL with n_seg 0 */
+	uint32_t n_seg;
+	uint64_t entry_off;                     /* a file offset, KGENOME_NA for byte 0 */
+	const struct kgenome_budget *bud;
+	struct kgenome_emu_unp_report *rep;
+};
+uint64_t kgenome_emu_unp_raw_base(const struct kgenome_emu_unp_raw_req *rq);
+struct kgenome_emu *kgenome_emu_unp_build_raw(const struct kgenome_emu_unp_raw_req *rq);
+
+/*
  * ---- THE SAME TWO JOBS, FOR A PE -----------------------------------------
  *
  * WHY THIS EXISTS AT ALL, GIVEN WHAT emu.h SAYS

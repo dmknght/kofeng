@@ -86,6 +86,7 @@
 #define KOF_EMU_C_RESOLVED       0x04u  /* CALL: `text` is the name the emulator's resolver answered net_addr for, not an argument */
 #define KOF_EMU_C_DNS_QUERY      0x08u  /* CALL: `text` is the name the DNS query the call sent (to port 53) asks for, not an argument */
 #define KOF_EMU_C_CALLEE         0x10u  /* CALL: `text` is the called import's name (KOF_EMU_ABI_LIBC with no model; `name` NULL) */
+#define KOF_EMU_C_OUT            0x20u  /* CALL: `text` is what the call wrote at argument `code` (read's buffer), not an input */
 /* EXCEPTION: mech of a HANDLER, and flags */
 #define KOF_EMU_E_VEH    1u
 #define KOF_EMU_E_SEH    2u
@@ -165,10 +166,28 @@ struct kof_emu_obs_group {
 	 * (4 bytes used for IPV4, 16 for IPV6). */
 	uint16_t net_family, net_port;
 	uint8_t  net_addr[16];
+	/* kof_on_emu only: 0 for an event; n for the record that says the last `repeat_len` events delivered happened n times more,
+	 * in that order, equal in every value (their seq, insn, call index and exception index differ; first_seq..last_seq and
+	 * first_insn..last_insn span the repeats; `count` is n; the other fields are the first of those events'). repeat_len 1 is
+	 * one event repeated. The profile's groups leave both 0. */
+	uint32_t repeat, repeat_len;
+	/* CALL: bit k set when argument k is known to be one of the call's (all below n_arg when arg_count_known, else those nucleo's
+	 * shape names); a report writes the others as "...". */
+	uint8_t  arg_known;
+	uint8_t  net_arg;               /* CALL: 1 + the argument that is the peer's address (a report writes the peer there), 0 none */
 };
 
 #define KOF_EMU_NET_IPV4 4u
 #define KOF_EMU_NET_IPV6 6u
+
+/* A write the run made to its own stack (frames, spills): most of the writes, and they say nothing of the program. The engine's one
+ * test of it: the live stream does not fold it (it is delivered as it comes, outside any repeat), a report counts it and does not
+ * list it. A write that stopped the run, or the trace's cap marker (span 0), is not one. */
+static inline int kof_emu_obs_stack_write(const struct kof_emu_obs_group *g)
+{
+	return g->kind == KOF_EMU_OBS_MEMORY && g->subkind == KOF_EMU_OBS_MEM_WRITE && (g->flags & KOF_EMU_M_STACK) && g->span &&
+	       !g->stopped;
+}
 
 /* The instruction a group's via_* holds, as the disassembler spells it, blanks folded ("JMP r15"); 0 and "" when none.
  * PRESENTATION ONLY: it decodes the bytes the run executed (via_code, kept as they ran) once per call, for a person; the run
@@ -176,7 +195,10 @@ struct kof_emu_obs_group {
 size_t kof_emu_via_text(const struct kof_emu_obs_group *g, char *buf, size_t cap);
 
 /* Synchronous, read-only observations of a forced run, before grouping. Each
- * event has count == 1. Calls are delivered once at LEAVE, so sequence numbers
+ * event has count == 1, except the record of a repeat: events that repeat the last 1..16 delivered, in order and equal in every
+ * value, are not delivered one by one, and when the repeat ends (a different event, the run's end) ONE record says how many
+ * times (`repeat`, `repeat_len`; owner 2026-12-15: a loop's same calls printed thousands of times), then what was held of an
+ * unfinished cycle. Calls are delivered once at LEAVE, so sequence numbers
  * can skip ENTER. RUN_END is delivered even when profile storage filled up.
  * The object path (NULL if unavailable) and event are borrowed for this callback.
  * Do not re-enter the scanner from this callback. */

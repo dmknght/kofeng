@@ -197,10 +197,11 @@ static void put_call_name(struct txt *d, const struct kof_emu_obs_group *g, int 
 {
 	if (g->abi == KOF_EMU_ABI_NT_DIRECT || g->abi == KOF_EMU_ABI_LINUX) {
 		if (profile && g->name) {
-			put(d, KOF_INSPECT_F_NAME, "%s [%u]", g->name, g->id);
+			put(d, KOF_INSPECT_F_NAME, "%s [%02u]", g->name, g->id);
 			return;
 		}
-		put(d, KOF_INSPECT_F_MINOR, "%s[%u]", g->abi == KOF_EMU_ABI_NT_DIRECT ? "nt-syscall" : "syscall", g->id);
+		/* the number at least two digits (owner, 2026-12-15): syscall[03], not syscall[3] */
+		put(d, KOF_INSPECT_F_MINOR, "%s[%02u]", g->abi == KOF_EMU_ABI_NT_DIRECT ? "nt-syscall" : "syscall", g->id);
 		if (!g->name)
 			return;
 		put(d, 0, " ");
@@ -243,20 +244,64 @@ static void put_peer(struct txt *d, const struct kof_emu_obs_group *g)
 	}
 }
 
-/* A call as every row that names one writes it: "syscall[9] mmap(...)", the arguments when their count is known. A call row
- * and a row of what happened inside a call (in_call) both start with it. */
+/* The peer as the call gave it: the name the program asked for when the address is the resolver's answer, else the address. */
+static void put_net(struct txt *d, const struct kof_emu_obs_group *g)
+{
+	if (g->flags & KOF_EMU_C_RESOLVED)
+		put(d, KOF_INSPECT_F_STRING, "%s%s:%u", g->text, g->text_cut ? "..." : "", (unsigned)g->net_port);
+	else
+		put_peer(d, g);
+}
+
+/* Whether the peer is written in the place of the argument that is its address (net_arg). */
+static int net_in_place(const struct kof_emu_obs_group *g)
+{
+	return g->net_family && g->net_arg && g->net_arg <= sizeof g->arg / sizeof g->arg[0];
+}
+
+/* Whether argument `i` is known to be the call's: the record's mask, and every one below a count that is the interface's. */
+static int arg_known(const struct kof_emu_obs_group *g, unsigned i)
+{
+	return (g->arg_count_known && i < g->n_arg) || (i < 8u && (g->arg_known >> i & 1u)) || (net_in_place(g) && i + 1u == g->net_arg);
+}
+
+/* Whether the record's text is argument `code` as the call was given it, written in its place in the parentheses: not a name the
+ * engine put there (resolver answer, DNS query, the import's own name) and not what the call wrote (C_OUT). */
+static int text_is_input(const struct kof_emu_obs_group *g)
+{
+	return g->text[0] && !(g->flags & (KOF_EMU_C_RESOLVED | KOF_EMU_C_DNS_QUERY | KOF_EMU_C_CALLEE | KOF_EMU_C_OUT)) &&
+	       arg_known(g, g->code);
+}
+
+/* A call as every row that names one writes it: "syscall[09] mmap(...)". Each argument the engine knows is the call's
+ * (arg_known) is written in its place, its string when it has one; a position not known before a known one is "...", and
+ * nothing is written past the last known one: read(0x3, 0x7ffd0000, 0x400). "(...)" when none is known. A call row and a row
+ * of what happened inside a call (in_call) both start with it. */
 static void put_call_head(struct txt *d, const struct kof_emu_obs_group *g, const uint8_t *caps)
 {
-	unsigned i;
+	const unsigned max = sizeof g->arg / sizeof g->arg[0];
+	unsigned i, last = 0;
 
 	put_call_name(d, g, caps != NULL);
 	put(d, 0, "(");
-	/* Registers beyond the actual arguments may contain unrelated values. */
-	if (!g->arg_count_known)
-		put(d, 0, "...");
-	else
-		for (i = 0; i < g->n_arg && i < sizeof g->arg / sizeof g->arg[0]; i++)
-			put(d, 0, "%s%#llx", i ? ", " : "", (unsigned long long)g->arg[i]);
+	/* Registers beyond the actual arguments may contain unrelated values: only the known positions are written. */
+	for (i = 0; i < max; i++)
+		if (arg_known(g, i))
+			last = i + 1u;
+	for (i = 0; i < last; i++) {
+		if (i)
+			put(d, 0, ", ");
+		if (!arg_known(g, i))
+			put(d, 0, "...");
+		else if (net_in_place(g) && i + 1u == g->net_arg)
+			put_net(d, g);          /* the socket address the argument points at, read by the engine: 127.0.0.1:4444 */
+		else if (i == g->code && text_is_input(g))
+			put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
+		else
+			put(d, 0, "%#llx", (unsigned long long)g->arg[i]);
+	}
+	if (!last && !g->arg_count_known)
+		put(d, 0, "...");       /* nothing known; past the last known argument nothing is written (owner, 2026-12-15) */
 	put(d, 0, ")");
 }
 
@@ -286,21 +331,22 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 		put_prot(d, g->prot);
 	}
 	if (g->net_family) {
-		put(d, 0, " peer=");
-		if (g->flags & KOF_EMU_C_RESOLVED) {    /* the address is the emulator's answer; the name is the program's */
-			put(d, KOF_INSPECT_F_STRING, "%s%s:%u", g->text, g->text_cut ? "..." : "", (unsigned)g->net_port);
-			put(d, KOF_INSPECT_F_MINOR, " [resolved]");
-		} else {
-			put_peer(d, g);
+		if (!net_in_place(g)) {                 /* no argument is the address (i386 socketcall's array): said beside the call */
+			put(d, 0, " peer=");
+			put_net(d, g);
 		}
+		if ((g->flags & KOF_EMU_C_RESOLVED))
+			put(d, KOF_INSPECT_F_MINOR, " [resolved]");
 		if (g->flags & KOF_EMU_C_DNS_QUERY) {
 			put(d, 0, " query=");
 			put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
 		}
 	}
-	if (g->text[0] && !(g->flags & (KOF_EMU_C_RESOLVED | KOF_EMU_C_DNS_QUERY | KOF_EMU_C_CALLEE))) {
-		put(d, 0, " %s[%u]=", g->arg_count_known ? "arg" : "slot", g->code);
+	if (g->text[0] && (g->flags & KOF_EMU_C_OUT)) {        /* what the call wrote at the argument (read's buffer) */
+		put(d, 0, " -> arg[%u]=", g->code);
 		put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
+	}
+	if (g->text[0] && (text_is_input(g) || (g->flags & KOF_EMU_C_OUT))) {
 		if (g->flags & KOF_EMU_C_WIDE)
 			put(d, 0, " [UTF-16]");
 		if (g->flags & KOF_EMU_C_WRITTEN)
@@ -397,7 +443,7 @@ static void put_range(struct txt *d, uint64_t va, uint64_t n)
 }
 
 /* A memory event made inside a call starts with that call (put_call_head), as the call's own row does. An allocation is then
- * written the call row's way, "syscall[9] mmap(...) = 0x7f0000000000 RWX" (owner's format); the address is the range the
+ * written the call row's way, "syscall[09] mmap(...) = 0x7f0000000000 RWX" (owner's format); the address is the range the
  * event holds (for NtAllocateVirtualMemory the call's own answer is a status, see its call row). Another kind is "->" and
  * what it did to memory. */
 static void row_memory(struct row *w, const struct kof_emu_obs_group *g, const uint8_t *caps)
@@ -557,6 +603,14 @@ static void row_of(struct row *w, const struct kof_emu_obs_group *g, const uint8
 		  g->kind == KOF_EMU_OBS_IMAGE ? KOF_INSPECT_EMU_IMAGE : g->kind == KOF_EMU_OBS_EXCEPTION ?
 		  KOF_INSPECT_EMU_EXCEPTION : KOF_INSPECT_EMU_SEGMENT;
 	put(&w->c[0], KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)g->first_seq);
+	if (g->repeat) {                /* the engine's record of a repeat (kof_on_emu): said, not printed again */
+		put(&w->c[1], KOF_INSPECT_F_MINOR, "-");
+		if (g->repeat_len > 1)
+			put(d, KOF_INSPECT_F_MINOR, "Last %u events repeated %u times", g->repeat_len, g->repeat);
+		else
+			put(d, KOF_INSPECT_F_MINOR, "Event repeated %u times", g->repeat);
+		return;
+	}
 	if (g->pc)
 		put_addr(&w->c[1], g->pc);
 	else
@@ -753,11 +807,6 @@ static void summary(struct rep *r, const struct kof_emu_profile *p)
 		}
 }
 
-/* The run's own stack frames and spills are most of the writes and say nothing of the program: counted, not listed. */
-static int stack_write(const struct kof_emu_obs_group *g)
-{
-	return g->kind == KOF_EMU_OBS_MEMORY && g->subkind == KOF_EMU_OBS_MEM_WRITE && (g->flags & KOF_EMU_M_STACK) && !g->stopped;
-}
 
 void kof_inspect_emu_report(const struct kof_result *res, const uint8_t *caps, kof_inspect_line_fn line, void *u)
 {
@@ -780,7 +829,7 @@ void kof_inspect_emu_report(const struct kof_result *res, const uint8_t *caps, k
 
 		summary(r, p);
 		for (i = 0; i < p->n_group; i++)
-			if (stack_write(&p->group[i])) {
+			if (kof_emu_obs_stack_write(&p->group[i])) {
 				stack_groups++;
 				stack_events += p->group[i].count;
 			}
@@ -798,7 +847,7 @@ void kof_inspect_emu_report(const struct kof_result *res, const uint8_t *caps, k
 			continue;
 		}
 		for (i = 0; i < p->n_group; i++)
-			if (!stack_write(&p->group[i]))
+			if (!kof_emu_obs_stack_write(&p->group[i]))
 				row_of(&w[n++], &p->group[i], caps);
 		table(r, w, n);
 		free(w);

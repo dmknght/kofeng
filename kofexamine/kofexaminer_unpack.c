@@ -408,7 +408,9 @@ static int emu_line(void *u, const struct kof_inspect_line *ln)
 	return 1;
 }
 
-/* Keep output bounded independently of the profile and scan callbacks.
+/* Every event the engine delivers is printed: the stream is a log, not the profile's stored trace, so KOF_EMU_TRACE_MAX
+ * (the size of that store) is no bound on it (owner, 2026-12-15: "output truncated after 2048 events" hid the run). A
+ * flood is folded by the engine ("Event repeated n times"); the run's own instruction budget bounds the rest.
  * A new object can start at run 1 even if the previous run was cut short. */
 static void on_emu(const char *object, uint32_t run, const struct kof_emu_obs_group *event, void *user)
 {
@@ -419,8 +421,7 @@ static void on_emu(const char *object, uint32_t run, const struct kof_emu_obs_gr
 		u->emu_run = run;
 		u->emu_lines = 0;
 	}
-	if (!g_debug && event->kind == KOF_EMU_OBS_MEMORY && event->subkind == KOF_EMU_OBS_MEM_WRITE &&
-	    event->span && (event->flags & KOF_EMU_M_STACK))
+	if (!g_debug && kof_emu_obs_stack_write(event))
 		return;
 	if (!u->emu_lines) {
 		const char *tail = object ? strstr(object, KOF_OBJ_SEP) : NULL;
@@ -430,13 +431,6 @@ static void on_emu(const char *object, uint32_t run, const struct kof_emu_obs_gr
 			printf(" (run %u)", run);
 		putchar('\n');
 		kof_inspect_emu_event(NULL, emu_line, NULL);
-	}
-	if (!end && u->emu_lines >= KOF_EMU_TRACE_MAX) {
-		if (u->emu_lines == KOF_EMU_TRACE_MAX) {
-			printf("      [output truncated after %u events]\n", u->emu_lines++);
-			fflush(stdout);
-		}
-		return;
 	}
 	kof_inspect_emu_event(event, emu_line, NULL);
 	if (end)

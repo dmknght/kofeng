@@ -112,6 +112,11 @@ enum oc_emu_case { OC_EMU_CASE_NONE = 0, OC_EMU_CASE_UNPACK = 1, OC_EMU_CASE_DEC
 uint32_t oc_emu_dispatch(uint32_t event, int from_written, uint32_t cur, uint32_t *next);
 uint32_t oc_emu_event(void *user, struct kgenome_emu *e, const struct kgenome_emu_event_info *ev);
 int      oc_emu_v2_begin(const struct kof_obj_ctx *ctx, struct kof_scanner *sc, struct kgenome_emu_events *ev);
+/* An object that is not a PE or an ELF image (a raw run, objctx_emu.c): the layout its forced run's events are placed in. */
+int      oc_emu_is_image(const struct kof_obj_ctx *ctx);
+/* The system an object's bytes belong to (enum kgenome_emu_unp_os): a PE's Windows, an ELF's Linux, a raw object's what its producer said. */
+unsigned oc_emu_os_of(const struct kof_obj_ctx *ctx);
+uint32_t oc_emu_raw_layout(const struct kof_obj_ctx *ctx, kof_buf b, struct kgenome_emu_rng *out, uint32_t cap);
 void     oc_emu_v2_end(struct kof_scanner *sc);
 /* The behaviour profile of a forced run (objctx_emu_obs.c): made with the run's events, closed when it is released,
  * the object's profiles let go with the object. */

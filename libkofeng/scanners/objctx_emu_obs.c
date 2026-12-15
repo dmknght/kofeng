@@ -53,7 +53,8 @@ _Static_assert(KOF_EMU_X_STACK == KGENOME_EMU_OBS_X_STACK && KOF_EMU_X_DYNAMIC =
 	       KOF_EMU_M_STACK == KGENOME_EMU_OBS_M_STACK && KOF_EMU_M_IN_ALLOC == KGENOME_EMU_OBS_M_IN_ALLOC &&
 	       KOF_EMU_M_IN_IMAGE == KGENOME_EMU_OBS_M_IN_IMAGE && KOF_EMU_C_WRITTEN == KGENOME_EMU_OBS_C_WRITTEN &&
 	       KOF_EMU_C_WIDE == KGENOME_EMU_OBS_C_WIDE && KOF_EMU_C_RESOLVED == KGENOME_EMU_OBS_C_RESOLVED &&
-	       KOF_EMU_C_DNS_QUERY == KGENOME_EMU_OBS_C_DNS_QUERY && KOF_EMU_C_CALLEE == KGENOME_EMU_OBS_C_CALLEE,
+	       KOF_EMU_C_DNS_QUERY == KGENOME_EMU_OBS_C_DNS_QUERY && KOF_EMU_C_CALLEE == KGENOME_EMU_OBS_C_CALLEE &&
+	       KOF_EMU_C_OUT == KGENOME_EMU_OBS_C_OUT,
 	       "kofemuprof.h flags follow emu_obs.h");
 _Static_assert(KOF_EMU_E_VEH == KGENOME_EMU_OBS_E_VEH && KOF_EMU_E_SEH == KGENOME_EMU_OBS_E_SEH &&
 	       KOF_EMU_E_TABLE == KGENOME_EMU_OBS_E_TABLE && KOF_EMU_E_TOP == KGENOME_EMU_OBS_E_TOP &&
@@ -87,6 +88,7 @@ _Static_assert(KOF_EMU_OBS_MEM_COPY == KGENOME_EMU_OBS_MEM_COPY &&
 #define OC_PROF_SLOTS  (2u * KOF_EMU_PROF_GROUPS)       /* the index: twice the groups, a power of two */
 #define OC_PROF_PROBES 64u
 #define OC_PROF_FIRST  64u                              /* the first allocation of groups; doubled up to the bound */
+#define OC_REP_MAX     16u                              /* the longest cycle of records the live stream folds (publish) */
 
 struct oc_emu_prof {
 	struct kof_emu_profile out;
@@ -96,6 +98,17 @@ struct oc_emu_prof {
 	uint16_t slot[OC_PROF_SLOTS];                   /* 1-based group index, 0 empty */
 	uint32_t mem_call, mem_prot;                    /* the call a mapping or protect happened inside, and its permission */
 	uint64_t held;                                  /* charged to the ledger: this struct and the groups */
+	struct oc_emu_rep {                             /* the live stream's repeat fold (publish) */
+		struct oc_emu_rep_ev {
+			uint64_t hash;                  /* of `key` */
+			struct kof_emu_obs_group key;   /* the record less seq, insn, call and exception index */
+			struct kof_emu_obs_group one;   /* the record as it was (pend: to deliver when the cycle breaks) */
+		} hist[OC_REP_MAX], pend[OC_REP_MAX];   /* the last records delivered (a ring, `at` the next); a cycle's held part */
+		uint32_t at, n_hist;
+		uint32_t k, pos;                        /* in a repeat: the cycle's length (0 none) and the next record of it expected */
+		uint32_t count;                         /* whole cycles held since it began */
+		uint64_t first_seq, first_insn, last_seq, last_insn;   /* of the held records */
+	} rep;
 };
 
 static void sat_inc(uint32_t *c, struct kof_emu_obs_group *g)
@@ -201,6 +214,8 @@ static void group_init(struct kof_emu_obs_group *g, const struct kgenome_emu_obs
 	g->first_insn = ev->insn;
 	g->n_arg = ev->n_arg;
 	g->arg_count_known = ev->arg_count_known;
+	g->arg_known = ev->arg_known;
+	g->net_arg = ev->net_arg;
 	for (k = 0; k < KGENOME_EMU_OBS_ARGS; k++)
 		g->arg[k] = ev->arg[k];
 	g->ret_first = ev->ret;
@@ -290,15 +305,129 @@ static void group_update(struct kof_emu_obs_group *g, const struct oc_emu_prof *
 	}
 }
 
-/* A repeated event can have new arguments, addresses or results. Publish
- * its own values even if the profile will fold it into an earlier group. */
-static void publish(struct kof_scanner *sc, const struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+/*
+ * THE LIVE STREAM FOLDS A REPEAT (owner, 2026-12-15: a loop printed once per iteration buried the run). A record is compared
+ * with what was delivered before it, by its VALUES: the record less what differs in every event (seq, insn, the call and
+ * exception indexes), its hash first and then its bytes, so a hash collision never folds two different events (a cap must not
+ * delete evidence). When it equals the record k back (k = 1 .. OC_REP_MAX, the smallest), a repeat of the last k records may
+ * have begun: it and the records after it are HELD while each is the next of that cycle, and a whole cycle counts one. When a
+ * record breaks it (or the run ends), ONE record goes out first - `repeat` the cycles, `repeat_len` k - then the held records
+ * of an unfinished cycle (they happened: delivered, not dropped), then the new record. k = 1 is "the event repeated n times".
+ * The run's own stack writes (kof_emu_obs_stack_write) are outside the fold: delivered as they come, never held, never in the
+ * history - a host that does not list them would otherwise print the repeat of events it never showed (measured: call4_dword_xor,
+ * "Last 2 events repeated 1 times" over two pushes the report hides).
+ * Measured: 458e3e66... waits in pthread_cond_wait through a 3-record cycle (stub entry, the call, the return), 2048 lines.
+ * The profile and the trace are not touched (they group on their own).
+ */
+static uint64_t rep_key(const struct kof_emu_obs_group *g, struct kof_emu_obs_group *key)
 {
-	struct kof_emu_obs_group one;
+	const uint8_t *b = (const uint8_t *)key;
+	uint64_t h = 1469598103934665603ull;
+	size_t i;
 
-	group_init(&one, ev);
-	group_update(&one, p, ev);
-	sc->emu_cb(sc->cur.name, p->out.run, &one, sc->emu_user);
+	memcpy(key, g, sizeof *key);            /* group_init zeroed the whole record, padding included */
+	key->first_seq = key->last_seq = key->first_insn = key->last_insn = 0;
+	key->in_call = key->exc_id = 0;
+	for (i = 0; i < sizeof *key; i++)
+		h = (h ^ b[i]) * 1099511628211ull;
+	return h;
+}
+
+/* The record delivered `back` records ago (1: the last), NULL when the history is shorter. */
+static const struct oc_emu_rep_ev *rep_back(const struct oc_emu_prof *p, uint32_t back)
+{
+	if (!back || back > p->rep.n_hist)
+		return NULL;
+	return &p->rep.hist[(p->rep.at + OC_REP_MAX - back) % OC_REP_MAX];
+}
+
+static int rep_same(const struct oc_emu_rep_ev *a, const struct oc_emu_rep_ev *b)
+{
+	return a && a->hash == b->hash && !memcmp(&a->key, &b->key, sizeof a->key);
+}
+
+/* Delivered, and remembered as the last record. */
+static void rep_deliver(struct kof_scanner *sc, struct oc_emu_prof *p, const struct oc_emu_rep_ev *x)
+{
+	p->rep.hist[p->rep.at] = *x;
+	p->rep.at = (p->rep.at + 1u) % OC_REP_MAX;
+	if (p->rep.n_hist < OC_REP_MAX)
+		p->rep.n_hist++;
+	sc->emu_cb(sc->cur.name, p->out.run, &x->one, sc->emu_user);
+}
+
+/* The repeat ends: its record (when a whole cycle was held), then what was held of an unfinished one. */
+static void rep_flush(struct kof_scanner *sc, struct oc_emu_prof *p)
+{
+	const uint32_t k = p->rep.k, pos = p->rep.pos;
+	const struct oc_emu_rep_ev *first = rep_back(p, k);     /* the cycle's first record: the history is not moved while held */
+	uint32_t i;
+
+	p->rep.k = p->rep.pos = 0;
+	if (!k || !sc->emu_cb) {
+		p->rep.count = 0;
+		return;
+	}
+	if (p->rep.count && first) {
+		struct kof_emu_obs_group r = first->key;
+
+		r.count = r.repeat = p->rep.count;
+		r.repeat_len = k;
+		r.first_seq = p->rep.first_seq;
+		r.first_insn = p->rep.first_insn;
+		r.last_seq = p->rep.last_seq;
+		r.last_insn = p->rep.last_insn;
+		sc->emu_cb(sc->cur.name, p->out.run, &r, sc->emu_user);
+	}
+	p->rep.count = 0;
+	for (i = 0; i < pos; i++)
+		rep_deliver(sc, p, &p->rep.pend[i]);
+}
+
+/* A record held as the next of the cycle: a whole cycle counts one. */
+static void rep_hold(struct oc_emu_prof *p, const struct oc_emu_rep_ev *x)
+{
+	if (!p->rep.count && !p->rep.pos) {
+		p->rep.first_seq = x->one.first_seq;
+		p->rep.first_insn = x->one.first_insn;
+	}
+	p->rep.pend[p->rep.pos++] = *x;
+	if (p->rep.pos == p->rep.k) {
+		p->rep.pos = 0;
+		p->rep.count++;
+		p->rep.last_seq = x->one.last_seq;      /* the span the record says: whole cycles only */
+		p->rep.last_insn = x->one.last_insn;
+	}
+}
+
+static void publish(struct kof_scanner *sc, struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+{
+	struct oc_emu_rep_ev x;
+	uint32_t k;
+
+	group_init(&x.one, ev);
+	group_update(&x.one, p, ev);
+	if (kof_emu_obs_stack_write(&x.one)) {   /* not the program's: never part of a repeat, never breaks one */
+		sc->emu_cb(sc->cur.name, p->out.run, &x.one, sc->emu_user);
+		return;
+	}
+	x.hash = rep_key(&x.one, &x.key);
+	if (ev->kind != KGENOME_EMU_OBS_RUN_END && p->rep.count < UINT32_MAX) {
+		if (p->rep.k && rep_same(rep_back(p, p->rep.k - p->rep.pos), &x)) {
+			rep_hold(p, &x);
+			return;
+		}
+		rep_flush(sc, p);
+		for (k = 1; k <= p->rep.n_hist; k++)
+			if (rep_same(rep_back(p, k), &x)) {
+				p->rep.k = k;           /* the last k records may be a cycle: this is its first again */
+				rep_hold(p, &x);
+				return;
+			}
+	} else {
+		rep_flush(sc, p);
+	}
+	rep_deliver(sc, p, &x);
 }
 
 /* The group of the record's key, made when new and there is room; NULL when it was dropped (said). */
@@ -514,6 +643,7 @@ void oc_emu_obs_end(struct kof_scanner *sc)
 
 	if (!p)
 		return;
+	rep_flush(sc, p);                       /* a run released without its end: the repeats still said */
 	sc->emu.v2.prof = NULL;
 	p->out.calls_incomplete = p->out.calls_started - p->out.calls_completed;
 	p->out.emu_case = sc->emu.v2.state;

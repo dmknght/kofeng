@@ -79,8 +79,7 @@ void oc_pend_clear(struct kof_scanner *sc)
 	sc->pend.desc_set = 0;
 	sc->pend.derived_by = NULL;
 	sc->pend.superseded = 0;
-	sc->pend.as_fmt = 0;
-	sc->pend.as_arch = 0;
+	sc->pend.as_fmt = sc->pend.as_arch = sc->pend.as_os = 0;
 	sc->pend.as_base = 0;
 	sc->pend.img_fmt = 0;
 	sc->pend.n_sec = 0;
@@ -474,7 +473,7 @@ if (sc->pend.fmt == KOF_FMT_DECLARED_RAW) {
 	/* KNOWN DEFECT RAWDUMP-ARCH (2026-12-14, R) [sev M]: the raw child's architecture is whatever the producing module declared, and the emulator harvest declares the PARENT's (emu_harvest.h passes ctx->arch); nothing checks it against the guest that produced the bytes.
 	 * Trigger: an emulator run whose memory holds code of another instruction set or width than the file (a 32-bit stage in a 64-bit process, a payload of another machine dropped by the file). Effect: the walk decodes that code with the wrong decoder, so its blocks, strings and CFG are wrong and look normal; the string observer is gated on the same arch.
 	 * Reproducer: none yet. Fix: carry the arch (and width / mode) each region ran in, or detect it from the bytes, in the declared view (RAWDUMP-VIEW); an arch that cannot be confirmed is said as unknown, not copied from the parent. */
-	struct kof_src_desc raw = { .fmt = KOF_FMT_DECLARED_RAW, .arch = sc->pend.as_arch, .entry_off = KOF_NA };
+	struct kof_src_desc raw = { .fmt = KOF_FMT_DECLARED_RAW, .arch = sc->pend.as_arch, .os = sc->pend.as_os, .entry_off = KOF_NA };
 
 	/* A declared native payload is one range unless the producer
 	 * supplied finer boundaries (e.g. separate emulator pages). */
@@ -1046,6 +1045,7 @@ void oc_rebuild_as(const struct kof_obj_ctx *ctx, uint8_t fmt,
 		return;
 	if (fmt == KOF_FMT_DECLARED_RAW)
 		sc->pend.fmt = fmt;
+	sc->pend.as_os = (uint8_t)oc_emu_os_of(ctx);       /* the producer's system is the bytes' (read for a raw child) */
 	sc->pend.as_fmt = fmt;
 	sc->pend.as_arch = arch;
 	sc->pend.as_base = base;

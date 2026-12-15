@@ -12,6 +12,13 @@
  * thing a program is written to handle, and the same answer the terminal gets (emu_sys.c, read). The Windows environment's
  * scripted peer answers a stager's length word (emu_winapi.c, win_net); this one does not invent bytes. A call on a
  * descriptor that is not one of these sockets is -ENOTSOCK, as on Linux.
+ *
+ * WHAT A SOCKET SAYS OF ITSELF. getsockname is an IPv4 address with no address and no port (0.0.0.0:0: no bind is kept, so
+ * a program that binds a port and asks which one is told 0), getsockopt is the int 0 for every option (SO_ERROR 0 is "the
+ * connect went through", the question a non-blocking connect asks; SO_TYPE would be 0, not SOCK_STREAM). Both cut the answer
+ * to the caller's length and set the length, as Linux does. sendmsg is taken whole, as a send: its answer is the sum of the
+ * lengths of its pieces (msg_iov, msg_iovlen; more than UIO_MAXIOV 1024 pieces is -EMSGSIZE, as on Linux). The address a
+ * datagram's msghdr names is not read into the record yet (the observer reads an address that is an argument: net_*).
  */
 #include "emu_sys_net_private.h"
 
@@ -19,16 +26,23 @@
 #define NET_EFAULT ((uint64_t)-14)
 #define NET_EMFILE ((uint64_t)-24)
 #define NET_ENOTSOCK ((uint64_t)-88)
+#define NET_EMSGSIZE ((uint64_t)-90)
+#define NET_IOV_MAX 1024u               /* UIO_MAXIOV: the kernel's own bound on a message's pieces */
 
 /* amd64 numbers of the operations, the vocabulary every route below is translated into */
-enum { NET_READ = 0, NET_WRITE = 1, NET_SOCKET = 41, NET_CONNECT = 42, NET_ACCEPT = 43, NET_SENDTO = 44, NET_RECVFROM = 45,
-       NET_SHUTDOWN = 48, NET_BIND = 49, NET_LISTEN = 50, NET_SETSOCKOPT = 54, NET_ACCEPT4 = 288 };
+enum { NET_READ = 0, NET_WRITE = 1, NET_SOCKET = 41, NET_CONNECT = 42, NET_ACCEPT = 43, NET_SENDTO = 44, NET_RECVFROM = 45, NET_SENDMSG = 46,
+       NET_SHUTDOWN = 48, NET_BIND = 49, NET_LISTEN = 50, NET_GETSOCKNAME = 51, NET_SETSOCKOPT = 54, NET_GETSOCKOPT = 55,
+       NET_ACCEPT4 = 288 };
 
 static int net_is_fd(const struct kgenome_emu *e, uint64_t fd)
 {
 	return fd >= KGENOME_EMU_NET_FD0 && fd - KGENOME_EMU_NET_FD0 < e->lin_sock_n;
 }
 
+/* KNOWN DEFECT EMU-NET-FDMAX (2026-12-16, M) [sev L]: descriptors start at KGENOME_EMU_NET_FD0 (16) and KGENOME_EMU_NET_FDS (1024) are made, so the
+ * last is 1039, where Linux's RLIMIT_NOFILE 1024 answers EMFILE at 1024. Trigger: a program that opens sockets until it fails. Effect: it is handed
+ * fds 1024-1039 a real one never gets (bc5c2358...: 15 extra connects, then FD_SET(1024) aborts in __fdelt_chk). Reproducer: that sample with
+ * tools/emu_unsupported.py. Fix: answer EMFILE when KGENOME_EMU_NET_FD0 + lin_sock_n reaches KGENOME_EMU_NET_FDS. */
 static uint64_t net_new(struct kgenome_emu *e)
 {
 	if (e->lin_sock_n >= KGENOME_EMU_NET_FDS)
@@ -45,8 +59,11 @@ static unsigned net_i386(uint64_t nr)
 	case 362: return NET_CONNECT;
 	case 363: return NET_LISTEN;
 	case 364: return NET_ACCEPT4;
+	case 365: return NET_GETSOCKOPT;
 	case 366: return NET_SETSOCKOPT;
+	case 367: return NET_GETSOCKNAME;
 	case 369: return NET_SENDTO;
+	case 370: return NET_SENDMSG;
 	case 371: return NET_RECVFROM;
 	case 373: return NET_SHUTDOWN;
 	default:  return 0;
@@ -63,15 +80,51 @@ static unsigned net_sockcall(uint64_t sub)
 	case 3:  return NET_CONNECT;
 	case 4:  return NET_LISTEN;
 	case 5:  return NET_ACCEPT;
+	case 6:  return NET_GETSOCKNAME;
 	case 9:  return NET_SENDTO;
 	case 10: return NET_RECVFROM;
 	case 11: return NET_SENDTO;
 	case 12: return NET_RECVFROM;
 	case 13: return NET_SHUTDOWN;
 	case 14: return NET_SETSOCKOPT;
+	case 15: return NET_GETSOCKOPT;
+	case 16: return NET_SENDMSG;
 	case 18: return NET_ACCEPT4;
 	default: return 0;
 	}
+}
+
+/* `n` bytes of `val` into the buffer at `va`, cut to the u32 length at `lenp`, which is then set to `n` */
+static uint64_t net_answer(struct kgenome_emu *e, uint64_t va, uint64_t lenp, const void *val, uint32_t n)
+{
+	uint32_t len;
+
+	if (!kgenome_emu_mem_rd(e, lenp, &len, sizeof len))
+		return NET_EFAULT;
+	if (len > n)
+		len = n;
+	if ((len && !kgenome_emu_mem_wr(e, va, val, len)) || !kgenome_emu_mem_wr(e, lenp, &n, sizeof n))
+		return NET_EFAULT;
+	return 0;
+}
+
+/* sendmsg(fd, msg): the bytes of every piece, read off msghdr (msg_iov at two words, msg_iovlen at three, both widths). */
+static uint64_t net_sendmsg(struct kgenome_emu *e, uint64_t msg)
+{
+	const unsigned ws = e->bits == 64 ? 8u : 4u;
+	uint64_t iov = 0, n = 0, len, sum = 0, k;
+
+	if (!kgenome_emu_mem_rd(e, msg + 2u * ws, &iov, ws) || !kgenome_emu_mem_rd(e, msg + 3u * ws, &n, ws))
+		return NET_EFAULT;
+	if (n > NET_IOV_MAX)
+		return NET_EMSGSIZE;
+	for (k = 0; k < n; k++) {
+		len = 0;
+		if (!kgenome_emu_mem_rd(e, iov + (2u * k + 1u) * ws, &len, ws))
+			return NET_EFAULT;
+		sum += len;
+	}
+	return ws == 4u ? (uint32_t)sum : sum;
 }
 
 static uint64_t net_op(struct kgenome_emu *e, unsigned op, const uint64_t *a)
@@ -86,6 +139,18 @@ static uint64_t net_op(struct kgenome_emu *e, unsigned op, const uint64_t *a)
 		return net_is_fd(e, a[0]) ? (uint64_t)(e->bits == 32 ? (uint32_t)a[2] : a[2]) : NET_ENOTSOCK;
 	case NET_RECVFROM:
 		return net_is_fd(e, a[0]) ? 0u : NET_ENOTSOCK;
+	case NET_SENDMSG:
+		return net_is_fd(e, a[0]) ? net_sendmsg(e, a[1]) : NET_ENOTSOCK;
+	case NET_GETSOCKNAME: {
+		static const uint8_t any4[16] = { 2, 0 };          /* AF_INET, port 0, 0.0.0.0 */
+
+		return net_is_fd(e, a[0]) ? net_answer(e, a[1], a[2], any4, sizeof any4) : NET_ENOTSOCK;
+	}
+	case NET_GETSOCKOPT: {
+		static const uint32_t zero;
+
+		return net_is_fd(e, a[0]) ? net_answer(e, a[3], a[4], &zero, sizeof zero) : NET_ENOTSOCK;
+	}
 	default:                                /* connect, bind, listen, shutdown, setsockopt */
 		return net_is_fd(e, a[0]) ? 0u : NET_ENOTSOCK;
 	}
@@ -98,30 +163,30 @@ uint64_t kgenome_emu_sys_net(struct kgenome_emu *e, uint64_t nr, int *mine)
 
 	*mine = 1;
 	for (k = 0; k < 6u; k++)
-		a[k] = kgenome_emu_sys_arg(e, k);
+		a[k] = kgenome_emu_sys_reg(e, k);   /* all six for the dispatch below: not a claim that the call takes them */
 	if (nr == NET_READ && net_is_fd(e, a[0]))
 		return 0;                       /* the end of the stream */
 	if (nr == NET_WRITE && net_is_fd(e, a[0]))
 		return e->bits == 32 ? (uint32_t)a[2] : a[2];
 	if (nr == (102u | NET_I386)) {          /* socketcall(op, args): the arguments are words of an array */
-		uint32_t w[3] = { 0, 0, 0 };
+		uint32_t w[5] = { 0, 0, 0, 0, 0 };
 
 		op = net_sockcall(a[0]);
 		if (!op) {
 			*mine = 0;
 			return 0;
 		}
-		if (op != NET_SOCKET && !kgenome_emu_mem_rd(e, a[1], w, sizeof w))
-			return NET_EFAULT;
-		a[0] = w[0];
-		a[1] = w[1];
-		a[2] = w[2];
+		if (op != NET_SOCKET && !kgenome_emu_mem_rd(e, a[1], w, op == NET_GETSOCKOPT ? 20u : 12u))
+			return NET_EFAULT;         /* getsockopt's array has five words, the others' first three are read */
+		for (k = 0; k < 5u; k++)
+			a[k] = w[k];
 		return net_op(e, op, a);
 	}
 	if (nr & NET_I386)
 		op = net_i386(nr & ~NET_I386);
 	else if (nr == NET_SOCKET || nr == NET_CONNECT || nr == NET_ACCEPT || nr == NET_SENDTO || nr == NET_RECVFROM ||
-		 nr == NET_SHUTDOWN || nr == NET_BIND || nr == NET_LISTEN || nr == NET_SETSOCKOPT || nr == NET_ACCEPT4)
+		 nr == NET_SHUTDOWN || nr == NET_BIND || nr == NET_LISTEN || nr == NET_SETSOCKOPT || nr == NET_ACCEPT4 ||
+		 nr == NET_GETSOCKNAME || nr == NET_GETSOCKOPT || nr == NET_SENDMSG)
 		op = (unsigned)nr;
 	if (!op) {
 		*mine = 0;

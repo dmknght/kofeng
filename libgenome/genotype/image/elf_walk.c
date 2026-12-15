@@ -574,7 +574,7 @@ uint32_t kgenome_elf_imports(kof_buf f, const struct kgenome_elf_info *p,
 				continue;
 			if (str_read(f, t.str + sy.nameoff, nm, sizeof nm) && status)
 				*status = kgenome_status_merge(*status, KGENOME_TRUNCATED);
-			fn(user, roff, t.str + sy.nameoff, rty, nm);
+			fn(user, roff, t.str + sy.nameoff, rty, sy.info & 0xfu, nm);
 			n++;
 		}
 	}
