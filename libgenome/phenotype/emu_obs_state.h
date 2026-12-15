@@ -6,6 +6,7 @@
  * sources (emu_sys.c, emu_mem.c, emu_layer.c, the run gate) read `o.fn` to know whether to say anything.
  */
 #include "emu_obs.h"
+#include <genotype/x86/x86.h>
 
 #define KGENOME_EMU_OBS_EXC_NEST 8u             /* open exceptions tracked by id; a deeper one shares the innermost's */
 
@@ -25,6 +26,10 @@ struct kgenome_emu_obs_run {
 	uint64_t seg_insn;                      /* insn + 1 of the last SEGMENT ACCESS said */
 	uint32_t exc;                           /* the last exception id given */
 	uint32_t exc_open[KGENOME_EMU_OBS_EXC_NEST], exc_depth;
+	/* THE LAST TAKEN BRANCH as the run decoded it, copied when it ran (kgenome_emu_run_landed) and read by the EXEC
+	 * record of the instruction after it (via_insn == insn): no second decode, no read of memory that may have moved. */
+	struct kgenome_x86_insn via;
+	uint64_t via_insn;
 };
 
 #endif /* KGENOME_EMU_OBS_STATE_H */

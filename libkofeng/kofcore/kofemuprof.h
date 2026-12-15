@@ -147,9 +147,21 @@ struct kof_emu_obs_group {
 	uint64_t va, span;              /* the first event's: EXEC the region, MEMORY the range, SEGMENT the value, EXCEPTION the address */
 	uint64_t target;                /* CALL: the stub; EXCEPTION: the handler; IMAGE: the handle or address answered */
 	char     text[KOF_EMU_PROF_TEXT];   /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: the first argument that read as a string
-	                                     * when the call was made; EXEC: the instruction that branched here; "" when none (part of the key) */
+	                                     * when the call was made; "" when none (part of the key) */
 	uint8_t  text_cut;              /* the text was longer than the group keeps */
+	/* EXEC: the taken branch, call or return that brought control here (the first event's), as the run decoded and executed it.
+	 * via_len 0: none (a fall-through, the run's start). via_id is the decoder's instruction id (kgenome's enum kgenome_x86_id),
+	 * the data a rule reads; via_code the bytes as they ran, which kof_emu_via_text spells for a person. */
+	uint64_t via_at;                /* where it ran */
+	uint16_t via_id;
+	uint8_t  via_len, via_mode;     /* bytes; 32 or 64 */
+	uint8_t  via_code[16];
 };
+
+/* The instruction a group's via_* holds, as the disassembler spells it, blanks folded ("JMP r15"); 0 and "" when none.
+ * PRESENTATION ONLY: it decodes the bytes the run executed (via_code, kept as they ran) once per call, for a person; the run
+ * and the profile never format (objctx_emu_obs.c). */
+size_t kof_emu_via_text(const struct kof_emu_obs_group *g, char *buf, size_t cap);
 
 /* Synchronous, read-only observations of a forced run, before grouping. Each
  * event has count == 1. Calls are delivered once at LEAVE, so sequence numbers

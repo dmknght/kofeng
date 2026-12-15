@@ -311,10 +311,21 @@ static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 		}
 		break;
 	}
-	/* The engine's text of the instruction that branched here: after the branch site when the row names it, else "via". */
-	if (g->text[0]) {
-		put(d, 0, "%s", g->subkind == KOF_EMU_OBS_EXEC_ENTER && g->src ? ": " : " via ");
-		put(d, KOF_INSPECT_F_NAME, "%s%s", g->text, g->text_cut ? "..." : "");
+	/* The branch that brought control here, as the run decoded it (kof_emu_via_text formats the engine's record): after the
+	 * branch site when the row names it, else "via" and its address. */
+	if (g->via_len) {
+		char via[96];
+
+		if (kof_emu_via_text(g, via, sizeof via)) {
+			if (g->subkind == KOF_EMU_OBS_EXEC_ENTER && g->src == g->via_at) {
+				put(d, 0, ": ");
+			} else {
+				put(d, 0, " via ");
+				put_addr(d, g->via_at);
+				put(d, 0, " ");
+			}
+			put(d, KOF_INSPECT_F_NAME, "%s", via);
+		}
 	}
 }
 

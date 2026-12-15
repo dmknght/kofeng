@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2484)
+== libkofeng.a (2485)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -1578,6 +1578,7 @@ kof_elf_syms
 kof_elf_syms_declared
 kof_elf_view_parse
 kof_elf_view_release
+kof_emu_via_text
 kof_entry_name
 kof_exe_dec_note
 kof_exe_dec_note_run
@@ -3862,7 +3863,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2952)
+== header-func (2953)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -5668,6 +5669,7 @@ kof_elf_view_release
 kof_emu_source_before
 kof_emu_stance_asked
 kof_emu_stance_only
+kof_emu_via_text
 kof_engine_name
 kof_entry_kind_name
 kof_entry_name
@@ -7826,7 +7828,7 @@ pending
 sink_carry
 walk
 
-== header-member (6339)
+== header-member (6351)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -9808,6 +9810,11 @@ kgenome_emu_obs_ev.target
 kgenome_emu_obs_ev.text
 kgenome_emu_obs_ev.to_label
 kgenome_emu_obs_ev.va
+kgenome_emu_obs_ev.via_at
+kgenome_emu_obs_ev.via_code
+kgenome_emu_obs_ev.via_id
+kgenome_emu_obs_ev.via_len
+kgenome_emu_obs_ev.via_mode
 kgenome_emu_obs_run.active
 kgenome_emu_obs_run.call
 kgenome_emu_obs_run.exc
@@ -9816,6 +9823,8 @@ kgenome_emu_obs_run.exc_open
 kgenome_emu_obs_run.o
 kgenome_emu_obs_run.seg_insn
 kgenome_emu_obs_run.seq
+kgenome_emu_obs_run.via
+kgenome_emu_obs_run.via_insn
 kgenome_emu_obs_run.wr_flags
 kgenome_emu_obs_run.wr_left
 kgenome_emu_obs_run.wr_len
@@ -11851,6 +11860,11 @@ kof_emu_obs_group.text
 kof_emu_obs_group.text_cut
 kof_emu_obs_group.to_label
 kof_emu_obs_group.va
+kof_emu_obs_group.via_at
+kof_emu_obs_group.via_code
+kof_emu_obs_group.via_id
+kof_emu_obs_group.via_len
+kof_emu_obs_group.via_mode
 kof_emu_profile.bytes
 kof_emu_profile.calls_completed
 kof_emu_profile.calls_incomplete

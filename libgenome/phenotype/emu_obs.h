@@ -186,9 +186,15 @@ struct kgenome_emu_obs_ev {
 	uint32_t exc_id;                        /* EXCEPTION: 1, 2, ... per run, shared by the phases of one */
 	uint32_t mech;                          /* EXCEPTION HANDLER: E_VEH...; IMAGE: I_* */
 	uint32_t in_call;                       /* the call_id being answered when this happened, 0 when none */
-	const char *text;                       /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: an argument string (C_*);
-	                                         * EXEC: the branch, call or return that brought control here, when the one before was one.
+	const char *text;                       /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: an argument string (C_*).
 	                                         * Valid during the callback only */
+	/* EXEC: the taken branch, call or return that brought control here, as the run decoded and executed it (via_len 0: the
+	 * instruction before fell through, or the run just started): where it ran, the decoder's instruction id (enum
+	 * kgenome_x86_id), its length, the mode (32, 64) and its bytes as they ran (via_code, valid during the callback only). */
+	uint64_t via_at;
+	uint16_t via_id;
+	uint8_t  via_len, via_mode;
+	const uint8_t *via_code;
 };
 
 struct kgenome_emu;

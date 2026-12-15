@@ -27,6 +27,7 @@ struct rec {
 	struct kgenome_emu_obs_ev ev;           /* ev.text points at `text` below: the record's own is valid in the callback only */
 	uint32_t ev_kind;
 	char text[48];
+	uint8_t via[16];                        /* ev.via_code points here: the record's own is valid in the callback only */
 };
 struct log {
 	struct rec r[LOGN];
@@ -47,6 +48,10 @@ static void obs_fn(void *user, const struct kgenome_emu_obs_ev *ev)
 	if (ev->text) {
 		snprintf(L->r[L->n].text, sizeof L->r[L->n].text, "%s", ev->text);
 		L->r[L->n].ev.text = L->r[L->n].text;
+	}
+	if (ev->via_code && ev->via_len <= sizeof L->r[L->n].via) {
+		memcpy(L->r[L->n].via, ev->via_code, ev->via_len);
+		L->r[L->n].ev.via_code = L->r[L->n].via;
 	}
 	L->n++;
 }
@@ -438,8 +443,15 @@ static void exec_regions(void)
 	/* the call into it: DYNAMIC, region 1, written by the guest (the page: no byte marks here), from the call */
 	CK(x1->pc == buf && x1->src == CODE + 0x29 && x1->region == 1 && x1->va == buf && x1->span == 0x1000u && x1->in_call == 0);
 	CK(x1->flags == (KGENOME_EMU_OBS_X_DYNAMIC | KGENOME_EMU_OBS_X_WRITTEN_PAGE));
+	/* the branch that brought it there, as the run decoded and executed it: `call rbx` (ff d3) at the call site */
+	CK(x1->via_at == CODE + 0x29 && x1->via_len == 2 && x1->via_mode == 64 && x1->via_code &&
+	   x1->via_code[0] == 0xff && x1->via_code[1] == 0xd3);
 	/* back from it: the region the run began in, the ret its source */
 	CK(b1->pc == CODE + 0x2b && b1->src == buf && (b1->flags & KGENOME_EMU_OBS_X_WHERE) == KGENOME_EMU_OBS_X_OTHER);
+	/* the ret the guest wrote into the buffer (c3), where it ran */
+	CK(b1->via_at == buf && b1->via_len == 1 && b1->via_code && b1->via_code[0] == 0xc3);
+	/* the first fetch of a run has no branch before it */
+	CK(L.r[0].ev.via_len == 0);
 	CK(f1->va == buf && f1->span == 0x1000u && f1->in_call == 2);
 	/* the same address again is ANOTHER region: two generations are never one */
 	CK(a2->va == buf && a2->region == 2 && a2->in_call == 3);

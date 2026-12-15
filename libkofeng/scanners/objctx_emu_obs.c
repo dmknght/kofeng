@@ -22,6 +22,8 @@
  * and a profile that cannot be made at all is a limit on the object (oc_scan_limit).
  */
 #include "objctx_int.h"
+#include <celllysis/disasm.h>
+#include <celllysis/arch.h>
 #include "../kofcore/kofdebug.h"
 
 /* The host's spelling is the emulator's value. */
@@ -213,6 +215,44 @@ static void group_init(struct kof_emu_obs_group *g, const struct kgenome_emu_obs
 			memcpy(g->text, ev->text, n);
 		g->text_cut = (uint8_t)(n == KOF_EMU_PROF_TEXT - 1u && ev->text[n] != 0);
 	}
+	if (ev->kind == KGENOME_EMU_OBS_EXEC && ev->via_len && ev->via_code && ev->via_len <= sizeof g->via_code) {
+		g->via_at = ev->via_at;
+		g->via_id = ev->via_id;
+		g->via_len = ev->via_len;
+		g->via_mode = ev->via_mode;
+		memcpy(g->via_code, ev->via_code, ev->via_len);
+	}
+}
+
+size_t kof_emu_via_text(const struct kof_emu_obs_group *g, char *buf, size_t cap)
+{
+	struct kgenome_disasm_req rq;
+	struct kgenome_disasm_res rs;
+	char t[KGENOME_DISASM_TEXT_MAX];
+	size_t i, k = 0;
+
+	if (!buf || !cap)
+		return 0;
+	buf[0] = 0;
+	if (!g || !g->via_len || g->via_len > sizeof g->via_code || (g->via_mode != 32 && g->via_mode != 64))
+		return 0;
+	memset(&rq, 0, sizeof rq);
+	rq.arch = g->via_mode == 64 ? KGENOME_ARCH_X86_64 : KGENOME_ARCH_X86;
+	rq.p = g->via_code;
+	rq.n = g->via_len;
+	rq.va = g->via_at;
+	rq.text = t;
+	rq.cap = sizeof t;
+	kgenome_disasm(&rq, &rs);
+	if (rs.status != KGENOME_OK)
+		return 0;
+	for (i = 0; t[i] && k + 1u < cap; i++)
+		if (t[i] != ' ' || (k && buf[k - 1u] != ' '))
+			buf[k++] = t[i];
+	while (k && buf[k - 1u] == ' ')
+		k--;
+	buf[k] = 0;
+	return k;
 }
 
 static void group_update(struct kof_emu_obs_group *g, const struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)

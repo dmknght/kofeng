@@ -591,6 +591,11 @@ static inline int kgenome_emu_run_landed(struct kgenome_emu *e, const struct kge
 	else {
 		e->last_branch_at = at;
 		e->last_branch_insn = e->insn;
+		/* The observer's EXEC record names this branch (emu_obs.c, obs_exec_via): the decoded record, as it ran. */
+		if (e->ob.o.fn && st->ix) {
+			e->ob.via = st->ix->h;
+			e->ob.via_insn = e->insn;
+		}
 		/* A backward branch taken again and again from one place is a loop:
 		 * see emu_loop.c for the one kind of it that is not run. */
 		if (e->rip <= at) {
