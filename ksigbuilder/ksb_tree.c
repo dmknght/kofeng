@@ -596,6 +596,9 @@ static int tree_diagnoses(struct ksb_ctx *ksb, char *argv0, const char *base,
 	}
 	if (dd)
 		closedir(dd);
+	/* KNOWN DEFECT KSB-TREE-CLEANUP (2026-12-15, R) [sev L]: tree_diagnoses skips cleanup on errors after accumulating records.
+	 * Trigger: pack output fails or a later diagnosis fails. The completed strings and both pointer arrays remain allocated.
+	 * Fix: Use one cleanup exit and release a partially built pair on duplication failure. */
 	if (!ksb_write_diag_packs(db, recs, kinds, n_recs))
 		return 1;
 	while (n_recs > 0) {
@@ -635,6 +638,9 @@ static int tree_check_uses(const struct ksb_ctx *ksb, const char *base)
 	unsigned q, z;
 	int dangling = 0;
 
+	/* KNOWN DEFECT KSB-USES-COST (2026-12-15, R) [sev L]: tree_check_uses searches the same name lists in both directions.
+	 * Trigger: many declarations and uses. The two passes can perform work proportional to their product.
+	 * Fix: Build a name index once and mark referenced declarations while checking uses. */
 	for (q = 0; q < ksb->diag.n_uses; q++) {
 		for (z = 0; z < ksb->diag.n_built; z++)
 			if (!strcmp(ksb->diag.built[z], ksb->diag.uses[q].diag))

@@ -52,7 +52,8 @@ _Static_assert(KOF_EMU_X_STACK == KGENOME_EMU_OBS_X_STACK && KOF_EMU_X_DYNAMIC =
 	       KOF_EMU_M_COPY_SRC == KGENOME_EMU_OBS_M_COPY_SRC &&
 	       KOF_EMU_M_STACK == KGENOME_EMU_OBS_M_STACK && KOF_EMU_M_IN_ALLOC == KGENOME_EMU_OBS_M_IN_ALLOC &&
 	       KOF_EMU_M_IN_IMAGE == KGENOME_EMU_OBS_M_IN_IMAGE && KOF_EMU_C_WRITTEN == KGENOME_EMU_OBS_C_WRITTEN &&
-	       KOF_EMU_C_WIDE == KGENOME_EMU_OBS_C_WIDE,
+	       KOF_EMU_C_WIDE == KGENOME_EMU_OBS_C_WIDE && KOF_EMU_C_RESOLVED == KGENOME_EMU_OBS_C_RESOLVED &&
+	       KOF_EMU_C_DNS_QUERY == KGENOME_EMU_OBS_C_DNS_QUERY,
 	       "kofemuprof.h flags follow emu_obs.h");
 _Static_assert(KOF_EMU_E_VEH == KGENOME_EMU_OBS_E_VEH && KOF_EMU_E_SEH == KGENOME_EMU_OBS_E_SEH &&
 	       KOF_EMU_E_TABLE == KGENOME_EMU_OBS_E_TABLE && KOF_EMU_E_TOP == KGENOME_EMU_OBS_E_TOP &&
@@ -70,6 +71,8 @@ _Static_assert(KOF_EMU_MODELLED == KGENOME_EMU_OBS_MODELLED && KOF_EMU_PARTIAL =
 _Static_assert(sizeof ((struct kof_emu_trace *)0)->arg == sizeof ((struct kgenome_emu_obs_ev *)0)->arg,
 	       "a trace record keeps every argument");
 _Static_assert(KGENOME_EMU_OBS_ARGS == sizeof ((struct kof_emu_obs_group *)0)->arg / sizeof (uint64_t), "a group keeps every argument");
+_Static_assert(KOF_EMU_NET_IPV4 == KGENOME_EMU_OBS_NET_IPV4 && KOF_EMU_NET_IPV6 == KGENOME_EMU_OBS_NET_IPV6 &&
+	       sizeof ((struct kof_emu_obs_group *)0)->net_addr == sizeof ((struct kgenome_emu_obs_ev *)0)->net_addr, "the peer's words");
 _Static_assert(OC_EMU_CASE_NONE == 0 && OC_EMU_CASE_UNPACK == 1 && OC_EMU_CASE_DECRYPT == 2, "kof_emu_profile.emu_case's words");
 
 _Static_assert(KOF_EMU_OBS_MEM_COPY == KGENOME_EMU_OBS_MEM_COPY &&
@@ -139,6 +142,8 @@ static int key_eq(const struct kof_emu_obs_group *g, const struct kgenome_emu_ob
 	       (ev->kind != KGENOME_EMU_OBS_EXEC || g->region == ev->region) &&
 	       ((ev->kind != KGENOME_EMU_OBS_MEMORY && ev->kind != KGENOME_EMU_OBS_EXEC) || g->prot == ev->prot) &&
 	       (ev->kind != KGENOME_EMU_OBS_EXCEPTION || g->target == ev->target) &&
+	       g->net_family == ev->net_family && g->net_port == ev->net_port &&
+	       !memcmp(g->net_addr, ev->net_addr, sizeof g->net_addr) &&
 	       !g->text[n] && (!n || !memcmp(g->text, ev->text, n));
 }
 
@@ -159,6 +164,9 @@ static uint32_t key_hash(const struct kgenome_emu_obs_ev *ev)
 	}
 	for (i = 0; i < n; i++)
 		h = (h ^ (uint8_t)ev->text[i]) * 0x100000001b3ull;
+	h = (h ^ (ev->net_family | (uint64_t)ev->net_port << 16)) * 0x100000001b3ull;
+	for (i = 0; i < sizeof ev->net_addr; i++)
+		h = (h ^ ev->net_addr[i]) * 0x100000001b3ull;
 	return (uint32_t)(h ^ h >> 32);
 }
 
@@ -215,6 +223,9 @@ static void group_init(struct kof_emu_obs_group *g, const struct kgenome_emu_obs
 			memcpy(g->text, ev->text, n);
 		g->text_cut = (uint8_t)(n == KOF_EMU_PROF_TEXT - 1u && ev->text[n] != 0);
 	}
+	g->net_family = ev->net_family;
+	g->net_port = ev->net_port;
+	memcpy(g->net_addr, ev->net_addr, sizeof g->net_addr);
 	if (ev->kind == KGENOME_EMU_OBS_EXEC && ev->via_len && ev->via_code && ev->via_len <= sizeof g->via_code) {
 		g->via_at = ev->via_at;
 		g->via_id = ev->via_id;

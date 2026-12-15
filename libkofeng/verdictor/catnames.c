@@ -111,6 +111,9 @@ static void *trim(void *p, uint32_t n, size_t each)
 {
 	void *q = realloc(p, (n ? n : 1u) * each);
 
+	/* KNOWN DEFECT CAT-TRIM-CHARGE (2026-12-15, R) [sev M]: trim returns the original allocation on failure but the loaders record the smaller capacity.
+	 * Trigger: a shrinking realloc fails after loading a sparse catalog. The retained bytes exceed the charge computed from the row counts.
+	 * Fix: Return the actual capacity along with the pointer and use it when calculating room and the final charge. */
 	return q ? q : p;
 }
 
@@ -142,6 +145,9 @@ static uint32_t load_fams(struct kof_catnames *n, const char *dir, uint64_t room
 		n->info.files_refused += files - KOF_CATSTORE_FILES_MAX;      /* the loader reads the first 256 by name */
 		flags |= KOF_CATNAMES_FILES_REFUSED;
 	}
+	/* KNOWN DEFECT CAT-REFUSED-COUNT (2026-12-15, M) [sev L]: load_fams and load_tags double-count files beyond the directory limit when no rows fit.
+	 * Trigger: with 257 files and one byte left in the budget, both loaders reported 258 refusals. The overflow file was counted twice.
+	 * Fix: On the zero-capacity path add only the files within the limit, or count overflow after this guard. */
 	if (!nf || !nv) {
 		n->info.files_refused += files;
 		return flags | KOF_CATNAMES_OVER_BUDGET | KOF_CATNAMES_FILES_REFUSED;

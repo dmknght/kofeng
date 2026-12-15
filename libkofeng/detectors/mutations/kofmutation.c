@@ -969,6 +969,9 @@ static int sv_grow(struct kof_mutation_ctx *c, uint32_t want)
 	if (!a)
 		return 0;
 	c->sv = a;
+	/* KNOWN DEFECT MUTATION-GROW-CHARGE (2026-12-15, R) [sev M]: sv_grow can leave the first survivor buffer larger than its charge.
+	 * Trigger: sv grows and sv2 fails. The new sv remains owned, but scap and held still describe the old pair.
+	 * Fix: Track and charge the two capacities separately, or allocate the pair in one block. */
 	b = realloc(c->sv2, (size_t)nc * sizeof *b);
 	if (!b)
 		return 0;

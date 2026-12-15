@@ -355,7 +355,7 @@ unsigned kgenome_emu_unp_fill_iat_pe(struct kgenome_emu *e, const struct kgenome
 		 * Trigger: any MinGW/Nim/GCC PE (33 of 58 imports of window_loader.exe: _initterm, __getmainargs, __set_app_type, malloc...).
 		 * Effect: the slot keeps its hint/name RVA, the CRT's first call (_initterm) fetches at 0x2763c and the run faults at insn 118.
 		 * Reproducer: kofexaminer --emu /mnt/games/normtest/wl/window_loader.exe (#32 entry other 0x2763c, #33 fault fetch).
-		 * Fix: give msvcrt the CRT start-up names with models (_initterm runs the table, __getmainargs writes argc/argv) beside EMU-CRT-STUB. */
+		 * Fix: give msvcrt the CRT start-up names with models (_initterm runs the table, __getmainargs writes argc/argv) beside the CRT work names (emu_win_crt.c). */
 		addr = kgenome_emu_win_addr_of(e, nm);
 		if (!addr) {
 			/* Which name the environment does not have is the only

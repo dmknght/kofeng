@@ -757,6 +757,13 @@ static const struct kgenome_emu_win_name names_shlwapi[] = {
 	{ "wnsprintfW", 255 }, { "wvnsprintfA", 255 }, { "wvnsprintfW", 255 },
 };
 
+/* ws2_32's names beyond the socket calls win_api[] models: the resolver and the byte-order helpers (emu_win_net.c), in
+ * strcmp order like every table here (the lookup is a binary search). A new library's table goes LAST in win_names[], so the trap numbers of every name before it do not move. */
+static const struct kgenome_emu_win_name names_ws2[] = {
+	{ "FreeAddrInfoW", 1 }, { "GetAddrInfoW", 4 }, { "freeaddrinfo", 1 }, { "getaddrinfo", 4 }, { "gethostbyname", 1 },
+	{ "htonl", 1 }, { "htons", 1 }, { "inet_addr", 1 }, { "ntohl", 1 }, { "ntohs", 1 },
+};
+
 #define NAMES(a) a, (unsigned)(sizeof a / sizeof a[0])
 
 static const struct {
@@ -770,6 +777,7 @@ static const struct {
 	{ KGENOME_EMU_WIN_MOD_ADVAPI32, NAMES(names_advapi32) },
 	{ KGENOME_EMU_WIN_MOD_SHELL32, NAMES(names_shell32) },
 	{ KGENOME_EMU_WIN_MOD_SHLWAPI, NAMES(names_shlwapi) },
+	{ KGENOME_EMU_WIN_MOD_WS2,     NAMES(names_ws2) },
 };
 
 /* The names of one library (kernelbase has kernel32's), and the number of the first of them in the whole
@@ -857,6 +865,15 @@ uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *st
 	v = kgenome_emu_win_query_do(e, w->name, mine);
 	if (*mine)
 		return v;
+	v = kgenome_emu_win_crt_do(e, w->name, mine);
+	if (*mine)
+		return v;
+	v = kgenome_emu_win_proc_do(e, w->name, stop_out, mine);
+	if (*mine)
+		return v;
+	v = kgenome_emu_win_net_do(e, w->name, mine);
+	if (*mine)
+		return v;
 	if (w->name[0] == 'Z' && w->name[1] == 'w') {
 		for (i = 0; i < KGENOME_EMU_WIN_API_COUNT; i++) {
 			const char *nm = kgenome_emu_win_api_name(i);
@@ -909,10 +926,6 @@ uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *st
 
 /* A Zw* alias, and the calls that answer through an out-parameter, are answered before this, by
  * kgenome_emu_win_export_do (emu_winapi.c, THM-6). */
-/* KNOWN DEFECT EMU-CRT-STUB (2026-12-15, M) [sev H]: a listed CRT export with no model (ntdll/msvcrt strlen, memset, memcpy, malloc, strcmp...) answers 0 and does nothing.
- * Trigger: msfvenom evasion PE (GXcFWlT.exe, pyYTGr.exe): the RC4 key length is strlen(key). Effect: length 0, `idiv` in the KSA stops the run (divzero at 0x401111 /
- * 0x4010f9) before VirtualAlloc and the call into the decrypted payload; a malloc answers NULL, a memset/memcpy writes nothing. Reproducer:
- * /mnt/games/normtest/msfenc/msfprobe s/GXcFWlT.exe. Fix: model the CRT names with the k32 string/heap models (lstrlenA, HeapAlloc) behind the same trap ids. */
 uint64_t kgenome_emu_win_export_answer(unsigned flat)
 {
 	unsigned mod = 0;

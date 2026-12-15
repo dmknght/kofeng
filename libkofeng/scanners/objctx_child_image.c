@@ -69,6 +69,9 @@ static int imp_intern(struct kof_scanner *sc, const char *s, uint32_t *off)
 	}
 	if (!n)
 		return 0;
+	/* KNOWN DEFECT IMPORT-POOL-SEARCH (2026-12-15, R) [sev L]: imp_intern tries every byte offset in the import pool on each miss.
+	 * Trigger: many distinct names. Prefix comparisons grow quadratically with the number of equal-length names.
+	 * Fix: Index names by hash and verify candidate matches. Preserve suffix sharing if needed for the pool limit. */
 	for (k = 0; k + n < sc->pend.imp_pool_n; k++)
 		if (!memcmp(sc->pend.imp_pool + k, s, n) && !sc->pend.imp_pool[k + n]) {
 			*off = k;
@@ -133,6 +136,9 @@ int oc_rebuild_import(const struct kof_obj_ctx *ctx, const char *dll,
 		/* Both or neither: one made and the other refused left a half that the next call used
 		 * (a NULL pool) or overwrote (a leak) - engine_defect2 E3. A refusal is said, as a full
 		 * table is. */
+		/* KNOWN DEFECT IMPORT-TABLE-CHARGE (2026-12-15, R) [sev M]: oc_rebuild_import retains two allocations outside the scanner memory budget.
+		 * Trigger: the first import reserves 1024 declarations and a 64 KiB pool per scanner without a room check or a charge. Both survive cache trims.
+		 * Fix: Reserve and account for the pair as retained scanner memory, rolling back the reservation on failure and releasing it on disposal. */
 		struct kgenome_imp_decl *tab = calloc(DECL_IMP_MAX, sizeof *tab);
 		char *pool = tab ? calloc(DECL_POOL_MAX, 1u) : NULL;
 

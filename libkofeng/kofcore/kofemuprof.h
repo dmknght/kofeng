@@ -83,6 +83,8 @@
 #define KOF_EMU_M_COPY_SRC       0x100u /* WRITE: src is the guest address read by the copy */
 #define KOF_EMU_C_WRITTEN        0x01u  /* CALL: the run wrote the page of `text` (the argument string): built or decoded */
 #define KOF_EMU_C_WIDE           0x02u  /* CALL: `text` was UTF-16LE, its low bytes are kept */
+#define KOF_EMU_C_RESOLVED       0x04u  /* CALL: `text` is the name the emulator's resolver answered net_addr for, not an argument */
+#define KOF_EMU_C_DNS_QUERY      0x08u  /* CALL: `text` is the name the DNS query the call sent (to port 53) asks for, not an argument */
 /* EXCEPTION: mech of a HANDLER, and flags */
 #define KOF_EMU_E_VEH    1u
 #define KOF_EMU_E_SEH    2u
@@ -156,7 +158,15 @@ struct kof_emu_obs_group {
 	uint16_t via_id;
 	uint8_t  via_len, via_mode;     /* bytes; 32 or 64 */
 	uint8_t  via_code[16];
+	/* CALL: the socket address the call was given, read at ENTER (part of the key: two peers are two groups).
+	 * net_family KOF_EMU_NET_IPV4 / _IPV6, 0 when none was read; net_port in host order; net_addr in network order
+	 * (4 bytes used for IPV4, 16 for IPV6). */
+	uint16_t net_family, net_port;
+	uint8_t  net_addr[16];
 };
+
+#define KOF_EMU_NET_IPV4 4u
+#define KOF_EMU_NET_IPV6 6u
 
 /* The instruction a group's via_* holds, as the disassembler spells it, blanks folded ("JMP r15"); 0 and "" when none.
  * PRESENTATION ONLY: it decodes the bytes the run executed (via_code, kept as they ran) once per call, for a person; the run

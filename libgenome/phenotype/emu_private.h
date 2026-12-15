@@ -623,9 +623,9 @@ struct kgenome_emu {
 	 * table of 1-based indices over the log, sized to twice its capacity. */
 	struct kgenome_emu_win_event *wev;
 	uint32_t n_wev, cap_wev, *wev_tab, wev_mask;
-	/* The scripted peer's sockets: the next handle, and the handles that have
-	 * already been read from once. */
+	/* The scripted peer's sockets: the next handle, and the handles that have already been read from once. */
 	uint32_t win_sock_next, n_sock_seen;
+	struct kgenome_emu_win_dns *dns;        /* the names the resolver answered (emu_win_net.c), NULL until the first */
 	uint64_t sock_seen[16];
 	uint64_t mod_reads[KGENOME_EMU_WIN_MOD_COUNT];
 	uint8_t  count_mod_reads;
@@ -736,7 +736,7 @@ struct kgenome_emu {
 
 	/* How many reads of standard input have been answered end-of-file in a
 	 * row. See EMU_SYS_READ: a prompt that ignores EOF asks forever. */
-	uint32_t stdin_eof;
+	uint32_t stdin_eof, lin_sock_n;         /* lin_sock_n: sockets the Linux guest made (emu_sys_net.c) */
 
 
 	/* When a page was last written to for the first time - the clock the

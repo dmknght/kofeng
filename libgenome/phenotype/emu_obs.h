@@ -109,6 +109,8 @@ enum kgenome_emu_obs_kind {
  * in a NUL or cut at the record's text; pages already present only), `code` its index. Said at ENTER and kept on LEAVE. */
 #define KGENOME_EMU_OBS_C_WRITTEN        0x01u  /* the run wrote the string's page: built or decoded while it ran */
 #define KGENOME_EMU_OBS_C_WIDE           0x02u  /* the string is UTF-16LE; `text` holds its low bytes */
+#define KGENOME_EMU_OBS_C_RESOLVED       0x04u  /* `text` is not an argument: the name the environment's resolver answered net_addr for */
+#define KGENOME_EMU_OBS_C_DNS_QUERY      0x08u  /* `text` is not an argument: the name the DNS query sent to port 53 asks for */
 /* EXCEPTION: `mech` of a HANDLER; `flags` */
 #define KGENOME_EMU_OBS_E_VEH    1u             /* a vectored handler */
 #define KGENOME_EMU_OBS_E_SEH    2u             /* the FS:[0] chain (i386) */
@@ -195,7 +197,16 @@ struct kgenome_emu_obs_ev {
 	uint16_t via_id;
 	uint8_t  via_len, via_mode;
 	const uint8_t *via_code;
+	/* CALL: the socket address the call was given (connect, bind: argument 1; sendto: argument 4; i386 socketcall: the same
+	 * slot of its argument array), read from guest memory at ENTER, before the answer. net_family KGENOME_EMU_OBS_NET_*
+	 * (0: none read: no such argument, unmapped, or a family other than these two); net_port in host order; net_addr the
+	 * address in network order (4 bytes used for IPV4, 16 for IPV6). */
+	uint16_t net_family, net_port;
+	uint8_t  net_addr[16];
 };
+
+#define KGENOME_EMU_OBS_NET_IPV4 4u
+#define KGENOME_EMU_OBS_NET_IPV6 6u
 
 struct kgenome_emu;
 typedef void (*kgenome_emu_obs_fn)(void *user, const struct kgenome_emu_obs_ev *ev);

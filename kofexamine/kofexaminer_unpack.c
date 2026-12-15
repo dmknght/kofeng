@@ -174,9 +174,9 @@ static int unpacked_one(const char *name, const void *bytes, uint64_t len,
 
 			kof_packer_label(res->opened_by, res->packer_build, pk, sizeof pk);
 			printf("  packer    %s%s%s\n", kex_C_BAD, pk, kex_C_OFF);
-			/* --emu: say which mechanism opened it, from the engine's own word (emu_unpacked): a static unpacker
-			 * that knew the packer, so the run was not made, or the emulator. */
-			if (kex_g_emu && !res->emu_unpacked)
+			/* --emu: say which mechanism opened it, from the engine's own words: no product of a run (emu_unpacked)
+			 * and no run at all (no profile, n_emu_profile) is a static unpacker that knew the packer. */
+			if (kex_g_emu && !res->emu_unpacked && !res->n_emu_profile)
 				printf("  unpacker  static: %s recognised and unpacked by its module; the emulator was not run\n", pk);
 		}
 		print_verdict(u, res);

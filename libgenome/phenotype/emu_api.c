@@ -229,6 +229,7 @@ void kgenome_emu_free(struct kgenome_emu *e)
 		*e->insn_spent += e->insn;
 	kgenome_emu_sig_free(e);
 	free(e->wev);
+	free(e->dns);
 	free(e->wev_tab);
 	free(e->hblk);
 	icache_free(&e->ic);

@@ -206,6 +206,9 @@ static int inv_cb(void *u, const struct kofw_ca_dirent *e)
 		f->flags |= KOF_CA_FF_DIR;
 		/* A reparse point (junction, symlink) is listed and not entered: no loop, no second copy. */
 		if (!(e->attr & 0x400u)) {
+			/* KNOWN DEFECT INVENTORY-SUBDIR (2026-12-15, R) [sev M]: inv_cb silently skips a subtree on allocation failure and grows an unused pointer array per directory.
+			 * Trigger: either realloc fails. Returning success leaves the child out of the recursion list without recording a gap.
+			 * Fix: Keep just a count and the geometrically grown sub_rows array. Record a gap if growing it fails. */
 			if (c->sub.cnt == c->sub_cap) {
 				uint32_t nc = c->sub_cap ? c->sub_cap * 2u : 16u;
 				uint32_t *nr = realloc(c->sub_rows, (size_t)nc * sizeof *nr);

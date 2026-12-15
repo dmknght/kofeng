@@ -184,6 +184,12 @@ enum {
 #define KGENOME_EMU_WIN_TID 0x2000u
 /* ...and its parent's, explorer.exe (ProcessBasicInformation, the process list of emu_win_query.c) */
 #define KGENOME_EMU_WIN_PARENT_PID 0x400u
+/* What the environment hands out for a process it does not run (emu_win_proc.c, emu_win_query.c): one handle for any
+ * process opened or started, its first thread's, and the ids of a process CreateProcess "started". */
+#define KGENOME_EMU_WIN_H_PROCESS   0x7f0u
+#define KGENOME_EMU_WIN_H_THREAD    0x7f4u
+#define KGENOME_EMU_WIN_CHILD_PID   0x1100u
+#define KGENOME_EMU_WIN_CHILD_TID   0x2100u
 
 /* The questions about the machine a listed export without a model of its own still answers (emu_win_query.c);
  * *mine 0 for a name that is not one of them. */
@@ -228,5 +234,16 @@ uint64_t kgenome_emu_win_sock_new(struct kgenome_emu *e);
 int kgenome_emu_win_sock_first_read(struct kgenome_emu *e, uint64_t s);
 uint64_t kgenome_emu_winapi_do(struct kgenome_emu *e, unsigned id, int *stop_out);
 uint64_t kgenome_emu_win_export_do(struct kgenome_emu *e, unsigned flat, int *stop_out, int *mine);
+/* VirtualAlloc's model in the guest's own process: VirtualAlloc and VirtualAllocEx (emu_winapi.c) */
+uint64_t kgenome_emu_win_valloc(struct kgenome_emu *e, uint64_t at, uint64_t sz, uint64_t type, uint64_t pr);
+/* The CRT names that do work (emu_win_crt.c) and the process, thread and object names (emu_win_proc.c); *mine 0 for another name. */
+uint64_t kgenome_emu_win_crt_do(struct kgenome_emu *e, const char *name, int *mine);
+uint64_t kgenome_emu_win_proc_do(struct kgenome_emu *e, const char *name, int *stop_out, int *mine);
+/* ws2_32's resolver and byte-order helpers (emu_win_net.c); and the name the resolver answered an address for (198.18.0.0/15,
+ * network order), NULL when the address is not one of its answers. */
+#define KGENOME_EMU_WIN_DNS_MAX  256u   /* names a run resolves; the next is "host not found" (said by the call's string) */
+#define KGENOME_EMU_WIN_DNS_NAME 256u   /* bytes of a name, the NUL included (a DNS name is at most 253) */
+uint64_t kgenome_emu_win_net_do(struct kgenome_emu *e, const char *name, int *mine);
+const char *kgenome_emu_win_dns_name(const struct kgenome_emu *e, const uint8_t a[4]);
 
 #endif /* KGENOME_EMU_WIN_PRIVATE_H */

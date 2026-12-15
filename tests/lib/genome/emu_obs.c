@@ -264,11 +264,11 @@ static void windows_calls(void)
 	uint8_t code[] = {
 		0xb8, 0, 0, 0, 0, 0x0f, 0x05,   /* 0x00 GetTickCount            */
 		0xb8, 0, 0, 0, 0, 0x0f, 0x05,   /* 0x07 IsWow64Process          */
-		0xb8, 0, 0, 0, 0, 0x0f, 0x05,   /* 0x0e strlen (no model)        */
+		0xb8, 0, 0, 0, 0, 0x0f, 0x05,   /* 0x0e strrchr (no model)       */
 		0xf4
 	};
 	static const uint8_t nt[] = { 0xb8, 0x3b, 0, 0, 0, 0x0f, 0x05, 0xf4 };
-	const unsigned tick = api_id("GetTickCount"), wow = export_flat("IsWow64Process"), sl = export_flat("strlen");
+	const unsigned tick = api_id("GetTickCount"), wow = export_flat("IsWow64Process"), sl = export_flat("strrchr");
 	static struct log L;
 	const struct kgenome_emu_obs_ev *lv[4] = { 0 };
 	struct kgenome_emu *e;
@@ -295,7 +295,7 @@ static void windows_calls(void)
 		CK(lv[0]->model == KGENOME_EMU_OBS_MODELLED && lv[0]->n_arg == 0 && lv[0]->arg_count_known);
 		CK(lv[1]->abi == KGENOME_EMU_OBS_ABI_WINEXPORT && lv[1]->id == wow && lv[1]->model == KGENOME_EMU_OBS_PARTIAL);
 		CK(lv[1]->n_arg == 2 && lv[1]->arg[1] == DATA && lv[1]->arg_count_known);
-		CK(lv[2]->abi == KGENOME_EMU_OBS_ABI_WINEXPORT && lv[2]->name && !strcmp(lv[2]->name, "strlen"));
+		CK(lv[2]->abi == KGENOME_EMU_OBS_ABI_WINEXPORT && lv[2]->name && !strcmp(lv[2]->name, "strrchr"));
 		CK(lv[2]->model == KGENOME_EMU_OBS_STUB && lv[2]->outcome == KGENOME_EMU_OBS_UNKNOWN);
 		CK(lv[2]->n_arg == 4 && !lv[2]->arg_count_known);       /* the count nobody knows: four read, said so */
 	}
@@ -976,6 +976,272 @@ static void arg_text(void)
 	kgenome_emu_free(e);
 }
 
+/* 12. The peer a socket call was given (net_*), read at ENTER: Linux amd64 (its own socket model: emu_sys_net.c), i386
+ * through socketcall's argument array, Windows connect; IPv4 and IPv6 (Linux family 10, Windows 23); a descriptor that is
+ * not a socket is refused (-ENOTSOCK) and its address is still read; a read of a socket is the end of the stream. */
+struct asm_buf { uint8_t b[256]; unsigned n; };
+
+static void op_imm(struct asm_buf *a, uint8_t op, uint32_t v)
+{
+	a->b[a->n++] = op;
+	put32(a->b + a->n, v);
+	a->n += 4;
+}
+
+static void op_raw(struct asm_buf *a, const char *hex)
+{
+	unsigned v;
+
+	while (*hex && sscanf(hex, "%2x", &v) == 1) {
+		a->b[a->n++] = (uint8_t)v;
+		hex += hex[2] ? 3 : 2;
+	}
+}
+
+static const uint8_t SA4[16] = { 2, 0, 0x11, 0x5c, 1, 2, 3, 4 };                       /* 1.2.3.4:4444 */
+static const uint8_t V6[16] = { 0x20, 0x01, 0x0d, 0xb8, [15] = 1 };                   /* 2001:db8::1 */
+
+static void put_sa6(struct kgenome_emu *e, uint64_t at, uint16_t fam)
+{
+	uint8_t sa[28] = { (uint8_t)fam, (uint8_t)(fam >> 8), 0x01, 0xbb };                  /* port 443 */
+
+	memcpy(sa + 8, V6, 16);
+	kgenome_emu_mem_wr(e, at, sa, sizeof sa);
+}
+
+static int peer4(const struct kgenome_emu_obs_ev *ev)
+{
+	return ev->net_family == KGENOME_EMU_OBS_NET_IPV4 && ev->net_port == 4444 && !memcmp(ev->net_addr, SA4 + 4, 4);
+}
+
+static void sockets(void)
+{
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[8] = { 0 };
+	struct asm_buf a = { .n = 0 };
+	struct kgenome_emu *e;
+	unsigned k, conn;
+
+	/* amd64 */
+	op_imm(&a, 0xb8, 41); op_imm(&a, 0xbf, 2); op_imm(&a, 0xbe, 1); op_raw(&a, "31 d2 0f 05 89 c3");     /* socket(2,1,0) */
+	op_imm(&a, 0xb8, 42); op_raw(&a, "89 df"); op_imm(&a, 0xbe, DATA); op_imm(&a, 0xba, 16); op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, 42); op_raw(&a, "89 df"); op_imm(&a, 0xbe, DATA + 0x20); op_imm(&a, 0xba, 28); op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, 42); op_imm(&a, 0xbf, 5); op_imm(&a, 0xbe, DATA); op_imm(&a, 0xba, 16); op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, 0); op_raw(&a, "89 df"); op_imm(&a, 0xbe, DATA + 0x100); op_imm(&a, 0xba, 16); op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, 44); op_raw(&a, "89 df"); op_imm(&a, 0xbe, DATA + 0x100); op_imm(&a, 0xba, 3);
+	op_raw(&a, "45 31 d2 41 b8"); put32(a.b + a.n, DATA); a.n += 4; op_raw(&a, "41 b9 10 00 00 00 0f 05");   /* sendto */
+	op_imm(&a, 0xb8, 231); op_raw(&a, "31 ff 0f 05 f4");
+	e = mk(64, a.b, a.n, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_mem_wr(e, DATA, SA4, sizeof SA4);
+	put_sa6(e, DATA + 0x20, 10);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_EXIT);
+	CK(pairs(&L, lv, 8) == 7);
+	if (lv[0] && lv[1] && lv[2] && lv[3] && lv[4] && lv[5]) {
+		CK(lv[0]->ret == 16 && lv[0]->model == KGENOME_EMU_OBS_MODELLED && !lv[0]->net_family);
+		CK(lv[1]->ret == 0 && lv[1]->cap == KGENOME_NUCLEO_NET_CONNECT && peer4(lv[1]));
+		CK(lv[2]->ret == 0 && lv[2]->net_family == KGENOME_EMU_OBS_NET_IPV6 && lv[2]->net_port == 443 &&
+		   !memcmp(lv[2]->net_addr, V6, 16));
+		CK(lv[3]->ret == (uint64_t)-88 && peer4(lv[3]));            /* not a socket: refused, the address still said */
+		CK(lv[4]->ret == 0 && !lv[4]->net_family);                  /* read of a socket: the end of the stream */
+		CK(lv[5]->ret == 3 && peer4(lv[5]));                        /* sendto: argument 4 */
+	}
+	kgenome_emu_free(e);
+
+	/* i386: socketcall(SYS_SOCKET, {2,1,0}), then socketcall(SYS_CONNECT, {fd, DATA, 16}) */
+	a.n = 0;
+	op_imm(&a, 0xb8, 102); op_imm(&a, 0xbb, 1); op_imm(&a, 0xb9, DATA + 0x200); op_raw(&a, "cd 80");
+	op_imm(&a, 0xa3, DATA + 0x210);                                                         /* mov [DATA+0x210], eax */
+	op_imm(&a, 0xb8, 102); op_imm(&a, 0xbb, 3); op_imm(&a, 0xb9, DATA + 0x210); op_raw(&a, "cd 80");
+	op_imm(&a, 0xb8, 1); op_raw(&a, "31 db cd 80 f4");
+	e = mk(32, a.b, a.n, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	{
+		const uint32_t sock_args[3] = { 2, 1, 0 }, conn_args[3] = { 0, (uint32_t)DATA, 16 };
+
+		kgenome_emu_mem_wr(e, DATA, SA4, sizeof SA4);
+		kgenome_emu_mem_wr(e, DATA + 0x200, sock_args, sizeof sock_args);
+		kgenome_emu_mem_wr(e, DATA + 0x210, conn_args, sizeof conn_args);
+	}
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_EXIT);
+	CK(pairs(&L, lv, 8) == 3);
+	if (lv[0] && lv[1]) {
+		CK(lv[0]->id == 102 && lv[0]->ret == 16 && !lv[0]->net_family);
+		CK(lv[1]->id == 102 && lv[1]->cap == KGENOME_NUCLEO_NET_CONNECT && lv[1]->ret == 0 && peer4(lv[1]));
+	}
+	kgenome_emu_free(e);
+
+	/* Windows: connect(0x100, DATA, 16), connect(0x100, DATA+0x20 AF_INET6=23, 28), connect with Linux's 10: not read */
+	conn = api_id("connect");
+	CK(conn != ~0u);
+	if (conn == ~0u)
+		return;
+	a.n = 0;
+	for (k = 0; k < 3; k++) {
+		op_imm(&a, 0xb8, kgenome_emu_win_api_trap(conn));
+		op_imm(&a, 0xb9, 0x100);
+		op_imm(&a, 0xba, k == 0 ? DATA : k == 1 ? DATA + 0x20 : DATA + 0x60);
+		op_raw(&a, "41 b8 10 00 00 00 0f 05");
+	}
+	op_raw(&a, "f4");
+	e = mk(64, a.b, a.n, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_mem_wr(e, DATA, SA4, sizeof SA4);
+	put_sa6(e, DATA + 0x20, 23);
+	put_sa6(e, DATA + 0x60, 10);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	(void)kgenome_emu_run(e);
+	CK(pairs(&L, lv, 8) == 3);
+	if (lv[0] && lv[1] && lv[2]) {
+		CK(lv[0]->abi == KGENOME_EMU_OBS_ABI_WINAPI && peer4(lv[0]));
+		CK(lv[1]->net_family == KGENOME_EMU_OBS_NET_IPV6 && lv[1]->net_port == 443 && !memcmp(lv[1]->net_addr, V6, 16));
+		CK(!lv[2]->net_family);
+	}
+	kgenome_emu_free(e);
+}
+
+/* 13. A name the program resolves and then connects to: the connect says the NAME (KGENOME_EMU_OBS_C_RESOLVED, text), the
+ * address being the resolver's own answer (198.18.0.0/15, emu_win_net.c); a dotted name is its own address and says
+ * nothing more; htons and inet_addr answer as ws2_32 does. */
+/* The LEAVE of every call in order, whatever happened inside it (an allocation is a MEMORY record between ENTER and LEAVE). */
+static unsigned leaves(const struct log *L, const struct kgenome_emu_obs_ev **leave, unsigned max)
+{
+	unsigned i, n = 0;
+
+	for (i = 0; i < L->n; i++)
+		if (L->r[i].who == 'o' && L->r[i].ev.kind == KGENOME_EMU_OBS_CALL && L->r[i].ev.phase == KGENOME_EMU_OBS_LEAVE) {
+			if (n < max)
+				leave[n] = &L->r[i].ev;
+			n++;
+		}
+	return n;
+}
+
+static void resolved(void)
+{
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[8] = { 0 };
+	struct asm_buf a = { .n = 0 };
+	const unsigned ghbn = export_flat("gethostbyname"), gai = export_flat("getaddrinfo"), hs = export_flat("htons"),
+		       ia = export_flat("inet_addr"), conn = api_id("connect");
+	static const uint8_t sa[16] = { 2, 0, 0x01, 0xbb };     /* :443, the address filled from the HOSTENT */
+	struct kgenome_emu *e;
+	unsigned k;
+
+	CK(ghbn != ~0u && gai != ~0u && hs != ~0u && ia != ~0u && conn != ~0u);
+	if (ghbn == ~0u || gai == ~0u || hs == ~0u || ia == ~0u || conn == ~0u)
+		return;
+	for (k = 0; k < 2; k++) {       /* gethostbyname(name) then connect(0x100, sa with h_addr_list[0][0], 16) */
+		op_imm(&a, 0xb8, kgenome_emu_win_export_trap(ghbn));
+		op_imm(&a, 0xb9, k ? DATA + 0x340 : DATA + 0x300);
+		op_raw(&a, "0f 05 48 8b 40 18 48 8b 00 8b 00 89 04 25");
+		put32(a.b + a.n, DATA + 0x84); a.n += 4;
+		op_imm(&a, 0xb8, kgenome_emu_win_api_trap(conn)); op_imm(&a, 0xb9, 0x100); op_imm(&a, 0xba, DATA + 0x80);
+		op_raw(&a, "41 b8 10 00 00 00 0f 05");
+	}
+	/* getaddrinfo("evil.example.org", "8080", NULL, DATA+0x400) then connect(0x100, res->ai_addr, 16) */
+	op_imm(&a, 0xb8, kgenome_emu_win_export_trap(gai)); op_imm(&a, 0xb9, DATA + 0x380); op_imm(&a, 0xba, DATA + 0x3c0);
+	op_raw(&a, "45 31 c0 41 b9"); put32(a.b + a.n, DATA + 0x400); a.n += 4; op_raw(&a, "0f 05");
+	op_raw(&a, "48 8b 04 25"); put32(a.b + a.n, DATA + 0x400); a.n += 4; op_raw(&a, "48 8b 50 20");
+	op_imm(&a, 0xb8, kgenome_emu_win_api_trap(conn)); op_imm(&a, 0xb9, 0x100); op_raw(&a, "41 b8 10 00 00 00 0f 05");
+	op_imm(&a, 0xb8, kgenome_emu_win_export_trap(hs)); op_imm(&a, 0xb9, 0x115c); op_raw(&a, "0f 05");
+	op_imm(&a, 0xb8, kgenome_emu_win_export_trap(ia)); op_imm(&a, 0xb9, DATA + 0x3d0); op_raw(&a, "0f 05 f4");
+	e = mk(64, a.b, a.n, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_mem_wr(e, DATA + 0x80, sa, sizeof sa);
+	kgenome_emu_mem_wr(e, DATA + 0x300, "c2.example.com", 15);
+	kgenome_emu_mem_wr(e, DATA + 0x340, "10.1.2.3", 9);
+	kgenome_emu_mem_wr(e, DATA + 0x380, "evil.example.org", 17);
+	kgenome_emu_mem_wr(e, DATA + 0x3c0, "8080", 5);
+	kgenome_emu_mem_wr(e, DATA + 0x3d0, "1.2.3.4", 8);
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	(void)kgenome_emu_run(e);
+	CK(leaves(&L, lv, 8) == 8 && !L.over);
+	if (lv[0] && lv[1] && lv[2] && lv[3] && lv[4] && lv[5] && lv[6] && lv[7]) {
+		static const uint8_t first[4] = { 198, 18, 0, 1 }, second[4] = { 198, 18, 0, 2 }, own[4] = { 10, 1, 2, 3 };
+
+		CK(lv[0]->ret != 0 && lv[0]->text && !strcmp(lv[0]->text, "c2.example.com") &&
+		   lv[0]->model == KGENOME_EMU_OBS_PARTIAL);
+		CK(lv[1]->net_family == KGENOME_EMU_OBS_NET_IPV4 && lv[1]->net_port == 443 && !memcmp(lv[1]->net_addr, first, 4));
+		CK(lv[1]->text && !strcmp(lv[1]->text, "c2.example.com") && lv[1]->flags == KGENOME_EMU_OBS_C_RESOLVED &&
+		   lv[1]->code == 1);
+		CK(lv[3]->net_family == KGENOME_EMU_OBS_NET_IPV4 && !memcmp(lv[3]->net_addr, own, 4));
+		CK(!lv[3]->text && !(lv[3]->flags & KGENOME_EMU_OBS_C_RESOLVED));     /* a dotted name: its own address */
+		CK(lv[4]->ret == 0);
+		CK(lv[5]->net_port == 8080 && !memcmp(lv[5]->net_addr, second, 4) && lv[5]->text &&
+		   !strcmp(lv[5]->text, "evil.example.org") && (lv[5]->flags & KGENOME_EMU_OBS_C_RESOLVED));
+		CK(lv[6]->ret == 0x5c11);
+		CK(lv[7]->ret == 0x04030201u);
+	}
+	kgenome_emu_free(e);
+}
+
+/* 14. The name a DNS query asks for, from a sendto to port 53 (KGENOME_EMU_OBS_C_DNS_QUERY): a query is read, a response
+ * (QR set), a packet to another port, a compression pointer and a name that does not end inside the length are not. */
+static void dns_query(void)
+{
+	static const uint8_t q[] = { 0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,
+				     2, 'c', '2', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'n', 'e', 't', 0, 0, 1, 0, 1 };
+	static const uint8_t sa53[16] = { 2, 0, 0, 53, 127, 0, 0, 1 }, sa80[16] = { 2, 0, 0, 80, 127, 0, 0, 1 };
+	static struct log L;
+	const struct kgenome_emu_obs_ev *lv[8] = { 0 };
+	struct asm_buf a = { .n = 0 };
+	struct kgenome_emu *e;
+	uint8_t pk[sizeof q];
+	unsigned k;
+
+	/* socket, then five sendto(fd, DATA+0x100+0x40*k, len_k, 0, sa, 16) */
+	op_imm(&a, 0xb8, 41); op_imm(&a, 0xbf, 2); op_imm(&a, 0xbe, 2); op_raw(&a, "31 d2 0f 05 89 c3");
+	for (k = 0; k < 5; k++) {
+		op_imm(&a, 0xb8, 44); op_raw(&a, "89 df"); op_imm(&a, 0xbe, DATA + 0x100 + 0x40 * k);
+		op_imm(&a, 0xba, k == 4 ? (uint32_t)sizeof q - 6u : (uint32_t)sizeof q);
+		op_raw(&a, "45 31 d2 41 b8"); put32(a.b + a.n, k == 2 ? DATA + 0x10 : DATA); a.n += 4;
+		op_raw(&a, "41 b9 10 00 00 00 0f 05");
+	}
+	op_imm(&a, 0xb8, 231); op_raw(&a, "31 ff 0f 05 f4");
+	e = mk(64, a.b, a.n, KGENOME_EMU_R | KGENOME_EMU_X);
+	CK(e != NULL);
+	if (!e)
+		return;
+	kgenome_emu_mem_wr(e, DATA, sa53, sizeof sa53);
+	kgenome_emu_mem_wr(e, DATA + 0x10, sa80, sizeof sa80);
+	kgenome_emu_mem_wr(e, DATA + 0x100, q, sizeof q);              /* 0: a query */
+	memcpy(pk, q, sizeof q);
+	pk[2] |= 0x80u;
+	kgenome_emu_mem_wr(e, DATA + 0x140, pk, sizeof pk);            /* 1: a response */
+	kgenome_emu_mem_wr(e, DATA + 0x180, q, sizeof q);              /* 2: the query, to port 80 */
+	memcpy(pk, q, sizeof q);
+	pk[15] = 0xc0;
+	kgenome_emu_mem_wr(e, DATA + 0x1c0, pk, sizeof pk);            /* 3: a label of 0xc0 (a pointer) */
+	kgenome_emu_mem_wr(e, DATA + 0x200, q, sizeof q);              /* 4: the query, cut before its name ends */
+	memset(&L, 0, sizeof L);
+	observe(e, &L);
+	CK(kgenome_emu_run(e) == KGENOME_EMU_STOP_EXIT);
+	CK(leaves(&L, lv, 8) == 7);
+	if (lv[1] && lv[2] && lv[3] && lv[4] && lv[5]) {
+		CK(lv[1]->net_port == 53 && lv[1]->text && !strcmp(lv[1]->text, "c2.example.net") &&
+		   lv[1]->flags == KGENOME_EMU_OBS_C_DNS_QUERY);
+		for (k = 2; k <= 5; k++)
+			CK(lv[k]->net_family == KGENOME_EMU_OBS_NET_IPV4 && !(lv[k]->flags & KGENOME_EMU_OBS_C_DNS_QUERY));
+		CK(lv[3]->net_port == 80);
+	}
+	kgenome_emu_free(e);
+}
+
 int main(void)
 {
 	write_ranges();
@@ -997,6 +1263,9 @@ int main(void)
 	image_head(1);
 	image_head(0);
 	arg_text();
+	sockets();
+	resolved();
+	dns_query();
 	if (hk_fails)
 		printf("emu_obs: FAIL\n");
 	else

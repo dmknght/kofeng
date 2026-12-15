@@ -272,6 +272,9 @@ static enum kgenome_status lgv_order(const struct kof_lineageview_req *rq, uint3
 			    !(x[q].flags & (KGENOME_DIAG_IN_UNDRAWN | KGENOME_DIAG_IN_RETREAT)))
 				need[k]++;
 	}
+	/* KNOWN DEFECT LINEAGE-ORDER-COST (2026-12-15, R) [sev L]: lgv_order repeatedly scans pending nodes and their incoming edges.
+	 * Trigger: even a chain of N nodes visits N(N-1)/2 pending input lists besides searching for the next address rank.
+	 * Fix: Build outgoing adjacency once and maintain ready ranks in a min-heap, preserving the cycle tie-break. */
 	for (placed = 0; placed < n; placed++) {
 		uint32_t pick = n;
 		const struct kof_diag_lineage_in *x;

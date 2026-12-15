@@ -396,6 +396,9 @@ void kof_scan_trim(struct kof_scanner *sc, unsigned flags)
 		kof_scan_emu_release(sc);
 		kof_scan_kids_reset(sc);
 		sx_obj_begin(sc);
+		/* KNOWN DEFECT TRIM-CHILD-CAPACITY (2026-12-15, R) [sev M]: kof_scan_trim retains the child tables and hash index after releasing their live rows.
+		 * Trigger: scan a wide container then request KOF_TRIM_CACHES. Per-child charges expire but peak capacity remains until scanner teardown.
+		 * Fix: Free the empty child tables and reset capacities here, or charge the retained capacity to the scanner budget. */
 		did |= sc->store.charged != 0;
 		oc_store_free(sc);      /* the store's capacity, kept between objects, given back */
 		/* The similarity matcher's state, and what the ledger was charged for it. */

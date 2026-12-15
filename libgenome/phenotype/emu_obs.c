@@ -546,6 +546,139 @@ static void obs_call_text(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, 
 		}
 }
 
+/* `n` bytes of guest memory at `va` as they are now, without a fault or an event; 0 when any of them is unmapped. */
+static int obs_bytes(struct kgenome_emu *e, uint64_t va, uint8_t *out, unsigned n)
+{
+	const struct kgenome_emu_page *pg = NULL;
+	uint64_t base = 0;
+	int written = 0;
+	unsigned i;
+
+	if (va < KGENOME_EMU_PAGE || va > UINT64_MAX - n)
+		return 0;
+	for (i = 0; i < n; i++) {
+		const int c = obs_byte(e, va + i, &pg, &base, &written);
+
+		if (c < 0)
+			return 0;
+		out[i] = (uint8_t)c;
+	}
+	return 1;
+}
+
+/*
+ * THE PEER A SOCKET CALL WAS GIVEN, as data on the record (net_*), so that "connect to 192.0.2.7:4444" is read off the
+ * call and not left as a pointer. Which argument holds the address is the call's contract and the same in every ABI the
+ * interpreter answers: connect and bind take it second, sendto fifth; i386's socketcall takes the same arguments in an
+ * array its second argument points at. The family field is the first two bytes (little-endian on x86): AF_INET is 2
+ * everywhere, AF_INET6 is 23 on Windows and 10 on Linux; the port is big-endian at +2; the address is at +4 (IPv4) or
+ * +8 (IPv6). Limit: AF_UNIX (a path), a Windows sendto through WSASendTo, and a libc connect called through an import
+ * of an ELF (the interpreter runs static ELF code; its connect is the system call, which is read here) are not read.
+ */
+/*
+ * THE NAME A DNS QUERY ASKS FOR, from the packet a sendto carries to port 53 (RFC 1035: a 12-byte header with one question
+ * or more, then the first question's name as length-prefixed labels ending in a zero). A static Linux program resolves
+ * this way itself - its libc reads /etc/resolv.conf, finds no server and asks 127.0.0.1:53 (measured: msfvenom's
+ * reverse_http on a static libcurl, musl) - so the name is in no argument and only here. The packet is read as it is at
+ * the call; a label of 64 or more (a compression pointer, which a query does not use) or a character outside 0x21-0x7e
+ * is no name. Limit: a query sent with send() after a connect() is not read (the destination is the connect's, which
+ * this record does not carry), nor one sent by sendmsg or sendmmsg (glibc's resolver), nor a DNS-over-TCP length prefix.
+ */
+static void obs_dns_query(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, uint64_t buf, uint64_t len,
+			  char txt[OBS_TEXT_CAP])
+{
+	uint8_t h[12], l = 0;
+	unsigned n = 0, k;
+	uint64_t at = buf + 12u;
+
+	if (len < 17u || !obs_bytes(e, buf, h, sizeof h) || !(h[4] | h[5]) || (h[2] & 0x80u))
+		return;                         /* shorter than a header and a one-byte name, no question, or a response */
+	while (at < buf + len && obs_bytes(e, at, &l, 1) && l) {
+		uint8_t c[63];
+
+		if (l > 63u || at + 1u + l > buf + len || !obs_bytes(e, at + 1u, c, l))
+			return;
+		for (k = 0; k < l; k++) {
+			if (c[k] < 0x21u || c[k] > 0x7eu)
+				return;
+			if (n + 1u < OBS_TEXT_CAP)
+				txt[n++] = (char)c[k];
+		}
+		if (n + 1u < OBS_TEXT_CAP)
+			txt[n++] = '.';
+		at += 1u + l;
+	}
+	if (l || n < 2u)
+		return;                         /* the name did not end inside the packet, or was the root */
+	if (txt[n - 1u] == '.')
+		n--;                            /* the last dot; a name longer than the buffer is kept to its start */
+	txt[n] = '\0';
+	ev->text = txt;
+	ev->code = 1;
+	ev->flags = KGENOME_EMU_OBS_C_DNS_QUERY;
+}
+
+static void obs_call_net(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char txt[OBS_TEXT_CAP])
+{
+	const int lin = ev->abi == KGENOME_EMU_OBS_ABI_LINUX;
+	const int sendto = ev->name && !strcmp(ev->name, "sendto");
+	unsigned slot;
+	uint64_t sa;
+	uint8_t b[24];
+	uint16_t fam;
+
+	if (ev->cap == KGENOME_NUCLEO_NET_CONNECT || ev->cap == KGENOME_NUCLEO_NET_BIND)
+		slot = 1;
+	else if (ev->cap == KGENOME_NUCLEO_NET_WRITE && (sendto || (lin && ev->bits == 32 && ev->id == 102u && ev->arg[0] == 11u)))
+		slot = 4;
+	else
+		return;
+	if (lin && ev->bits == 32 && ev->id == 102u) {
+		uint8_t w[4];
+
+		if (!obs_bytes(e, ev->arg[1] + 4u * slot, w, 4))
+			return;
+		sa = (uint64_t)w[0] | (uint64_t)w[1] << 8 | (uint64_t)w[2] << 16 | (uint64_t)w[3] << 24;
+	} else if (slot < ev->n_arg) {
+		sa = ev->arg[slot];
+	} else {
+		return;
+	}
+	if (!obs_bytes(e, sa, b, 8))
+		return;
+	fam = (uint16_t)(b[0] | b[1] << 8);
+	if (fam == 2u) {
+		const char *nm = kgenome_emu_win_dns_name(e, b + 4);
+
+		ev->net_family = KGENOME_EMU_OBS_NET_IPV4;
+		memcpy(ev->net_addr, b + 4, 4);
+		if (nm) {                       /* the address is the resolver's answer: the name is what the program asked for */
+			ev->text = nm;
+			ev->code = slot;
+			ev->flags = KGENOME_EMU_OBS_C_RESOLVED;
+		}
+	} else if (fam == (lin ? 10u : 23u) && obs_bytes(e, sa, b, 24)) {
+		ev->net_family = KGENOME_EMU_OBS_NET_IPV6;
+		memcpy(ev->net_addr, b + 8, 16);
+	} else {
+		return;
+	}
+	ev->net_port = (uint16_t)(b[2] << 8 | b[3]);
+	if (slot == 4u && ev->net_port == 53u) {
+		uint64_t buf = ev->arg[1], len = ev->arg[2];
+
+		if (lin && ev->bits == 32 && ev->id == 102u) {
+			uint32_t w[3];
+
+			if (!obs_bytes(e, ev->arg[1], (uint8_t *)w, sizeof w))
+				return;
+			buf = w[1];
+			len = w[2];
+		}
+		obs_dns_query(e, ev, buf, len > 512u ? 512u : len, txt);
+	}
+}
+
 /* ENTER of the system call about to be answered: what it is, its arguments, nucleo's word for it, a string it was given
  * (`txt`: the caller's, so the LEAVE that reuses the record still points at it). */
 static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, char txt[OBS_TEXT_CAP])
@@ -602,6 +735,7 @@ static void obs_call_enter(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 		ev->cap = kgenome_nucleo_cap_of_syscall(e->bits == 64 ? 64u : 32u, ev->id, ev->arg, &ev->cap_flags);
 	}
 	obs_call_text(e, ev, txt);
+	obs_call_net(e, ev, txt);
 	ev->outcome = KGENOME_EMU_OBS_UNKNOWN;
 	obs_emit(e, ev);
 }

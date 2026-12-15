@@ -148,24 +148,19 @@ const uint8_t *oc_graph(const struct kof_obj_ctx *ctx, uint32_t *nbytes)
 /*
  * ---- WHAT A MODULE REPORTED IS MERGED WHEN THE BLOCK IS BUILT ------------
  *
- * The symbol block is read out of the object's own tables, and for some
- * objects those tables cannot say what the program uses: a PE that finds its
- * APIs by walking the loader data lists nothing it calls. Recovering them is
- * the same kind of work as recovering any other thing a program hides from a
- * static reader, so it is a decrypt module's job - it asks the engine for the
- * APIs the program resolves (oc_api_resolved) and reports them (oc_sym_import).
- * A diagnose reads what the object does; it does not complete the description
- * of the object.
+ * The symbol block is read out of the object's own tables, and for some objects those tables cannot say what the
+ * program uses: a PE that finds its APIs by walking the loader data lists nothing it calls. Recovering them is the same
+ * kind of work as recovering any other thing a program hides from a static reader, so it is a decrypt module's job - it
+ * asks the engine for the APIs the program resolves (oc_api_resolved) and reports them (oc_sym_import). A diagnose
+ * reads what the object does; it does not complete the description of the object.
  *
- * ONE MERGE PATH. The block is completed here and nowhere else: a report
- * arriving after the block was built is appended to it in place by the same
- * function (oc_sym_import). kof_apihash_syms, which spelled the same merge for
- * a test, is gone.
+ * ONE MERGE PATH. The block is completed here and nowhere else: a report arriving after the block was built is appended
+ * to it in place by the same function (oc_sym_import). kof_apihash_syms, which spelled the same merge for a test, is
+ * gone.
  *
- * THE REPORT REPLACES THE TABLE'S EMPTINESS in the object description, for
- * everything that reads it. NORMALISE IS NOT ASKED TO DO THIS ITSELF and
- * cannot skip it: its symbols are this block, so it gets the completed one or,
- * when nothing was reported - the usual case - the table's own.
+ * THE REPORT REPLACES THE TABLE'S EMPTINESS in the object description, for everything that reads it. NORMALISE IS NOT
+ * ASKED TO DO THIS ITSELF and cannot skip it: its symbols are this block, so it gets the completed one or, when nothing
+ * was reported - the usual case - the table's own.
  */
 static void sym_declared(struct kof_scanner *sc, uint32_t from)
 {
@@ -175,6 +170,9 @@ static void sym_declared(struct kof_scanner *sc, uint32_t from)
 
 	if (n_decl <= from)
 		return;
+	/* KNOWN DEFECT SYM-IMPORT-ALLOC (2026-12-15, R) [sev L]: sym_declared allocates two temporary arrays even for one import.
+	 * Trigger: after the symbol block is latched, oc_sym_import submits each new row separately. N rows cost 2N temporary allocations.
+	 * Fix: Pass addresses of local pointers for a single row and reserve the arrays for bulk merges. */
 	dll = malloc((size_t)n * sizeof *dll);
 	name = malloc((size_t)n * sizeof *name);
 	if (!dll || !name) {
@@ -223,8 +221,7 @@ static void sym_declared(struct kof_scanner *sc, uint32_t from)
 	free(name);
 }
 
-/* The i-th distinct API this PE resolves for itself - see api_resolved in
- * struct kof_content. */
+/* The i-th distinct API this PE resolves for itself - see api_resolved in struct kof_content. */
 uint32_t oc_api_resolved(const struct kof_obj_ctx *ctx, uint32_t i,
 			 char *dll, uint32_t dll_cap, char *fn,
 			 uint32_t fn_cap)
@@ -248,6 +245,9 @@ uint32_t oc_api_resolved(const struct kof_obj_ctx *ctx, uint32_t i,
 	a = sc_apihash(sc, ctx);
 	if (!a || !a->n_call)
 		return 0;
+	/* KNOWN DEFECT RESOLVED-ENUM (2026-12-15, R) [sev L]: oc_api_resolved rebuilds the whole distinct API list for every index.
+	 * Trigger: the kof_syms_api_resolved loop. N distinct calls cause 2(N+1) allocations and cubic string comparisons.
+	 * Fix: Build the list once per resolved set and charge it until the object is released. */
 	d = malloc((size_t)a->n_call * sizeof *d);
 	nm = malloc((size_t)a->n_call * sizeof *nm);
 	if (!d || !nm) {

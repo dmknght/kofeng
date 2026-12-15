@@ -316,6 +316,32 @@ static const struct { uint32_t pid, ppid, threads; const char *exe; } wq_proc[] 
 	{ KGENOME_EMU_WIN_PID, KGENOME_EMU_WIN_PARENT_PID, 1u, "image.exe" },
 };
 
+/*
+ * OpenProcess(access, inherit, pid), answered from the same process list: a process this machine does not have is
+ * ERROR_INVALID_PARAMETER (87), as Windows answers; one that runs as another account (the system processes above
+ * explorer.exe in the table) is ERROR_ACCESS_DENIED (5) to a program that is not elevated, which this one is not; the
+ * program itself, its parent and a process it started (KGENOME_EMU_WIN_CHILD_PID) are opened. MEASURED: the msfvenom
+ * evasion template opens pid 4 (System) with PROCESS_ALL_ACCESS and returns from main when that succeeds - a sandbox
+ * that runs elevated - so "success for any pid" took it out of its own payload path (GXcFWlT.exe, 86 instructions).
+ */
+static uint64_t wq_open_process(struct kgenome_emu *e)
+{
+	const uint32_t pid = (uint32_t)kgenome_emu_win_arg(e, 2);
+	unsigned i;
+
+	if (pid == KGENOME_EMU_WIN_PID || pid == KGENOME_EMU_WIN_PARENT_PID || pid == KGENOME_EMU_WIN_CHILD_PID) {
+		e->win_last_error = 0;
+		return KGENOME_EMU_WIN_H_PROCESS;
+	}
+	for (i = 0; i < sizeof wq_proc / sizeof wq_proc[0]; i++)
+		if (wq_proc[i].pid == pid) {
+			e->win_last_error = 5u;         /* ERROR_ACCESS_DENIED */
+			return 0;
+		}
+	e->win_last_error = 87u;                        /* ERROR_INVALID_PARAMETER */
+	return 0;
+}
+
 static uint64_t wq_snapshot(struct kgenome_emu *e)
 {
 	e->win_snap_at = 0;
@@ -462,6 +488,8 @@ uint64_t kgenome_emu_win_query_do(struct kgenome_emu *e, const char *name, int *
 		return kgenome_emu_win_file_attr(e, 1);         /* the machine GetFileAttributesA and the Ex twins ask */
 	} else if (!strcmp(name, "GetFileAttributesExW") || !strcmp(name, "GetFileAttributesExA")) {
 		return wq_attr_ex(e, name[19] == 'W');
+	} else if (!strcmp(name, "OpenProcess")) {
+		return wq_open_process(e);
 	} else if (!strcmp(name, "CreateToolhelp32Snapshot")) {
 		return wq_snapshot(e);
 	} else if (!strcmp(name, "Process32First") || !strcmp(name, "Process32FirstW")) {

@@ -208,6 +208,38 @@ static void put_call_name(struct txt *d, const struct kof_emu_obs_group *g, int 
 	put(d, KOF_INSPECT_F_NAME, "%s", g->name ? g->name : "?");
 }
 
+/* The peer a socket call was given, as the engine read it (net_*): 192.0.2.7:4444, or [2001:db8::1]:443 with the longest run of
+ * zero groups (two or more) written "::" (RFC 5952). */
+static void put_peer(struct txt *d, const struct kof_emu_obs_group *g)
+{
+	if (g->net_family == KOF_EMU_NET_IPV4) {
+		put(d, KOF_INSPECT_F_STRING, "%u.%u.%u.%u:%u", g->net_addr[0], g->net_addr[1], g->net_addr[2], g->net_addr[3],
+		    (unsigned)g->net_port);
+	} else if (g->net_family == KOF_EMU_NET_IPV6) {
+		char b[48];
+		size_t o = 0;
+		unsigned w[8], i, run = 0, at = 8, cur = 0;
+
+		for (i = 0; i < 8u; i++) {
+			w[i] = (unsigned)g->net_addr[2u * i] << 8 | g->net_addr[2u * i + 1u];
+			cur = w[i] ? 0 : cur + 1u;
+			if (cur > run && cur >= 2u) {
+				run = cur;
+				at = i + 1u - cur;
+			}
+		}
+		for (i = 0; i < 8u; i++) {
+			if (i == at) {
+				o += (size_t)snprintf(b + o, sizeof b - o, "::");
+				i += run - 1u;
+				continue;
+			}
+			o += (size_t)snprintf(b + o, sizeof b - o, "%s%x", o && b[o - 1] != ':' ? ":" : "", w[i]);
+		}
+		put(d, KOF_INSPECT_F_STRING, "[%s]:%u", b, (unsigned)g->net_port);
+	}
+}
+
 static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uint8_t *caps)
 {
 	struct txt *d = &w->c[3];
@@ -242,7 +274,20 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 		put(d, 0, " ");
 		put_prot(d, g->prot);
 	}
-	if (g->text[0]) {
+	if (g->net_family) {
+		put(d, 0, " peer=");
+		if (g->flags & KOF_EMU_C_RESOLVED) {    /* the address is the emulator's answer; the name is the program's */
+			put(d, KOF_INSPECT_F_STRING, "%s%s:%u", g->text, g->text_cut ? "..." : "", (unsigned)g->net_port);
+			put(d, KOF_INSPECT_F_MINOR, " [resolved]");
+		} else {
+			put_peer(d, g);
+		}
+		if (g->flags & KOF_EMU_C_DNS_QUERY) {
+			put(d, 0, " query=");
+			put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
+		}
+	}
+	if (g->text[0] && !(g->flags & (KOF_EMU_C_RESOLVED | KOF_EMU_C_DNS_QUERY))) {
 		put(d, 0, " %s[%u]=", g->arg_count_known ? "arg" : "slot", g->code);
 		put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
 		if (g->flags & KOF_EMU_C_WIDE)
@@ -711,6 +756,9 @@ void kof_inspect_emu_report(const struct kof_result *res, const uint8_t *caps, k
 			    (unsigned long long)stack_groups);
 		if (!p->n_group)
 			continue;
+		/* KNOWN DEFECT EMU-REPORT-ROWS (2026-12-15, R) [sev L]: kof_inspect_emu_report allocates four text cells per group including hidden stack writes.
+		 * Trigger: a profile dominated by stack writes, or a callback that already stopped during summary. The table can be allocated for no output.
+		 * Fix: Honor r->stop immediately and size the table to n_group minus stack_groups. Preserve uses() when no rows are visible. */
 		w = calloc(p->n_group, sizeof *w);
 		if (!w) {
 			say(r, KOF_INSPECT_EMU_WARN, "Events not shown: no memory for the table");

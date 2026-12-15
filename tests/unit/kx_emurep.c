@@ -154,6 +154,58 @@ static void check_description(void)
 	g.src = 0x2030;
 	kof_inspect_emu_event(&g, keep, NULL);
 	CK(strstr(want[9], "Stack R-X enter, branch from 0x2030") && !strstr(want[9], "writer"), "branch: %s", want[9]);
+	/* the peer a socket call was given, as the engine read it (net_*): IPv4, and IPv6 with its longest zero run as "::" */
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_CALL;
+	g.abi = KOF_EMU_ABI_LINUX;
+	g.id = 42;
+	g.name = "connect";
+	g.model = KOF_EMU_MODELLED;
+	g.bits = 64;
+	g.n_success = 1;
+	g.net_family = KOF_EMU_NET_IPV4;
+	g.net_port = 4444;
+	memcpy(g.net_addr, "\xc0\xa8\x32\xc0", 4);
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[10], " peer=192.168.50.192:4444"), "IPv4 peer: %s", want[10]);
+	{
+		static const struct { uint8_t a[16]; const char *txt; } v6[] = {
+			{ { 0x20, 0x01, 0x0d, 0xb8, [15] = 1 }, " peer=[2001:db8::1]:443" },
+			{ { 0 }, " peer=[::]:443" },
+			{ { [15] = 1 }, " peer=[::1]:443" },
+			{ { 0, 1, [15] = 0 }, " peer=[1::]:443" },
+			{ { 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 }, " peer=[2001:db8:0:1:1:1:1:1]:443" },
+			{ { 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3 }, " peer=[1:0:0:2::3]:443" },
+		};
+		unsigned k;
+
+		g.net_family = KOF_EMU_NET_IPV6;
+		g.net_port = 443;
+		for (k = 0; k < sizeof v6 / sizeof v6[0]; k++) {
+			memcpy(g.net_addr, v6[k].a, 16);
+			kof_inspect_emu_event(&g, keep, NULL);
+			CK(strstr(want[11 + k], v6[k].txt), "IPv6 peer %u: %s", k, want[11 + k]);
+		}
+	}
+	g.net_family = 0;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(!strstr(want[17], "peer="), "no peer read: %s", want[17]);
+	/* a name the program asked for: a connect to the resolver's answer, and a DNS query */
+	g.net_family = KOF_EMU_NET_IPV4;
+	g.net_port = 8080;
+	memcpy(g.net_addr, "\xc6\x12\x00\x01", 4);
+	snprintf(g.text, sizeof g.text, "evil.example.org");
+	g.flags = KOF_EMU_C_RESOLVED;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[18], " peer=evil.example.org:8080 [resolved]") && !strstr(want[18], "198.18") &&
+	   !strstr(want[18], "slot["), "resolved name: %s", want[18]);
+	g.net_port = 53;
+	memcpy(g.net_addr, "\x7f\x00\x00\x01", 4);
+	snprintf(g.text, sizeof g.text, "c2.example.net");
+	g.flags = KOF_EMU_C_DNS_QUERY;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[19], " peer=127.0.0.1:53 query=\"c2.example.net\"") && !strstr(want[19], "slot["),
+	   "dns query: %s", want[19]);
 	n_want = 0;
 }
 

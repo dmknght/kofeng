@@ -198,6 +198,9 @@ static int sx_catalog(const struct kof_scanner *sc, const uint32_t *meta, uint32
 	}
 	/* The profiles. One pass counts the diagnoses of each candidate (so its array is sized), the next fills it. */
 	for (c = 0; c < nc; c++) {
+		/* KNOWN DEFECT VERDICT-CATALOG-PASSES (2026-12-15, R) [sev L]: sx_catalog traverses the entire diagnosis table twice per candidate in the common case.
+		 * Trigger: C matching variants in a database of D diagnoses. Counting and filling their profiles takes 2*C*D row visits.
+		 * Fix: Build an immutable variant-to-tag index at database load and reuse the candidate slices. */
 		uint32_t cnt = 2u;
 
 		for (d = 0; d < sc->eng->n_diag; d++)
@@ -323,6 +326,9 @@ int kof_scan_verdict_cat(const struct kof_obj_ctx *ctx, struct kof_finding *v, s
 		return 0;
 	sc->st.work_verdicts++;
 	cap = sc->eng->n_diag;
+	/* KNOWN DEFECT VERDICT-SCRATCH (2026-12-15, R) [sev L]: kof_scan_verdict_cat allocates four arrays sized to the full database before collecting hits.
+	 * Trigger: repeated verdict requests with few matches. Each pays for four zeroed buffers outside the scan ledger.
+	 * Fix: Use charged reusable scratch sized to the hits, and allocate vd only when there are diseases. */
 	dis = calloc((size_t)cap + 1u, sizeof *dis);
 	diag = calloc((size_t)sc->eng->n_diag + 1u, sizeof *diag);
 	meta = calloc((size_t)sc->eng->n_diag + 1u, sizeof *meta);

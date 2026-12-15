@@ -620,6 +620,9 @@ static int strs_load(struct artefact *a)
 			row_ok = strs_row_wide(a, &acc, p + 2);
 		else if (p[0] == 'h' && p[1] == '\t')
 			row_ok = strs_row_hex(a, &acc, p + 2);
+		/* KNOWN DEFECT KSB-STRS-CLOSE (2026-12-15, R) [sev L]: strs_load bypasses fclose on a rejected row.
+		 * Trigger: a row parser fails after opening the .strs file. The error path frees only the path.
+		 * Fix: Close the stream on the common exit and check ferror before accepting the parsed rows. */
 		if (!row_ok)
 			goto out;
 	}

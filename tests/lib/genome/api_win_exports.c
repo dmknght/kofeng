@@ -112,7 +112,8 @@ static int call0(struct kgenome_emu *e, unsigned bits, uint64_t fn)
 static void table(void)
 {
 	static const unsigned mods[] = { KGENOME_EMU_WIN_MOD_K32, KGENOME_EMU_WIN_MOD_NTDLL, KGENOME_EMU_WIN_MOD_USER32,
-					 KGENOME_EMU_WIN_MOD_ADVAPI32, KGENOME_EMU_WIN_MOD_SHELL32, KGENOME_EMU_WIN_MOD_SHLWAPI };
+					 KGENOME_EMU_WIN_MOD_ADVAPI32, KGENOME_EMU_WIN_MOD_SHELL32, KGENOME_EMU_WIN_MOD_SHLWAPI,
+					 KGENOME_EMU_WIN_MOD_WS2 };
 	unsigned m, i, k, total = 0, first = 0;
 	const struct kgenome_emu_win_name *w;
 	const struct kgenome_emu_win_name *c = NULL;
@@ -121,7 +122,7 @@ static void table(void)
 	for (m = 0; m < sizeof mods / sizeof mods[0]; m++) {
 		unsigned n = kgenome_emu_win_export_names(mods[m], &w, &first);
 
-		CK(n > 50, "module %u lists names (%u)", mods[m], n);
+		CK(n > (mods[m] == KGENOME_EMU_WIN_MOD_WS2 ? 5u : 50u), "module %u lists names (%u)", mods[m], n);
 		CK(first == total, "the flat numbering of module %u starts where the last ended", mods[m]);
 		total += n;
 		for (i = 1; i < n; i++)
@@ -143,6 +144,7 @@ static void table(void)
 			{ KGENOME_EMU_WIN_MOD_K32, "MapViewOfFile", 5 }, { KGENOME_EMU_WIN_MOD_USER32, "wsprintfA", 255 },
 			{ KGENOME_EMU_WIN_MOD_ADVAPI32, "RegOpenKeyA", 3 }, { KGENOME_EMU_WIN_MOD_ADVAPI32, "OpenThreadToken", 4 },
 			{ KGENOME_EMU_WIN_MOD_NTDLL, "DbgBreakPoint", 0 },
+			{ KGENOME_EMU_WIN_MOD_WS2, "getaddrinfo", 4 }, { KGENOME_EMU_WIN_MOD_WS2, "gethostbyname", 1 },
 		};
 		for (i = 0; i < sizeof row / sizeof row[0]; i++) {
 			unsigned n = kgenome_emu_win_export_names(row[i].mod, &w, &first), lo = 0, hi = n, found = 0;

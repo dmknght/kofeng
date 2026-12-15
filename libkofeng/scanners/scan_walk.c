@@ -1049,6 +1049,9 @@ void sx_read_dir(struct walk *w, const char *dir, uint32_t depth)
 		sx_note_unreadable(w);
 		return;
 	}
+	/* KNOWN DEFECT WALK-READDIR-IO (2026-12-15, M) [sev M]: sx_read_dir treats a directory read error as end of input.
+	 * Trigger: forcing EIO on the first readdir for a 20-file walk returned zero objects and zero unreadable entries.
+	 * Fix: Clear errno before each readdir and call sx_note_unreadable on a null result with nonzero errno. */
 	while (!w->aborted && !w->out_of_memory && (de = readdir(d)) != NULL) {
 		size_t nl, total;
 		struct stat sb;

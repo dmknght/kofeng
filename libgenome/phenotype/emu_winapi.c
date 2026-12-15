@@ -47,6 +47,9 @@ static uint64_t win_net(struct kgenome_emu *e, unsigned id, int *mine)
 		uint64_t s = kgenome_emu_win_arg(e, 0), buf = kgenome_emu_win_arg(e, 1);
 		uint64_t len = kgenome_emu_win_arg(e, 2) & 0xffffffffu;
 
+		/* KNOWN DEFECT WIN-RECV-COUNT (2026-12-15, R) [sev M]: win_net reports received bytes that were never written to guest memory.
+		 * Trigger: the first write fails or a later nonempty receive returns len without touching buf. The caller sees stale data as new input.
+		 * Fix: Report only bytes successfully copied from the simulated stream and return EOF or an error when appropriate. */
 		if (len && kgenome_emu_win_sock_first_read(e, s)) {
 			uint32_t sz = 0x1000u;
 			unsigned m = len < 4u ? (unsigned)len : 4u;
@@ -400,62 +403,9 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 			return a;
 		}
 	}
-	case KGENOME_EMU_WIN_VirtualAlloc: {
-		uint64_t at  = kgenome_emu_win_arg(e, 0), sz = kgenome_emu_win_arg(e, 1);
-		uint64_t pr  = kgenome_emu_win_arg(e, 3);
-		unsigned prot = kgenome_emu_win_prot(pr);
-
-		KOF_TRACE("[win]   VirtualAlloc(at=%#llx sz=%#llx type=%#llx prot=%#llx) rip=%#llx\n",
-				(unsigned long long)at, (unsigned long long)sz,
-				(unsigned long long)kgenome_emu_win_arg(e, 2),
-				(unsigned long long)pr,
-				(unsigned long long)e->rip);
-		if (!sz)
-			return 0;
-		if (at) {
-			/*
-			 * NOT OVER A LIBRARY'S IMAGE, BECAUSE WINDOWS REFUSES.
-			 *
-			 * VirtualAlloc with an explicit address inside a mapped
-			 * image fails there - the range is already committed as
-			 * part of the section view, and MEM_RESERVE over it
-			 * returns NULL. Succeeding is therefore an answer no
-			 * real machine gives, and a protector that asks is
-			 * usually asking precisely because of that.
-			 *
-			 * Measured on Themida: the loader calls
-			 * VirtualAlloc(kernel32 + 0x1000, 0x1000,
-			 * MEM_COMMIT|MEM_RESERVE, PAGE_EXECUTE_READWRITE) four
-			 * times over - the page holding this environment's own
-			 * export stubs - and carried on down a path whose
-			 * pointers were garbage within a few thousand
-			 * instructions.
-			 */
-			unsigned mi;
-
-			for (mi = 0; mi < KGENOME_EMU_WIN_MOD_COUNT; mi++) {
-				uint64_t mb = e->win_mod_base[mi];
-
-				if (mb && at >= mb && at - mb < KGENOME_EMU_WIN_MOD_SPAN) {
-					kgenome_emu_win_trace(e, "VirtualAlloc",
-						  "(over a module image)", 0);
-					return 0;
-				}
-			}
-			/* A guest asking for a specific address usually already
-			 * owns it - the Windows call succeeds on memory it has
-			 * reserved. Mapping over it is what MEM_COMMIT does. */
-			uint64_t base = at & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
-			uint64_t len = (sz + (at - base) + KGENOME_EMU_PAGE - 1u) &
-				       ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
-
-			if (!kgenome_emu_vma_add(e, base, len, 0, prot, 0))
-				return 0;
-			return at;
-		}
-		return e->bits == 32 ? kgenome_emu_win_alloc32(e, sz, prot)
-				     : kgenome_emu_win_alloc(e, sz, prot);
-	}
+	case KGENOME_EMU_WIN_VirtualAlloc:
+		return kgenome_emu_win_valloc(e, kgenome_emu_win_arg(e, 0), kgenome_emu_win_arg(e, 1), kgenome_emu_win_arg(e, 2),
+					      kgenome_emu_win_arg(e, 3));
 	case KGENOME_EMU_WIN_VirtualProtect: {
 		uint64_t at = kgenome_emu_win_arg(e, 0), sz = kgenome_emu_win_arg(e, 1);
 		uint64_t pr = kgenome_emu_win_arg(e, 2), old = kgenome_emu_win_arg(e, 3);

@@ -61,6 +61,9 @@ static void vm_merge(const struct kof_vmatch_elem *x, uint32_t nx, const struct 
 	uint32_t *cnt[3] = { s->kmatched, s->kunseen, s->kextra };
 
 	/* pass 0: M, pass 1: U, pass 2: N; each is one walk, so each list is ascending and the three are contiguous */
+	/* KNOWN DEFECT VMATCH-COUNT-PASSES (2026-12-15, M) [sev L]: vm_merge walks both sets three times even when the caller requests only counts.
+	 * Trigger: elems_cap is zero in sx_catalog. Two identical sets of 1024 elements took 3072 merge iterations for one score.
+	 * Fix: When pos >= cap on entry, classify each element once and update the three counters without materializing lists. */
 	for (pass = 0; pass < 3u; pass++) {
 		i = j = 0;
 		while (i < nx || j < nv) {

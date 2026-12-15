@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2485)
+== libkofeng.a (2491)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -789,6 +789,7 @@ kgenome_emu_step
 kgenome_emu_stop_detail
 kgenome_emu_stop_name  [exports_kept]
 kgenome_emu_sys_i386_nr
+kgenome_emu_sys_net
 kgenome_emu_sys_proc_open
 kgenome_emu_sys_proc_read
 kgenome_emu_syscall_log  [exports_kept]
@@ -844,8 +845,10 @@ kgenome_emu_win_api_slot
 kgenome_emu_win_api_trap
 kgenome_emu_win_arg
 kgenome_emu_win_argc_of_name
+kgenome_emu_win_crt_do
 kgenome_emu_win_cs_init
 kgenome_emu_win_direct_syscall
+kgenome_emu_win_dns_name
 kgenome_emu_win_event_at
 kgenome_emu_win_event_count
 kgenome_emu_win_event_note
@@ -874,6 +877,8 @@ kgenome_emu_win_mod_load
 kgenome_emu_win_mod_name
 kgenome_emu_win_mod_of
 kgenome_emu_win_name_at
+kgenome_emu_win_net_do
+kgenome_emu_win_proc_do
 kgenome_emu_win_prot
 kgenome_emu_win_query_do
 kgenome_emu_win_resolve
@@ -887,6 +892,7 @@ kgenome_emu_win_sock_first_read
 kgenome_emu_win_sock_new
 kgenome_emu_win_str
 kgenome_emu_win_trace
+kgenome_emu_win_valloc
 kgenome_emu_winapi_do
 kgenome_emu_write
 kgenome_emu_write_seen
@@ -2490,7 +2496,7 @@ sx_verdict_make
 sx_views_release
 sx_walk_check
 
-== libkgenome.a (1329)
+== libkgenome.a (1335)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -3228,6 +3234,7 @@ kgenome_emu_step
 kgenome_emu_stop_detail
 kgenome_emu_stop_name  [exports_kept]
 kgenome_emu_sys_i386_nr
+kgenome_emu_sys_net
 kgenome_emu_sys_proc_open
 kgenome_emu_sys_proc_read
 kgenome_emu_syscall_log  [exports_kept]
@@ -3283,8 +3290,10 @@ kgenome_emu_win_api_slot
 kgenome_emu_win_api_trap
 kgenome_emu_win_arg
 kgenome_emu_win_argc_of_name
+kgenome_emu_win_crt_do
 kgenome_emu_win_cs_init
 kgenome_emu_win_direct_syscall
+kgenome_emu_win_dns_name
 kgenome_emu_win_event_at
 kgenome_emu_win_event_count
 kgenome_emu_win_event_note
@@ -3313,6 +3322,8 @@ kgenome_emu_win_mod_load
 kgenome_emu_win_mod_name
 kgenome_emu_win_mod_of
 kgenome_emu_win_name_at
+kgenome_emu_win_net_do
+kgenome_emu_win_proc_do
 kgenome_emu_win_prot
 kgenome_emu_win_query_do
 kgenome_emu_win_resolve
@@ -3326,6 +3337,7 @@ kgenome_emu_win_sock_first_read
 kgenome_emu_win_sock_new
 kgenome_emu_win_str
 kgenome_emu_win_trace
+kgenome_emu_win_valloc
 kgenome_emu_winapi_do
 kgenome_emu_write
 kgenome_emu_write_seen
@@ -3863,7 +3875,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2953)
+== header-func (2959)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -4752,6 +4764,7 @@ kgenome_emu_stop_detail
 kgenome_emu_stop_name
 kgenome_emu_sys_arg
 kgenome_emu_sys_i386_nr
+kgenome_emu_sys_net
 kgenome_emu_sys_proc_open
 kgenome_emu_sys_proc_read
 kgenome_emu_sysabi_of
@@ -4809,8 +4822,10 @@ kgenome_emu_win_api_slot
 kgenome_emu_win_api_trap
 kgenome_emu_win_arg
 kgenome_emu_win_argc_of_name
+kgenome_emu_win_crt_do
 kgenome_emu_win_cs_init
 kgenome_emu_win_direct_syscall
+kgenome_emu_win_dns_name
 kgenome_emu_win_event_at
 kgenome_emu_win_event_count
 kgenome_emu_win_event_note
@@ -4839,6 +4854,8 @@ kgenome_emu_win_mod_load
 kgenome_emu_win_mod_name
 kgenome_emu_win_mod_of
 kgenome_emu_win_name_at
+kgenome_emu_win_net_do
+kgenome_emu_win_proc_do
 kgenome_emu_win_prot
 kgenome_emu_win_query_do
 kgenome_emu_win_resolve
@@ -4852,6 +4869,7 @@ kgenome_emu_win_sock_first_read
 kgenome_emu_win_sock_new
 kgenome_emu_win_str
 kgenome_emu_win_trace
+kgenome_emu_win_valloc
 kgenome_emu_winapi_do
 kgenome_emu_wrange_add
 kgenome_emu_wrange_has
@@ -7828,7 +7846,7 @@ pending
 sink_carry
 walk
 
-== header-member (6351)
+== header-member (6360)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -9441,6 +9459,7 @@ kgenome_emu.deadline_ms
 kgenome_emu.detail
 kgenome_emu.dl_at
 kgenome_emu.dl_n
+kgenome_emu.dns
 kgenome_emu.exc_again
 kgenome_emu.exc_base
 kgenome_emu.exc_code
@@ -9530,6 +9549,7 @@ kgenome_emu.last_new_page
 kgenome_emu.last_wr_line
 kgenome_emu.lay
 kgenome_emu.lc
+kgenome_emu.lin_sock_n
 kgenome_emu.max_insn
 kgenome_emu.max_pages
 kgenome_emu.max_runs
@@ -9792,6 +9812,9 @@ kgenome_emu_obs_ev.model
 kgenome_emu_obs_ev.module
 kgenome_emu_obs_ev.n_arg
 kgenome_emu_obs_ev.name
+kgenome_emu_obs_ev.net_addr
+kgenome_emu_obs_ev.net_family
+kgenome_emu_obs_ev.net_port
 kgenome_emu_obs_ev.outcome
 kgenome_emu_obs_ev.pc
 kgenome_emu_obs_ev.phase
@@ -11844,6 +11867,9 @@ kof_emu_obs_group.n_noret
 kof_emu_obs_group.n_success
 kof_emu_obs_group.n_unknown
 kof_emu_obs_group.name
+kof_emu_obs_group.net_addr
+kof_emu_obs_group.net_family
+kof_emu_obs_group.net_port
 kof_emu_obs_group.pc
 kof_emu_obs_group.prot
 kof_emu_obs_group.region
@@ -13207,6 +13233,7 @@ kof_scan_obj_diag.walk_in_scan
 kof_scan_obj_diag.walk_led
 kof_scan_obj_emu.after_static
 kof_scan_obj_emu.cipher_decrypted
+kof_scan_obj_emu.deferred
 kof_scan_obj_emu.dumps
 kof_scan_obj_emu.full
 kof_scan_obj_emu.kept

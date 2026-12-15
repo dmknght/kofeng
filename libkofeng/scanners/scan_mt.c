@@ -121,6 +121,9 @@ static void *worker_main(void *arg)
 	while ((path = mtq_take(wk->q)) != NULL) {
 		sx_scan_file(&wk->w, path);
 		free(path);
+		/* KNOWN DEFECT MT-STOP-QUEUE (2026-12-15, M) [sev M]: worker_main can leave the producer asleep on can_put.
+		 * Trigger: should_stop always true. Reproducer: two workers and 20 files. Both workers exit while sx_mtq_put waits on the full queue.
+		 * Fix: Set q->aborted under the queue lock and wake both conditions as worker_cb does for cancellation. */
 		if (wk->w.aborted)
 			break;
 	}
@@ -174,6 +177,9 @@ int kof_scan_walk_mt(struct kof_scanner **scs, unsigned n_sc, const char *path,
 	q.slot = calloc(q.cap, sizeof *q.slot);
 	if (!q.slot)
 		return KOF_ERR_READ;   /* no memory for the queue */
+	/* KNOWN DEFECT MT-INIT-UNWIND (2026-12-15, R) [sev L]: kof_scan_walk_mt skips destruction of initialized synchronization objects on two exits.
+	 * Trigger: a later pthread initialization or the worker allocation fails. Only q.slot is freed.
+	 * Fix: Unwind successful initializations in reverse order on both paths. */
 	if (pthread_mutex_init(&q.lock, NULL) != 0 ||
 	    pthread_cond_init(&q.can_put, NULL) != 0 ||
 	    pthread_cond_init(&q.can_take, NULL) != 0 ||
@@ -285,6 +291,9 @@ int kof_scan_walk_mt(struct kof_scanner **scs, unsigned n_sc, const char *path,
 			scs[i]->share = 1;
 	scs[0]->share = 1;
 
+	/* KNOWN DEFECT MT-WALK-STATUS (2026-12-15, M) [sev M]: kof_scan_walk_mt loses producer and worker allocation failures.
+	 * Trigger: failing the first queued path allocation in a two-worker, one-file walk returned 0 instead of KOF_ERR_NOMEM with no limit hits.
+	 * Fix: Merge out_of_memory and undelivered at join and apply the partial-result rules of walk_result. */
 	rc = (int)total;
 	KOF_TRACE("[mt] walk done: %llu object(s) across %u worker(s)\n", (unsigned long long)total,
 		  (unsigned)started);

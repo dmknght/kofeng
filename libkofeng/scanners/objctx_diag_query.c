@@ -233,6 +233,9 @@ uint16_t *oc_diag_keep_caps(struct kof_scanner *sc, uint32_t *n)
 	*n = 0;
 	/* ... and the capability of every nucleo condition of a signature's gate (objctx_diag_gate.c): a node the keep rule dropped
 	 * would turn that condition's YES into a NO - a cap deleting the evidence a declaration asked about. */
+	/* KNOWN DEFECT KEEP-CAPS-REBUILD (2026-12-15, R) [sev L]: oc_diag_keep_caps rebuilds a database-wide list on every request.
+	 * Trigger: successive objects using the same engine. Two passes and a temporary allocation repeat for identical inputs.
+	 * Fix: Cache the immutable list per engine and let both analysis paths borrow it. */
 	for (i = 0; i < sc->eng->n_diag; i++)
 		cap += sc->eng->diag[i].n_node + 2u + sc->eng->diag[i].n_when;
 	if (!cap)

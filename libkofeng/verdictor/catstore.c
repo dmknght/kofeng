@@ -356,6 +356,9 @@ enum kof_catstore_io kof_catstore_load(struct kof_catstore *s, const char *dir, 
 			}
 			s->n_bad++;
 		} else if (n_name < KOF_CATSTORE_FILES_MAX) {
+			/* KNOWN DEFECT CAT-SELECT-ORDER (2026-12-15, M) [sev M]: kof_catstore_load applies the file limit in directory order before sorting.
+			 * Trigger: reversing readdir order for 257 files changed the 256 loaded names. The second run included 257.c and dropped 1.c.
+			 * Fix: Keep the lexically first names in a bounded max-heap before sorting, or reject an over-limit catalog. */
 			memcpy(names[n_name++], de->d_name, l + 1u);
 		} else {
 			over++;

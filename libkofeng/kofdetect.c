@@ -232,6 +232,9 @@ static int collect(const char *name, const void *bytes, uint64_t len, const stru
 	}
 	strcpy(run->own[run->n], name);
 	o->name = run->own[run->n];
+	/* KNOWN DEFECT EXPLAIN-PROFILE (2026-12-15, R) [sev M]: collect retains the borrowed emu_profile in a long-lived kdet_run.
+	 * Trigger: kscan_explain with a forced run. oc_emu_obs_drop frees the profile, groups and trace on object reset or scanner release.
+	 * Fix: Clear emu_profile and n_emu_profile with the other borrowed fields, or give the run an owned deep copy. */
 	o->res = *res;
 	o->res.syms = NULL;
 	o->res.n_syms = 0;

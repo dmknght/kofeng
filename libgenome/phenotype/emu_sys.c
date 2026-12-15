@@ -8,7 +8,7 @@
 #include "emu_obs_private.h"
 #include "emu_sig_private.h"
 #include "emu_sys_proc_private.h"
-
+#include "emu_sys_net_private.h"
 
 /*
  * Roughly a cycle per instruction, which is what a real machine retires. The
@@ -107,7 +107,6 @@ uint64_t kgenome_emu_do_syscall(struct kgenome_emu *e, int *stop_out)
 	e->n_syslog++;
 	return ret;
 }
-
 
 unsigned kgenome_emu_syscall_log(const struct kgenome_emu *e,
 			     struct kgenome_emu_syscall *out, unsigned n)
@@ -459,8 +458,6 @@ uint64_t kgenome_emu_sys_i386_nr(uint64_t nr)
 	default:  return nr | (1ull << 32);  /* no such i386 call: cannot collide */
 	}
 }
-
-
 
 /* The Linux ABI's protection bits, which are not the emulator's (kgenome_emu_prot is X 1, W 2, R 4). */
 enum sys_prot_bit { SYS_PROT_READ = 1, SYS_PROT_WRITE = 2, SYS_PROT_EXEC = 4 };
@@ -1475,6 +1472,9 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 		if (mine)
 			return r;
 		r = sys_ident(e, nr, a0, a1, &mine);
+		if (mine)
+			return r;
+		r = kgenome_emu_sys_net(e, nr, &mine);     /* before sys_io: a read or write on a socket is the socket's */
 		if (mine)
 			return r;
 		r = sys_io(e, nr, a0, a1, stop_out, &mine);
