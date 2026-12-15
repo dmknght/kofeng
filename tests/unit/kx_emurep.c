@@ -206,6 +206,40 @@ static void check_description(void)
 	kof_inspect_emu_event(&g, keep, NULL);
 	CK(strstr(want[19], " peer=127.0.0.1:53 query=\"c2.example.net\"") && !strstr(want[19], "slot["),
 	   "dns query: %s", want[19]);
+	/* an entry whose branch was decoded: the branch first, then the region, then where it ran ("enter, branch" is not said) */
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_EXEC;
+	g.subkind = KOF_EMU_OBS_EXEC_ENTER;
+	g.pc = g.va = 0x7f0000000000ull;
+	g.span = 0x1000;
+	g.prot = 7;
+	g.flags = KOF_EMU_X_DYNAMIC;
+	g.src = g.via_at = 0x4001b5;
+	g.via_len = 2;
+	g.via_mode = 64;
+	memcpy(g.via_code, "\xff\xe6", 2);
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[20], "  JMP rsi Allocation+0x0 RWX from 0x4001b5") && !strstr(want[20], "enter"), "branch first: %s", want[20]);
+	/* the address column fits a 64-bit mapping: its capability starts where it does on a row with no address ("-") */
+	CK(strstr(want[9], "in-memory-exec") && strstr(want[20], "in-memory-exec") &&
+	   strstr(want[20], "in-memory-exec") - want[20] == strstr(want[9], "in-memory-exec") - want[9],
+	   "column moved: [%s] [%s]", want[9], want[20]);
+	/* an allocation made inside a call is written as the call's row writes it, not "<range> via <call>" */
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_MEMORY;
+	g.subkind = KOF_EMU_OBS_MEM_ALLOC;
+	g.pc = 0x40014a;
+	g.va = 0x7f0000000000ull;
+	g.span = 4096;
+	g.prot = 7;
+	g.in_call = 3;
+	g.abi = KOF_EMU_ABI_LINUX;
+	g.id = 9;
+	g.name = "mmap";
+	g.bits = 64;
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[21], "  syscall[9] mmap(...) = 0x7f0000000000 RWX") && !strstr(want[21], " via ") &&
+	   !strstr(want[21], "bytes"), "allocation in a call: %s", want[21]);
 	n_want = 0;
 }
 
@@ -282,7 +316,7 @@ int main(void)
 	if (out) {
 		at = strstr(out, "\n  emulator  (the file)\n");
 		CK(at != NULL, "no emulator block for the file:\n%s", out);
-		CK(strstr(out, "via syscall[9] mmap") && strstr(out, "syscall[9] mmap(...) = 0x") &&
+		CK(!strstr(out, "via syscall[9] mmap") && strstr(out, "mem-alloc       syscall[9] mmap(...) = 0x") &&
 		   strstr(out, "syscall[60] exit(...)") && !strstr(out, "exit(...) ="),
 		   "missing call, pointer result or unexpected exit result");
 		CK(!strstr(out, "Where the bytes came from") && !strstr(out, "Lead:") && !strstr(out, "completed"),

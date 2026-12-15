@@ -240,16 +240,12 @@ static void put_peer(struct txt *d, const struct kof_emu_obs_group *g)
 	}
 }
 
-static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uint8_t *caps)
+/* A call as every row that names one writes it: "syscall[9] mmap(...)", the arguments when their count is known. A call row
+ * and a row of what happened inside a call (in_call) both start with it. */
+static void put_call_head(struct txt *d, const struct kof_emu_obs_group *g, const uint8_t *caps)
 {
-	struct txt *d = &w->c[3];
 	unsigned i;
 
-	/* a capability nucleo names is coloured as one; the plain word "call" (or an id with no name) as the event's own */
-	if (g->cap && kgenome_nucleo_cap_named(g->cap))
-		put(&w->c[2], KOF_INSPECT_F_CAP, "%s", kgenome_nucleo_cap_name(g->cap));
-	else
-		put(&w->c[2], KOF_INSPECT_F_KIND, "%s", g->cap ? kgenome_nucleo_cap_name(g->cap) : "call");
 	put_call_name(d, g, caps != NULL);
 	put(d, 0, "(");
 	/* Registers beyond the actual arguments may contain unrelated values. */
@@ -259,6 +255,18 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 		for (i = 0; i < g->n_arg && i < sizeof g->arg / sizeof g->arg[0]; i++)
 			put(d, 0, "%s%#llx", i ? ", " : "", (unsigned long long)g->arg[i]);
 	put(d, 0, ")");
+}
+
+static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uint8_t *caps)
+{
+	struct txt *d = &w->c[3];
+
+	/* a capability nucleo names is coloured as one; the plain word "call" (or an id with no name) as the event's own */
+	if (g->cap && kgenome_nucleo_cap_named(g->cap))
+		put(&w->c[2], KOF_INSPECT_F_CAP, "%s", kgenome_nucleo_cap_name(g->cap));
+	else
+		put(&w->c[2], KOF_INSPECT_F_KIND, "%s", g->cap ? kgenome_nucleo_cap_name(g->cap) : "call");
+	put_call_head(d, g, caps);
 	if (g->count > 1) {
 		put_outcome(d, g);
 		if (g->n_success || g->n_failed || g->n_unknown)
@@ -299,12 +307,21 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 		put(d, KOF_INSPECT_F_MINOR, " [static]");
 }
 
+/* An exec row leads with the branch that brought control here, as the run decoded it (kof_emu_via_text formats the engine's
+ * record), then the region it landed in, then where it came from: "JMP rsi Allocation+0x0 RWX from 0x4001b5". */
 static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 {
 	struct txt *d = &w->c[3];
 	const int outside = !(g->flags & KOF_EMU_X_IMAGE);
+	char via[96];
+	const int has_via = g->via_len && kof_emu_via_text(g, via, sizeof via);
+	int from_said = 0;
 
 	put(&w->c[2], outside ? KOF_INSPECT_F_BAD : KOF_INSPECT_F_KIND, "%s", outside ? "in-memory-exec" : "exec");
+	if (has_via) {
+		put(d, KOF_INSPECT_F_NAME, "%s", via);
+		put(d, 0, " ");
+	}
 	if (g->flags & KOF_EMU_X_IMAGE)
 		put(d, KOF_INSPECT_F_ADDR_IMAGE, "Image");
 	else if (g->flags & KOF_EMU_X_DYNAMIC)
@@ -334,10 +351,17 @@ static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 		put(d, KOF_INSPECT_F_FLAG, " [MZ/ELF magic]");
 	switch (g->subkind) {
 	case KOF_EMU_OBS_EXEC_ENTER:
-		put(d, 0, " enter");
-		if (g->src) {
-			put(d, 0, ", branch from ");
-			put_addr(d, g->src);
+		/* with the branch named, "from" is where it ran; without it, the branch site the event gave */
+		if (has_via) {
+			put(d, 0, " from ");
+			put_addr(d, g->via_at);
+			from_said = 1;
+		} else {
+			put(d, 0, " enter");
+			if (g->src) {
+				put(d, 0, ", branch from ");
+				put_addr(d, g->src);
+			}
 		}
 		break;
 	case KOF_EMU_OBS_EXEC_HANDOFF:
@@ -345,6 +369,7 @@ static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 		if (g->src) {
 			put(d, 0, " from ");
 			put_addr(d, g->src);
+			from_said = g->src == g->via_at;
 		}
 		break;
 	case KOF_EMU_OBS_EXEC_LAYER:
@@ -356,21 +381,9 @@ static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 		}
 		break;
 	}
-	/* The branch that brought control here, as the run decoded it (kof_emu_via_text formats the engine's record): after the
-	 * branch site when the row names it, else "via" and its address. */
-	if (g->via_len) {
-		char via[96];
-
-		if (kof_emu_via_text(g, via, sizeof via)) {
-			if (g->subkind == KOF_EMU_OBS_EXEC_ENTER && g->src == g->via_at) {
-				put(d, 0, ": ");
-			} else {
-				put(d, 0, " via ");
-				put_addr(d, g->via_at);
-				put(d, 0, " ");
-			}
-			put(d, KOF_INSPECT_F_NAME, "%s", via);
-		}
+	if (has_via && !from_said) {
+		put(d, 0, " from ");
+		put_addr(d, g->via_at);
 	}
 }
 
@@ -380,12 +393,27 @@ static void put_range(struct txt *d, uint64_t va, uint64_t n)
 	put(d, 0, " (%llu byte%s)", (unsigned long long)n, n == 1 ? "" : "s");
 }
 
-static void row_memory(struct row *w, const struct kof_emu_obs_group *g)
+/* A memory event made inside a call starts with that call (put_call_head), as the call's own row does. An allocation is then
+ * written the call row's way, "syscall[9] mmap(...) = 0x7f0000000000 RWX" (owner's format); the address is the range the
+ * event holds (for NtAllocateVirtualMemory the call's own answer is a status, see its call row). Another kind is "->" and
+ * what it did to memory. */
+static void row_memory(struct row *w, const struct kof_emu_obs_group *g, const uint8_t *caps)
 {
 	struct txt *d = &w->c[3];
 	static const char *const word[] = { "mem", "mem-alloc", "mem-protect", "mem-free", "mem-write", "mem-decompress", "mem-copy" };
 
 	put(&w->c[2], KOF_INSPECT_F_KIND, "%s", g->subkind < sizeof word / sizeof word[0] ? word[g->subkind] : "mem");
+	if (g->in_call && g->abi) {
+		put_call_head(d, g, caps);
+		if (g->subkind == KOF_EMU_OBS_MEM_ALLOC) {
+			put(d, 0, " = ");
+			put_addr(d, g->va);
+			put(d, 0, " ");
+			put_prot(d, g->prot);
+			goto flags;
+		}
+		put(d, 0, " -> ");
+	}
 	if (g->subkind == KOF_EMU_OBS_MEM_WRITE) {
 		/* The PC is the writer or call site. Only a modelled copy gives
 		 * the input address. buf is the destination mapping base. */
@@ -427,6 +455,7 @@ static void row_memory(struct row *w, const struct kof_emu_obs_group *g)
 		put(d, 0, " ");
 		put_prot(d, g->prot);
 	}
+flags:
 	if (g->flags & KOF_EMU_M_WRITTEN_BEFORE)
 		put(d, KOF_INSPECT_F_FLAG, " [written page]");
 	if (g->flags & KOF_EMU_M_IMAGE_HEAD)
@@ -534,10 +563,10 @@ static void row_of(struct row *w, const struct kof_emu_obs_group *g, const uint8
 	else if (g->kind == KOF_EMU_OBS_EXEC)
 		row_exec(w, g);
 	else if (g->kind == KOF_EMU_OBS_MEMORY)
-		row_memory(w, g);
+		row_memory(w, g, caps);
 	else
 		row_other(w, g);
-	if (g->in_call && g->abi && g->kind != KOF_EMU_OBS_CALL) {
+	if (g->in_call && g->abi && g->kind != KOF_EMU_OBS_CALL && g->kind != KOF_EMU_OBS_MEMORY) {
 		put(d, 0, " via ");
 		put_call_name(d, g, caps != NULL);
 	}
@@ -564,8 +593,9 @@ static void emit_row(struct rep *r, const struct row *w, const size_t width[3])
 
 void kof_inspect_emu_event(const struct kof_emu_obs_group *event, kof_inspect_line_fn line, void *u)
 {
-	/* "#1234", "0x140005000" (a 64-bit image address; a wider one pushes only its own row), "mem-alloc-exec" */
-	static const size_t width[3] = { 5, 12, 14 };
+	/* "#1234", "0x7f0000000000" (an address the emulator maps for a 64-bit guest; a wider one pushes only its own row),
+	 * "mem-alloc-exec" */
+	static const size_t width[3] = { 5, 14, 14 };
 	struct rep r = { line, u, 0 };
 	struct row w;
 
