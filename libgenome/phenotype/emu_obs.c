@@ -30,6 +30,7 @@ void kgenome_emu_set_observer(struct kgenome_emu *e, const struct kgenome_emu_ob
 {
 	if (!e)
 		return;
+	kgenome_emu_obs_said_free(e);
 	memset(&e->ob, 0, sizeof e->ob);
 	kgenome_emu_obs_remap(e);
 	if (o && o->size == sizeof *o && o->fn)
@@ -41,9 +42,26 @@ int kgenome_emu_obs_supported(uint32_t kind)
 	return kind >= KGENOME_EMU_OBS_CALL && kind < KGENOME_EMU_OBS_KINDS;
 }
 
+/*
+ * THE WORD OF AN EXECUTION (owner, 2026-12-16: a row's word is what happened, never the mechanism). Control entering memory the
+ * run made - a mapping, the stack, or bytes of the image the run wrote - is exec-memory; the forced run's handoff, layer and
+ * rewritten events are that by definition. Entering the image's own code, or a page nothing maps (the null-call gate answers it),
+ * has no word: a fact of the trace, not a row.
+ */
+static uint16_t obs_exec_cap(const struct kgenome_emu_obs_ev *ev)
+{
+	if (ev->subkind != KGENOME_EMU_OBS_EXEC_ENTER)
+		return KGENOME_NUCLEO_EXEC_REG;
+	if (ev->flags & (KGENOME_EMU_OBS_X_DYNAMIC | KGENOME_EMU_OBS_X_STACK | KGENOME_EMU_OBS_X_WRITTEN | KGENOME_EMU_OBS_X_SELF_MODIFIED))
+		return KGENOME_NUCLEO_EXEC_REG;
+	return KGENOME_NUCLEO_NONE;
+}
+
 static void obs_send(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev)
 {
 	ev->size = (uint32_t)sizeof *ev;
+	if (ev->kind == KGENOME_EMU_OBS_EXEC)
+		ev->cap = obs_exec_cap(ev);
 	ev->seq = ++e->ob.seq;
 	ev->insn = e->insn;
 	if (ev->kind != KGENOME_EMU_OBS_CALL && e->ob.active) {
@@ -108,7 +126,6 @@ static void store_flush(struct kgenome_emu *e)
 	ev.va = e->ob.wr_va;
 	ev.prot = e->ob.wr_prot;
 	ev.flags = e->ob.wr_flags;
-	ev.src = e->ob.wr_src;
 	ev.span = --e->ob.wr_left ? e->ob.wr_len : 0;
 	ev.buf = obs_write_place(e, ev.va, &ev.flags);
 	e->ob.wr_len = 0;
@@ -120,15 +137,13 @@ static void store_flush(struct kgenome_emu *e)
  * Effect: the trace is cut ("Trace incomplete"), later uses (recv buffer, VirtualAlloc payload) have no source.
  * Reproducer: samples/msfvenom-encr/win_x64_xor_dynamic in kofviewer Analysis > Unpack: first_missing_seq 1028.
  * Fix: keep a few open ranges keyed by pc (or by page), flushed in seq order at the next use or mapping change. */
-void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n, const uint64_t *copy_src)
+void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n)
 {
 	const uint64_t pc = obs_pc(e);
-	const uint32_t flags = copy_src ? KGENOME_EMU_OBS_M_COPY_SRC : 0u;
-	uint64_t src = copy_src ? *copy_src : 0;
+	const uint32_t flags = 0;
 
 	/* The write has already succeeded. Sample existing pages now, since a
-	 * protection change can precede the flush. Merge only like permissions
-	 * and, for a copy, contiguous input as well as contiguous output. */
+	 * protection change can precede the flush. Merge only like permissions. */
 	while (n && e->ob.wr_left) {
 		const unsigned room = KGENOME_EMU_PAGE - (unsigned)(va & (KGENOME_EMU_PAGE - 1u));
 		const unsigned part = n < room ? n : room;
@@ -136,8 +151,7 @@ void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n, const
 		const uint32_t prot = page ? page->prot : 0;
 
 		if (e->ob.wr_len && pc == e->ob.wr_pc && prot == e->ob.wr_prot && flags == e->ob.wr_flags &&
-		    va >= e->ob.wr_va && va - e->ob.wr_va == e->ob.wr_len && part <= UINT64_MAX - e->ob.wr_len &&
-		    (!copy_src || (src >= e->ob.wr_src && src - e->ob.wr_src == e->ob.wr_len))) {
+		    va >= e->ob.wr_va && va - e->ob.wr_va == e->ob.wr_len && part <= UINT64_MAX - e->ob.wr_len) {
 			e->ob.wr_len += part;
 		} else {
 			store_flush(e);
@@ -148,10 +162,8 @@ void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n, const
 			e->ob.wr_len = part;
 			e->ob.wr_prot = prot;
 			e->ob.wr_flags = flags;
-			e->ob.wr_src = copy_src ? src : 0;
 		}
 		va += part;
-		src += part;
 		n -= part;
 	}
 }
@@ -162,15 +174,41 @@ static void obs_emit(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev)
 	obs_send(e, ev);
 }
 
+/* THE ONE RECORD OF A COPY (kgenome_emu_mem_copy: its writes are not in the store trace). One MEM_COPY per run of destination pages
+ * that have one permission and one place (the image, a program mapping, the stack), each with its source, as the store trace split
+ * a write: what a destination page allowed is not lost when a copy crosses pages. */
 void kgenome_emu_obs_copy(struct kgenome_emu *e, uint64_t src, uint64_t dst, uint64_t n)
 {
-	struct kgenome_emu_obs_ev ev;
+	uint64_t off = 0;
 
-	obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY, obs_pc(e));
-	ev.buf = src;
-	ev.va = dst;
-	ev.len = ev.span = n;
-	obs_emit(e, &ev);
+	while (off < n) {
+		struct kgenome_emu_obs_ev ev;
+		const struct kgenome_emu_page *pg = kgenome_emu_page_lookup(e, dst + off);
+		const uint32_t prot = pg ? pg->prot : 0;
+		uint32_t place = 0, next_place;
+		uint64_t run = KGENOME_EMU_PAGE - ((dst + off) & (KGENOME_EMU_PAGE - 1u));
+
+		(void)obs_write_place(e, dst + off, &place);
+		while (off + run < n) {         /* the next page, while it is alike */
+			const struct kgenome_emu_page *q = kgenome_emu_page_lookup(e, dst + off + run);
+
+			next_place = 0;
+			(void)obs_write_place(e, dst + off + run, &next_place);
+			if ((q ? q->prot : 0u) != prot || next_place != place)
+				break;
+			run += KGENOME_EMU_PAGE;
+		}
+		if (run > n - off)
+			run = n - off;
+		obs_init(e, &ev, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY, obs_pc(e));
+		ev.buf = src + off;
+		ev.va = dst + off;
+		ev.len = ev.span = run;
+		ev.prot = prot;
+		ev.flags = place;
+		obs_emit(e, &ev);
+		off += run;
+	}
 }
 
 void kgenome_emu_obs_decomp(struct kgenome_emu *e, const struct kgenome_emu_decomp_req *rq)
@@ -460,9 +498,10 @@ int kgenome_emu_obs_win_id(const struct kgenome_emu *e, unsigned *wid)
 
 /* A STRING AN ARGUMENT POINTS AT, read when the call is made: that is when a string the run built or decoded is whole (the
  * model may write over its input, the run may wipe it after). Pages already present only, like obs_image_head: the question
- * never makes one. At least OBS_TEXT_MIN printable characters, then a NUL, or cut at the buffer (all printable); UTF-16LE when
- * every high byte is zero. A pointer to anything else (a structure, a buffer still empty) reads as no string. */
-#define OBS_TEXT_CAP 64u
+ * never makes one. At least OBS_TEXT_MIN characters - printable, tab, newline or carriage return (a format string ends in a
+ * newline; it stopped the string there before 2026-12-16) - then a NUL, or cut at KGENOME_EMU_OBS_TEXT_MAX (C_CUT); UTF-16LE
+ * when every high byte is zero. A pointer to anything else (a structure, a buffer still empty) reads as no string. */
+#define OBS_TEXT_CAP (KGENOME_EMU_OBS_TEXT_MAX + 1u)
 #define OBS_TEXT_MIN 4u
 static int obs_byte(struct kgenome_emu *e, uint64_t va, const struct kgenome_emu_page **pg, uint64_t *base, int *written)
 {
@@ -519,13 +558,19 @@ static unsigned obs_text_at(struct kgenome_emu *e, uint64_t va, char out[OBS_TEX
 				end = 1;
 				break;
 			}
-			if (c < 32 || c > 126)
+			if ((c < 32 && c != '\t' && c != '\n' && c != '\r') || c > 126)
 				break;
 			out[n] = (char)c;
 		}
+		if (!end && n == OBS_TEXT_CAP - 1u) {   /* full: a string of exactly the bound ends right here (not cut) */
+			const uint64_t at = va + (uint64_t)n * (wide + 1u);
+
+			end = obs_byte(e, at, &pg, &base, &written) == 0 && (!wide || obs_byte(e, at + 1u, &pg, &base, &written) == 0);
+		}
 		if (n >= OBS_TEXT_MIN && (end || n == OBS_TEXT_CAP - 1u)) {
 			out[n] = 0;
-			*flags = (written ? KGENOME_EMU_OBS_C_WRITTEN : 0u) | (wide ? KGENOME_EMU_OBS_C_WIDE : 0u);
+			*flags = (written ? KGENOME_EMU_OBS_C_WRITTEN : 0u) | (wide ? KGENOME_EMU_OBS_C_WIDE : 0u) |
+				 (!end ? KGENOME_EMU_OBS_C_CUT : 0u);
 			return n;
 		}
 	}
@@ -881,13 +926,13 @@ static void obs_call_out(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, c
 		if (!(ev->arg_known >> ev->code & 1u)) {
 			ev->text = NULL;                /* a register past the arguments, pointing at an earlier string */
 			ev->code = 0;
-			ev->flags &= ~(KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE);
+			ev->flags &= ~(KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE | KGENOME_EMU_OBS_C_CUT);
 		} else if (!obs_in(a->wlo, a->whi, ev->arg[ev->code], len)) {
 			return;                         /* the call's input */
 		} else {
 			ev->text = NULL;                /* the call wrote it: said below as its output */
 			ev->code = 0;
-			ev->flags &= ~(KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE);
+			ev->flags &= ~(KGENOME_EMU_OBS_C_WRITTEN | KGENOME_EMU_OBS_C_WIDE | KGENOME_EMU_OBS_C_CUT);
 		}
 	}
 	if (ev->text)
@@ -897,9 +942,86 @@ static void obs_call_out(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev, c
 			memcpy(a->txt, now, (size_t)n + 1u);
 			ev->text = a->txt;
 			ev->code = k;
-			ev->flags |= (f & KGENOME_EMU_OBS_C_WIDE) | KGENOME_EMU_OBS_C_OUT;
+			ev->flags |= (f & (KGENOME_EMU_OBS_C_WIDE | KGENOME_EMU_OBS_C_CUT)) | KGENOME_EMU_OBS_C_OUT;
 			return;
 		}
+}
+
+/*
+ * WHAT A CALL PRINTED, BUILT OR WROTE (data_*, emu_obs.h; owner 2026-12-16: printf and puts said only a length). A libc model
+ * hands its output over while it answers (kgenome_emu_obs_said: the printf family's expansion is made once, by the model, and
+ * kept as it is made - not formatted a second time here); a write-type call's buffer is read here at LEAVE, its length
+ * argument's bytes as they are after the call. The buffer grows on demand, charged to the machine (kgenome_emu_acct), up to
+ * KGENOME_EMU_OBS_DATA_MAX; past that, or when a growth is refused, the bytes are counted (said_total) and not kept.
+ */
+void kgenome_emu_obs_said(struct kgenome_emu *e, uint32_t kind, const void *p, uint64_t n)
+{
+	struct kgenome_emu_obs_run *o = &e->ob;
+	uint64_t keep;
+
+	if (!o->o.fn || !o->active || !n)
+		return;
+	o->said_kind = kind;
+	o->said_total += n;
+	keep = o->said_n < KGENOME_EMU_OBS_DATA_MAX ? KGENOME_EMU_OBS_DATA_MAX - o->said_n : 0u;
+	keep = n < keep ? n : keep;
+	if (o->said_n + keep > o->said_cap) {
+		uint64_t nc = o->said_cap ? o->said_cap : 256u;
+		uint8_t *nb;
+
+		while (nc < o->said_n + keep)
+			nc *= 2u;
+		if (nc > KGENOME_EMU_OBS_DATA_MAX)
+			nc = KGENOME_EMU_OBS_DATA_MAX;
+		if (!kgenome_emu_acct(e, nc - o->said_cap) || !(nb = realloc(o->said, (size_t)nc)))
+			return;                 /* refused: counted in said_total, not kept */
+		o->said = nb;
+		o->said_cap = nc;
+	}
+	memcpy(o->said + o->said_n, p, (size_t)keep);
+	o->said_n += keep;
+}
+
+void kgenome_emu_obs_said_free(struct kgenome_emu *e)
+{
+	free(e->ob.said);
+	e->ob.said = NULL;
+	e->ob.said_cap = e->ob.said_n = e->ob.said_total = 0;
+}
+
+/* A call that hands bytes on (by name: the record's own for a libc import or a system call), of the length argument 2, as they
+ * are now: a write's buffer (argument 1); a copy's (memcpy, memmove and their _chk forms) DESTINATION (argument 0), which after
+ * the call holds exactly what was copied, even where memmove's source overlapped it and was overwritten. A report shows both
+ * in the source argument's place. i386's socketcall send is not read (its arguments are an array). */
+static void obs_call_written(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev)
+{
+	static const struct { const char *name; unsigned from; } wr[] = {
+		{ "write", 1 }, { "pwrite64", 1 }, { "send", 1 }, { "sendto", 1 },
+		{ "memcpy", 0 }, { "memmove", 0 }, { "__memcpy_chk", 0 }, { "__memmove_chk", 0 },
+	};
+	const char *nm = ev->name ? ev->name : (ev->flags & KGENOME_EMU_OBS_C_CALLEE) ? ev->text : NULL;
+	uint8_t b[256];
+	uint64_t at, len, from;
+	unsigned k;
+
+	if (!nm || ev->n_arg < 3u || (ev->abi != KGENOME_EMU_OBS_ABI_LINUX && ev->abi != KGENOME_EMU_OBS_ABI_LIBC))
+		return;
+	for (k = 0; k < sizeof wr / sizeof wr[0] && strcmp(nm, wr[k].name); k++)
+		;
+	if (k == sizeof wr / sizeof wr[0])
+		return;
+	from = ev->arg[wr[k].from];
+	len = ev->bits == 32 ? (uint32_t)ev->arg[2] : ev->arg[2];
+	for (at = 0; at < len; at += k) {
+		k = len - at < sizeof b ? (unsigned)(len - at) : (unsigned)sizeof b;
+		if (at >= KGENOME_EMU_OBS_DATA_MAX) {
+			e->ob.said_total += len - at;       /* past the bound: counted, not read */
+			break;
+		}
+		if (!obs_bytes(e, from + at, b, k))
+			break;                      /* unmapped from here: what was read is what there is */
+		kgenome_emu_obs_said(e, KGENOME_EMU_OBS_D_WRITTEN, b, k);
+	}
 }
 
 /* LEAVE of the call ENTER opened: the answer, the stop it caused, and the model as the dispatch found it (`unmodelled`
@@ -917,7 +1039,23 @@ static void obs_call_leave(struct kgenome_emu *e, struct kgenome_emu_obs_ev *ev,
 		ev->model = KGENOME_EMU_OBS_UNMODELLED;         /* a libc model whose system call has no answer here says so */
 	ev->outcome = obs_outcome(ev);
 	obs_call_out(e, ev, a);
+	{
+		const struct kgenome_emu_obs_ev *keep = e->ob.active;
+
+		e->ob.active = ev;              /* the said buffer is this call's while its buffer is read */
+		if (!e->ob.said_kind)
+			obs_call_written(e, ev);
+		e->ob.active = keep;
+	}
+	if (e->ob.said_kind) {
+		ev->data_kind = e->ob.said_kind;
+		ev->data = e->ob.said;
+		ev->data_len = e->ob.said_n;
+		ev->data_total = e->ob.said_total;
+	}
 	obs_emit(e, ev);
+	e->ob.said_kind = 0;
+	e->ob.said_n = e->ob.said_total = 0;
 }
 
 uint64_t kgenome_emu_obs_syscall(struct kgenome_emu *e, int *stop_out, uint64_t (*answer)(struct kgenome_emu *, int *))
@@ -934,6 +1072,8 @@ uint64_t kgenome_emu_obs_syscall(struct kgenome_emu *e, int *stop_out, uint64_t 
 	struct obs_after a;
 
 	obs_call_enter(e, &ev, txt);
+	e->ob.said_kind = 0;                    /* the said buffer is this call's from here */
+	e->ob.said_n = e->ob.said_total = 0;
 	e->ob.active = &ev;
 	e->ob.cr_lo = e->ob.cr_hi = e->ob.cw_lo = e->ob.cw_hi = 0;
 	e->ob.sys_used = 0;

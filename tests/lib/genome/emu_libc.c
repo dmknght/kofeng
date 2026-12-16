@@ -172,6 +172,12 @@ static void models_fill(uint8_t *b)
 
 /* An x86-64 dynamic ELF whose imports are `imp` (GOT slot k is imp[k]; a name written "=name" is a DATA import, .dynsym OBJECT) and
  * whose main and data `fill` writes. */
+static int w_init;              /* build_writer: add a PT_DYNAMIC whose DT_INIT_ARRAY names one function (a ret), ld.so's init run */
+#define M_DYN   0xe00u          /* the dynamic table, the init array, the init function, the moved program headers */
+#define M_INITA 0xe40u
+#define M_INITF 0xe50u
+#define M_PHX   0xf00u
+
 static void build_writer(const char *const *imp, unsigned n_imp, void (*fill)(uint8_t *b))
 {
 	static const char interp[] = "/lib64/ld-linux-x86-64.so.2";
@@ -202,6 +208,17 @@ static void build_writer(const char *const *imp, unsigned n_imp, void (*fill)(ui
 		b[O_START + 22u] = 0xf4;
 	}
 	fill(b);
+	if (w_init) {                   /* the headers move to M_PHX, a third is PT_DYNAMIC */
+		memcpy(b + M_PHX, b + 0x40, 2u * 56u);
+		p = b + M_PHX + 2u * 56u;
+		w32(p, 2); w32(p + 4, 4); w64(p + 8, M_DYN); w64(p + 16, BASE + M_DYN); w64(p + 24, BASE + M_DYN);
+		w64(p + 32, 48); w64(p + 40, 48); w64(p + 48, 8);
+		w64(b + 32, M_PHX); w16(b + 56, 3);
+		w64(b + M_DYN, 25); w64(b + M_DYN + 8, BASE + M_INITA);           /* DT_INIT_ARRAY */
+		w64(b + M_DYN + 16, 27); w64(b + M_DYN + 24, 8);                  /* DT_INIT_ARRAYSZ */
+		w64(b + M_INITA, BASE + M_INITF);
+		b[M_INITF] = 0xc3;
+	}
 	for (i = 0; i < n_imp; i++) {   /* symbol i+1, its GOT slot i, a JUMP_SLOT */
 		const int data = imp[i][0] == '=';
 		const size_t n = strlen(imp[i] + data) + 1u;
@@ -613,6 +630,78 @@ static void fmts_fill(uint8_t *b)
 	b[10] = '\n';                  /* EI_PAD: a newline the first fgets stops after, the second goes on from */
 }
 
+/*
+ * WHAT A CALL SAID (owner, 2026-12-16 "format text, put ... lấy được chính xác ... lấy được đầy đủ"): the observer's record of
+ * an output call carries the bytes the call produced, whole. printf with positional arguments, %m and a wide %ls; puts adds
+ * its newline; "%2$d|%1$.1f" finds an integer and a double that x86-64 passes in different registers; a line longer than 64 bytes with a newline and a tab in it is the argument text whole (it was cut at 64 and at
+ * the first control byte); a printf of a 300-byte string prints 300 bytes; a 4096-byte string is the text whole and one of
+ * 4097 is cut at 4096 and says so (C_CUT), while what puts printed is whole either way; memmove(s+1, s, 4) over "abcde" copied
+ * "abcd" (the source reads "aabc" after the call: what is shown is what was copied).
+ */
+static const char *const o_imp[] = { "__libc_start_main", "printf", "puts", "malloc", "memset", "memmove" };
+#define O_IMP ((unsigned)(sizeof o_imp / sizeof o_imp[0]))
+
+static void outs_fill(uint8_t *b)
+{
+	static const uint32_t wide[] = { 'h', 0xe9u, 0 };
+	const double half = 1.5;
+	const uint32_t S = BASE + M_DATA;
+	uint8_t *c = b + O_MAIN;
+	unsigned at = 0;
+
+	at = m_imm(c, at, 0xbf, S); at = m_imm(c, at, 0xbe, 5); at = m_imm(c, at, 0xba, S + 0x20u);
+	c[at++] = 0x31; c[at++] = 0xc0; at = m_call(c, at, 1);                                 /* printf("%2$s|%1$d\n", 5, "ab") */
+	at = m_imm(c, at, 0xbf, S + 0x30u); at = m_imm(c, at, 0xbe, S + 0x40u);
+	c[at++] = 0x31; c[at++] = 0xc0; at = m_call(c, at, 1);                                 /* printf("%m|%ls", L"h\xe9") */
+	at = m_imm(c, at, 0xbf, S + 0x60u); at = m_call(c, at, 2);                              /* puts(80 bytes with \n and \t) */
+	at = m_imm(c, at, 0xbf, S + 0x24u); at = m_imm(c, at, 0xbe, S + 0x100u);
+	c[at++] = 0x31; c[at++] = 0xc0; at = m_call(c, at, 1);                                 /* printf("%s", 300 bytes) */
+	at = m_imm(c, at, 0xbf, S + 0x50u); at = m_imm(c, at, 0xbe, 7);
+	c[at++] = 0xf2; c[at++] = 0x0f; c[at++] = 0x10; c[at++] = 0x04; c[at++] = 0x25; w32(c + at, S + 0x28u); at += 4;
+	c[at++] = 0xb0; c[at++] = 1; at = m_call(c, at, 1);                                     /* printf("%2$d|%1$.1f", 1.5, 7) */
+	{       /* p = malloc(8192); memset(p, 'A', 4096); p[4096] = 0; puts(p); p[4096] = 'A'; p[4097] = 0; puts(p) */
+		static const uint8_t keep_p[] = { 0x48, 0x89, 0xc3 }, arg_p[] = { 0x48, 0x89, 0xdf },
+				     end0[] = { 0xc6, 0x83, 0x00, 0x10, 0, 0, 0 }, endA[] = { 0xc6, 0x83, 0x00, 0x10, 0, 0, 'A' },
+				     end1[] = { 0xc6, 0x83, 0x01, 0x10, 0, 0, 0 };
+
+		at = m_imm(c, at, 0xbf, 8192); at = m_call(c, at, 3); at = m_raw(c, at, keep_p, 3);
+		at = m_raw(c, at, arg_p, 3); at = m_imm(c, at, 0xbe, 'A'); at = m_imm(c, at, 0xba, 4096); at = m_call(c, at, 4);
+		at = m_raw(c, at, end0, 7); at = m_raw(c, at, arg_p, 3); at = m_call(c, at, 2);
+		at = m_raw(c, at, endA, 7); at = m_raw(c, at, end1, 7); at = m_raw(c, at, arg_p, 3); at = m_call(c, at, 2);
+	}
+	at = m_imm(c, at, 0xbf, S + 0x2a1u); at = m_imm(c, at, 0xbe, S + 0x2a0u); at = m_imm(c, at, 0xba, 4);
+	at = m_call(c, at, 5);                                                                  /* memmove(s+1, s, 4) over "abcde" */
+	at = m_imm(c, at, 0xb8, 7); c[at++] = 0xc3;
+	memcpy(b + M_DATA, "%2$s|%1$d\n", 11);
+	memcpy(b + M_DATA + 0x20u, "ab", 3);
+	memcpy(b + M_DATA + 0x24u, "%s", 3);
+	memcpy(b + M_DATA + 0x30u, "%m|%ls", 7);
+	memcpy(b + M_DATA + 0x40u, wide, sizeof wide);
+	memcpy(b + M_DATA + 0x50u, "%2$d|%1$.1f", 12);
+	memcpy(b + M_DATA + 0x28u, &half, 8);
+	memset(b + M_DATA + 0x60u, 'a', 80); b[M_DATA + 0x60u + 30u] = '\n'; b[M_DATA + 0x60u + 50u] = '\t'; b[M_DATA + 0xb0u] = 0;
+	memset(b + M_DATA + 0x100u, 'q', 300); b[M_DATA + 0x100u + 300u] = 0;
+	memcpy(b + M_DATA + 0x2a0u, "abcde", 6);
+}
+
+/*
+ * A COPY THAT CANNOT BE MADE IS A FAULT (owner, 2026-12-16 "với lỗi thì fix"; review emu-memmove-callback-review.md): memcpy,
+ * memmove, strcpy, stpcpy, strncpy and memset into an unmapped destination crash the program as glibc's would (SIGSEGV), and the
+ * run ends FAULT at that call. The models answered the destination as if every byte had been written and the program went on.
+ */
+static const char *fault_name;
+
+static void fault_fill(uint8_t *b)
+{
+	const uint32_t S = BASE + M_DATA;
+	uint8_t *c = b + O_MAIN;
+	unsigned at = 0;
+
+	at = m_imm(c, at, 0xbf, 0x70000000u); at = m_imm(c, at, 0xbe, S); at = m_imm(c, at, 0xba, 6); at = m_call(c, at, 1);
+	at = m_imm(c, at, 0xb8, 7); c[at++] = 0xc3;
+	memcpy(b + M_DATA, "hello", 6);
+}
+
 #define SEEN 32
 struct seen {
 	unsigned n_leave;
@@ -623,12 +712,23 @@ struct seen {
 	uint64_t got[3];                /* the slots after the run */
 	uint32_t flag, err;             /* the models' writer: the routine's counter, errno */
 	uint8_t data[0x400];            /* the other writers: their data after the run */
+	uint32_t flags[SEEN], dkind[SEEN];
+	unsigned n_exec;                /* EXEC records */
+	uint64_t exec_pc;               /* where the first one ran */
+	uint64_t dlen[SEEN], dtot[SEEN];
+	char dtext[SEEN][400];          /* the call's data (what it printed, built or wrote), NUL-ended */
+	char text[SEEN][400];           /* the record's text (a string argument), NUL-ended */
+	size_t tlen[SEEN];              /* its whole length */
 };
 
 static void on_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 {
 	struct seen *S = user;
 
+	if (ev->kind == KGENOME_EMU_OBS_EXEC) {
+		if (!S->n_exec++)
+			S->exec_pc = ev->pc;
+	}
 	if (ev->kind != KGENOME_EMU_OBS_CALL || ev->phase != KGENOME_EMU_OBS_LEAVE || S->n_leave >= SEEN)
 		return;
 	/* a modelled import has a static name; any other is the record's text, said by C_CALLEE */
@@ -639,6 +739,16 @@ static void on_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 	S->arg0[S->n_leave] = ev->arg[0];
 	S->stopped[S->n_leave] = ev->stopped;
 	S->ret[S->n_leave] = ev->ret;
+	S->flags[S->n_leave] = ev->flags;
+	S->dkind[S->n_leave] = ev->data_kind;
+	S->dlen[S->n_leave] = ev->data_len;
+	S->dtot[S->n_leave] = ev->data_total;
+	if (ev->data && ev->data_len < sizeof S->dtext[0])
+		memcpy(S->dtext[S->n_leave], ev->data, (size_t)ev->data_len);
+	if (ev->text) {
+		snprintf(S->text[S->n_leave], sizeof S->text[0], "%s", ev->text);
+		S->tlen[S->n_leave] = strlen(ev->text);
+	}
 	S->n_leave++;
 }
 
@@ -667,6 +777,7 @@ static enum kgenome_emu_stop run_img(struct seen *S, const uint8_t *im, uint32_t
 	ob.fn = on_obs;
 	ob.user = S;
 	kgenome_emu_set_observer(e, &ob);
+	kgenome_emu_set_image_range(e, BASE, BASE + n);        /* the image is the image (a forced run labels it so) */
 	e = kgenome_emu_unp_go(e, &rep);
 	st = rep.stop;
 	if (im == img)
@@ -726,9 +837,22 @@ int main(void)
 		CK(S.ret[8] == 0u && S.model[8] == KGENOME_EMU_OBS_UNMODELLED);  /* mount: no answer here, said so */
 		CK(S.ret[9] == ~(uint64_t)0 && S.err == 14u);           /* read: -1 and errno EFAULT */
 		CK(S.ret[11] == 5u);                                    /* write: its count, from the arguments it was given */
+		CK(S.dkind[7] == KGENOME_EMU_OBS_D_PRINTED && S.dlen[7] == 8u && S.dtot[7] == 8u && !strcmp(S.dtext[7], "3 items\n"));
+		CK(S.dkind[11] == KGENOME_EMU_OBS_D_WRITTEN && S.dlen[11] == 5u && !strcmp(S.dtext[11], "hello"));   /* what write wrote */
+		CK(S.dkind[3] == KGENOME_EMU_OBS_D_WRITTEN && S.dlen[3] == 6u && !memcmp(S.dtext[3], "hello", 6));   /* what memcpy copied */
+		CK(S.dkind[1] == 0 && S.dlen[1] == 0 && S.dkind[9] == 0);                                      /* strlen, read: nothing said */
 		CK(S.ret[12] != 0u && S.ret[12] != S.ret[2]);          /* _M_create: a block of its own (a null one was every C++ string's fault) */
 		CK(S.arg0[13] == 7u);
+		/* LOADER CODE IS NOT THE PROGRAM'S (owner, 2026-12-16): 13 import calls ran into libc's stubs and back; the CALL
+		 * records say them, and the run's only EXEC is its entry (it said 2 more per call: into the stub region as code
+		 * outside the image, back into the image: 27). */
+		CK(S.n_exec == 1u && S.exec_pc == BASE + O_START);
 	}
+	w_init = 1;                     /* ld.so runs the init array first: the thunk that does is not the program either */
+	build_writer(m_imp, M_IMP, models_fill);
+	w_init = 0;
+	st = run_img(&S, mimg, M_FILE);
+	CK(st == KGENOME_EMU_STOP_EXIT && S.n_leave == 14u && S.n_exec == 1u && S.exec_pc == BASE + M_INITF);   /* the init function, then the entry: one region */
 
 	build_writer(t_imp, T_IMP, threads_fill);
 	st = run_img(&S, mimg, M_FILE);
@@ -820,6 +944,9 @@ int main(void)
 		CK(S.ret[1] == sizeof want_s - 1u && !strcmp((const char *)S.data + 0x100, want_s));     /* sprintf */
 		CK(S.ret[2] == 11u && !strcmp((const char *)S.data + 0x140, "12345") && S.data[0x146] == 0xee);   /* snprintf: cut at its size */
 		CK(S.ret[3] == 7u);                                                                        /* printf: "3 items" */
+		CK(S.dkind[1] == KGENOME_EMU_OBS_D_BUILT && !strcmp(S.dtext[1], want_s));                   /* what sprintf built */
+		CK(S.dkind[2] == KGENOME_EMU_OBS_D_BUILT && S.dlen[2] == 11u && !strcmp(S.dtext[2], "12345 items"));   /* whole, past its size */
+		CK(S.dkind[3] == KGENOME_EMU_OBS_D_PRINTED && !strcmp(S.dtext[3], "3 items"));
 		CK(S.ret[4] != 0 && S.ret[5] == 3u);                                                       /* fopen, fileno */
 		CK(S.ret[6] == BASE + M_DATA + 0x200u && !memcmp(S.data + 0x200, mimg, 11) && S.data[0x20b] == 0);   /* fgets: to the newline */
 		CK(S.ret[7] == BASE + M_DATA + 0x220u && !memcmp(S.data + 0x220, mimg + 11, 15) && S.data[0x22f] == 0);   /* then on from it */
@@ -923,6 +1050,42 @@ int main(void)
 		CK(S.ret[13] == 0u && p != 0u && p % 64u == 0u);                                           /* posix_memalign */
 		memcpy(&p, S.data + 0x3a8, 8);
 		CK(S.ret[14] == 22u && p == 0xeeeeeeeeeeeeeeeeull);                                        /* align 24: EINVAL */
+	}
+
+	build_writer(o_imp, O_IMP, outs_fill);
+	st = run_img(&S, mimg, M_FILE);
+	CK(st == KGENOME_EMU_STOP_EXIT && S.n_leave == 12u);
+	if (S.n_leave == 12u) {
+		char line[82], q[301];
+
+		memset(line, 'a', 80); line[30] = '\n'; line[50] = '\t'; line[80] = 0;
+		memset(q, 'q', 300); q[300] = 0;
+		CK(S.ret[1] == 5u && S.dkind[1] == KGENOME_EMU_OBS_D_PRINTED && !strcmp(S.dtext[1], "ab|5\n"));    /* positional */
+		CK(S.ret[2] == 17u && !strcmp(S.dtext[2], "Unknown error|h\xc3\xa9"));                         /* %m, %ls as UTF-8 */
+		CK(!strcmp(S.text[3], line) && !(S.flags[3] & KGENOME_EMU_OBS_C_CUT));                       /* the argument whole */
+		line[80] = '\n'; line[81] = 0;
+		CK(S.dkind[3] == KGENOME_EMU_OBS_D_PRINTED && S.dlen[3] == 81u && !strcmp(S.dtext[3], line));  /* puts: and its newline */
+		CK(S.ret[4] == 300u && S.dlen[4] == 300u && S.dtot[4] == 300u && !strcmp(S.dtext[4], q));
+		CK(S.ret[5] == 5u && !strcmp(S.dtext[5], "7|1.5"));                                         /* positions of two classes */
+		CK(S.tlen[8] == 4096u && !(S.flags[8] & KGENOME_EMU_OBS_C_CUT) && S.dlen[8] == 4097u);       /* the bound: whole */
+		CK(S.tlen[9] == 4096u && (S.flags[9] & KGENOME_EMU_OBS_C_CUT) && S.dlen[9] == 4098u);        /* one past it: cut, said */
+		CK(S.dkind[10] == KGENOME_EMU_OBS_D_WRITTEN && S.dlen[10] == 4u && !memcmp(S.dtext[10], "abcd", 4) &&
+		   !memcmp(S.data + 0x2a0, "aabcd", 5));                                                    /* what was copied, not the source after */
+	}
+
+	{
+		static const char *const names[] = { "memcpy", "memmove", "strcpy", "stpcpy", "strncpy", "memset" };
+
+		for (unsigned k = 0; k < sizeof names / sizeof names[0]; k++) {
+			const char *imp[2] = { "__libc_start_main", names[k] };
+
+			fault_name = names[k];
+			build_writer(imp, 2, fault_fill);
+			st = run_img(&S, mimg, M_FILE);
+			CK(st == KGENOME_EMU_STOP_FAULT && S.n_leave == 2u && !strcmp(S.name[1], names[k]) && S.stopped[1]);
+			if (st != KGENOME_EMU_STOP_FAULT)
+				printf("    %s into an unmapped page: stop %d, %u calls\n", names[k], (int)st, S.n_leave);
+		}
 	}
 
 	printf("emu_libc: %s\n", fails ? "FAIL" : "ok");

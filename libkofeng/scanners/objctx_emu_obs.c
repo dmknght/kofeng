@@ -49,12 +49,14 @@ _Static_assert(KOF_EMU_X_STACK == KGENOME_EMU_OBS_X_STACK && KOF_EMU_X_DYNAMIC =
 	       KOF_EMU_X_IMAGE_HEAD == KGENOME_EMU_OBS_X_IMAGE_HEAD && KOF_EMU_M_IMAGE_HEAD == KGENOME_EMU_OBS_M_IMAGE_HEAD &&
 	       KOF_EMU_M_FILE == KGENOME_EMU_OBS_M_FILE && KOF_EMU_M_HOST == KGENOME_EMU_OBS_M_HOST &&
 	       KOF_EMU_M_EXEC_NOW == KGENOME_EMU_OBS_M_EXEC_NOW && KOF_EMU_M_WRITTEN_BEFORE == KGENOME_EMU_OBS_M_WRITTEN_BEFORE &&
-	       KOF_EMU_M_COPY_SRC == KGENOME_EMU_OBS_M_COPY_SRC &&
 	       KOF_EMU_M_STACK == KGENOME_EMU_OBS_M_STACK && KOF_EMU_M_IN_ALLOC == KGENOME_EMU_OBS_M_IN_ALLOC &&
 	       KOF_EMU_M_IN_IMAGE == KGENOME_EMU_OBS_M_IN_IMAGE && KOF_EMU_C_WRITTEN == KGENOME_EMU_OBS_C_WRITTEN &&
 	       KOF_EMU_C_WIDE == KGENOME_EMU_OBS_C_WIDE && KOF_EMU_C_RESOLVED == KGENOME_EMU_OBS_C_RESOLVED &&
 	       KOF_EMU_C_DNS_QUERY == KGENOME_EMU_OBS_C_DNS_QUERY && KOF_EMU_C_CALLEE == KGENOME_EMU_OBS_C_CALLEE &&
-	       KOF_EMU_C_OUT == KGENOME_EMU_OBS_C_OUT,
+	       KOF_EMU_C_OUT == KGENOME_EMU_OBS_C_OUT && KOF_EMU_C_CUT == KGENOME_EMU_OBS_C_CUT &&
+	       KOF_EMU_TEXT_MAX == KGENOME_EMU_OBS_TEXT_MAX && KOF_EMU_DATA_MAX == KGENOME_EMU_OBS_DATA_MAX &&
+	       KOF_EMU_D_PRINTED == KGENOME_EMU_OBS_D_PRINTED && KOF_EMU_D_BUILT == KGENOME_EMU_OBS_D_BUILT &&
+	       KOF_EMU_D_WRITTEN == KGENOME_EMU_OBS_D_WRITTEN,
 	       "kofemuprof.h flags follow emu_obs.h");
 _Static_assert(KOF_EMU_E_VEH == KGENOME_EMU_OBS_E_VEH && KOF_EMU_E_SEH == KGENOME_EMU_OBS_E_SEH &&
 	       KOF_EMU_E_TABLE == KGENOME_EMU_OBS_E_TABLE && KOF_EMU_E_TOP == KGENOME_EMU_OBS_E_TOP &&
@@ -89,6 +91,7 @@ _Static_assert(KOF_EMU_OBS_MEM_COPY == KGENOME_EMU_OBS_MEM_COPY &&
 #define OC_PROF_PROBES 64u
 #define OC_PROF_FIRST  64u                              /* the first allocation of groups; doubled up to the bound */
 #define OC_REP_MAX     16u                              /* the longest cycle of records the live stream folds (publish) */
+#define OC_REP_PAY     (64u << 10)                      /* the most text and data a record may carry and still be folded */
 
 struct oc_emu_prof {
 	struct kof_emu_profile out;
@@ -96,13 +99,19 @@ struct oc_emu_prof {
 	uint32_t cap_g, cap_trace;
 	struct kof_emu_trace *trace;
 	uint16_t slot[OC_PROF_SLOTS];                   /* 1-based group index, 0 empty */
-	uint32_t mem_call, mem_prot;                    /* the call a mapping or protect happened inside, and its permission */
+	uint32_t mem_call, mem_prot, mem_place;         /* the call memory was mapped, protected or copied into inside: permission, M_* */
+	uint32_t img_call, img_mech;                    /* the call an image answer was given inside, and what it said (KOF_EMU_I_*) */
+	uint64_t fault_va;                              /* the fault the run ended at (FAULT_END, RAISED): carried by the RUN_END row */
+	char fault_text[KOF_EMU_PROF_TEXT];
 	uint64_t held;                                  /* charged to the ledger: this struct and the groups */
+	uint64_t rep_held;                              /* charged to the ledger: the fold's payload copies (rep_store) */
 	struct oc_emu_rep {                             /* the live stream's repeat fold (publish) */
 		struct oc_emu_rep_ev {
 			uint64_t hash;                  /* of `key` */
 			struct kof_emu_obs_group key;   /* the record less seq, insn, call and exception index */
 			struct kof_emu_obs_group one;   /* the record as it was (pend: to deliver when the cycle breaks) */
+			uint8_t *pay;                   /* this slot's own copy of one's text_full and data (rep_store) */
+			uint64_t pay_cap;
 		} hist[OC_REP_MAX], pend[OC_REP_MAX];   /* the last records delivered (a ring, `at` the next); a cycle's held part */
 		uint32_t at, n_hist;
 		uint32_t k, pos;                        /* in a repeat: the cycle's length (0 none) and the next record of it expected */
@@ -282,11 +291,74 @@ size_t kof_emu_via_text(const struct kof_emu_obs_group *g, char *buf, size_t cap
 	return k;
 }
 
+/*
+ * WHAT IS A ROW (owner, 2026-12-16: "the call is where the event really happens; the other places only collect information").
+ * A record is a row when it is an event of the program, said in the words of what happened: a call whose function has a word
+ * (the word is what the called function does: memcpy is mem-copy, free is mem-free), a call no model answered (the run's gap,
+ * which a reader must see), control entering memory the run made (the lib's exec-memory), an exception raised, a port or an
+ * export the program's own instruction made, the end. Everything else is evidence a row carries or the trace keeps: the
+ * mapping, protect, copy and image answer made inside a call are the call's (attached below); stores, segment reads and
+ * entering the image's own code are the program's mechanics, kept in the trace (provenance reads them); a call of a function
+ * with no word (strlen, memcmp) is the trace's; the handler and the outcome of an exception are its later phases. Before,
+ * every record was a row, and one memmove was three rows in three vocabularies.
+ */
+static int oc_emu_row(const struct kgenome_emu_obs_ev *ev)
+{
+	switch (ev->kind) {
+	case KGENOME_EMU_OBS_CALL:
+		return ev->phase == KGENOME_EMU_OBS_LEAVE && (ev->cap != KGENOME_NUCLEO_NONE ||
+		       ev->model == KGENOME_EMU_OBS_STUB || ev->model == KGENOME_EMU_OBS_UNMODELLED);
+	case KGENOME_EMU_OBS_EXEC:
+		return ev->cap != KGENOME_NUCLEO_NONE;
+	case KGENOME_EMU_OBS_EXCEPTION:
+		return ev->subkind == KGENOME_EMU_OBS_EXC_RAISED;
+	case KGENOME_EMU_OBS_IO:
+		return !ev->in_call;
+	case KGENOME_EMU_OBS_RUN_END:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/* What a record that is not a row tells the row it belongs to: the memory and the image answer of the call it happened in, the
+ * fault the run ends at. Kept until the row comes (the call's LEAVE, RUN_END); the last one of a call is what its row says. */
+static void oc_emu_collect(struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
+{
+	if (ev->kind == KGENOME_EMU_OBS_MEMORY && ev->in_call && ev->span) {   /* span 0: the store trace's quota marker */
+		p->mem_call = ev->in_call;
+		p->mem_prot = ev->prot;
+		p->mem_place = ev->flags;
+	} else if (ev->kind == KGENOME_EMU_OBS_IMAGE && ev->in_call) {
+		p->img_call = ev->in_call;
+		p->img_mech = ev->mech;
+	} else if (ev->kind == KGENOME_EMU_OBS_EXCEPTION &&
+		   (ev->subkind == KGENOME_EMU_OBS_EXC_RAISED || ev->subkind == KGENOME_EMU_OBS_EXC_FAULT_END) && (ev->va || ev->text)) {
+		size_t n = 0;
+
+		p->fault_va = ev->va;
+		while (ev->text && n < sizeof p->fault_text - 1u && ev->text[n]) {
+			p->fault_text[n] = ev->text[n];
+			n++;
+		}
+		p->fault_text[n] = 0;
+	}
+}
+
 static void group_update(struct kof_emu_obs_group *g, const struct oc_emu_prof *p, const struct kgenome_emu_obs_ev *ev)
 {
-	/* a call's permission is the memory it mapped or protected, said by the MEMORY record inside it (the first call's) */
-	if (ev->kind == KGENOME_EMU_OBS_CALL && !g->count && p->mem_call && p->mem_call == ev->call_id)
+	/* a call of a memory word carries the memory it mapped, protected or copied into (the record inside it; the first call's) */
+	if (ev->kind == KGENOME_EMU_OBS_CALL && !g->count && p->mem_call && p->mem_call == ev->call_id &&
+	    KGENOME_NUCLEO_GROUP(ev->cap) == KGENOME_CG_MEM && ev->cap != KGENOME_NUCLEO_NONE) {
 		g->prot = p->mem_prot;
+		g->place = p->mem_place;
+	}
+	if (ev->kind == KGENOME_EMU_OBS_CALL && !g->count && p->img_call && p->img_call == ev->call_id)
+		g->mech = p->img_mech;
+	if (ev->kind == KGENOME_EMU_OBS_RUN_END && (p->fault_va || p->fault_text[0])) {
+		g->va = p->fault_va;
+		memcpy(g->text, p->fault_text, sizeof g->text);
+	}
 	sat_inc(&g->count, g);
 	g->last_seq = ev->seq;
 	g->last_insn = ev->insn;
@@ -313,9 +385,8 @@ static void group_update(struct kof_emu_obs_group *g, const struct oc_emu_prof *
  * have begun: it and the records after it are HELD while each is the next of that cycle, and a whole cycle counts one. When a
  * record breaks it (or the run ends), ONE record goes out first - `repeat` the cycles, `repeat_len` k - then the held records
  * of an unfinished cycle (they happened: delivered, not dropped), then the new record. k = 1 is "the event repeated n times".
- * The run's own stack writes (kof_emu_obs_stack_write) are outside the fold: delivered as they come, never held, never in the
- * history - a host that does not list them would otherwise print the repeat of events it never showed (measured: call4_dword_xor,
- * "Last 2 events repeated 1 times" over two pushes the report hides).
+ * Only rows are delivered (oc_emu_row): a host lists every record it is given, so a repeat never spans an event it did not show
+ * (measured before rows: call4_dword_xor, "Last 2 events repeated 1 times" over two pushes the report hid).
  * Measured: 458e3e66... waits in pthread_cond_wait through a 3-record cycle (stub entry, the call, the return), 2048 lines.
  * The profile and the trace are not touched (they group on their own).
  */
@@ -328,9 +399,56 @@ static uint64_t rep_key(const struct kof_emu_obs_group *g, struct kof_emu_obs_gr
 	memcpy(key, g, sizeof *key);            /* group_init zeroed the whole record, padding included */
 	key->first_seq = key->last_seq = key->first_insn = key->last_insn = 0;
 	key->in_call = key->exc_id = 0;
+	key->text_full = NULL;                  /* the payload is compared by its bytes, not where it lies */
+	key->data = NULL;
 	for (i = 0; i < sizeof *key; i++)
 		h = (h ^ b[i]) * 1099511628211ull;
+	for (i = 0; g->text_full && i < g->text_full_len; i++)
+		h = (h ^ (uint8_t)g->text_full[i]) * 1099511628211ull;
+	for (i = 0; g->data && i < g->data_len; i++)
+		h = (h ^ g->data[i]) * 1099511628211ull;
 	return h;
+}
+
+/* The bytes a record carries besides itself (text_full with its NUL, data). */
+static uint64_t rep_pay_len(const struct kof_emu_obs_group *g)
+{
+	return (g->text_full ? (uint64_t)g->text_full_len + 1u : 0u) + (g->data ? g->data_len : 0u);
+}
+
+/* `x` into the slot `d`: the record, and its payload into the slot's own buffer (the event's is valid for the callback only).
+ * 0 when the copy could not be charged or made: the slot is left as it was. */
+static int rep_store(struct kof_scanner *sc, struct oc_emu_prof *p, struct oc_emu_rep_ev *d, const struct oc_emu_rep_ev *x)
+{
+	const uint64_t n = rep_pay_len(&x->one);
+	uint8_t *pay = d->pay;
+	uint64_t cap = d->pay_cap;
+
+	if (n > cap) {
+		uint8_t *nb;
+
+		if (oc_scan_room(sc) < n - cap || !(nb = realloc(pay, (size_t)n)))
+			return 0;
+		scan_charge(sc, n - cap);
+		p->rep_held += n - cap;
+		pay = nb;
+		cap = n;
+	}
+	d->hash = x->hash;
+	d->key = x->key;
+	d->one = x->one;
+	d->pay = pay;
+	d->pay_cap = cap;
+	if (x->one.text_full) {
+		memcpy(pay, x->one.text_full, (size_t)x->one.text_full_len + 1u);
+		d->one.text_full = (const char *)pay;
+		pay += x->one.text_full_len + 1u;
+	}
+	if (x->one.data) {
+		memcpy(pay, x->one.data, (size_t)x->one.data_len);
+		d->one.data = pay;
+	}
+	return 1;
 }
 
 /* The record delivered `back` records ago (1: the last), NULL when the history is shorter. */
@@ -343,13 +461,20 @@ static const struct oc_emu_rep_ev *rep_back(const struct oc_emu_prof *p, uint32_
 
 static int rep_same(const struct oc_emu_rep_ev *a, const struct oc_emu_rep_ev *b)
 {
-	return a && a->hash == b->hash && !memcmp(&a->key, &b->key, sizeof a->key);
+	return a && a->hash == b->hash && !memcmp(&a->key, &b->key, sizeof a->key) &&
+	       (!a->one.text_full_len || !memcmp(a->one.text_full, b->one.text_full, a->one.text_full_len)) &&
+	       (!a->one.data_len || !memcmp(a->one.data, b->one.data, (size_t)a->one.data_len));
 }
 
-/* Delivered, and remembered as the last record. */
+/* Delivered, and remembered as the last record. A record whose payload could not be kept is delivered and the history is
+ * forgotten: what follows it is not the repeat of what came before it. */
 static void rep_deliver(struct kof_scanner *sc, struct oc_emu_prof *p, const struct oc_emu_rep_ev *x)
 {
-	p->rep.hist[p->rep.at] = *x;
+	if (!rep_store(sc, p, &p->rep.hist[p->rep.at], x)) {
+		p->rep.n_hist = 0;
+		sc->emu_cb(sc->cur.name, p->out.run, &x->one, sc->emu_user);
+		return;
+	}
 	p->rep.at = (p->rep.at + 1u) % OC_REP_MAX;
 	if (p->rep.n_hist < OC_REP_MAX)
 		p->rep.n_hist++;
@@ -377,6 +502,8 @@ static void rep_flush(struct kof_scanner *sc, struct oc_emu_prof *p)
 		r.first_insn = p->rep.first_insn;
 		r.last_seq = p->rep.last_seq;
 		r.last_insn = p->rep.last_insn;
+		r.text_full = first->one.text_full;
+		r.data = first->one.data;
 		sc->emu_cb(sc->cur.name, p->out.run, &r, sc->emu_user);
 	}
 	p->rep.count = 0;
@@ -384,19 +511,45 @@ static void rep_flush(struct kof_scanner *sc, struct oc_emu_prof *p)
 		rep_deliver(sc, p, &p->rep.pend[i]);
 }
 
-/* A record held as the next of the cycle: a whole cycle counts one. */
-static void rep_hold(struct oc_emu_prof *p, const struct oc_emu_rep_ev *x)
+/* A record held as the next of the cycle: a whole cycle counts one. 0 when its payload could not be kept (not held). */
+static int rep_hold(struct kof_scanner *sc, struct oc_emu_prof *p, const struct oc_emu_rep_ev *x)
 {
+	if (!rep_store(sc, p, &p->rep.pend[p->rep.pos], x))
+		return 0;
 	if (!p->rep.count && !p->rep.pos) {
 		p->rep.first_seq = x->one.first_seq;
 		p->rep.first_insn = x->one.first_insn;
 	}
-	p->rep.pend[p->rep.pos++] = *x;
+	p->rep.pos++;
 	if (p->rep.pos == p->rep.k) {
 		p->rep.pos = 0;
 		p->rep.count++;
 		p->rep.last_seq = x->one.last_seq;      /* the span the record says: whole cycles only */
 		p->rep.last_insn = x->one.last_insn;
+	}
+	return 1;
+}
+
+/* What a CALL record carries for the live stream only (kofemuprof.h, APPENDED): the whole argument string and the call's
+ * output, borrowed from the event for the callback. */
+static void rep_payload(struct kof_emu_obs_group *g, const struct kgenome_emu_obs_ev *ev)
+{
+	if (ev->kind != KGENOME_EMU_OBS_CALL)
+		return;
+	if (ev->text && ev->text[0]) {
+		const size_t n = strlen(ev->text);
+
+		g->text_full = ev->text;
+		g->text_full_len = (uint32_t)(n < UINT32_MAX ? n : UINT32_MAX);
+	}
+	if (ev->data_kind && ev->data) {
+		g->data_kind = ev->data_kind;
+		g->data = ev->data;
+		g->data_len = ev->data_len;
+		g->data_total = ev->data_total;
+	} else if (ev->data_kind) {
+		g->data_kind = ev->data_kind;   /* produced, none of it kept: the count still said */
+		g->data_total = ev->data_total;
 	}
 }
 
@@ -407,25 +560,28 @@ static void publish(struct kof_scanner *sc, struct oc_emu_prof *p, const struct 
 
 	group_init(&x.one, ev);
 	group_update(&x.one, p, ev);
-	if (kof_emu_obs_stack_write(&x.one)) {   /* not the program's: never part of a repeat, never breaks one */
-		sc->emu_cb(sc->cur.name, p->out.run, &x.one, sc->emu_user);
-		return;
-	}
+	rep_payload(&x.one, ev);
+	x.pay = NULL;
+	x.pay_cap = 0;
 	x.hash = rep_key(&x.one, &x.key);
-	if (ev->kind != KGENOME_EMU_OBS_RUN_END && p->rep.count < UINT32_MAX) {
+	if (ev->kind != KGENOME_EMU_OBS_RUN_END && p->rep.count < UINT32_MAX && rep_pay_len(&x.one) <= OC_REP_PAY) {
 		if (p->rep.k && rep_same(rep_back(p, p->rep.k - p->rep.pos), &x)) {
-			rep_hold(p, &x);
-			return;
+			if (rep_hold(sc, p, &x))
+				return;
 		}
 		rep_flush(sc, p);
 		for (k = 1; k <= p->rep.n_hist; k++)
 			if (rep_same(rep_back(p, k), &x)) {
 				p->rep.k = k;           /* the last k records may be a cycle: this is its first again */
-				rep_hold(p, &x);
-				return;
+				if (rep_hold(sc, p, &x))
+					return;
+				p->rep.k = 0;
+				break;
 			}
 	} else {
 		rep_flush(sc, p);
+		if (ev->kind != KGENOME_EMU_OBS_RUN_END)
+			p->rep.n_hist = 0;      /* too large to keep for the fold: what follows does not repeat what came before */
 	}
 	rep_deliver(sc, p, &x);
 }
@@ -573,7 +729,10 @@ static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 
 	if (!p)
 		return;
-	if (sc->emu_cb && !(ev->kind == KGENOME_EMU_OBS_CALL && ev->phase == KGENOME_EMU_OBS_ENTER))
+	const int row = oc_emu_row(ev);
+
+	oc_emu_collect(p, ev);
+	if (sc->emu_cb && row)
 		publish(sc, p, ev);
 	p->out.events_seen++;
 	p->out.insn = ev->insn;                 /* the last record's: what a run closed without an end is said at */
@@ -585,13 +744,8 @@ static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 	t = record(sc, p, ev);
 	oc_emu_scan_point(sc, ev);
 	if (ev->kind == KOF_EMU_OBS_MEMORY && ev->subkind == KOF_EMU_OBS_MEM_WRITE && !ev->span) {
-		drop(p, ev->kind);
+		drop(p, ev->kind);      /* the store trace's quota marker: said by the profile (dropped, overflow) */
 		return;
-	}
-	if (ev->kind == KGENOME_EMU_OBS_MEMORY && ev->in_call &&
-	    (ev->subkind == KGENOME_EMU_OBS_MEM_ALLOC || ev->subkind == KGENOME_EMU_OBS_MEM_PROTECT)) {
-		p->mem_call = ev->in_call;
-		p->mem_prot = ev->prot;
 	}
 	if (ev->kind == KGENOME_EMU_OBS_CALL && ev->phase == KGENOME_EMU_OBS_ENTER) {
 		p->out.calls_started++;
@@ -602,6 +756,8 @@ static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 		if (ev->model == KGENOME_EMU_OBS_STUB || ev->model == KGENOME_EMU_OBS_UNMODELLED)
 			p->out.unmodelled++;
 	}
+	if (!row)
+		return;
 	g = group_of(sc, p, ev);
 	if (!g)
 		return;
@@ -644,6 +800,12 @@ void oc_emu_obs_end(struct kof_scanner *sc)
 	if (!p)
 		return;
 	rep_flush(sc, p);                       /* a run released without its end: the repeats still said */
+	for (k = 0; k < OC_REP_MAX; k++) {
+		free(p->rep.hist[k].pay);
+		free(p->rep.pend[k].pay);
+	}
+	oc_scan_release(sc, p->rep_held);
+	p->rep_held = 0;
 	sc->emu.v2.prof = NULL;
 	p->out.calls_incomplete = p->out.calls_started - p->out.calls_completed;
 	p->out.emu_case = sc->emu.v2.state;

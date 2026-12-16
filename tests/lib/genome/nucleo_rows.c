@@ -461,6 +461,7 @@ static uint8_t old_role(uint16_t cap, unsigned i)
 	case KGENOME_NUCLEO_MEM_WRITE: case KGENOME_NUCLEO_WRITE: case KGENOME_NUCLEO_NET_WRITE:
 		return i == 1u ? SRC : i == 0u ? FD : 0;
 	case KGENOME_NUCLEO_COPY_FROM_USER: case KGENOME_NUCLEO_COPY_TO_USER:
+	case KGENOME_NUCLEO_MEM_COPY:   /* added 2026-12-16 with its word (nucleo_capshape.c), not one of the switch's */
 		return i == 0u ? BUF : i == 1u ? SRC : 0;
 	case KGENOME_NUCLEO_NET_CONNECT: case KGENOME_NUCLEO_NET_BIND: case KGENOME_NUCLEO_NET_LISTEN: case KGENOME_NUCLEO_NET_ACCEPT:
 	case KGENOME_NUCLEO_FD_REDIR: case KGENOME_NUCLEO_FD_NONBLOCK: case KGENOME_NUCLEO_NET_HDRINCL:
@@ -472,6 +473,7 @@ static uint8_t old_role(uint16_t cap, unsigned i)
 	case KGENOME_NUCLEO_DYNCALL: case KGENOME_NUCLEO_DYNLOAD:
 		return i == 0u ? TGT : 0;
 	case KGENOME_NUCLEO_CRED_SET: case KGENOME_NUCLEO_KPROBE_REG: case KGENOME_NUCLEO_KPROBE_UNREG: case KGENOME_NUCLEO_LIST_HIDE:
+	case KGENOME_NUCLEO_MEM_SET:    /* added 2026-12-16 with its word */
 		return i == 0u ? BUF : 0;
 	default:
 		return 0;

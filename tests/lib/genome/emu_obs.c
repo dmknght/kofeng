@@ -465,6 +465,10 @@ static void exec_regions(void)
 	CK(xs->src == CODE + 0x8f && (xs->flags & KGENOME_EMU_OBS_X_WHERE) == KGENOME_EMU_OBS_X_STACK &&
 	   (xs->flags & KGENOME_EMU_OBS_X_WRITTEN_PAGE) && xs->va == STACK && xs->span == 0x10000u && !xs->region);
 	CK(bs->pc == CODE + 0x91 && (bs->flags & KGENOME_EMU_OBS_X_WHERE) == KGENOME_EMU_OBS_X_OTHER);
+	/* THE WORD OF AN EXECUTION (owner, 2026-12-16; obs_exec_cap): entering memory the run made - the mapping, both generations,
+	 * the stack - is exec-memory; coming back to the code the run began in is no word (a fact of the trace, not a row) */
+	CK(x1->cap == KGENOME_NUCLEO_EXEC_REG && x2->cap == KGENOME_NUCLEO_EXEC_REG && xs->cap == KGENOME_NUCLEO_EXEC_REG);
+	CK(b1->cap == KGENOME_NUCLEO_NONE && bs->cap == KGENOME_NUCLEO_NONE && L.r[0].ev.cap == KGENOME_NUCLEO_NONE);
 	kgenome_emu_free(e);
 }
 
@@ -832,13 +836,17 @@ static void port_events(void)
 
 /* A modelled copy can write a read-only page. Its output crosses a
  * permission boundary, and both fragments must retain the true input. */
+/* A COPY IS ONE RECORD (owner, 2026-12-16, review emu-memmove-callback-review.md): a copy the run makes (memcpy, memmove,
+ * RtlMoveMemory) is said by MEM_COPY alone, one per run of destination pages with one permission, carrying that permission;
+ * the store trace (MEM_WRITE) does not say it again and spends none of its ranges on it. It said every copy twice and a
+ * backward copy once per 4 KiB chunk (8200 bytes: 3 ranges). A store of the program's own is still a MEM_WRITE. */
 static void write_ranges(void)
 {
 	static const uint8_t data[] = { 1, 2, 3, 4 };
 	struct kgenome_emu *e = mk(64, data, sizeof data, KGENOME_EMU_R | KGENOME_EMU_X);
 	struct log L = { 0 };
-	const struct kgenome_emu_obs_ev *first, *second, *plain;
-	unsigned at = 0;
+	const struct kgenome_emu_obs_ev *c1, *c2, *c3, *plain;
+	unsigned at = 0, k, n_write = 0, n_copy = 0;
 
 	CK(e != NULL);
 	if (!e)
@@ -847,19 +855,27 @@ static void write_ranges(void)
 	observe(e, &L);
 	e->ob.wr_left = 8;
 	e->running = 1;
-	CK(kgenome_emu_mem_copy(e, DATA + 0xffe, CODE, 4) == 4);
+	CK(kgenome_emu_mem_copy(e, DATA + 0xffe, CODE, 4) == 4);           /* across RW- and R--: two records */
+	CK(kgenome_emu_mem_copy(e, STACK + 4, STACK, 8200) == 8200);       /* backward, three chunks: one record */
 	CK(kgenome_emu_mem_wr(e, DATA, data, sizeof data));
 	/* A later permission change must not relabel the pending write. */
 	CK(kgenome_emu_mem_protect(e, DATA, 0x1000, KGENOME_EMU_R));
 	e->running = 0;
-	first = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE);
-	second = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE);
+	for (k = 0; k < L.n; k++) {
+		n_write += L.r[k].ev.kind == KGENOME_EMU_OBS_MEMORY && L.r[k].ev.subkind == KGENOME_EMU_OBS_MEM_WRITE;
+		n_copy += L.r[k].ev.kind == KGENOME_EMU_OBS_MEMORY && L.r[k].ev.subkind == KGENOME_EMU_OBS_MEM_COPY;
+	}
+	CK(n_write == 1u && n_copy == 3u);
+	CK(e->ob.wr_left == 7u);                                            /* the store trace spent one range: the store */
+	c1 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY);
+	c2 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY);
+	c3 = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_COPY);
+	at = 0;
 	plain = next_of(&L, &at, KGENOME_EMU_OBS_MEMORY, KGENOME_EMU_OBS_MEM_WRITE);
-	CK(first && first->pc == CODE && first->va == DATA + 0xffe && first->span == 2 && first->prot == (KGENOME_EMU_R | KGENOME_EMU_W));
-	CK(first && (first->flags & KGENOME_EMU_OBS_M_COPY_SRC) && first->src == CODE);
-	CK(second && second->va == DATA + 0x1000 && second->span == 2 && second->prot == KGENOME_EMU_R);
-	CK(second && (second->flags & KGENOME_EMU_OBS_M_COPY_SRC) && second->src == CODE + 2);
-	CK(plain && !(plain->flags & KGENOME_EMU_OBS_M_COPY_SRC) && plain->src == 0 && plain->prot == (KGENOME_EMU_R | KGENOME_EMU_W));
+	CK(c1 && c1->buf == CODE && c1->va == DATA + 0xffe && c1->span == 2 && c1->len == 2 && c1->prot == (KGENOME_EMU_R | KGENOME_EMU_W));
+	CK(c2 && c2->buf == CODE + 2 && c2->va == DATA + 0x1000 && c2->span == 2 && c2->prot == KGENOME_EMU_R);
+	CK(c3 && c3->buf == STACK && c3->va == STACK + 4 && c3->span == 8200 && c3->prot == (KGENOME_EMU_R | KGENOME_EMU_W));
+	CK(plain && plain->va == DATA && plain->span == 4 && plain->src == 0 && plain->prot == (KGENOME_EMU_R | KGENOME_EMU_W));
 	kgenome_emu_free(e);
 }
 

@@ -47,7 +47,7 @@
  */
 #include <stdint.h>
 
-#define KGENOME_EMU_OBS_VERSION 3u
+#define KGENOME_EMU_OBS_VERSION 4u
 
 enum kgenome_emu_obs_kind {
 	KGENOME_EMU_OBS_CALL = 1,
@@ -74,7 +74,8 @@ enum kgenome_emu_obs_kind {
 #define KGENOME_EMU_OBS_IO_PORT_IN  2u   /* faulting port access: code = port, span = width in bytes */
 #define KGENOME_EMU_OBS_IO_PORT_OUT 3u
 #define KGENOME_EMU_OBS_MEM_WRITE   4u   /* contiguous stores, no claim about the previous contents */
-#define KGENOME_EMU_OBS_MEM_COPY    6u   /* completed guest copy: buf/len -> va/span */
+#define KGENOME_EMU_OBS_MEM_COPY    6u   /* completed guest copy: buf/len -> va/span, one per destination run of one prot and place
+                                             * (prot, M_STACK / M_IN_ALLOC / M_IN_IMAGE); the copy's writes are not also a WRITE */
 #define KGENOME_EMU_OBS_MEM_DECOMP  5u   /* modelled decompression: buf/len -> va/span */
 #define KGENOME_EMU_OBS_SEG_BASE       1u
 #define KGENOME_EMU_OBS_SEG_SELECTOR   2u
@@ -111,12 +112,12 @@ enum kgenome_emu_obs_kind {
 #define KGENOME_EMU_OBS_M_EXEC_NOW       0x04u
 #define KGENOME_EMU_OBS_M_WRITTEN_BEFORE 0x08u
 #define KGENOME_EMU_OBS_M_IMAGE_HEAD     0x10u  /* a PROTECT to executable of a range that begins with an MZ or ELF header */
-#define KGENOME_EMU_OBS_M_STACK          0x20u  /* a WRITE whose range begins inside the stack the run was given */
-#define KGENOME_EMU_OBS_M_IN_ALLOC       0x40u  /* a WRITE into a program mapping; `buf` is the mapping's start */
-#define KGENOME_EMU_OBS_M_IN_IMAGE       0x80u  /* a WRITE into the object's image; `buf` is the image's (or its range's) start */
-#define KGENOME_EMU_OBS_M_COPY_SRC       0x100u /* WRITE: src is the guest address read by the copy */
+#define KGENOME_EMU_OBS_M_STACK          0x20u  /* a WRITE (or COPY destination) inside the stack the run was given */
+#define KGENOME_EMU_OBS_M_IN_ALLOC       0x40u  /* a WRITE (or COPY destination) into a program mapping; a WRITE's `buf` is the mapping's start */
+#define KGENOME_EMU_OBS_M_IN_IMAGE       0x80u  /* a WRITE (or COPY destination) into the object's image; a WRITE's `buf` is its start */
 /* CALL: `text` is the first KNOWN argument (arg_known) that reads as a string when the call is made (at least 4 printable
- * characters, ending in a NUL or cut at the record's text; pages already present only), `code` its index. Said at ENTER; on
+ * characters - tab, newline and carriage return count - ending in a NUL, or cut at KGENOME_EMU_OBS_TEXT_MAX bytes and flagged
+ * C_CUT; pages already present only), `code` its index. Said at ENTER; on
  * LEAVE it is read again, and when the call changed those bytes it is what the call wrote there (C_OUT), or gone. */
 #define KGENOME_EMU_OBS_C_WRITTEN        0x01u  /* the run wrote the string's page: built or decoded while it ran */
 #define KGENOME_EMU_OBS_C_WIDE           0x02u  /* the string is UTF-16LE; `text` holds its low bytes */
@@ -126,6 +127,21 @@ enum kgenome_emu_obs_kind {
 						 * name (ABI_LIBC with no model); no argument string is read for such a call */
 #define KGENOME_EMU_OBS_C_OUT            0x20u  /* LEAVE: `text` is what the call wrote at argument `code` (read's buffer), not its
 						 * input: the bytes there before the call were not the call's argument */
+#define KGENOME_EMU_OBS_C_CUT            0x40u  /* `text` is the first KGENOME_EMU_OBS_TEXT_MAX bytes of a longer string */
+/* The longest argument string a record carries (owner, 2026-12-16 "string bị cut nặng": it was 63 bytes and stopped at a
+ * newline). A cost bound on a guest's unterminated bytes, read once per call; a longer one is cut and flagged C_CUT. */
+#define KGENOME_EMU_OBS_TEXT_MAX         4096u
+/* CALL LEAVE: what `data` holds (owner, 2026-12-16: "format text, put ... lấy được chính xác"). PRINTED the bytes a libc
+ * output call printed (the printf family's expansion, puts with its newline, fputs, fwrite, fputc, putchar, perror); BUILT the
+ * whole expansion a sprintf-family call made (the whole text, also where snprintf's size cut what it stored); WRITTEN the
+ * buffer a write, pwrite64, send or sendto was given, or what a memcpy or memmove (and their _chk forms) copied, its length
+ * argument's bytes. */
+#define KGENOME_EMU_OBS_D_PRINTED        1u
+#define KGENOME_EMU_OBS_D_BUILT          2u
+#define KGENOME_EMU_OBS_D_WRITTEN        3u
+/* The most bytes `data` carries; `data_total` says how many there were. A cost bound (the printf family produces at most as
+ * much), reported, never silent. */
+#define KGENOME_EMU_OBS_DATA_MAX         (1u << 20)
 /* EXCEPTION: `mech` of a HANDLER; `flags` */
 #define KGENOME_EMU_OBS_E_VEH    1u             /* a vectored handler */
 #define KGENOME_EMU_OBS_E_SEH    2u             /* the FS:[0] chain (i386) */
@@ -180,7 +196,8 @@ struct kgenome_emu_obs_ev {
 	uint32_t call_id;                       /* CALL: 1, 2, ... per run, shared by ENTER and LEAVE; 0 otherwise */
 	uint32_t abi, id, bits;                 /* CALL or in_call: interface and id. bits is the guest width. */
 	const char *name, *module;              /* CALL or in_call: the lib's own table strings (static, valid for the process); NULL when none */
-	uint16_t cap, row;                      /* CALL: nucleo capability (refined by the arguments) and row, 0 when none */
+	uint16_t cap, row;                      /* CALL: nucleo capability (refined by the arguments) and row, 0 when none; EXEC: exec-memory
+	                                         * when control entered memory the run made (emu_obs.c, obs_exec_cap), else 0 */
 	uint8_t  cap_flags;                     /* CALL: the flow flags the arguments imply (nucleo) */
 	uint8_t  n_arg;                         /* CALL: arguments read into arg[] */
 	uint8_t  arg_count_known;               /* CALL: 1 when n_arg is the interface's count, 0 when the count is unknown (4 read) */
@@ -189,7 +206,7 @@ struct kgenome_emu_obs_ev {
 	uint64_t pc;                            /* CALL: the call site (Windows: the CALL into the stub; Linux: the syscall instruction);
 	                                         * EXEC: the instruction about to run. WRITE: the store or call site. */
 	uint64_t target;                        /* CALL: the stub's address (Windows), else 0 */
-	uint64_t src;                           /* EXEC: branch site, prior region PC or page writer by subkind. WRITE: source if M_COPY_SRC */
+	uint64_t src;                           /* EXEC: branch site, prior region PC or page writer by subkind */
 	uint64_t arg[KGENOME_EMU_OBS_ARGS];
 	uint64_t ret;                           /* LEAVE */
 	uint32_t stop;                          /* when `stopped`: enum kgenome_emu_stop */
@@ -226,6 +243,12 @@ struct kgenome_emu_obs_ev {
 	/* CALL: 1 + the argument that IS the socket address net_* was read from (connect 2, sendto 5), 0 when the address is no
 	 * argument of the call (i386 socketcall: a word of the array its second argument points at) or none was read. */
 	uint8_t  net_arg;
+	/* CALL LEAVE: the bytes the call printed, built or wrote (data_kind KGENOME_EMU_OBS_D_*, 0 none): data_len of them at
+	 * `data` (valid during the callback only, not NUL-terminated, any byte), data_total how many the call produced (more than
+	 * data_len only past KGENOME_EMU_OBS_DATA_MAX or when the copy could not be allocated). */
+	uint32_t data_kind;
+	const uint8_t *data;
+	uint64_t data_len, data_total;
 };
 
 #define KGENOME_EMU_OBS_NET_IPV4 4u

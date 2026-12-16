@@ -122,7 +122,10 @@ enum { KGENOME_CA_MEM_ALLOC = 1, KGENOME_CA_MEM_ALLOC_EXEC, KGENOME_CA_MEM_ALLOC
         * "mem-action-write" was rejected as "not a capability", and
         * tests/lib/genome/diag_roles.c skipped them for the same reason.
         */
-       KGENOME_CA_MEM_ACTION_READ, KGENOME_CA_MEM_ACTION_WRITE };
+       KGENOME_CA_MEM_ACTION_READ, KGENOME_CA_MEM_ACTION_WRITE,
+       /* What a C call does to memory it was handed (owner, 2026-12-16: a call's word is what the called function does). Appended:
+        * a renumbering breaks every rule that named a word. */
+       KGENOME_CA_MEM_COPY, KGENOME_CA_MEM_SET, KGENOME_CA_MEM_FREE };
 enum { KGENOME_CA_FILE_OPEN = 1, KGENOME_CA_FILE_READ, KGENOME_CA_FILE_WRITE, KGENOME_CA_FILE_DELETE, KGENOME_CA_FILE_RENAME, KGENOME_CA_FILE_PERM_SET, KGENOME_CA_FILE_TIMESTAMP_SET };
 enum { KGENOME_CA_NET_OPEN = 1, KGENOME_CA_NET_OPEN_RAW, KGENOME_CA_NET_CONNECT, KGENOME_CA_NET_BIND, KGENOME_CA_NET_LISTEN, KGENOME_CA_NET_ACCEPT, KGENOME_CA_NET_SEND, KGENOME_CA_NET_RECV, KGENOME_CA_NET_GETADDR, KGENOME_CA_NET_ADDR,
        /* HTTP is a layer above, not a spelling of the same thing - see

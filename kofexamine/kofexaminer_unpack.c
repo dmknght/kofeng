@@ -374,37 +374,64 @@ static const char *emu_field_colour(unsigned f)
 }
 
 /* A line of the report: the role gives the colour of a whole line (a heading, a warning, a lead), a span the colour of its
- * field; every coloured run is closed where it ends, so no colour leaks into the next. */
-static void emu_put(const char *colour, const char *s, int n)
+ * field; every coloured run is closed where it ends, so no colour leaks into the next. The line is made whole here and handed
+ * to kex_emu_line, which cuts it for the screen and gives the log all of it. */
+struct emu_buf {
+	char *s;
+	size_t n, cap;
+};
+
+static void emu_add(struct emu_buf *b, const char *s, size_t n)
 {
-	if (n <= 0)
+	if (b->n + n + 1u > b->cap) {
+		size_t nc = b->cap ? b->cap : 256u;
+		char *ns;
+
+		while (nc < b->n + n + 1u)
+			nc *= 2u;
+		if (!(ns = realloc(b->s, nc)))
+			return;
+		b->s = ns;
+		b->cap = nc;
+	}
+	memcpy(b->s + b->n, s, n);
+	b->n += n;
+}
+
+static void emu_put(struct emu_buf *b, const char *colour, const char *s, size_t n)
+{
+	if (!n)
 		return;
+	emu_add(b, colour, strlen(colour));
+	emu_add(b, s, n);
 	if (*colour)
-		printf("%s%.*s%s", colour, n, s, kex_C_OFF);
-	else
-		printf("%.*s", n, s);
+		emu_add(b, kex_C_OFF, strlen(kex_C_OFF));
 }
 
 static int emu_line(void *u, const struct kof_inspect_line *ln)
 {
 	const char *base = ln->role == KOF_INSPECT_EMU_RUN ? kex_C_NAME : ln->role == KOF_INSPECT_EMU_WARN ? kex_C_WARN :
 			   ln->role == KOF_INSPECT_EMU_LEAD ? kex_C_BAD : "";
-	unsigned i, at = 0;
+	const size_t len = strlen(ln->text);
+	struct emu_buf b = { NULL, 0, 0 };
+	size_t at = 0;
+	unsigned i;
 
 	(void)u;
-	printf("      ");
+	emu_add(&b, "      ", 6u);
 	for (i = 0; i < ln->n_span; i++) {
 		const struct kof_inspect_span *f = &ln->span[i];
 		const char *c = emu_field_colour(f->field);
 
-		emu_put(base, ln->text + at, (int)(f->off - at));
-		emu_put(*c ? c : base, ln->text + f->off, (int)f->len);
-		at = (unsigned)f->off + f->len;
+		if (f->off < at || f->off + f->len > len)
+			continue;
+		emu_put(&b, base, ln->text + at, f->off - at);
+		emu_put(&b, *c ? c : base, ln->text + f->off, f->len);
+		at = (size_t)f->off + f->len;
 	}
-	emu_put(base, ln->text + at, (int)strlen(ln->text + at));
-	if (ln->cut)
-		emu_put(kex_C_DIM, "...", 3);
-	putchar('\n');
+	emu_put(&b, base, ln->text + at, len - at);     /* a cut before the line was made is said in it ("...", "[n of m bytes]") */
+	kex_emu_line(b.s ? b.s : "", b.n);
+	free(b.s);
 	return 1;
 }
 
@@ -421,15 +448,15 @@ static void on_emu(const char *object, uint32_t run, const struct kof_emu_obs_gr
 		u->emu_run = run;
 		u->emu_lines = 0;
 	}
-	if (!g_debug && kof_emu_obs_stack_write(event))
-		return;
 	if (!u->emu_lines) {
 		const char *tail = object ? strstr(object, KOF_OBJ_SEP) : NULL;
 
-		printf("  emulator  %s", tail ? tail : object ? "(the file)" : "(unnamed)");
-		if (run > 1)
-			printf(" (run %u)", run);
-		putchar('\n');
+		char head[512];
+		int n = snprintf(head, sizeof head, "  emulator  %s", tail ? tail : object ? "(the file)" : "(unnamed)");
+
+		if (n > 0 && (size_t)n < sizeof head && run > 1)
+			n += snprintf(head + n, sizeof head - (size_t)n, " (run %u)", run);
+		kex_emu_line(head, n > 0 ? ((size_t)n < sizeof head ? (size_t)n : sizeof head - 1u) : 0u);
 		kof_inspect_emu_event(NULL, emu_line, NULL);
 	}
 	kof_inspect_emu_event(event, emu_line, NULL);

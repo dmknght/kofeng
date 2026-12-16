@@ -111,7 +111,7 @@ enum lin_op {
 	O_STRCAT, O_STRNCAT, O_STRNLEN, O_STRCHR, O_STRRCHR, O_STRCASECMP, O_STRNCASECMP, O_MKDTEMP, O_MKSTEMP, O_GETCWD,
 	O_SETLOCALE, O_CTYPE_B, O_CTYPE_LOWER, O_CTYPE_UPPER, O_RAND, O_SRAND, O_SYSCALL, O_OPENDIR, O_FDOPENDIR, O_CLOSEDIR,
 	O_DIRFD, O_SSLEAY, O_FEXECVE, O_STRTOK, O_STRTOK_R, O_MEMCHR, O_STRSTR, O_XSTAT, O_TM_R, O_TM, O_PWUID_R, O_PWUID,
-	O_WCTOB, O_BTOWC, O_ERROR, O_GETIFADDRS, O_STRPBRK, O_SIGSET, O_SIGBIT, O_SIGACTION, O_MEMALIGN, O_STRSPN
+	O_WCTOB, O_BTOWC, O_ERROR, O_GETIFADDRS, O_STRPBRK, O_SIGSET, O_SIGBIT, O_SIGACTION, O_MEMALIGN, O_STRSPN, O_PERROR
 };
 
 struct lin_model {
@@ -224,9 +224,9 @@ static const struct lin_model lin_model[] = {
 	M("_ZNSt8ios_base4InitC1Ev", 1, K_VAL, O_NONE), M("pthread_mutex_lock", 1, K_VAL, O_NONE),
 	M("pthread_mutex_unlock", 1, K_VAL, O_NONE), M("pthread_mutex_init", 2, K_VAL, O_NONE), M("signal", 2, K_VAL, O_NONE),
 	M("__sysv_signal", 2, K_VAL, O_NONE), M("sleep", 1, K_VAL, O_NONE), M("usleep", 1, K_VAL, O_NONE),
-	M("fflush", 1, K_VAL, O_NONE), M("perror", 1, K_VAL, O_NONE), M("__cxa_guard_acquire", 1, K_MEM, O_GUARD_ACQ),
+	M("fflush", 1, K_VAL, O_NONE), M("perror", 1, K_OUT, O_PERROR), M("__cxa_guard_acquire", 1, K_MEM, O_GUARD_ACQ),
 	M("__cxa_guard_release", 1, K_MEM, O_GUARD_REL), M("__cxa_guard_abort", 1, K_VAL, O_NONE),
-	M("puts", 1, K_OUT, O_PUTS), M("fputs", 2, K_OUT, O_PUTS), M("fwrite", 4, K_OUT, O_FWRITE), M("fputc", 2, K_OUT, O_FPUTC),
+	{ "puts", 1, K_OUT, O_PUTS, 1, NULL }, M("fputs", 2, K_OUT, O_PUTS), M("fwrite", 4, K_OUT, O_FWRITE), M("fputc", 2, K_OUT, O_FPUTC),
 	M("putchar", 1, K_OUT, O_FPUTC),
 	{ "printf", 1, K_OUT, O_NONE, 0, NULL }, { "fprintf", 2, K_OUT, O_NONE, 1, NULL },
 	{ "vfprintf", 3, K_OUT, O_VA, 1, NULL }, { "vprintf", 2, K_OUT, O_VA, 0, NULL },
@@ -407,7 +407,7 @@ static uint64_t lin_start_main(struct kgenome_emu *e)
 /* The page errno and strerror's text live in, made on the first ask. */
 static uint64_t lin_errno_page(struct kgenome_emu *e)
 {
-	static const char text[] = "Unknown error", user[] = "user", dot[] = ".", c_locale[] = "C", utc[] = "UTC";
+	static const char text[] = KGENOME_EMU_LIN_STRERROR, user[] = "user", dot[] = ".", c_locale[] = "C", utc[] = "UTC";
 
 	if (!e->lin->errno_va) {
 		const uint64_t at = e->bits == 64 ? kgenome_emu_win_alloc(e, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_W)
@@ -1081,6 +1081,16 @@ static uint64_t lin_mem_more(struct kgenome_emu *e, const struct lin_model *m, i
 	}
 }
 
+/* A copy or fill that could not write all it was asked to is the program's crash (glibc's would take SIGSEGV): the run ends FAULT
+ * at the call, the failed write having said where (fault_va). It answered `ans` as if every byte were there, and the program went
+ * on (owner, 2026-12-16; emu-memmove-callback-review.md). */
+static uint64_t lin_wrote(int all, uint64_t ans, int *stop_out)
+{
+	if (!all)
+		*stop_out = KGENOME_EMU_STOP_FAULT + 1;
+	return ans;
+}
+
 static uint64_t lin_mem(struct kgenome_emu *e, const struct lin_model *m, int *stop_out)
 {
 	const unsigned op = m->op;
@@ -1098,13 +1108,12 @@ static uint64_t lin_mem(struct kgenome_emu *e, const struct lin_model *m, int *s
 	case O_MEMSET:
 		for (i = 0, c = (uint8_t)a1; i < a2 && kgenome_emu_mem_wr(e, a0 + i, &c, 1u); i++)
 			;
-		return a0;
+		return lin_wrote(i == a2, a0, stop_out);
 	case O_MEMCPY:
-		(void)kgenome_emu_mem_copy(e, a0, a1, a2);
-		return a0;
+		return lin_wrote(kgenome_emu_mem_copy(e, a0, a1, a2) == a2, a0, stop_out);
 	case O_STRCPY:
-		(void)kgenome_emu_mem_copy(e, a0, a1, lin_strlen(e, a1) + 1u);
-		return a0;
+		i = lin_strlen(e, a1) + 1u;
+		return lin_wrote(kgenome_emu_mem_copy(e, a0, a1, i) == i, a0, stop_out);
 	case O_STRCMP:
 		for (i = 0; i < LIN_STR_MAX; i++) {
 			if (!kgenome_emu_mem_rd(e, a0 + i, &c, 1u) || !kgenome_emu_mem_rd(e, a1 + i, &d, 1u) || c != d || !c)
@@ -1125,14 +1134,14 @@ static uint64_t lin_mem(struct kgenome_emu *e, const struct lin_model *m, int *s
 		return 0;
 	case O_STPCPY:
 		i = lin_strlen(e, a1);
-		(void)kgenome_emu_mem_copy(e, a0, a1, i + 1u);
-		return a0 + i;
+		return lin_wrote(kgenome_emu_mem_copy(e, a0, a1, i + 1u) == i + 1u, a0 + i, stop_out);
 	case O_STRNCPY:                         /* the string, then zeros to n, as strncpy pads */
 		i = lin_strlen(e, a1);
-		(void)kgenome_emu_mem_copy(e, a0, a1, i < a2 ? i : a2);
+		if (kgenome_emu_mem_copy(e, a0, a1, i < a2 ? i : a2) != (i < a2 ? i : a2))
+			return lin_wrote(0, a0, stop_out);
 		for (c = 0; i < a2 && kgenome_emu_mem_wr(e, a0 + i, &c, 1u); i++)
 			;
-		return a0;
+		return lin_wrote(i >= a2, a0, stop_out);
 	case O_STRNCMP:
 	case O_MEMCMP:
 		for (i = 0; i < a2 && i < LIN_STR_MAX * 64u; i++) {
@@ -1178,21 +1187,18 @@ static uint64_t lin_mem(struct kgenome_emu *e, const struct lin_model *m, int *s
 	}
 }
 
+/* OUT: answered by the output half of emu_lin_libc_fmt.c, which keeps what is printed (kgenome_emu_lin_out). */
 static uint64_t lin_out(struct kgenome_emu *e, const struct lin_model *m)
 {
-	switch (m->op) {
-	case O_PUTS:
-		return lin_strlen(e, kgenome_emu_lin_arg(e, 0)) + 1u;
-	case O_FWRITE:
-		return kgenome_emu_lin_arg(e, 2);
-	case O_FPUTC:
-		return kgenome_emu_lin_arg(e, 0) & 0xffu;
-	default: {                              /* the printf family: the length of the text, counted and not written */
-		const struct kgenome_emu_lin_fmt_req q = { 0, 0, m->fmt, m->op == O_VA };
+	struct kgenome_emu_lin_out_req q;
 
-		return kgenome_emu_lin_format(e, &q);
-	}
-	}
+	memset(&q, 0, sizeof q);
+	q.kind = m->op == O_PUTS ? KGENOME_EMU_LIN_OUT_STR : m->op == O_FWRITE ? KGENOME_EMU_LIN_OUT_BYTES :
+		 m->op == O_FPUTC ? KGENOME_EMU_LIN_OUT_CHAR : m->op == O_PERROR ? KGENOME_EMU_LIN_OUT_PERROR : KGENOME_EMU_LIN_OUT_FORMAT;
+	q.newline = (uint8_t)(m->op == O_PUTS && m->fmt);
+	q.fmt_arg = m->fmt;
+	q.va_arg = (uint8_t)(m->op == O_VA);
+	return kgenome_emu_lin_out(e, &q);
 }
 
 /* FMT: sprintf and its kin write the text (snprintf at most its size, argument 1) and answer its length. */
@@ -1200,7 +1206,7 @@ static uint64_t lin_fmt(struct kgenome_emu *e, const struct lin_model *m)
 {
 	const unsigned op = m->op & 0x7fu;
 	const struct kgenome_emu_lin_fmt_req q = { kgenome_emu_lin_arg(e, 0), op == O_SN ? kgenome_emu_lin_arg(e, 1) : UINT64_MAX,
-						   m->fmt, (uint8_t)(op == O_VA || (m->op & 0x80u)) };
+						   m->fmt, (uint8_t)(op == O_VA || (m->op & 0x80u)), KGENOME_EMU_OBS_D_BUILT };
 
 	return kgenome_emu_lin_format(e, &q);
 }

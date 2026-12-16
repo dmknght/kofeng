@@ -530,14 +530,16 @@ static int mem_wr_ok(struct kgenome_emu *e, uint64_t va, unsigned n, unsigned ne
 	return 1;
 }
 
-static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need, const uint64_t *copy_src);
+static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need, int traced);
 
 /*
  * A copy the guest asked the system to make (RtlMoveMemory, WriteProcessMemory, process_vm_writev), inside its own process: the bytes are
  * read, then written as the system writes them - no permission asked of the destination page (the kernel writes a read-only page of its
  * own process), the pages marked as the guest's writes (the written set, the hop). Backwards when the ranges overlap upward, like memmove.
  * Stops at the first byte that cannot be read or written and says how many were copied. The bound is the memory the run holds: an
- * unmapped page ends it.
+ * unmapped page ends it. The copy is said ONCE, by MEM_COPY (kgenome_emu_obs_copy): its writes do not go to the store trace,
+ * which said every copy a second time and spent a range per 4 KiB chunk of a backward one (owner, 2026-12-16). Everything else
+ * a write does (pages, marks, watches, the call's record of what it wrote) happens as for any write.
  */
 uint64_t kgenome_emu_mem_copy(struct kgenome_emu *e, uint64_t dst, uint64_t src, uint64_t n)
 {
@@ -550,7 +552,7 @@ uint64_t kgenome_emu_mem_copy(struct kgenome_emu *e, uint64_t dst, uint64_t src,
 		const unsigned m = (unsigned)(n - done < COPY_CHUNK ? n - done : COPY_CHUNK);
 		const uint64_t off = back ? n - done - m : done, from = src + off;
 
-		if (!kgenome_emu_mem_rd(e, from, buf, m) || !mem_write_from(e, dst + off, buf, m, 0u, &from))
+		if (!kgenome_emu_mem_rd(e, from, buf, m) || !mem_write_from(e, dst + off, buf, m, 0u, 0))
 			break;
 		done += m;
 	}
@@ -570,10 +572,10 @@ int kgenome_emu_mem_wr(struct kgenome_emu *e, uint64_t va, const void *src, unsi
 
 int kgenome_emu_mem_wr_as(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need)
 {
-	return mem_write_from(e, va, src, n, need, NULL);
+	return mem_write_from(e, va, src, n, need, 1);
 }
 
-static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need, const uint64_t *copy_src)
+static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, unsigned n, unsigned need, int traced)
 {
 	const uint8_t *s = src;
 	unsigned i;
@@ -591,8 +593,8 @@ static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, u
 
 		if (!p) {
 			e->fault_va = va + i;
-			if (e->running && e->ob.wr_left && i)
-				kgenome_emu_obs_store(e, va, i, copy_src);
+			if (traced && e->running && e->ob.wr_left && i)
+				kgenome_emu_obs_store(e, va, i);
 			memcpy(e->fault_kind, "write", 6);
 			return 0;
 		}
@@ -602,8 +604,8 @@ static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, u
 
 			if (p->shared && !kgenome_emu_page_own(e, p)) {
 				e->fault_va = va + i;
-				if (e->running && e->ob.wr_left && i)
-					kgenome_emu_obs_store(e, va, i, copy_src);
+				if (traced && e->running && e->ob.wr_left && i)
+					kgenome_emu_obs_store(e, va, i);
 				memcpy(e->fault_kind, "write", 6);
 				return 0;
 			}
@@ -696,8 +698,8 @@ static int mem_write_from(struct kgenome_emu *e, uint64_t va, const void *src, u
 			e->watch_n++;
 		}
 	}
-	if (e->running && e->ob.wr_left && n)
-		kgenome_emu_obs_store(e, va, n, copy_src);
+	if (traced && e->running && e->ob.wr_left && n)
+		kgenome_emu_obs_store(e, va, n);
 	if (e->ob.active && n)
 		kgenome_emu_obs_call_wrote(e, va, n);
 	return 1;

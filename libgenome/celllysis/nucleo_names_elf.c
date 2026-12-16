@@ -26,6 +26,31 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "memalign", .cap = KGENOME_NUCLEO_HEAP },
 	{ .name = "_Znwm", .cap = KGENOME_NUCLEO_HEAP },  /* new    */
 	{ .name = "_Znam", .cap = KGENOME_NUCLEO_HEAP },  /* new[]  */
+	/* What a call does to memory it is handed (owner, 2026-12-16: a call's word is what the called function does): copy into it -
+	 * the destination is filled (buf), the source read (src) - fill it, give it back. The _chk spellings are what -D_FORTIFY_SOURCE
+	 * calls; bcopy has its source first. munmap was a row with no word (below, before 2026-12-16). */
+	{ .name = "memcpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "memmove", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "mempcpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "__memcpy_chk", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "__memmove_chk", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "__mempcpy_chk", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "bcopy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("src0 buf1") },
+	{ .name = "strcpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "stpcpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "strncpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "strcat", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "strncat", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "__strcpy_chk", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "__stpcpy_chk", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "__strncpy_chk", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "__strcat_chk", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "memset", .cap = KGENOME_NUCLEO_MEM_SET, KGENOME_SHAPE("buf0") },
+	{ .name = "__memset_chk", .cap = KGENOME_NUCLEO_MEM_SET, KGENOME_SHAPE("buf0") },
+	{ .name = "bzero", .cap = KGENOME_NUCLEO_MEM_SET, KGENOME_SHAPE("buf0") },
+	{ .name = "explicit_bzero", .cap = KGENOME_NUCLEO_MEM_SET, KGENOME_SHAPE("buf0") },
+	{ .name = "free", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("rel0 res=void") },
+	{ .name = "munmap", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("rel0 res=status0") },
 	{ .name = "socket", .cap = KGENOME_NUCLEO_NET_OPEN, .refine = KGENOME_NUCLEO_REFINE_SOCK },
 	/* socketpair(domain, type, protocol, int sv[2]) returns 0 and writes the two
 	 * descriptors through argument 3: the status is not the socket (ROWS-ELF-1,
@@ -454,7 +479,6 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	 */
 	{ .name = "shutdown", .cap = KGENOME_NUCLEO_NONE, KGENOME_SHAPE("res=status0") },
 	{ .name = "close", .cap = KGENOME_NUCLEO_NONE, KGENOME_SHAPE("res=status0") },
-	{ .name = "munmap", .cap = KGENOME_NUCLEO_NONE, KGENOME_SHAPE("res=status0") },
 	{ .name = "chdir", .cap = KGENOME_NUCLEO_NONE, KGENOME_SHAPE("res=status0") },
 	/*
 	 * NO CAPABILITY, A FACT: THE CALLS THAT DO NOT RETURN (res=noret). They make no node; a call to one ends its block

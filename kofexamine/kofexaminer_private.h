@@ -153,6 +153,13 @@ extern int kex_g_blocks;
 extern int kex_g_hashes;
 extern int kex_g_scfind;
 extern int kex_g_emu;             /* --emu: the forced run (KOF_EMU_ONLY) and its report */
+/* Where the output goes (kofexaminer_log.c): --width, the screen columns an emulator line is cut to (0: whole); --log / --slog
+ * <file>, the output also to a file, whole and uncoloured (slog: the emulator's lines to the file only). kex_emu_line prints
+ * one emulator line (`n` bytes, colour included, no newline). */
+#define KEX_WIDTH_DEFAULT 181u     /* the line the report printed before 2026-12-16: 6 of indent and 175 */
+extern unsigned kex_g_width;
+int  kex_log_open(const char *path, int slog);
+void kex_emu_line(const char *s, size_t n);
 extern int kex_g_decl_level;
 /* The reference map of the object being examined, collected from the engine's walk while it was scanned (kofscfind_xmap): set by on_unpacked around the examine of an
  * object the engine reported, NULL otherwise (the file itself is examined before the engine scans it, and without --db there is no engine: "not analysed"). */

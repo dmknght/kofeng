@@ -51,8 +51,10 @@ void kgenome_emu_obs_fault_end(struct kgenome_emu *e);
 void kgenome_emu_win_said_img(struct kgenome_emu *e, uint32_t sub, const char *api, const char *arg, const char *name,
 			      uint64_t ret);
 
-/* va is in one of the environment's library images (emu_api.c). */
+/* va is in one of the environment's library images or a Linux run's loader code (emu_api.c). */
 int  kgenome_emu_env_page(const struct kgenome_emu *e, uint64_t va);
+/* Record [va, va+len) as the loader's own code of a Linux run (emu_api.c). */
+void kgenome_emu_env_add(struct kgenome_emu *e, uint64_t va, uint64_t len);
 /* Asked of the mapping records (emu_mem.c): the latest record that covers va, -1 when none. */
 int  kgenome_emu_vma_at(const struct kgenome_emu *e, uint64_t va);
 /* munmap / VirtualFree over [va, va+len): observed, and a forced run's labels let the allocation go. */
@@ -63,7 +65,7 @@ uint32_t kgenome_emu_lay_obs_at(struct kgenome_emu *e, uint64_t va, uint64_t *lo
 				int *smc);
 
 void kgenome_emu_obs_port(struct kgenome_emu *e, int out, uint16_t port, unsigned width);
-void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n, const uint64_t *copy_src);
+void kgenome_emu_obs_store(struct kgenome_emu *e, uint64_t va, unsigned n);
 /* What the answer of the call being observed (e->ob.active set) touched: every read widens (cr_lo, cr_hi), every write
  * (cw_lo, cw_hi), whatever the store reports have left. The call's arguments are told by them (obs_call_out): an argument
  * whose bytes the answer read is one of its arguments, and a string there that it did not write is its input. */

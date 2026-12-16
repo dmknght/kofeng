@@ -549,11 +549,8 @@ enum kof_inspect_emu_role {
 	KOF_INSPECT_EMU_DETAIL,         /* under a group: its arguments, data uses */
 	KOF_INSPECT_EMU_STRING,         /* a string a call was given */
 	KOF_INSPECT_EMU_EXEC,
-	KOF_INSPECT_EMU_MEMORY,
 	KOF_INSPECT_EMU_IO,
-	KOF_INSPECT_EMU_IMAGE,
-	KOF_INSPECT_EMU_EXCEPTION,
-	KOF_INSPECT_EMU_SEGMENT
+	KOF_INSPECT_EMU_EXCEPTION       /* the last: a row is an event, and memory, image and segment records are none (kofemuprof.h) */
 };
 /* A FIELD of a line, so a front end may colour it apart from the rest (an address of the image unlike one of an allocation,
  * a permission by what it allows): [off, off+len) of `text`, in order and not overlapping. An address is marked by what the
@@ -577,12 +574,14 @@ enum kof_inspect_emu_field {
 };
 #define KOF_INSPECT_SPANS 24u
 struct kof_inspect_span {
-	uint16_t off, len;
+	uint32_t off, len;
 	uint8_t  field;                 /* enum kof_inspect_emu_field */
 };
 struct kof_inspect_line {
-	const char *text;               /* printable, at most 175 characters */
-	int cut;                        /* the text was longer than a line holds */
+	const char *text;               /* printable (guest bytes escaped, kofinspect_emu.c put_esc), the whole line: no length bound;
+					 * a reader that shows it cuts it to its own width (2026-12-16) */
+	int cut;                        /* something in it was cut before it was made (a string past the emulator's bound, output
+					 * past what the engine keeps, a line that could not grow) */
 	enum kof_inspect_emu_role role;
 	const struct kof_inspect_span *span;
 	unsigned n_span;

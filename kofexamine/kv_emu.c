@@ -22,7 +22,7 @@ static int keep_line(void *u, const struct kof_inspect_line *ln)
 		return 0;
 	}
 	snprintf(r->row[r->n++], REPORT_WIDTH, "%s", text);
-	if (cut)
+	if (cut || strlen(text) >= REPORT_WIDTH)        /* the line is whole (kofinspect.h): a row holds what fits */
 		r->cut = 1;
 	return 1;
 }

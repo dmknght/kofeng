@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "../../kofexamine/kofinspect.h"
+#include <celllysis/nucleo.h>
 
 static int failures;
 #define CK(cond, ...) do { if (!(cond)) { printf("  FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
@@ -67,6 +68,16 @@ static int keep(void *u, const struct kof_inspect_line *ln)
 	return 1;
 }
 
+/* The first line of an event, whole (line_of keeps it until its next call) */
+static int keep_all(void *u, const struct kof_inspect_line *ln)
+{
+	char **all = u;
+
+	if (!*all)
+		*all = strdup(ln->text);
+	return 1;
+}
+
 static void on_live(const char *object, uint32_t run, const struct kof_emu_obs_group *g, void *u)
 {
 	CK(object && u && strcmp(object, u) == 0, "wrong object path");
@@ -76,8 +87,9 @@ static void on_live(const char *object, uint32_t run, const struct kof_emu_obs_g
 	seq = g->last_seq;
 	if (g->kind == KOF_EMU_OBS_RUN_END)
 		ended++;
-	if (kof_emu_obs_stack_write(g))
-		return;
+	/* a row is an event (oc_emu_row): never a memory, image or segment record, never an exception after it was raised */
+	CK(g->kind != KOF_EMU_OBS_MEMORY && g->kind != KOF_EMU_OBS_IMAGE && g->kind != KOF_EMU_OBS_SEGMENT &&
+	   (g->kind != KOF_EMU_OBS_EXCEPTION || g->subkind == KOF_EMU_OBS_EXC_RAISED), "a record that is not a row was delivered");
 	kof_inspect_emu_event(g, keep, NULL);
 }
 
@@ -100,6 +112,7 @@ static void check_description(void)
 
 	g.kind = KOF_EMU_OBS_EXEC;
 	g.subkind = KOF_EMU_OBS_EXEC_LAYER;
+	g.cap = KGENOME_NUCLEO_EXEC_REG;
 	g.pc = 0x400091;
 	g.va = 0x400000;
 	g.span = 0x1000;
@@ -129,36 +142,54 @@ static void check_description(void)
 	g.ret_first = 0xffffffda;
 	kof_inspect_emu_event(&g, keep, NULL);
 	CK(strstr(want[4], " = 0xffffffda"), "64-bit pointer truncated: %s", want[4]);
-	g.kind = KOF_EMU_OBS_SEGMENT;
-	g.subkind = KOF_EMU_OBS_SEG_ACCESS;
-	g.code = 5;
-	g.va = 0x60;
-	kof_inspect_emu_event(&g, keep, NULL);
-	CK(strstr(want[5], "gs:[0x60]") && !strstr(want[5], "read"), "segment access: %s", want[5]);
+	/* A ROW CARRIES WHAT HAPPENED INSIDE IT (owner, 2026-12-16: one row per event, its word what the called function does): the
+	 * copy's destination is the memcpy row's place and permission, no row of its own; a write, a segment read, a store quota
+	 * marker are no rows (objctx_emu_obs.c, oc_emu_row) and the viewer has no words for them. */
 	memset(&g, 0, sizeof g);
-	g.kind = KOF_EMU_OBS_MEMORY;
-	g.subkind = KOF_EMU_OBS_MEM_WRITE;
-	g.pc = 0x400088;
-	g.buf = 0x400000;
-	g.va = 0x40008f;
-	g.span = 4;
+	g.kind = KOF_EMU_OBS_CALL;
+	g.abi = KOF_EMU_ABI_LIBC;
+	g.name = "memcpy";
+	g.model = KOF_EMU_MODELLED;
+	g.cap = KGENOME_NUCLEO_MEM_COPY;
+	g.bits = 64;
+	g.n_success = 1;
+	g.ret_first = 0x40008f;
 	g.prot = 7;
-	g.flags = KOF_EMU_M_IN_IMAGE;
+	g.place = KOF_EMU_M_IN_IMAGE;
 	kof_inspect_emu_event(&g, keep, NULL);
-	CK(strstr(want[6], "0x400088") && strstr(want[6], "dst=Image[0x40008f..0x400092] RWX (4 bytes)") &&
-	   !strstr(want[6], "src="), "writer and write range: %s", want[6]);
-	g.flags |= KOF_EMU_M_COPY_SRC;
-	g.src = 0x501234;
+	CK(strstr(want[5], "  mem-copy  ") && strstr(want[5], "memcpy(...) = 0x40008f Image RWX") && !strstr(want[5], "dst="),
+	   "copy in its call: %s", want[5]);
+	g.name = "malloc";
+	g.cap = KGENOME_NUCLEO_HEAP;
+	g.ret_first = 0x30000000;
+	g.prot = 6;
+	g.place = KOF_EMU_M_IN_ALLOC | KOF_EMU_M_IMAGE_HEAD;
 	kof_inspect_emu_event(&g, keep, NULL);
-	CK(strstr(want[7], "src=0x501234 -> dst=Image["), "copy source: %s", want[7]);
-	g.span = 0;
+	CK(strstr(want[6], "  mem-alloc-heap  malloc(...) = 0x30000000 Allocation RW- [MZ/ELF magic]"), "heap in its call: %s", want[6]);
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_CALL;
+	g.abi = KOF_EMU_ABI_WINAPI;
+	g.name = "GetProcAddress";
+	g.model = KOF_EMU_MODELLED;
+	g.bits = 32;
+	g.n_success = 1;
+	g.ret_first = 0x30;
+	g.mech = KOF_EMU_I_MISS;
 	kof_inspect_emu_event(&g, keep, NULL);
-	CK(strstr(want[8], "trace truncated") && !strstr(want[8], "0 bytes"), "write limit: %s", want[8]);
+	CK(strstr(want[7], "  -  ") && strstr(want[7], "GetProcAddress(...) = 0x30 [missing import]"), "image answer in its call: %s", want[7]);
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_RUN_END;
+	g.first_insn = 7932;
+	g.va = 0x284b50;
+	snprintf(g.text, sizeof g.text, "fetch");
+	kof_inspect_emu_event(&g, keep, NULL);
+	CK(strstr(want[8], "  run-end  ") && strstr(want[8], " (7932 instructions): fetch at 0x284b50"), "fault in the end: %s", want[8]);
 	memset(&g, 0, sizeof g);
 	g.kind = KOF_EMU_OBS_EXEC;
 	g.subkind = KOF_EMU_OBS_EXEC_ENTER;
 	g.prot = 5;
 	g.flags = KOF_EMU_X_STACK;
+	g.cap = KGENOME_NUCLEO_EXEC_REG;
 	g.src = 0x2030;
 	kof_inspect_emu_event(&g, keep, NULL);
 	CK(strstr(want[9], "Stack R-X enter, branch from 0x2030") && !strstr(want[9], "writer"), "branch: %s", want[9]);
@@ -222,6 +253,7 @@ static void check_description(void)
 	g.span = 0x1000;
 	g.prot = 7;
 	g.flags = KOF_EMU_X_DYNAMIC;
+	g.cap = KGENOME_NUCLEO_EXEC_REG;
 	g.src = g.via_at = 0x4001b5;
 	g.via_len = 2;
 	g.via_mode = 64;
@@ -229,18 +261,19 @@ static void check_description(void)
 	kof_inspect_emu_event(&g, keep, NULL);
 	CK(strstr(want[20], "  JMP rsi Allocation+0x0 RWX from 0x4001b5") && !strstr(want[20], "enter"), "branch first: %s", want[20]);
 	/* the address column fits a 64-bit mapping: its capability starts where it does on a row with no address ("-") */
-	CK(strstr(want[9], "in-memory-exec") && strstr(want[20], "in-memory-exec") &&
-	   strstr(want[20], "in-memory-exec") - want[20] == strstr(want[9], "in-memory-exec") - want[9],
+	CK(strstr(want[9], "exec-memory") && strstr(want[20], "exec-memory") &&
+	   strstr(want[20], "exec-memory") - want[20] == strstr(want[9], "exec-memory") - want[9],
 	   "column moved: [%s] [%s]", want[9], want[20]);
-	/* an allocation made inside a call is written as the call's row writes it, not "<range> via <call>" */
+	/* an allocation made inside a call is the call's row: its answer and the permission of what it mapped, no "<range> via <call>" */
 	memset(&g, 0, sizeof g);
-	g.kind = KOF_EMU_OBS_MEMORY;
-	g.subkind = KOF_EMU_OBS_MEM_ALLOC;
+	g.kind = KOF_EMU_OBS_CALL;
 	g.pc = 0x40014a;
-	g.va = 0x7f0000000000ull;
-	g.span = 4096;
+	g.cap = KGENOME_NUCLEO_ALLOC;
+	g.model = KOF_EMU_MODELLED;
+	g.n_success = 1;
+	g.ret_first = 0x7f0000000000ull;
 	g.prot = 7;
-	g.in_call = 3;
+	g.place = 0;
 	g.abi = KOF_EMU_ABI_LINUX;
 	g.id = 9;
 	g.name = "mmap";
@@ -249,6 +282,94 @@ static void check_description(void)
 	CK(strstr(want[21], "  syscall[09] mmap(...) = 0x7f0000000000 RWX") && !strstr(want[21], " via ") &&
 	   !strstr(want[21], "bytes"), "allocation in a call: %s", want[21]);
 	n_want = 0;
+}
+
+/*
+ * A STRING IN AN ARGUMENT'S PLACE (owner, 2026-12-16: "cho vào trong parameter mà string cũng giới hạn 40 character như cũ"; the
+ * "-> printed" annotation was not asked for and is gone): the group's text, at most KOF_EMU_PROF_TEXT - 1 bytes and "..." when
+ * cut, its bytes escaped so a line stays one line; a write's buffer in the buffer's place under the same bound. Nothing is said
+ * after the answer about what a call printed or built.
+ */
+static char *line_of(const struct kof_emu_obs_group *g)
+{
+	static char *all;
+
+	free(all);
+	all = NULL;
+	kof_inspect_emu_event(g, keep_all, &all);
+	static char none[1];
+
+	return all ? all : none;
+}
+
+static void check_said(void)
+{
+	static char long_text[300];
+	static const uint8_t bin[] = { 'o', 'k', '\n', 0x01, '"', '\\', 0xff };
+	struct kof_emu_obs_group g;
+	char *l;
+
+	memset(long_text, 'z', 299);
+	long_text[10] = '\n';
+	memset(&g, 0, sizeof g);
+	g.kind = KOF_EMU_OBS_CALL;
+	g.abi = KOF_EMU_ABI_LIBC;
+	g.model = KOF_EMU_MODELLED;
+	g.bits = 64;
+	g.n_arg = 1;
+	g.arg_count_known = 1;
+	g.count = 1;
+	g.n_success = 1;
+	g.name = "puts";
+	g.ret_first = 301;
+	memcpy(g.text, long_text, sizeof g.text - 1u);      /* the engine's key: the first 39 bytes, the rest cut */
+	g.text_cut = 1;
+	g.text_full = long_text;                            /* the stream's whole text: not what an argument shows */
+	g.text_full_len = 299;
+	g.data_kind = KOF_EMU_D_PRINTED;
+	g.data = (const uint8_t *)long_text;
+	g.data_len = g.data_total = 299;
+	l = line_of(&g);
+	CK(strstr(l, "puts(\"zzzzzzzzzz\\nzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"...) = 0x12d") && !strchr(l, '\n'),
+	   "argument: 39 bytes, escaped, cut: %s", l);
+	CK(!strstr(l, "printed") && !strstr(l, " -> "), "said after the answer: %s", l);
+	g.name = "sprintf";
+	g.text[0] = 0;
+	g.text_cut = 0;
+	g.data_kind = KOF_EMU_D_BUILT;
+	g.data = bin;
+	g.data_len = sizeof bin;
+	g.data_total = 5000;
+	l = line_of(&g);
+	CK(!strstr(l, "built") && !strstr(l, " -> ") && !strstr(l, "ok"), "what was built is said: %s", l);
+	memset(&g, 0, sizeof g);              /* write: its buffer in its place */
+	g.kind = KOF_EMU_OBS_CALL;
+	g.abi = KOF_EMU_ABI_LINUX;
+	g.model = KOF_EMU_MODELLED;
+	g.bits = 64;
+	g.id = 1;
+	g.name = "write";
+	g.n_arg = 3;
+	g.arg_count_known = 1;
+	g.arg[0] = 1;
+	g.arg[1] = 0x600000;
+	g.arg[2] = 7;
+	g.count = 1;
+	g.n_success = 1;
+	g.ret_first = 7;
+	g.data_kind = KOF_EMU_D_WRITTEN;
+	g.data = bin;
+	g.data_len = g.data_total = sizeof bin;
+	l = line_of(&g);
+	CK(strstr(l, "write(0x1, \"ok\\n\\x01\\\"\\\\\\xff\", 0x7) = 0x7") && !strstr(l, "0x600000") && !strstr(l, "-> "),
+	   "write's buffer in place: %s", l);
+	g.data = (const uint8_t *)long_text + 11;           /* 60 bytes: the first 39 and "..." */
+	g.data_len = g.data_total = 60;
+	l = line_of(&g);
+	CK(strstr(l, "write(0x1, \"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"..., 0x7)") != NULL, "write's buffer: 39 bytes: %s", l);
+	g.data_len = 7;                                     /* kept 7 of 60: cut */
+	l = line_of(&g);
+	CK(strstr(l, "write(0x1, \"zzzzzzz\"..., 0x7)") != NULL, "write's buffer kept short: %s", l);
 }
 
 /*
@@ -334,14 +455,17 @@ static void check_args(void)
 	g.flags = 0;
 	kof_inspect_emu_event(&g, keep, NULL);
 	CK(strstr(want[7], "connect(0x3) = 0 peer=127.0.0.1:4444"), "no argument is the address: %s", want[7]);
+	check_said();
 	n_want = 0;
 }
 
 /*
  * A REPEAT IS ONE RECORD (owner, 2026-12-15): the same call at the same site with the same answer, five times in a loop, is
- * delivered once and then said by one record, `repeat` 4, printed "Event repeated 4 times"; the exit after it is its own event.
+ * delivered once and then said by one record, `repeat` 4, printed "Event repeated 4 times"; the run's end after it is its own
+ * event. The call is write(1, buf, 0): a call with a word (mem-write). getpid and exit have none and are no rows (oc_emu_row,
+ * 2026-12-16), so they could not be the subject.
  */
-struct rep_seen { unsigned n_getpid, n_getppid, n_rep, rep_n, rep_len, order_ok, n_exit; uint64_t seq; char text[200]; };
+struct rep_seen { unsigned n_w1, n_w2, n_rep, rep_n, rep_len, order_ok, n_end; uint64_t seq; char text[200]; };
 
 static int keep_rep(void *u, const struct kof_inspect_line *ln)
 {
@@ -359,20 +483,20 @@ static void on_rep(const char *object, uint32_t run, const struct kof_emu_obs_gr
 	(void)run;
 	CK(g->first_seq > r->seq, "repeat stream out of order");
 	r->seq = g->last_seq;
+	if (g->kind == KOF_EMU_OBS_RUN_END)
+		r->n_end++;
 	if (g->kind != KOF_EMU_OBS_CALL)
 		return;
 	if (g->repeat) {
 		r->n_rep++;
 		r->rep_n = g->repeat;
 		r->rep_len = g->repeat_len;
-		r->order_ok = r->n_getpid == 1 && !r->n_exit && g->id == 39u;     /* the record carries the cycle's first event */
+		r->order_ok = r->n_w1 == 1 && !r->n_end && g->id == 1u && g->arg[0] == 1u;   /* the record carries the cycle's first event */
 		kof_inspect_emu_event(g, keep_rep, r);
-	} else if (g->id == 39u) {
-		r->n_getpid++;
-	} else if (g->id == 110u) {
-		r->n_getppid++;
-	} else if (g->id == 60u) {
-		r->n_exit++;
+	} else if (g->id == 1u && g->arg[0] == 1u) {
+		r->n_w1++;
+	} else if (g->id == 1u && g->arg[0] == 2u) {
+		r->n_w2++;
 	}
 }
 
@@ -380,8 +504,9 @@ static void check_repeat(kof_engine *eng)
 {
 	static const uint8_t code[] = {
 		0xbb, 0x05, 0x00, 0x00, 0x00,                   /* mov ebx, 5 */
-		0xb8, 0x27, 0x00, 0x00, 0x00, 0x0f, 0x05,       /* L: getpid() */
-		0xff, 0xcb, 0x75, 0xf5,                         /* dec ebx; jnz L */
+		0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00,     /* L: write(1, */
+		0x31, 0xd2, 0x48, 0x8d, 0x74, 0x24, 0xf0, 0x0f, 0x05,           /* rsp-16, 0) */
+		0xff, 0xcb, 0x75, 0xe9,                         /* dec ebx; jnz L */
 		0xb8, 0x3c, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05    /* exit(0) */
 	};
 	static uint8_t f[0x200];
@@ -399,20 +524,22 @@ static void check_repeat(kof_engine *eng)
 	kscan_on_emu(sc, on_rep, &r);
 	(void)kscan_bytes(sc, f, sizeof f, "rep", &o, NULL, NULL);
 	kscan_free(sc);
-	printf("  repeat: getpid=%u repeat-records=%u repeat=%u exit=%u row=\"%s\"\n", r.n_getpid, r.n_rep, r.rep_n, r.n_exit, r.text);
-	CK(r.n_getpid == 1 && r.n_rep == 1 && r.rep_n == 4u && r.order_ok && r.n_exit == 1, "five equal calls are not one event and one repeat of 4");
+	printf("  repeat: write=%u repeat-records=%u repeat=%u end=%u row=\"%s\"\n", r.n_w1, r.n_rep, r.rep_n, r.n_end, r.text);
+	CK(r.n_w1 == 1 && r.n_rep == 1 && r.rep_n == 4u && r.order_ok && r.n_end == 1, "five equal calls are not one event and one repeat of 4");
 	CK(r.rep_len == 1u && strstr(r.text, "Event repeated 4 times") != NULL, "repeat row: %s", r.text);
 }
 
 /* A CYCLE IS FOLDED AS ONE (owner, 2026-12-15, sample 458e3e66...: stub entry, pthread_cond_wait, return - three records
- * a turn): getpid then getppid, five turns, is the two delivered once, then "Last 2 events repeated 4 times", then exit. */
+ * a turn): write(1) then write(2), five turns, is the two delivered once, then "Last 2 events repeated 4 times", then the end. */
 static void check_cycle(kof_engine *eng)
 {
 	static const uint8_t code[] = {
 		0xbb, 0x05, 0x00, 0x00, 0x00,                   /* mov ebx, 5 */
-		0xb8, 0x27, 0x00, 0x00, 0x00, 0x0f, 0x05,       /* L: getpid() */
-		0xb8, 0x6e, 0x00, 0x00, 0x00, 0x0f, 0x05,       /* getppid() */
-		0xff, 0xcb, 0x75, 0xee,                         /* dec ebx; jnz L */
+		0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00,     /* L: write(1, */
+		0x31, 0xd2, 0x48, 0x8d, 0x74, 0x24, 0xf0, 0x0f, 0x05,           /* rsp-16, 0) */
+		0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x02, 0x00, 0x00, 0x00,     /* write(2, */
+		0x31, 0xd2, 0x48, 0x8d, 0x74, 0x24, 0xf0, 0x0f, 0x05,           /* rsp-16, 0) */
+		0xff, 0xcb, 0x75, 0xd6,                         /* dec ebx; jnz L */
 		0xb8, 0x3c, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05    /* exit(0) */
 	};
 	static uint8_t f[0x200];
@@ -430,11 +557,131 @@ static void check_cycle(kof_engine *eng)
 	kscan_on_emu(sc, on_rep, &r);
 	(void)kscan_bytes(sc, f, sizeof f, "cycle", &o, NULL, NULL);
 	kscan_free(sc);
-	printf("  cycle: getpid=%u getppid=%u repeat-records=%u repeat=%u len=%u exit=%u row=\"%s\"\n", r.n_getpid, r.n_getppid, r.n_rep,
-	       r.rep_n, r.rep_len, r.n_exit, r.text);
-	CK(r.n_getpid == 1 && r.n_getppid == 1 && r.n_rep == 1 && r.rep_n == 4u && r.rep_len == 2u && r.order_ok && r.n_exit == 1,
+	printf("  cycle: write1=%u write2=%u repeat-records=%u repeat=%u len=%u end=%u row=\"%s\"\n", r.n_w1, r.n_w2, r.n_rep,
+	       r.rep_n, r.rep_len, r.n_end, r.text);
+	CK(r.n_w1 == 1 && r.n_w2 == 1 && r.n_rep == 1 && r.rep_n == 4u && r.rep_len == 2u && r.order_ok && r.n_end == 1,
 	   "five turns of two calls are not two events and one repeat of 4");
 	CK(strstr(r.text, "Last 2 events repeated 4 times") != NULL, "cycle row: %s", r.text);
+}
+
+/*
+ * A REPEAT HOLDS THE SAME BYTES (owner, 2026-12-16 "lấy được đầy đủ"): write(1, buf, 2) at one site with one answer, four
+ * turns, the buffer "ab" three times and "cd" the fourth. The fold compares what the call wrote: "ab" once, a repeat of 2,
+ * then "cd" as an event of its own; folded by site and answer alone, "cd" was hidden inside a repeat of 3.
+ */
+struct said_seen { unsigned n_write, n_rep, rep_n, n_exit; char data[4][8]; uint64_t seq; };
+
+static void on_said(const char *object, uint32_t run, const struct kof_emu_obs_group *g, void *u)
+{
+	struct said_seen *r = u;
+
+	(void)object;
+	(void)run;
+	CK(g->kind != KOF_EMU_OBS_MEMORY, "a memory record was delivered (it is a row's, oc_emu_row)");
+	CK(g->first_seq > r->seq, "said stream out of order");
+	r->seq = g->last_seq;
+	if (g->kind == KOF_EMU_OBS_RUN_END)
+		r->n_exit++;            /* exit has no word: the run's end says it */
+	if (g->kind != KOF_EMU_OBS_CALL)
+		return;
+	if (g->repeat) {
+		r->n_rep++;
+		r->rep_n = g->repeat;
+	} else if (g->id == 1u) {
+		if (r->n_write < 4u && g->data_kind == KOF_EMU_D_WRITTEN && g->data && g->data_len < sizeof r->data[0])
+			memcpy(r->data[r->n_write], g->data, (size_t)g->data_len);
+		r->n_write++;
+	}
+}
+
+static void check_said_fold(kof_engine *eng)
+{
+	static const uint8_t code[] = {
+		0xbb, 0x04, 0x00, 0x00, 0x00,                           /* mov ebx, 4 */
+		0x66, 0xc7, 0x44, 0x24, 0xf0, 0x61, 0x62,               /* mov word [rsp-16], "ab" */
+		0x83, 0xfb, 0x01, 0x75, 0x07,                           /* L: cmp ebx, 1; jne S */
+		0x66, 0xc7, 0x44, 0x24, 0xf0, 0x63, 0x64,               /* mov word [rsp-16], "cd" */
+		0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00,     /* S: write(1, */
+		0x48, 0x8d, 0x74, 0x24, 0xf0, 0xba, 0x02, 0x00, 0x00, 0x00,     /* rsp-16, 2) */
+		0x0f, 0x05, 0xff, 0xcb, 0x75, 0xda,                     /* syscall; dec ebx; jnz L */
+		0xb8, 0x3c, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05    /* exit(0) */
+	};
+	static uint8_t f[0x200];
+	struct said_seen r;
+	struct kof_scan_option o;
+	kof_scanner *sc = kscan_new(eng);
+
+	if (!sc)
+		return;
+	memset(&r, 0, sizeof r);
+	elf_code(f, sizeof f, code, sizeof code);
+	memset(&o, 0, sizeof o);
+	o.heur_level = KOF_HEUR_LEVEL_MAX;
+	o.emu_use = KOF_EMU_ONLY;
+	kscan_on_emu(sc, on_said, &r);
+	(void)kscan_bytes(sc, f, sizeof f, "said", &o, NULL, NULL);
+	kscan_free(sc);
+	printf("  said: write=%u [%s] [%s] repeat-records=%u repeat=%u exit=%u\n", r.n_write, r.data[0], r.data[1], r.n_rep, r.rep_n,
+	       r.n_exit);
+	CK(r.n_write == 2u && !strcmp(r.data[0], "ab") && !strcmp(r.data[1], "cd") && r.n_rep == 1u && r.rep_n == 2u && r.n_exit == 1u,
+	   "a write of other bytes was folded into a repeat");
+}
+
+/*
+ * THE END CARRIES THE FAULT (owner, 2026-12-16: the phases of an exception are not rows; the end is the event): a read of an
+ * unmapped address ends the run, and the RUN_END row says what the fault was and where (oc_emu_collect), with nothing after it.
+ */
+struct end_seen { unsigned n_end, n_exc_late; uint64_t va; char text[KOF_EMU_PROF_TEXT]; };
+
+static void on_end(const char *object, uint32_t run, const struct kof_emu_obs_group *g, void *u)
+{
+	struct end_seen *r = u;
+
+	(void)object;
+	(void)run;
+	if (g->kind == KOF_EMU_OBS_EXCEPTION && g->subkind != KOF_EMU_OBS_EXC_RAISED)
+		r->n_exc_late++;
+	if (g->kind != KOF_EMU_OBS_RUN_END)
+		return;
+	r->n_end++;
+	r->va = g->va;
+	memcpy(r->text, g->text, sizeof r->text);
+}
+
+static void check_fault_end(kof_engine *eng)
+{
+	static const uint8_t code[] = { 0x48, 0x8b, 0x04, 0x25, 0x34, 0x12, 0x00, 0x00 };   /* mov rax, [0x1234] */
+	static uint8_t f[0x200];
+	struct end_seen r;
+	struct kof_scan_option o;
+	kof_scanner *sc = kscan_new(eng);
+
+	if (!sc)
+		return;
+	memset(&r, 0, sizeof r);
+	elf_code(f, sizeof f, code, sizeof code);
+	memset(&o, 0, sizeof o);
+	o.heur_level = KOF_HEUR_LEVEL_MAX;
+	o.emu_use = KOF_EMU_ONLY;
+	kscan_on_emu(sc, on_end, &r);
+	(void)kscan_bytes(sc, f, sizeof f, "fault", &o, NULL, NULL);
+	kscan_free(sc);
+	printf("  fault end: ends=%u va=%#llx text=\"%s\" late-exception-rows=%u\n", r.n_end, (unsigned long long)r.va, r.text,
+	       r.n_exc_late);
+	CK(r.n_end == 1 && r.va == 0x1234 && r.text[0] && !r.n_exc_late, "the end does not carry the fault it ended at");
+}
+
+/* A file's whole text (NULL when it cannot be read). */
+static char *slurp(const char *p)
+{
+	FILE *lf = fopen(p, "rb");
+	char *lb = lf ? calloc(1, 1u << 20) : NULL;
+
+	if (lb)
+		(void)fread(lb, 1, (1u << 20) - 1u, lf);
+	if (lf)
+		fclose(lf);
+	return lb;
 }
 
 static char *run(const char *cmd)
@@ -460,7 +707,7 @@ static char *run(const char *cmd)
 int main(void)
 {
 	static uint8_t f[0x200];
-	char dir[64], path[128], cmd[512];
+	char dir[64], path[128], cmd[1024];
 	const char *db = "build/release/databases";
 	struct kof_scan_option o;
 	kof_engine *eng;
@@ -477,6 +724,8 @@ int main(void)
 	check_args();
 	check_repeat(eng);
 	check_cycle(eng);
+	check_said_fold(eng);
+	check_fault_end(eng);
 	elf(f, sizeof f);
 	snprintf(dir, sizeof dir, "build/kof_kxemu_XXXXXX");
 	if (!mkdtemp(dir)) {
@@ -513,9 +762,9 @@ int main(void)
 	if (out) {
 		at = strstr(out, "\n  emulator  (the file)\n");
 		CK(at != NULL, "no emulator block for the file:\n%s", out);
-		CK(!strstr(out, "via syscall[09] mmap") && strstr(out, "mem-alloc       syscall[09] mmap(...) = 0x") &&
-		   strstr(out, "syscall[60] exit(...)") && !strstr(out, "exit(...) ="),
-		   "missing call, pointer result or unexpected exit result");
+		CK(!strstr(out, "via syscall[09] mmap") && strstr(out, "mem-alloc-exec  syscall[09] mmap(0, 0x1000, 0x7, ") && strstr(out, ") = 0x7f0000000000 RWX\n") &&
+		   !strstr(out, "exit(") && strstr(out, "run-end"),
+		   "missing call, pointer result, permission or run end; or exit (no word) listed:\n%s", at ? at : out);
 		CK(!strstr(out, "Where the bytes came from") && !strstr(out, "Lead:") && !strstr(out, "completed"),
 		   "profile summary leaked into --emu");
 		for (i = 0; at && i < n_want; i++) {
@@ -544,32 +793,71 @@ int main(void)
 		CK(strstr(out, "--emu needs --db") != NULL, "--emu without --db is not refused");
 		free(out);
 	}
-	/* --log <file> (owner, 2026-12-16 "lưu log file"): what --emu prints goes to the file, not to stdout, uncoloured; a
-	 * --log with no file is refused */
+	/* --log <file> (owner, 2026-12-16 "lưu log file", then "chức năng ghi log phải ghi full text vào log file"): the screen as
+	 * before and the same run in the file, whole and uncoloured. --slog <file> ("silent nhưng có log ... chỉ áp dụng cho đoạn
+	 * emu"): the file the same, the emulator's lines kept off the screen and nothing else. --width <n> cuts an emulator line on
+	 * the screen ("..."), never another line and never the file; 0 cuts none. A --log or --slog with no file, both, or a --width
+	 * that is not a number is refused. */
 	{
-		char logp[160];
-		FILE *lf;
+		char logp[160], *plain, *lb;
 
 		snprintf(logp, sizeof logp, "%s/run.log", dir);
-		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --emu --db %s %s --log %s", db, path, logp);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --no-color --emu --db %s %s", db, path);
+		plain = run(cmd);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --no-color --emu --db %s %s --log %s", db, path, logp);
 		out = run(cmd);
-		CK(out != NULL && !strstr(out, "emulator  (the file)"), "--log: the run was printed to stdout");
+		lb = slurp(logp);
+		CK(plain && out && !strcmp(out, plain), "--log: the screen is not what it is without --log");
+		CK(lb && plain && !strcmp(lb, plain), "--log: the file is not the screen's text");
 		free(out);
-		lf = fopen(logp, "rb");
-		CK(lf != NULL, "--log: no file %s", logp);
-		if (lf) {
-			char *lb = calloc(1, 1u << 20);
-			size_t ln = lb ? fread(lb, 1, (1u << 20) - 1u, lf) : 0;
-
-			CK(lb && ln && strstr(lb, "\n  emulator  (the file)\n") && strstr(lb, "syscall[60] exit(...)") && !strchr(lb, '\033'),
-			   "--log: the file does not hold the run, or is coloured");
-			free(lb);
-			fclose(lf);
-			unlink(logp);
-		}
+		free(lb);
+		unlink(logp);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --color --emu --db %s %s --log %s", db, path, logp);
+		out = run(cmd);
+		lb = slurp(logp);
+		CK(out && strstr(out, "\033[") && lb && plain && !strcmp(lb, plain),
+		   "--log: a coloured screen's file is not the plain run's text");
+		free(out);
+		free(lb);
+		unlink(logp);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --no-color --emu --db %s %s --slog %s", db, path, logp);
+		out = run(cmd);
+		lb = slurp(logp);
+		CK(out && !strstr(out, "emulator  (the file)") && !strstr(out, "syscall[") && strstr(out, "\n  unpacked  ") &&
+		   strstr(out, "\n  anomalies "), "--slog: an emulator line on the screen, or another line missing:\n%s", out ? out : "");
+		CK(lb && plain && !strcmp(lb, plain), "--slog: the file is not the whole run");
+		free(out);
+		free(lb);
+		unlink(logp);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --no-color --emu --width 40 --db %s %s --log %s", db, path, logp);
+		out = run(cmd);
+		lb = slurp(logp);
+		CK(out && !strstr(out, "mmap(0, 0x1000") && strstr(out, "\n      #4     0x400121        mem-allo...\n") &&
+		   strstr(out, "UNCLAIMED=0 SLIB_CODE=0"), "--width 40: an emulator line not cut, or another line cut:\n%s", out ? out : "");
+		CK(lb && plain && !strcmp(lb, plain), "--width: the file was cut");
+		free(out);
+		free(lb);
+		unlink(logp);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --no-color --emu --width 0 --db %s %s", db, path);
+		out = run(cmd);
+		CK(out && plain && !strcmp(out, plain), "--width 0 cut a line");
+		free(out);
+		free(plain);
 		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --emu --db %s %s --log", db, path);
 		out = run(cmd);
 		CK(out && strstr(out, "--log needs a file"), "--log with no file is not refused");
+		free(out);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --emu --db %s %s --slog", db, path);
+		out = run(cmd);
+		CK(out && strstr(out, "--slog needs a file"), "--slog with no file is not refused");
+		free(out);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --emu --db %s %s --log %s --slog %s", db, path, logp, logp);
+		out = run(cmd);
+		CK(out && strstr(out, "one of --log and --slog, once") && access(logp, F_OK), "--log with --slog is not refused");
+		free(out);
+		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --emu --db %s %s --width 4x", db, path);
+		out = run(cmd);
+		CK(out && strstr(out, "--width needs a number of columns"), "--width 4x is not refused");
 		free(out);
 	}
 	unlink(path);

@@ -408,6 +408,9 @@ const char *kgenome_nucleo_cap_name(uint16_t cap)
 	case KGENOME_NUCLEO_HEAP:         return "mem-alloc-heap";
 	case KGENOME_NUCLEO_ACTION_READ:   return "mem-action-read";
 	case KGENOME_NUCLEO_ACTION_WRITE:  return "mem-action-write";
+	case KGENOME_NUCLEO_MEM_COPY:      return "mem-copy";
+	case KGENOME_NUCLEO_MEM_SET:       return "mem-set";
+	case KGENOME_NUCLEO_MEM_FREE:      return "mem-free";
 	case KGENOME_NUCLEO_REG_OPEN:     return "reg-open";
 	/* "exec-memory" and not "exec-register": the register is how the
 	 * branch was spelled, the memory is what was entered. */

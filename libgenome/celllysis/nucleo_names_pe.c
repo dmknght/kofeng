@@ -356,11 +356,28 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	 * TODO(owner) Q1 - what a call that ENDS an object is. Default (these rows, and closesocket above): the word of the object it
 	 * ends, with rel<k> (a fact of the row; no pack carries it), so a VirtualFreeEx is mem-alloc and its region input links it to the
 	 * allocation. Alternative: no capability (a fact-only row), so a release is no node and no evidence. A rule naming mem-alloc
-	 * matches a free under the default only through a relation; "freeing" alone is no behaviour, which is why no new word is proposed.
+	 * matches a free under the default only through a relation. DECIDED FOR MEMORY (owner, 2026-12-16: the word of a call is what the
+	 * called function does): a release of memory is mem-free, with the same rel<k>; the other releases below are still Q1's default.
 	 */
-	{ .name = "VirtualFree", .cap = KGENOME_NUCLEO_ALLOC, KGENOME_SHAPE("fd0 rel0 res=status") },
-	{ .name = "VirtualFreeEx", .cap = KGENOME_NUCLEO_ALLOC, KGENOME_SHAPE("fd1 rel1 res=status") },
-	{ .name = "HeapFree", .cap = KGENOME_NUCLEO_HEAP, KGENOME_SHAPE("fd2 rel2 res=status") },
+	{ .name = "VirtualFree", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("fd0 rel0 res=status") },
+	{ .name = "VirtualFreeEx", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("fd1 rel1 res=status") },
+	{ .name = "HeapFree", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("fd2 rel2 res=status") },
+	{ .name = "LocalFree", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("rel0 res=status0") },
+	{ .name = "GlobalFree", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("rel0 res=status0") },
+	{ .name = "free", .cap = KGENOME_NUCLEO_MEM_FREE, KGENOME_SHAPE("rel0 res=void") },
+	/* Copying into and filling memory the call is handed (the C runtime's and ntdll's spellings; RtlMoveMemory is kernel32's export
+	 * of the same). The destination is filled (buf), the source read (src). */
+	{ .name = "memcpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "memmove", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "strcpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "strncpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "wcscpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "wcsncpy", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "RtlMoveMemory", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "RtlCopyMemory", .cap = KGENOME_NUCLEO_MEM_COPY, KGENOME_SHAPE("buf0 src1") },
+	{ .name = "memset", .cap = KGENOME_NUCLEO_MEM_SET, KGENOME_SHAPE("buf0") },
+	{ .name = "RtlFillMemory", .cap = KGENOME_NUCLEO_MEM_SET, KGENOME_SHAPE("buf0") },
+	{ .name = "RtlZeroMemory", .cap = KGENOME_NUCLEO_MEM_SET, KGENOME_SHAPE("buf0") },
 	{ .name = "freeaddrinfo", .cap = KGENOME_NUCLEO_DNS, KGENOME_SHAPE("fd0 rel0 res=void") },
 	{ .name = "FreeLibrary", .cap = KGENOME_NUCLEO_LIB_OPEN, KGENOME_SHAPE("fd0 rel0 res=status") },
 	{ .name = "RegCloseKey", .cap = KGENOME_NUCLEO_REG_OPEN, KGENOME_SHAPE("fd0 rel0 res=status0") },

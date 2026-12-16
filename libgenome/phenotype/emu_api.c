@@ -232,6 +232,7 @@ void kgenome_emu_free(struct kgenome_emu *e)
 	free(e->wev);
 	free(e->dns);
 	kgenome_emu_lin_free(e);
+	kgenome_emu_obs_said_free(e);
 	free(e->wev_tab);
 	free(e->hblk);
 	icache_free(&e->ic);
@@ -303,6 +304,8 @@ struct kgenome_emu *kgenome_emu_fork(const struct kgenome_emu *t)
 	e->cache_base = 0;
 	e->cache_page = NULL;
 	e->sorted = NULL;
+	e->ob.said = NULL;              /* the observer's output buffer is the template's */
+	e->ob.said_cap = e->ob.said_n = e->ob.said_total = 0;
 	e->acct = 0;                    /* a fork is charged for what it takes itself */
 	e->page_credit = 0;
 	e->vma = NULL;
@@ -919,6 +922,9 @@ int kgenome_emu_watch_exec_at(const struct kgenome_emu *e, uint32_t i, uint64_t 
  * snapshots and, folded into the child, as junk regions and a Limit report. One test, read by both the
  * snapshot taker and the written-memory walk, so the two harvests cannot disagree about it, and by the observer, for
  * which a run through a library's stub is the call it already reports and not a move to another region (emu_obs.c).
+ * A Linux run's loader code is the same (env_lo/env_hi: the libc stubs, the init-array thunk): every import call ran into a
+ * stub and back, and each was said as code running outside the image and again as a return into it - 87 of 88 such records
+ * of sample 00ae07c9 (owner, 2026-12-16).
  */
 int kgenome_emu_env_page(const struct kgenome_emu *e, uint64_t va)
 {
@@ -930,7 +936,21 @@ int kgenome_emu_env_page(const struct kgenome_emu *e, uint64_t va)
 		if (mb && va >= mb && va - mb < KGENOME_EMU_WIN_MOD_SPAN)
 			return 1;
 	}
+	for (i = 0; i < e->n_env && i < sizeof e->env_lo / sizeof e->env_lo[0]; i++)
+		if (va >= e->env_lo[i] && va < e->env_hi[i])
+			return 1;
 	return 0;
+}
+
+/* [va, va+len) is the loader's own code of a Linux run (the libc stubs and main's return thunk, emu_lin_libc.c; the init-array
+ * thunk, emu_unpack_elf.c): ld.so's and libc's part, not the program's. Two of the table's four are used. */
+void kgenome_emu_env_add(struct kgenome_emu *e, uint64_t va, uint64_t len)
+{
+	if (e->n_env < sizeof e->env_lo / sizeof e->env_lo[0] && len && va <= UINT64_MAX - len) {
+		e->env_lo[e->n_env] = va;
+		e->env_hi[e->n_env] = va + len;
+		e->n_env++;
+	}
 }
 
 /*

@@ -1,15 +1,24 @@
 /*
- * emu_lin_libc_fmt.c - the printf family's expansion, for the models of a dynamic ELF's imports (emu_lin_libc_model.c).
+ * emu_lin_libc_fmt.c - the printf family's expansion and the output calls (puts, fputs, fwrite, fputc, putchar, perror), for
+ * the models of a dynamic ELF's imports (emu_lin_libc_model.c).
  *
  * WHY. sprintf's output is a string the program goes on to use (a path, a command line, a request), so a model that wrote
  * nothing, or the format unexpanded, would hand it a wrong string; the printf family answered the format's length and was
  * PARTIAL. Measured (owner, 2026-12-16, tools/emu_unsupported.py over 141 samples): sprintf in 6 samples, snprintf in 3.
  *
  * HOW. The format is read from guest memory and expanded as glibc does: the text, and each conversion (flags - + space #
- * 0, width and precision as digits or `*`, the length modifiers hh h l ll q j z t L) of d i u o x X c s p n % f F e E g G a A.
- * A numeric conversion is made by the host's snprintf from a specification rebuilt here from the parsed parts only (no byte
- * of the guest's format reaches the host's), with the value already read and cut to its size; %s, %c and %n are done here
- * because they read or write guest memory. An unknown conversion is copied as it stands, as glibc prints it.
+ * 0, width and precision as digits, `*` or `*m$`, the length modifiers hh h l ll q j z t L) of d i u o x X c s p n % f F e E g
+ * G a A, and (2026-12-16, owner "format text ... lấy được chính xác") the wide %lc %ls %C %S (wchar_t is 32 bits on Linux;
+ * written as UTF-8, as a UTF-8 locale prints it), glibc's %m (errno's text: the one strerror answers here,
+ * KGENOME_EMU_LIN_STRERROR) and POSITIONAL arguments, "%2$s %1$d": the format is read once first for each position's type
+ * (its class: an integer of its size, a double, a long double), because where argument n is depends on the classes of 1..n-1
+ * (x86-64 passes integers and doubles in different registers). A numeric conversion is made by the host's snprintf from a
+ * specification rebuilt here from the parsed parts only (no byte of the guest's format reaches the host's), with the value
+ * already read and cut to its size; %s, %c and %n are done here because they read or write guest memory. An unknown conversion
+ * is copied as it stands, as glibc prints it.
+ *
+ * WHAT WAS MADE IS KEPT (q->keep, a KGENOME_EMU_OBS_D_* kind): every byte produced also goes to the observer's record of the call
+ * (kgenome_emu_obs_said), the whole text even where snprintf's size cut what it stored: the expansion is made here once.
  *
  * WHERE THE ARGUMENTS ARE. The call's own (printf, sprintf): x86-64 integers in rdi rsi rdx rcx r8 r9 from the first
  * variadic one, floating values in xmm0-7, then both on the stack above the return address in order; i386 everything on the
@@ -18,8 +27,9 @@
  *
  * BOUNDS, each a cost bound on a hostile format, not on evidence a well-formed one carries: width and precision at most
  * KGENOME_EMU_LIN_FMT_FIELD (a wider field is cut there); the text produced at most KGENOME_EMU_LIN_FMT_MAX (what follows is
- * not produced, and the answer counts what was); a %s read at most as far as lin_strlen reads. %Lf (long double) is read
- * as the x87 value's 64-bit mantissa and exponent and printed as a double.
+ * not produced, and the answer counts what was); a %s read at most as far as lin_strlen reads; positions at most
+ * FMT_POS_MAX (a higher one is printed as written). %Lf (long double) is read as the x87 value's 64-bit mantissa and exponent
+ * and printed as a double.
  */
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +39,7 @@
 #define KGENOME_EMU_LIN_FMT_FIELD 4096u
 #define KGENOME_EMU_LIN_FMT_MAX   (1u << 20)
 #define FMT_STR_MAX               (1u << 20)
+#define FMT_POS_MAX               64u
 
 struct fmt_args {
 	struct kgenome_emu *e;
@@ -45,6 +56,9 @@ struct fmt_out {
 	uint8_t buf[256];
 	unsigned held;          /* bytes in buf not yet written */
 	uint64_t held_at;       /* where buf starts in the guest */
+	uint32_t keep;          /* KGENOME_EMU_OBS_D_*: the bytes also go to the observer's record (0: not kept) */
+	uint8_t kb[256];
+	unsigned kn;
 };
 
 static void out_flush(struct fmt_out *o)
@@ -52,12 +66,22 @@ static void out_flush(struct fmt_out *o)
 	if (o->held)
 		(void)kgenome_emu_mem_wr(o->e, o->held_at, o->buf, o->held);
 	o->held = 0;
+	if (o->kn)
+		kgenome_emu_obs_said(o->e, o->keep, o->kb, o->kn);
+	o->kn = 0;
 }
 
 static void out_byte(struct fmt_out *o, uint8_t c)
 {
 	if (o->n >= KGENOME_EMU_LIN_FMT_MAX)
 		return;
+	if (o->keep) {
+		o->kb[o->kn++] = c;
+		if (o->kn == sizeof o->kb) {
+			kgenome_emu_obs_said(o->e, o->keep, o->kb, o->kn);
+			o->kn = 0;
+		}
+	}
 	if (o->at && o->n + 1u < o->cap) {
 		if (!o->held)
 			o->held_at = o->at + o->n;
@@ -221,168 +245,405 @@ static void put_str(struct fmt_out *o, uint64_t p, int prec, unsigned width, int
 		out_byte(o, ' ');
 }
 
+/* One wide character as UTF-8 (a value past U+10FFFF or a surrogate is written as U+FFFD, as a UTF-8 locale cannot say it). */
+static unsigned utf8_of(uint32_t c, char out[4])
+{
+	if (c >= 0xd800u && c <= 0xdfffu)
+		c = 0xfffdu;
+	if (c < 0x80u) {
+		out[0] = (char)c;
+		return 1;
+	}
+	if (c < 0x800u) {
+		out[0] = (char)(0xc0u | c >> 6);
+		out[1] = (char)(0x80u | (c & 0x3fu));
+		return 2;
+	}
+	if (c < 0x10000u) {
+		out[0] = (char)(0xe0u | c >> 12);
+		out[1] = (char)(0x80u | (c >> 6 & 0x3fu));
+		out[2] = (char)(0x80u | (c & 0x3fu));
+		return 3;
+	}
+	if (c > 0x10ffffu)
+		return utf8_of(0xfffdu, out);
+	out[0] = (char)(0xf0u | c >> 18);
+	out[1] = (char)(0x80u | (c >> 12 & 0x3fu));
+	out[2] = (char)(0x80u | (c >> 6 & 0x3fu));
+	out[3] = (char)(0x80u | (c & 0x3fu));
+	return 4;
+}
+
+/* %ls: the wchar_t string at `p` as UTF-8, at most `prec` bytes of it (a character that would pass the precision is not
+ * written, as glibc), "(null)" for a null pointer. */
+static void put_wstr(struct fmt_out *o, uint64_t p, int prec, unsigned width, int left)
+{
+	struct kgenome_emu *e = o->e;
+	uint64_t n = 0, bytes = 0, k;
+	uint32_t c = 1;
+	char u[4];
+
+	if (!p) {
+		put_padded(o, "(null)", prec >= 0 && prec < 6 ? 0u : 6u, width, left);
+		return;
+	}
+	while (n < FMT_STR_MAX && kgenome_emu_mem_rd(e, p + 4u * n, &c, 4u) && c) {
+		const unsigned m = utf8_of(c, u);
+
+		if (prec >= 0 && bytes + m > (uint64_t)prec)
+			break;
+		bytes += m;
+		n++;
+	}
+	for (k = bytes; !left && k < width; k++)
+		out_byte(o, ' ');
+	for (k = 0; k < n; k++) {
+		(void)kgenome_emu_mem_rd(e, p + 4u * k, &c, 4u);
+		out_bytes(o, u, utf8_of(c, u));
+	}
+	for (k = bytes; left && k < width; k++)
+		out_byte(o, ' ');
+}
+
+/* WHAT AN ARGUMENT TAKES TO STEP OVER, for positions: an integer of 4 or 8 bytes (on x86-64 both are one slot; on i386 a long
+ * long is two words), a double, a long double. FC_NONE: a position no conversion names, stepped as an integer word. */
+enum { FC_NONE, FC_I4, FC_I8, FC_DBL, FC_LDBL };
+
+/* One conversion specification, parsed from the format (nothing read from the arguments yet). */
+struct fmt_spec {
+	unsigned pos;           /* n of "%n$", 0 sequential */
+	char flags[8];
+	unsigned nf;
+	unsigned width;
+	int wstar;              /* 1: the width is an argument; wpos its position (0: the next) */
+	unsigned wpos;
+	int prec;               /* -1 none */
+	int pstar;
+	unsigned ppos;
+	char len;
+	uint8_t conv;           /* 0: the format ended inside the specification */
+	uint64_t end;           /* the format index after it */
+};
+
+/* "n$" at fmt + *i: its n (1 .. FMT_POS_MAX) and *i past it; 0 and *i unmoved when it is not one (or out of range: then the
+ * specification is printed as it stands, by the caller's default). */
+static unsigned spec_pos(struct kgenome_emu *e, uint64_t fmt, uint64_t *i)
+{
+	uint64_t k = *i;
+	unsigned v = 0;
+	uint8_t c = 0;
+
+	while (kgenome_emu_mem_rd(e, fmt + k, &c, 1u) && c >= '0' && c <= '9' && k - *i < 4u) {
+		v = v * 10u + (unsigned)(c - '0');
+		k++;
+	}
+	if (k == *i || c != '$' || !v || v > FMT_POS_MAX)
+		return 0;
+	*i = k + 1u;
+	return v;
+}
+
+static void spec_parse(struct kgenome_emu *e, uint64_t fmt, uint64_t i, struct fmt_spec *sp)
+{
+	uint8_t c = 0;
+
+	memset(sp, 0, sizeof *sp);
+	sp->prec = -1;
+	sp->pos = spec_pos(e, fmt, &i);
+	(void)kgenome_emu_mem_rd(e, fmt + i, &c, 1u);
+	while (c && strchr("-+ #0", c)) {
+		if (sp->nf < sizeof sp->flags - 1u && !memchr(sp->flags, c, sp->nf))
+			sp->flags[sp->nf++] = (char)c;
+		i++;
+		if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
+			c = 0;
+	}
+	if (c == '*') {
+		i++;
+		sp->wstar = 1;
+		sp->wpos = spec_pos(e, fmt, &i);
+		if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
+			c = 0;
+	} else {
+		while (c >= '0' && c <= '9') {
+			sp->width = sp->width < KGENOME_EMU_LIN_FMT_FIELD ? sp->width * 10u + (unsigned)(c - '0') : sp->width;
+			i++;
+			if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
+				c = 0;
+		}
+	}
+	if (c == '.') {
+		i++;
+		sp->prec = 0;
+		if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
+			c = 0;
+		if (c == '*') {
+			i++;
+			sp->pstar = 1;
+			sp->ppos = spec_pos(e, fmt, &i);
+			if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
+				c = 0;
+		} else {
+			while (c >= '0' && c <= '9') {
+				sp->prec = sp->prec < (int)KGENOME_EMU_LIN_FMT_FIELD ? sp->prec * 10 + (c - '0') : sp->prec;
+				i++;
+				if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
+					c = 0;
+			}
+		}
+	}
+	while (c && strchr("hlLqjzt", c)) {
+		uint8_t d = 0;
+
+		(void)kgenome_emu_mem_rd(e, fmt + i + 1u, &d, 1u);
+		if ((c == 'h' && d == 'h') || (c == 'l' && d == 'l')) {
+			sp->len = c == 'h' ? 'H' : 'L';
+			i++;
+		} else {
+			sp->len = c == 'q' ? 'L' : (char)c;
+		}
+		i++;
+		if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
+			c = 0;
+	}
+	sp->conv = c;
+	sp->end = c ? i + 1u : i;
+}
+
+/* The class of the value a conversion reads. */
+static uint8_t spec_class(const struct kgenome_emu *e, const struct fmt_spec *sp)
+{
+	switch (sp->conv) {
+	case 'd': case 'i': case 'u': case 'o': case 'x': case 'X':
+		return int_size(e, sp->len) > 4u ? FC_I8 : FC_I4;
+	case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+		return sp->len == 'L' ? FC_LDBL : FC_DBL;
+	case 'c': case 'C':
+		return FC_I4;
+	case 's': case 'S': case 'p': case 'n':
+		return e->bits == 64 ? FC_I8 : FC_I4;
+	default:
+		return FC_NONE;
+	}
+}
+
+struct fmt_ctx {
+	struct fmt_args a;                      /* the next sequential argument */
+	struct fmt_args a0;                     /* the first, for positions */
+	uint8_t cls[FMT_POS_MAX + 1u];          /* each position's class (FC_*), read from the whole format first */
+};
+
+static void cls_set(struct fmt_ctx *x, unsigned pos, uint8_t c)
+{
+	if (pos && pos <= FMT_POS_MAX && c != FC_NONE)
+		x->cls[pos] = c;
+}
+
+/* THE POSITIONS' CLASSES, read from the whole format before anything is printed (glibc does the same). */
+static void fmt_prescan(struct kgenome_emu *e, uint64_t fmt, struct fmt_ctx *x)
+{
+	uint64_t i = 0;
+	uint8_t c = 0;
+
+	while (i < FMT_STR_MAX && kgenome_emu_mem_rd(e, fmt + i, &c, 1u) && c) {
+		struct fmt_spec sp;
+
+		i++;
+		if (c != '%')
+			continue;
+		spec_parse(e, fmt, i, &sp);
+		if (!sp.conv)
+			return;
+		cls_set(x, sp.pos, spec_class(e, &sp));
+		cls_set(x, sp.wpos, FC_I4);
+		cls_set(x, sp.ppos, FC_I4);
+		i = sp.end;
+	}
+}
+
+static void arg_step(struct fmt_args *t, uint8_t c)
+{
+	if (c == FC_DBL || c == FC_LDBL)
+		(void)arg_double(t, c == FC_LDBL);
+	else
+		(void)arg_word(t, c == FC_I8 ? 8u : 4u);
+}
+
+/* Argument `pos` (0: the next sequential) as an integer of `size` bytes, or as a double. */
+static uint64_t fetch_int(struct fmt_ctx *x, unsigned pos, unsigned size)
+{
+	struct fmt_args t;
+	unsigned j;
+
+	if (!pos)
+		return arg_word(&x->a, size);
+	t = x->a0;
+	for (j = 1; j < pos; j++)
+		arg_step(&t, x->cls[j]);
+	return arg_word(&t, size);
+}
+
+static double fetch_double(struct fmt_ctx *x, unsigned pos, int ld)
+{
+	struct fmt_args t;
+	unsigned j;
+
+	if (!pos)
+		return arg_double(&x->a, ld);
+	t = x->a0;
+	for (j = 1; j < pos; j++)
+		arg_step(&t, x->cls[j]);
+	return arg_double(&t, ld);
+}
+
+/* One conversion, its arguments read and its text produced. */
+static void fmt_conv(struct fmt_out *o, struct fmt_ctx *x, struct fmt_spec *sp)
+{
+	struct kgenome_emu *e = o->e;
+	char spec[48], tmp[KGENOME_EMU_LIN_FMT_FIELD + 64];
+	const char c = (char)sp->conv;
+	unsigned width = sp->width;
+	int prec = sp->prec, left = strchr(sp->flags, '-') != NULL, n;
+
+	if (sp->wstar) {
+		const int32_t w = (int32_t)fetch_int(x, sp->wpos, 4u);
+
+		if (w < 0) {
+			left = 1;
+			if (!strchr(sp->flags, '-') && sp->nf < sizeof sp->flags - 1u)
+				sp->flags[sp->nf++] = '-', sp->flags[sp->nf] = 0;
+		}
+		width = w < 0 ? (unsigned)-(int64_t)w : (unsigned)w;
+	}
+	if (sp->pstar) {
+		const int32_t p = (int32_t)fetch_int(x, sp->ppos, 4u);
+
+		prec = p < 0 ? -1 : p;
+	}
+	if (width > KGENOME_EMU_LIN_FMT_FIELD)
+		width = KGENOME_EMU_LIN_FMT_FIELD;
+	if (prec > (int)KGENOME_EMU_LIN_FMT_FIELD)
+		prec = (int)KGENOME_EMU_LIN_FMT_FIELD;
+	switch (c) {
+	case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
+		const unsigned sz = int_size(e, sp->len);
+		uint64_t v = fetch_int(x, sp->pos, sz);
+
+		if (sz < 8u)
+			v &= (1ull << (8u * sz)) - 1u;
+		if ((c == 'd' || c == 'i') && sz < 8u && (v >> (8u * sz - 1u)))
+			v |= ~0ull << (8u * sz);       /* sign-extend */
+		if (prec >= 0)
+			snprintf(spec, sizeof spec, "%%%s%u.%dll%c", sp->flags, width, prec, c);
+		else
+			snprintf(spec, sizeof spec, "%%%s%ull%c", sp->flags, width, c);
+		n = c == 'd' || c == 'i' ? snprintf(tmp, sizeof tmp, spec, (long long)v) : snprintf(tmp, sizeof tmp, spec, (unsigned long long)v);
+		out_bytes(o, tmp, n > 0 ? (size_t)n < sizeof tmp ? (size_t)n : sizeof tmp - 1u : 0u);
+		break;
+	}
+	case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
+		const double d = fetch_double(x, sp->pos, sp->len == 'L');
+
+		if (prec >= 0)
+			snprintf(spec, sizeof spec, "%%%s%u.%d%c", sp->flags, width, prec, c);
+		else
+			snprintf(spec, sizeof spec, "%%%s%u%c", sp->flags, width, c);
+		n = snprintf(tmp, sizeof tmp, spec, d);
+		out_bytes(o, tmp, n > 0 ? (size_t)n < sizeof tmp ? (size_t)n : sizeof tmp - 1u : 0u);
+		break;
+	}
+	case 'c':
+	case 'C': {
+		const uint32_t ch = (uint32_t)fetch_int(x, sp->pos, 4u);
+
+		if (c == 'C' || sp->len == 'l') {
+			char u[4];
+
+			put_padded(o, u, utf8_of(ch, u), width, left);
+		} else {
+			const char b = (char)ch;
+
+			put_padded(o, &b, 1u, width, left);
+		}
+		break;
+	}
+	case 's':
+	case 'S': {
+		const uint64_t p = fetch_int(x, sp->pos, e->bits == 64 ? 8u : 4u);
+
+		if (c == 'S' || sp->len == 'l')
+			put_wstr(o, p, prec, width, left);
+		else
+			put_str(o, p, prec, width, left);
+		break;
+	}
+	case 'p': {
+		const uint64_t v = fetch_int(x, sp->pos, e->bits == 64 ? 8u : 4u);
+
+		n = v ? snprintf(tmp, sizeof tmp, "0x%llx", (unsigned long long)v) : snprintf(tmp, sizeof tmp, "(nil)");
+		put_padded(o, tmp, n > 0 ? (size_t)n : 0u, width, left);
+		break;
+	}
+	case 'm':                               /* glibc: errno's text, no argument */
+		put_padded(o, KGENOME_EMU_LIN_STRERROR, sizeof KGENOME_EMU_LIN_STRERROR - 1u, width, left);
+		break;
+	case 'n': {
+		const uint64_t p = fetch_int(x, sp->pos, e->bits == 64 ? 8u : 4u);
+		const uint64_t v = o->n;
+
+		out_flush(o);
+		if (p)
+			(void)kgenome_emu_mem_wr(e, p, &v, int_size(e, sp->len));
+		break;
+	}
+	default:
+		break;
+	}
+}
+
 uint64_t kgenome_emu_lin_format(struct kgenome_emu *e, const struct kgenome_emu_lin_fmt_req *q)
 {
 	const uint64_t fmt = kgenome_emu_lin_arg(e, q->fmt_arg);
 	struct fmt_out o;
-	struct fmt_args a;
-	uint64_t i = 0;
+	struct fmt_ctx x;
+	uint64_t i = 0, k;
 	uint8_t c = 0;
 
 	memset(&o, 0, sizeof o);
 	o.e = e;
 	o.at = q->out;
 	o.cap = q->cap;
-	args_init(&a, e, q);
+	o.keep = q->keep;
+	memset(&x, 0, sizeof x);
+	args_init(&x.a, e, q);
+	x.a0 = x.a;
+	fmt_prescan(e, fmt, &x);
 	while (i < FMT_STR_MAX && kgenome_emu_mem_rd(e, fmt + i, &c, 1u) && c && o.n < KGENOME_EMU_LIN_FMT_MAX) {
 		const uint64_t start = i;
-		char flags[8], spec[48], tmp[KGENOME_EMU_LIN_FMT_FIELD + 64];
-		unsigned nf = 0, width = 0, k;
-		int prec = -1, left = 0;
-		char len = 0;
+		struct fmt_spec sp;
 
 		i++;
 		if (c != '%') {
 			out_byte(&o, c);
 			continue;
 		}
-		/* flags */
-		while (kgenome_emu_mem_rd(e, fmt + i, &c, 1u) && strchr("-+ #0", c) && c) {
-			if (nf < sizeof flags - 1u && !memchr(flags, c, nf))
-				flags[nf++] = (char)c;
-			left |= c == '-';
-			i++;
-		}
-		flags[nf] = 0;
-		/* width */
-		if (c == '*') {
-			const int32_t w = (int32_t)arg_word(&a, 4u);
-
-			if (w < 0) {
-				left = 1;
-				if (!strchr(flags, '-') && nf < sizeof flags - 1u)
-					flags[nf++] = '-', flags[nf] = 0;
-			}
-			width = w < 0 ? (unsigned)-(int64_t)w : (unsigned)w;
-			i++;
-			(void)kgenome_emu_mem_rd(e, fmt + i, &c, 1u);
-		} else {
-			while (c >= '0' && c <= '9') {
-				width = width < KGENOME_EMU_LIN_FMT_FIELD ? width * 10u + (unsigned)(c - '0') : width;
-				i++;
-				if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
-					c = 0;
-			}
-		}
-		/* precision */
-		if (c == '.') {
-			i++;
-			prec = 0;
-			(void)kgenome_emu_mem_rd(e, fmt + i, &c, 1u);
-			if (c == '*') {
-				const int32_t p = (int32_t)arg_word(&a, 4u);
-
-				prec = p < 0 ? -1 : p;
-				i++;
-				(void)kgenome_emu_mem_rd(e, fmt + i, &c, 1u);
-			} else {
-				while (c >= '0' && c <= '9') {
-					prec = prec < (int)KGENOME_EMU_LIN_FMT_FIELD ? prec * 10 + (c - '0') : prec;
-					i++;
-					if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
-						c = 0;
-				}
-			}
-		}
-		if (width > KGENOME_EMU_LIN_FMT_FIELD)
-			width = KGENOME_EMU_LIN_FMT_FIELD;
-		if (prec > (int)KGENOME_EMU_LIN_FMT_FIELD)
-			prec = (int)KGENOME_EMU_LIN_FMT_FIELD;
-		/* length */
-		while (strchr("hlLqjzt", c) && c) {
-			uint8_t d = 0;
-
-			(void)kgenome_emu_mem_rd(e, fmt + i + 1u, &d, 1u);
-			if ((c == 'h' && d == 'h') || (c == 'l' && d == 'l')) {
-				len = c == 'h' ? 'H' : 'L';
-				i++;
-			} else {
-				len = c == 'q' ? 'L' : (char)c;
-			}
-			i++;
-			if (!kgenome_emu_mem_rd(e, fmt + i, &c, 1u))
-				c = 0;
-		}
-		if (!c)
+		spec_parse(e, fmt, i, &sp);
+		if (!sp.conv)
 			break;
-		i++;
-		switch (c) {
-		case '%':
+		i = sp.end;
+		if (sp.conv == '%') {
 			out_byte(&o, '%');
-			break;
-		case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
-			const unsigned sz = int_size(e, len);
-			uint64_t v = arg_word(&a, sz);
-			int n;
-
-			if (sz < 8u)
-				v &= (1ull << (8u * sz)) - 1u;
-			if ((c == 'd' || c == 'i') && sz < 8u && (v >> (8u * sz - 1u)))
-				v |= ~0ull << (8u * sz);       /* sign-extend */
-			if (prec >= 0)
-				snprintf(spec, sizeof spec, "%%%s%u.%dll%c", flags, width, prec, c);
-			else
-				snprintf(spec, sizeof spec, "%%%s%ull%c", flags, width, c);
-			n = c == 'd' || c == 'i' ? snprintf(tmp, sizeof tmp, spec, (long long)v) : snprintf(tmp, sizeof tmp, spec, (unsigned long long)v);
-			out_bytes(&o, tmp, n > 0 ? (size_t)n < sizeof tmp ? (size_t)n : sizeof tmp - 1u : 0u);
-			break;
+			continue;
 		}
-		case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
-			const double d = arg_double(&a, len == 'L');
-			int n;
-
-			if (prec >= 0)
-				snprintf(spec, sizeof spec, "%%%s%u.%d%c", flags, width, prec, c);
-			else
-				snprintf(spec, sizeof spec, "%%%s%u%c", flags, width, c);
-			n = snprintf(tmp, sizeof tmp, spec, d);
-			out_bytes(&o, tmp, n > 0 ? (size_t)n < sizeof tmp ? (size_t)n : sizeof tmp - 1u : 0u);
-			break;
+		if (strchr("diuoxXfFeEgGaAcCsSpmn", sp.conv)) {
+			fmt_conv(&o, &x, &sp);
+			continue;
 		}
-		case 'c': {
-			const char ch = (char)arg_word(&a, 4u);
+		for (k = 0; start + k < i; k++) {       /* not a conversion: the text as it stands */
+			uint8_t b = 0;
 
-			put_padded(&o, &ch, 1u, width, left);
-			break;
-		}
-		case 's':
-			put_str(&o, arg_word(&a, e->bits == 64 ? 8u : 4u), prec, width, left);
-			break;
-		case 'p': {
-			const uint64_t v = arg_word(&a, e->bits == 64 ? 8u : 4u);
-			int n = v ? snprintf(tmp, sizeof tmp, "0x%llx", (unsigned long long)v) : snprintf(tmp, sizeof tmp, "(nil)");
-
-			put_padded(&o, tmp, n > 0 ? (size_t)n : 0u, width, left);
-			break;
-		}
-		case 'n': {
-			const uint64_t p = arg_word(&a, e->bits == 64 ? 8u : 4u);
-			const uint64_t v = o.n;
-			const unsigned sz = int_size(e, len);
-
-			out_flush(&o);
-			if (p)
-				(void)kgenome_emu_mem_wr(e, p, &v, sz);
-			break;
-		}
-		default:                        /* not a conversion: the text as it stands */
-			for (k = 0; start + k < i; k++) {
-				uint8_t b = 0;
-
-				(void)kgenome_emu_mem_rd(e, fmt + start + k, &b, 1u);
-				out_byte(&o, b);
-			}
-			break;
+			(void)kgenome_emu_mem_rd(e, fmt + start + k, &b, 1u);
+			out_byte(&o, b);
 		}
 	}
 	out_flush(&o);
@@ -392,4 +653,75 @@ uint64_t kgenome_emu_lin_format(struct kgenome_emu *e, const struct kgenome_emu_
 		(void)kgenome_emu_mem_wr(e, o.at + (o.n < o.cap ? o.n : o.cap - 1u), &nul, 1u);
 	}
 	return o.n;
+}
+
+/* ---- the output calls (emu_lin_private.h: kgenome_emu_lin_out) ---- */
+
+/* `n` bytes of guest memory at `p`, handed to the observer as printed (in steps; an unmapped byte ends it). */
+static void out_said(struct kgenome_emu *e, uint64_t p, uint64_t n)
+{
+	uint8_t b[256];
+	uint64_t at;
+
+	for (at = 0; at < n && at < KGENOME_EMU_OBS_DATA_MAX; at += sizeof b) {
+		const unsigned k = n - at < sizeof b ? (unsigned)(n - at) : (unsigned)sizeof b;
+
+		if (!kgenome_emu_mem_rd(e, p + at, b, k))
+			return;
+		kgenome_emu_obs_said(e, KGENOME_EMU_OBS_D_PRINTED, b, k);
+	}
+}
+
+static uint64_t out_strlen(struct kgenome_emu *e, uint64_t s)
+{
+	uint64_t n = 0;
+	uint8_t c = 1;
+
+	while (n < FMT_STR_MAX && kgenome_emu_mem_rd(e, s + n, &c, 1u) && c)
+		n++;
+	return n;
+}
+
+/*
+ * WHAT AN OUTPUT CALL PRINTS (owner, 2026-12-16: "put đang implement cực sơ sài"; it answered a length and the text was lost):
+ * nothing is written anywhere, and the bytes go to the observer's record of the call whole, up to KGENOME_EMU_OBS_DATA_MAX
+ * (data_total says when more). The printf family is expanded once, here, and kept as it is made.
+ */
+uint64_t kgenome_emu_lin_out(struct kgenome_emu *e, const struct kgenome_emu_lin_out_req *q)
+{
+	const uint64_t a0 = kgenome_emu_lin_arg(e, 0);
+	uint64_t n;
+
+	switch (q->kind) {
+	case KGENOME_EMU_LIN_OUT_STR:
+		n = out_strlen(e, a0);
+		out_said(e, a0, n);
+		if (q->newline)
+			kgenome_emu_obs_said(e, KGENOME_EMU_OBS_D_PRINTED, "\n", 1u);
+		return n + 1u;
+	case KGENOME_EMU_LIN_OUT_BYTES: {
+		const uint64_t sz = kgenome_emu_lin_arg(e, 1), nm = kgenome_emu_lin_arg(e, 2);
+
+		out_said(e, a0, sz && nm <= UINT64_MAX / sz ? sz * nm : 0u);
+		return nm;
+	}
+	case KGENOME_EMU_LIN_OUT_CHAR: {
+		const uint8_t c = (uint8_t)a0;
+
+		kgenome_emu_obs_said(e, KGENOME_EMU_OBS_D_PRINTED, &c, 1u);
+		return c;
+	}
+	case KGENOME_EMU_LIN_OUT_PERROR:
+		if (a0 && (n = out_strlen(e, a0)) != 0) {
+			out_said(e, a0, n);
+			kgenome_emu_obs_said(e, KGENOME_EMU_OBS_D_PRINTED, ": ", 2u);
+		}
+		kgenome_emu_obs_said(e, KGENOME_EMU_OBS_D_PRINTED, KGENOME_EMU_LIN_STRERROR "\n", sizeof KGENOME_EMU_LIN_STRERROR);
+		return 0;
+	default: {
+		const struct kgenome_emu_lin_fmt_req f = { 0, 0, q->fmt_arg, q->va_arg, KGENOME_EMU_OBS_D_PRINTED };
+
+		return kgenome_emu_lin_format(e, &f);
+	}
+	}
 }

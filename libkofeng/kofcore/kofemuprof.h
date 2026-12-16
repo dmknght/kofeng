@@ -50,7 +50,8 @@
 #define KOF_EMU_OBS_IO_PORT_IN  2u   /* faulting port access: code = port, span = width in bytes */
 #define KOF_EMU_OBS_IO_PORT_OUT 3u
 #define KOF_EMU_OBS_MEM_WRITE   4u   /* contiguous stores, no claim about the previous contents */
-#define KOF_EMU_OBS_MEM_COPY    6u   /* completed guest copy: buf/len -> va/span */
+#define KOF_EMU_OBS_MEM_COPY    6u   /* completed guest copy: buf/len -> va/span, one per destination run of one prot and place
+                                      * (prot, M_STACK / M_IN_ALLOC / M_IN_IMAGE); the copy's writes are not also a WRITE */
 #define KOF_EMU_OBS_MEM_DECOMP  5u   /* modelled decompression: buf/len -> va/span */
 #define KOF_EMU_OBS_SEG_BASE       1u   /* FS or GS given a base (arch_prctl) */
 #define KOF_EMU_OBS_SEG_SELECTOR   2u   /* a selector read (mov r, cs) */
@@ -77,16 +78,24 @@
 #define KOF_EMU_M_EXEC_NOW       0x04u  /* PROTECT made the range executable */
 #define KOF_EMU_M_WRITTEN_BEFORE 0x08u  /* PROTECT over pages the guest had written */
 #define KOF_EMU_M_IMAGE_HEAD     0x10u  /* PROTECT to executable of a range that begins with an MZ or ELF header */
-#define KOF_EMU_M_STACK          0x20u  /* WRITE: the range begins inside the run's stack (spills and frames, listed apart) */
-#define KOF_EMU_M_IN_ALLOC       0x40u  /* WRITE: into a program mapping; `buf` is the mapping's start */
-#define KOF_EMU_M_IN_IMAGE       0x80u  /* WRITE: into the object's image; `buf` is the image's (or its range's) start */
-#define KOF_EMU_M_COPY_SRC       0x100u /* WRITE: src is the guest address read by the copy */
+#define KOF_EMU_M_STACK          0x20u  /* WRITE, COPY: the destination is inside the run's stack (spills and frames, listed apart) */
+#define KOF_EMU_M_IN_ALLOC       0x40u  /* WRITE, COPY: into a program mapping; a WRITE's `buf` is the mapping's start */
+#define KOF_EMU_M_IN_IMAGE       0x80u  /* WRITE, COPY: into the object's image; a WRITE's `buf` is its start */
 #define KOF_EMU_C_WRITTEN        0x01u  /* CALL: the run wrote the page of `text` (the argument string): built or decoded */
 #define KOF_EMU_C_WIDE           0x02u  /* CALL: `text` was UTF-16LE, its low bytes are kept */
 #define KOF_EMU_C_RESOLVED       0x04u  /* CALL: `text` is the name the emulator's resolver answered net_addr for, not an argument */
 #define KOF_EMU_C_DNS_QUERY      0x08u  /* CALL: `text` is the name the DNS query the call sent (to port 53) asks for, not an argument */
 #define KOF_EMU_C_CALLEE         0x10u  /* CALL: `text` is the called import's name (KOF_EMU_ABI_LIBC with no model; `name` NULL) */
 #define KOF_EMU_C_OUT            0x20u  /* CALL: `text` is what the call wrote at argument `code` (read's buffer), not an input */
+#define KOF_EMU_C_CUT            0x40u  /* CALL: the string went on past what the emulator reads of one (KOF_EMU_TEXT_MAX bytes) */
+#define KOF_EMU_TEXT_MAX         4096u  /* the most of an argument string the emulator reads (text_full) */
+/* CALL: what data_* holds (kof_on_emu only): PRINTED what a libc output call printed (printf family, puts, fputs, fwrite,
+ * fputc, putchar, perror); BUILT the whole text a sprintf-family call made; WRITTEN the buffer of a write, pwrite64, send or
+ * sendto or what a memcpy or memmove (and _chk) copied, its length argument's bytes. At most KOF_EMU_DATA_MAX kept, data_total the bytes there were. */
+#define KOF_EMU_D_PRINTED        1u
+#define KOF_EMU_D_BUILT          2u
+#define KOF_EMU_D_WRITTEN        3u
+#define KOF_EMU_DATA_MAX         (1u << 20)
 /* EXCEPTION: mech of a HANDLER, and flags */
 #define KOF_EMU_E_VEH    1u
 #define KOF_EMU_E_SEH    2u
@@ -118,6 +127,16 @@
 #define KOF_EMU_SRC_ON          1u      /* emitted, nothing lost */
 #define KOF_EMU_SRC_LOST        2u      /* emitted, and some of it did not fit (dropped[kind]) */
 
+/*
+ * ONE GROUP IS ONE ROW, AND A ROW IS AN EVENT OF THE PROGRAM (owner, 2026-12-16: "the call is where the event happens; the other
+ * places only collect information"). The engine decides which records are rows (objctx_emu_obs.c, oc_emu_row): a call whose
+ * function has a word (`cap`; its word is what the called function does), a call no model answered, control entering memory
+ * the run made (EXEC, cap exec-memory), an exception raised, a port access or a buffer handed out by the program's own
+ * instruction, the run's end. What happened INSIDE a call (its mapping, protect, copy, image answer) is carried by the call's
+ * row (`prot`, `place`, `mech`); what the program's own instructions did that has no word (stores, segment reads,
+ * entering its own code) and the phases of an exception after it was raised are the trace's (`kof_emu_trace`), never a row;
+ * the end of a fault is carried by the RUN_END row (`va`, `text`). A host lists what it is given and filters nothing.
+ */
 struct kof_emu_obs_group {
 	uint32_t kind, subkind;
 	uint32_t abi, id;               /* CALL or in_call: interface and id, including the guest syscall number */
@@ -127,7 +146,7 @@ struct kof_emu_obs_group {
 	uint8_t  bits;                  /* the guest's width at the first event */
 	const char *name, *module;      /* CALL or in_call: static text of the emulator's tables, valid for the process; NULL when none */
 	uint64_t pc;                    /* CALL: call site. EXEC: fetch address. WRITE: store or call site. */
-	uint64_t src;                   /* EXEC: branch site, prior region PC or page writer by subkind. WRITE: source if M_COPY_SRC */
+	uint64_t src;                   /* EXEC: branch site, prior region PC or page writer by subkind */
 	uint32_t from_label, to_label;  /* EXEC: the regions (0: none) */
 	uint32_t count;                 /* events in the group (CALL: completed calls) */
 	uint32_t n_success, n_failed, n_unknown, n_noret;   /* CALL: what the calls were told */
@@ -146,12 +165,12 @@ struct kof_emu_obs_group {
 	uint32_t prot;                  /* EXEC: the page's; MEMORY: the range's; CALL: of the memory the first call mapped or
 	                                 * protected (0: it did neither) */
 	uint32_t code;                  /* EXCEPTION: the status or signal; SEGMENT: the register (0..5 = ES..GS); CALL: the index of `text` */
-	uint32_t mech;                  /* EXCEPTION HANDLER: KOF_EMU_E_VEH...; IMAGE: KOF_EMU_I_* */
+	uint32_t mech;                  /* EXCEPTION HANDLER: KOF_EMU_E_VEH...; CALL: KOF_EMU_I_* of the module or address it answered */
 	uint32_t exc_id;                /* EXCEPTION: the first event's exception */
 	uint32_t in_call;               /* the call (call_id) the first event happened inside, 0 none */
-	uint64_t va, span;              /* the first event's: EXEC the region, MEMORY the range, SEGMENT the value, EXCEPTION the address */
-	uint64_t target;                /* CALL: the stub; EXCEPTION: the handler; IMAGE: the handle or address answered */
-	char     text[KOF_EMU_PROF_TEXT];   /* IMAGE: the name; EXCEPTION: the fault's kind; CALL: the first argument that read as a string
+	uint64_t va, span;              /* the first event's: EXEC the region, EXCEPTION the address; RUN_END: the fault's address */
+	uint64_t target;                /* CALL: the stub; EXCEPTION: the handler */
+	char     text[KOF_EMU_PROF_TEXT];   /* EXCEPTION, RUN_END: the fault's kind; CALL: the first argument that read as a string
 	                                     * when the call was made; "" when none (part of the key) */
 	uint8_t  text_cut;              /* the text was longer than the group keeps */
 	/* EXEC: the taken branch, call or return that brought control here (the first event's), as the run decoded and executed it.
@@ -175,19 +194,24 @@ struct kof_emu_obs_group {
 	 * shape names); a report writes the others as "...". */
 	uint8_t  arg_known;
 	uint8_t  net_arg;               /* CALL: 1 + the argument that is the peer's address (a report writes the peer there), 0 none */
+	/* APPENDED (owner, 2026-12-16: "string bị cut nặng", "lấy được đầy đủ"). kof_on_emu only, valid during the callback; the
+	 * profile's groups leave them 0. text_full: the whole of `text` (which keeps its first KOF_EMU_PROF_TEXT - 1 bytes, the key
+	 * a group is found by), text_full_len bytes, NUL-terminated, may hold tab, newline and carriage return; KOF_EMU_C_CUT when
+	 * the emulator's own bound cut it. data: what the call printed, built or wrote (data_kind KOF_EMU_D_*, 0 none), data_len
+	 * bytes, any byte, data_total how many the call produced (more only past KOF_EMU_DATA_MAX). */
+	const char *text_full;
+	uint32_t text_full_len;
+	uint32_t data_kind;
+	const uint8_t *data;
+	uint64_t data_len, data_total;
+	/* APPENDED (owner, 2026-12-16: one row per event, the rest is what the row carries). CALL: KOF_EMU_M_* of the memory a call of a
+	 * memory word (mem-alloc, mem-copy, ...) mapped, protected or copied into - where it is (M_IN_ALLOC, M_IN_IMAGE, M_STACK) and
+	 * what it held (M_IMAGE_HEAD, M_WRITTEN_BEFORE, M_FILE, M_HOST) - with its permission in `prot`; 0 when none. */
+	uint32_t place;
 };
 
 #define KOF_EMU_NET_IPV4 4u
 #define KOF_EMU_NET_IPV6 6u
-
-/* A write the run made to its own stack (frames, spills): most of the writes, and they say nothing of the program. The engine's one
- * test of it: the live stream does not fold it (it is delivered as it comes, outside any repeat), a report counts it and does not
- * list it. A write that stopped the run, or the trace's cap marker (span 0), is not one. */
-static inline int kof_emu_obs_stack_write(const struct kof_emu_obs_group *g)
-{
-	return g->kind == KOF_EMU_OBS_MEMORY && g->subkind == KOF_EMU_OBS_MEM_WRITE && (g->flags & KOF_EMU_M_STACK) && g->span &&
-	       !g->stopped;
-}
 
 /* The instruction a group's via_* holds, as the disassembler spells it, blanks folded ("JMP r15"); 0 and "" when none.
  * PRESENTATION ONLY: it decodes the bytes the run executed (via_code, kept as they ran) once per call, for a person; the run

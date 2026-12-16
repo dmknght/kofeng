@@ -9,6 +9,7 @@
 #include "emu_unpack_private.h"
 #include "emu_private.h"      /* kgenome_emu_arch_seed: the loader's register assumption is the architecture's */
 #include "emu_lin_private.h"  /* kgenome_emu_lin_imports */
+#include "emu_obs_private.h"  /* kgenome_emu_env_add */
 #include <genotype/image/elf_image.h>   /* kgenome_elf_seg_align: the PT_TLS alignment */
 
 #define DYN_BIAS      0x555555554000ull
@@ -186,8 +187,10 @@ static void elf_init_thunk(struct kgenome_emu *e, const struct kgenome_elf_info 
 	o += w ? (unsigned)sizeof epi64 : (unsigned)sizeof epi32;
 	o = kgenome_emu_unp_thunk_put(c, o, entry, ws);
 	c[o++] = 0xff; c[o++] = 0xe0;                                                                   /* jmp eax / rax */
-	if (kgenome_emu_map(e, at, c, o, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_X))
+	if (kgenome_emu_map(e, at, c, o, KGENOME_EMU_PAGE, KGENOME_EMU_R | KGENOME_EMU_X)) {
+		kgenome_emu_env_add(e, at, o);                  /* ld.so's part, not the program's */
 		kgenome_emu_set_rip(e, at);
+	}
 }
 
 /*

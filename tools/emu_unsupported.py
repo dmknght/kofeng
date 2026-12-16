@@ -4,7 +4,7 @@
 Owner, 2026-12-16: "auto chạy trên các mẫu payload rồi filter ra các hàm chưa có hỗ trợ để bổ sung tiếp".
 
 Each sample is copied into <out>/s and made read-only (the scanner is never run on an original), then run with
-`kofexaminer --emu --no-color --db <db> <copy> --log <out>/log/<name>.log`, one at a time, each under a 4 GiB address-space
+`kofexaminer --emu --no-color --db <db> <copy> --slog <out>/log/<name>.log`, one at a time, each under a 4 GiB address-space
 limit and a kill timeout. The logs are read for the rows the report marks `[unmodelled]` (kofinspect_emu.c: a call with no
 model, or a system call the interpreter refused), and the result is a table by call name:
 
@@ -60,7 +60,7 @@ def copy_ro(src, sdir):
 
 
 def run(args, copy, logp):
-    cmd = [args.examiner, '--emu', '--no-color', '--db', args.db, copy, '--log', logp]
+    cmd = [args.examiner, '--emu', '--no-color', '--db', args.db, copy, '--slog', logp]
     try:
         p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=limit,
                            timeout=args.timeout)

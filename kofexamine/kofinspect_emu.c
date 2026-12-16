@@ -12,15 +12,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define REP_WIDTH 176u                  /* a line as handed out, the NUL included */
-#define TXT_CAP   512u                  /* a line or a cell while it is built */
-
+/* A LINE IS WHOLE (owner, 2026-12-16: "string bị cut nặng", "ghi log phải ghi full text"): it was cut at 175 characters here,
+ * and a guest string at 39 before it. The text grows as it is built; where a line is shown is where it is cut to fit
+ * (kofexaminer's screen width, the viewer's row), and the log takes it whole. */
 struct txt {
-	char t[TXT_CAP];
-	size_t n;
+	char *t;                        /* NUL-terminated, NULL until something is put */
+	size_t n, cap;
 	struct kof_inspect_span sp[KOF_INSPECT_SPANS];
 	unsigned ns;
-	int cut;                        /* something did not fit */
+	int cut;                        /* something upstream was cut, or the text could not grow */
 };
 
 struct rep {
@@ -29,32 +29,123 @@ struct rep {
 	int stop;                       /* the caller took no more */
 };
 
+static void txt_free(struct txt *x)
+{
+	free(x->t);
+	x->t = NULL;
+	x->n = x->cap = 0;
+}
+
+/* Room for `k` more bytes and the NUL; 0 (and cut) when it could not be had. */
+static int txt_room(struct txt *x, size_t k)
+{
+	if (x->n + k + 1u > x->cap) {
+		size_t nc = x->cap ? x->cap : 128u;
+		char *nt;
+
+		while (nc < x->n + k + 1u)
+			nc *= 2u;
+		if (!(nt = realloc(x->t, nc))) {
+			x->cut = 1;
+			return 0;
+		}
+		x->t = nt;
+		x->cap = nc;
+	}
+	return 1;
+}
+
+static void txt_mark(struct txt *x, unsigned field, size_t at)
+{
+	if (field && x->n > at && x->ns < KOF_INSPECT_SPANS)
+		x->sp[x->ns++] = (struct kof_inspect_span){ (uint32_t)at, (uint32_t)(x->n - at), (uint8_t)field };
+}
+
+/* Append `k` bytes, each outside the printable range written '?'. */
+static void txt_add(struct txt *x, unsigned field, const char *s, size_t k)
+{
+	const size_t at = x->n;
+	size_t i;
+
+	if (!txt_room(x, k))
+		return;
+	for (i = 0; i < k; i++) {
+		const unsigned char c = (unsigned char)s[i];
+
+		x->t[x->n++] = c < 32u || c > 126u ? '?' : (char)c;
+	}
+	x->t[x->n] = 0;
+	txt_mark(x, field, at);
+}
+
 /* Append, cleaned to printable; `field` (0: none) marks what was appended. */
 static void put(struct txt *x, unsigned field, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 static void put(struct txt *x, unsigned field, const char *fmt, ...)
 {
-	char s[TXT_CAP];
+	char small[256], *s = small;
 	va_list ap;
-	size_t i, at = x->n;
 	int k;
 
 	va_start(ap, fmt);
-	k = vsnprintf(s, sizeof s, fmt, ap);
+	k = vsnprintf(small, sizeof small, fmt, ap);
 	va_end(ap);
 	if (k < 0)
 		return;
-	for (i = 0; s[i]; i++) {
-		const unsigned char c = (unsigned char)s[i];
-
-		if (x->n + 1u >= TXT_CAP) {
+	if ((size_t)k >= sizeof small) {
+		if (!(s = malloc((size_t)k + 1u))) {
 			x->cut = 1;
-			break;
+			return;
 		}
-		x->t[x->n++] = c < 32u || c > 126u ? '?' : (char)c;
+		va_start(ap, fmt);
+		vsnprintf(s, (size_t)k + 1u, fmt, ap);
+		va_end(ap);
 	}
+	txt_add(x, field, s, (size_t)k);
+	if (s != small)
+		free(s);
+}
+
+/* GUEST BYTES, EXACTLY: in double quotes, every byte said - a printable one as itself, a quote and a backslash escaped, tab,
+ * newline and carriage return as \t \n \r, any other as \xNN - so a line stays one line and nothing is turned into '?'. */
+static void put_esc(struct txt *x, unsigned field, const void *p, size_t n)
+{
+	static const char hex[] = "0123456789abcdef";
+	const unsigned char *b = p;
+	const size_t at = x->n;
+	size_t i;
+
+	if (!txt_room(x, 2u + 4u * n))
+		return;
+	x->t[x->n++] = '"';
+	for (i = 0; i < n; i++) {
+		const unsigned char c = b[i];
+
+		if (c == '"' || c == '\\') {
+			x->t[x->n++] = '\\';
+			x->t[x->n++] = (char)c;
+		} else if (c == '\n' || c == '\t' || c == '\r') {
+			x->t[x->n++] = '\\';
+			x->t[x->n++] = c == '\n' ? 'n' : c == '\t' ? 't' : 'r';
+		} else if (c < 32u || c > 126u) {
+			x->t[x->n++] = '\\';
+			x->t[x->n++] = 'x';
+			x->t[x->n++] = hex[c >> 4];
+			x->t[x->n++] = hex[c & 15u];
+		} else {
+			x->t[x->n++] = (char)c;
+		}
+	}
+	x->t[x->n++] = '"';
 	x->t[x->n] = 0;
-	if (field && x->n > at && x->ns < KOF_INSPECT_SPANS)
-		x->sp[x->ns++] = (struct kof_inspect_span){ (uint16_t)at, (uint16_t)(x->n - at), (uint8_t)field };
+	txt_mark(x, field, at);
+}
+
+/* A group's string, escaped: the part the group keeps (KOF_EMU_PROF_TEXT - 1 bytes) and "..." when it was cut. */
+static void put_gtext(struct txt *x, const struct kof_emu_obs_group *g)
+{
+	put_esc(x, KOF_INSPECT_F_STRING, g->text, strlen(g->text));
+	if (g->text_cut || (g->flags & KOF_EMU_C_CUT))
+		put(x, KOF_INSPECT_F_MINOR, "...");
 }
 
 /* ", " before a part that is not the first. */
@@ -70,40 +161,31 @@ static void put_txt(struct txt *x, const struct txt *y)
 	const size_t at = x->n;
 	unsigned i;
 
-	put(x, 0, "%s", y->t);
+	if (y->n && txt_room(x, y->n)) {
+		memcpy(x->t + x->n, y->t, y->n + 1u);
+		x->n += y->n;
+	}
 	for (i = 0; i < y->ns && x->ns < KOF_INSPECT_SPANS; i++)
 		if (at + y->sp[i].off + y->sp[i].len <= x->n)
-			x->sp[x->ns++] = (struct kof_inspect_span){ (uint16_t)(at + y->sp[i].off), y->sp[i].len, y->sp[i].field };
+			x->sp[x->ns++] = (struct kof_inspect_span){ (uint32_t)(at + y->sp[i].off), y->sp[i].len, y->sp[i].field };
 	x->cut |= y->cut;
 }
 
-static void emit(struct rep *r, enum kof_inspect_emu_role role, const struct txt *x)
+/* Handed out whole, and let go. */
+static void emit(struct rep *r, enum kof_inspect_emu_role role, struct txt *x)
 {
 	struct kof_inspect_line ln;
-	struct kof_inspect_span sp[KOF_INSPECT_SPANS];
-	char s[REP_WIDTH];
-	const size_t n = x->n < REP_WIDTH - 1u ? x->n : REP_WIDTH - 1u;
-	unsigned i, ns = 0;
 
-	if (r->stop)
-		return;
-	memcpy(s, x->t, n);
-	s[n] = 0;
-	for (i = 0; i < x->ns; i++) {
-		if (x->sp[i].off >= n)
-			break;
-		sp[ns] = x->sp[i];
-		if (sp[ns].off + sp[ns].len > n)
-			sp[ns].len = (uint16_t)(n - sp[ns].off);
-		ns++;
+	if (!r->stop) {
+		ln.text = x->t ? x->t : "";
+		ln.cut = x->cut;
+		ln.role = role;
+		ln.span = x->sp;
+		ln.n_span = x->ns;
+		if (!r->line(r->u, &ln))
+			r->stop = 1;
 	}
-	ln.text = s;
-	ln.cut = x->cut || x->n > n;
-	ln.role = role;
-	ln.span = sp;
-	ln.n_span = ns;
-	if (!r->line(r->u, &ln))
-		r->stop = 1;
+	txt_free(x);
 }
 
 /* A line of free text (the summary, the leads). */
@@ -111,7 +193,7 @@ static void say(struct rep *r, enum kof_inspect_emu_role role, const char *fmt, 
 static void say(struct rep *r, enum kof_inspect_emu_role role, const char *fmt, ...)
 {
 	struct txt x;
-	char s[TXT_CAP];
+	char s[512];
 	va_list ap;
 
 	va_start(ap, fmt);
@@ -135,14 +217,6 @@ static void put_addr(struct txt *x, uint64_t va)
 	put(x, KOF_INSPECT_F_ADDR, "%#llx", (unsigned long long)va);
 }
 
-static const char *seg_name(uint32_t code)
-{
-	static const char *const seg[6] = { "es", "cs", "ss", "ds", "fs", "gs" };
-
-	return code < 6u ? seg[code] : "segment?";
-}
-
-/* What the calls of a group were told: "succeeded", "failed", "3 succeeded, 1 failed". */
 static void put_outcome(struct txt *x, const struct kof_emu_obs_group *g)
 {
 	const uint32_t v[4] = { g->n_success, g->n_failed, g->n_unknown, g->n_noret };
@@ -166,7 +240,7 @@ static void put_outcome(struct txt *x, const struct kof_emu_obs_group *g)
 /* ---- one row per kind ---- */
 
 struct row {
-	struct txt c[4];                /* sequence, address, capability, description */
+	struct txt c[4];                /* sequence, address, capability, description (each grows: row_free) */
 	enum kof_inspect_emu_role role;
 };
 
@@ -248,9 +322,20 @@ static void put_peer(struct txt *d, const struct kof_emu_obs_group *g)
 static void put_net(struct txt *d, const struct kof_emu_obs_group *g)
 {
 	if (g->flags & KOF_EMU_C_RESOLVED)
-		put(d, KOF_INSPECT_F_STRING, "%s%s:%u", g->text, g->text_cut ? "..." : "", (unsigned)g->net_port);
+		put(d, KOF_INSPECT_F_STRING, "%s%s:%u", g->text, g->text_cut ? "..." : "",
+		    (unsigned)g->net_port);
 	else
 		put_peer(d, g);
+}
+
+/* A write's buffer in its argument's place, as a string argument is: its first KOF_EMU_PROF_TEXT - 1 bytes, "..." when there were more. */
+static void put_data(struct txt *d, const struct kof_emu_obs_group *g)
+{
+	const size_t n = g->data ? (size_t)g->data_len : 0u, most = KOF_EMU_PROF_TEXT - 1u;
+
+	put_esc(d, KOF_INSPECT_F_STRING, g->data ? g->data : (const uint8_t *)"", n < most ? n : most);
+	if (n > most || g->data_total > n)
+		put(d, KOF_INSPECT_F_MINOR, "...");
 }
 
 /* Whether the peer is written in the place of the argument that is its address (net_arg). */
@@ -295,8 +380,10 @@ static void put_call_head(struct txt *d, const struct kof_emu_obs_group *g, cons
 			put(d, 0, "...");
 		else if (net_in_place(g) && i + 1u == g->net_arg)
 			put_net(d, g);          /* the socket address the argument points at, read by the engine: 127.0.0.1:4444 */
+		else if (i == 1u && g->data_kind == KOF_EMU_D_WRITTEN && g->data_total)
+			put_data(d, g);         /* the buffer a write was given, what a copy copied */
 		else if (i == g->code && text_is_input(g))
-			put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
+			put_gtext(d, g);
 		else
 			put(d, 0, "%#llx", (unsigned long long)g->arg[i]);
 	}
@@ -305,15 +392,26 @@ static void put_call_head(struct txt *d, const struct kof_emu_obs_group *g, cons
 	put(d, 0, ")");
 }
 
+/* Where memory is, as the engine said it (KOF_EMU_M_IN_ALLOC, _IN_IMAGE, _STACK), and a blank; nothing when it said none. */
+static void put_place(struct txt *d, uint32_t place)
+{
+	if (place & KOF_EMU_M_IN_ALLOC)
+		put(d, KOF_INSPECT_F_ADDR_ALLOC, "Allocation ");
+	else if (place & KOF_EMU_M_IN_IMAGE)
+		put(d, KOF_INSPECT_F_ADDR_IMAGE, "Image ");
+	else if (place & KOF_EMU_M_STACK)
+		put(d, KOF_INSPECT_F_ADDR_STACK, "Stack ");
+}
+
 static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uint8_t *caps)
 {
 	struct txt *d = &w->c[3];
 
-	/* a capability nucleo names is coloured as one; the plain word "call" (or an id with no name) as the event's own */
-	if (g->cap && kgenome_nucleo_cap_named(g->cap))
+	/* the word of what the called function does (the engine lists a call with a word, or one no model answered: "-") */
+	if (g->cap)
 		put(&w->c[2], KOF_INSPECT_F_CAP, "%s", kgenome_nucleo_cap_name(g->cap));
 	else
-		put(&w->c[2], KOF_INSPECT_F_KIND, "%s", g->cap ? kgenome_nucleo_cap_name(g->cap) : "call");
+		put(&w->c[2], KOF_INSPECT_F_MINOR, "-");
 	put_call_head(d, g, caps);
 	if (g->count > 1) {
 		put_outcome(d, g);
@@ -326,9 +424,25 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 		put(d, KOF_INSPECT_F_BAD, " [%s]", g->model == KOF_EMU_STUB ? "stub" : "unmodelled");
 	else if (g->model == KOF_EMU_PARTIAL)
 		put(d, KOF_INSPECT_F_MINOR, " [partial]");
-	if (g->prot) {
+	if (g->prot) {                  /* the memory the call mapped, protected or copied into: where, what it allows, what it held */
 		put(d, 0, " ");
+		put_place(d, g->place);
 		put_prot(d, g->prot);
+		if (g->place & KOF_EMU_M_WRITTEN_BEFORE)
+			put(d, KOF_INSPECT_F_FLAG, " [written page]");
+		if (g->place & KOF_EMU_M_IMAGE_HEAD)
+			put(d, KOF_INSPECT_F_FLAG, " [MZ/ELF magic]");
+		if (g->place & KOF_EMU_M_FILE)
+			put(d, KOF_INSPECT_F_MINOR, " [file]");
+		if (g->place & KOF_EMU_M_HOST)
+			put(d, KOF_INSPECT_F_MINOR, " [host]");
+	}
+	switch (g->mech) {              /* what the module or address the call answered is */
+	case KOF_EMU_I_RESIDENT: put(d, KOF_INSPECT_F_MINOR, " [resident]"); break;
+	case KOF_EMU_I_NO_IMAGE: put(d, KOF_INSPECT_F_MINOR, " [handle only]"); break;
+	case KOF_EMU_I_SELF:     put(d, KOF_INSPECT_F_MINOR, " [self]"); break;
+	case KOF_EMU_I_MISS:     put(d, KOF_INSPECT_F_BAD, " [missing import]"); break;
+	case KOF_EMU_I_ABSENT:   put(d, KOF_INSPECT_F_BAD, " [absent]"); break;
 	}
 	if (g->net_family) {
 		if (!net_in_place(g)) {                 /* no argument is the address (i386 socketcall's array): said beside the call */
@@ -339,12 +453,12 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 			put(d, KOF_INSPECT_F_MINOR, " [resolved]");
 		if (g->flags & KOF_EMU_C_DNS_QUERY) {
 			put(d, 0, " query=");
-			put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
+			put_gtext(d, g);
 		}
 	}
-	if (g->text[0] && (g->flags & KOF_EMU_C_OUT)) {        /* what the call wrote at the argument (read's buffer) */
+	if (g->text[0] && (g->flags & KOF_EMU_C_OUT)) {   /* what the call wrote at the argument */
 		put(d, 0, " -> arg[%u]=", g->code);
-		put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
+		put_gtext(d, g);
 	}
 	if (g->text[0] && (text_is_input(g) || (g->flags & KOF_EMU_C_OUT))) {
 		if (g->flags & KOF_EMU_C_WIDE)
@@ -361,12 +475,11 @@ static void row_call(struct row *w, const struct kof_emu_obs_group *g, const uin
 static void row_exec(struct row *w, const struct kof_emu_obs_group *g)
 {
 	struct txt *d = &w->c[3];
-	const int outside = !(g->flags & KOF_EMU_X_IMAGE);
 	char via[96];
 	const int has_via = g->via_len && kof_emu_via_text(g, via, sizeof via);
 	int from_said = 0;
 
-	put(&w->c[2], outside ? KOF_INSPECT_F_BAD : KOF_INSPECT_F_KIND, "%s", outside ? "in-memory-exec" : "exec");
+	put(&w->c[2], KOF_INSPECT_F_BAD, "%s", kgenome_nucleo_cap_name(g->cap));   /* exec-memory: the engine lists no other exec */
 	if (has_via) {
 		put(d, KOF_INSPECT_F_NAME, "%s", via);
 		put(d, 0, " ");
@@ -442,79 +555,6 @@ static void put_range(struct txt *d, uint64_t va, uint64_t n)
 	put(d, 0, " (%llu byte%s)", (unsigned long long)n, n == 1 ? "" : "s");
 }
 
-/* A memory event made inside a call starts with that call (put_call_head), as the call's own row does. An allocation is then
- * written the call row's way, "syscall[09] mmap(...) = 0x7f0000000000 RWX" (owner's format); the address is the range the
- * event holds (for NtAllocateVirtualMemory the call's own answer is a status, see its call row). Another kind is "->" and
- * what it did to memory. */
-static void row_memory(struct row *w, const struct kof_emu_obs_group *g, const uint8_t *caps)
-{
-	struct txt *d = &w->c[3];
-	static const char *const word[] = { "mem", "mem-alloc", "mem-protect", "mem-free", "mem-write", "mem-decompress", "mem-copy" };
-
-	put(&w->c[2], KOF_INSPECT_F_KIND, "%s", g->subkind < sizeof word / sizeof word[0] ? word[g->subkind] : "mem");
-	if (g->in_call && g->abi) {
-		put_call_head(d, g, caps);
-		if (g->subkind == KOF_EMU_OBS_MEM_ALLOC) {
-			put(d, 0, " = ");
-			put_addr(d, g->va);
-			put(d, 0, " ");
-			put_prot(d, g->prot);
-			goto flags;
-		}
-		put(d, 0, " -> ");
-	}
-	if (g->subkind == KOF_EMU_OBS_MEM_WRITE) {
-		/* The PC is the writer or call site. Only a modelled copy gives
-		 * the input address. buf is the destination mapping base. */
-		if (!g->span) {
-			put(d, KOF_INSPECT_F_BAD, "[write trace truncated]");
-			return;
-		}
-		if (g->flags & KOF_EMU_M_COPY_SRC) {
-			put(d, 0, "src=");
-			put_addr(d, g->src);
-			put(d, 0, " -> ");
-		}
-		put(d, 0, "dst=");
-		if (g->flags & KOF_EMU_M_IN_ALLOC)
-			put(d, KOF_INSPECT_F_ADDR_ALLOC, "Allocation");
-		else if (g->flags & KOF_EMU_M_IN_IMAGE)
-			put(d, KOF_INSPECT_F_ADDR_IMAGE, "Image");
-		else if (g->flags & KOF_EMU_M_STACK)
-			put(d, KOF_INSPECT_F_ADDR_STACK, "Stack");
-		else
-			put(d, 0, "Memory");
-		put(d, 0, "[");
-		put_addr(d, g->va);
-		if (g->span > 1 && g->span - 1u <= UINT64_MAX - g->va) {
-			put(d, 0, "..");
-			put_addr(d, g->va + (g->span - 1u));
-		}
-		put(d, 0, "] ");
-		put_prot(d, g->prot);
-		put(d, 0, " (%llu byte%s)", (unsigned long long)g->span, g->span == 1 ? "" : "s");
-		return;
-	}
-	if (g->subkind == KOF_EMU_OBS_MEM_COPY || g->subkind == KOF_EMU_OBS_MEM_DECOMP) {
-		put_range(d, g->buf, g->len);
-		put(d, 0, " -> ");
-	}
-	put_range(d, g->va, g->span);
-	if (g->subkind == KOF_EMU_OBS_MEM_ALLOC || g->subkind == KOF_EMU_OBS_MEM_PROTECT) {
-		put(d, 0, " ");
-		put_prot(d, g->prot);
-	}
-flags:
-	if (g->flags & KOF_EMU_M_WRITTEN_BEFORE)
-		put(d, KOF_INSPECT_F_FLAG, " [written page]");
-	if (g->flags & KOF_EMU_M_IMAGE_HEAD)
-		put(d, KOF_INSPECT_F_FLAG, " [MZ/ELF magic]");
-	if (g->flags & KOF_EMU_M_FILE)
-		put(d, KOF_INSPECT_F_MINOR, " [file]");
-	if (g->flags & KOF_EMU_M_HOST)
-		put(d, KOF_INSPECT_F_MINOR, " [host]");
-}
-
 static void row_other(struct row *w, const struct kof_emu_obs_group *g)
 {
 	struct txt *ev = &w->c[2], *d = &w->c[3];
@@ -525,6 +565,13 @@ static void row_other(struct row *w, const struct kof_emu_obs_group *g)
 		put(ev, KOF_INSPECT_F_KIND, "run-end");
 		put(d, 0, "%s (%llu instructions)", kgenome_emu_stop_name((enum kgenome_emu_stop)g->stop),
 		    (unsigned long long)g->first_insn);
+		if (g->text[0] || g->va) {      /* the fault it ended at, as the run said it */
+			put(d, 0, ":");
+			if (g->text[0])
+				put(d, 0, " %s", g->text);
+			put(d, 0, " at ");
+			put_addr(d, g->va);
+		}
 		break;
 	case KOF_EMU_OBS_IO:
 		if (g->subkind == KOF_EMU_OBS_IO_EXPORT) {
@@ -537,55 +584,15 @@ static void row_other(struct row *w, const struct kof_emu_obs_group *g)
 			put(d, KOF_INSPECT_F_BAD, " [fault]");
 		}
 		break;
-	case KOF_EMU_OBS_IMAGE:
-		put(ev, KOF_INSPECT_F_KIND, "%s", g->subkind == KOF_EMU_OBS_IMG_LOAD ? "image-load" :
-		    g->subkind == KOF_EMU_OBS_IMG_QUERY ? "image-query" : "image-resolve");
-		put(d, KOF_INSPECT_F_STRING, "\"%s%s\"", g->text, g->text_cut ? "..." : "");
-		put(d, 0, " -> ");
-		put_addr(d, g->target);
-		switch (g->mech) {
-		case KOF_EMU_I_RESIDENT: put(d, KOF_INSPECT_F_MINOR, " [resident]"); break;
-		case KOF_EMU_I_NO_IMAGE: put(d, KOF_INSPECT_F_MINOR, " [handle only]"); break;
-		case KOF_EMU_I_SELF:     put(d, KOF_INSPECT_F_MINOR, " [self]"); break;
-		case KOF_EMU_I_MISS:     put(d, KOF_INSPECT_F_BAD, " [missing import]"); break;
-		case KOF_EMU_I_ABSENT:   put(d, KOF_INSPECT_F_BAD, " [absent]"); break;
-		}
-		break;
 	case KOF_EMU_OBS_EXCEPTION:
 		put(ev, KOF_INSPECT_F_BAD, "exception");
-		switch (g->subkind) {
-		case KOF_EMU_OBS_EXC_RAISED:
-			put(d, 0, "#%u raised ", g->exc_id);
-			if (g->text[0])
-				put(d, 0, "%s ", g->text);
-			put(d, 0, "at ");
-			put_addr(d, g->va);
-			if (g->code)
-				put(d, 0, ", code %#x", g->code);
-			break;
-		case KOF_EMU_OBS_EXC_HANDLER:
-			put(d, 0, "#%u handler ", g->exc_id);
-			put_addr(d, g->target);
-			break;
-		case KOF_EMU_OBS_EXC_RESUMED:
-			put(d, 0, "#%u resumed", g->exc_id);
-			break;
-		case KOF_EMU_OBS_EXC_DECLINED:
-			put(d, 0, "#%u declined", g->exc_id);
-			break;
-		case KOF_EMU_OBS_EXC_FAULT_END:
-			put(d, KOF_INSPECT_F_BAD, "#%u unhandled", g->exc_id);
-			break;
-		}
-		break;
-	case KOF_EMU_OBS_SEGMENT:
-		put(ev, KOF_INSPECT_F_KIND, "segment");
-		if (g->subkind == KOF_EMU_OBS_SEG_BASE)
-			put(d, 0, "%s.base = %#llx", seg_name(g->code), (unsigned long long)g->va);
-		else if (g->subkind == KOF_EMU_OBS_SEG_SELECTOR)
-			put(d, 0, "%s selector = %#llx", seg_name(g->code), (unsigned long long)g->va);
-		else
-			put(d, 0, "%s:[%#llx]", seg_name(g->code), (unsigned long long)g->va);
+		put(d, 0, "#%u raised ", g->exc_id);   /* the engine lists an exception once, where it was raised */
+		if (g->text[0])
+			put(d, 0, "%s ", g->text);
+		put(d, 0, "at ");
+		put_addr(d, g->va);
+		if (g->code)
+			put(d, 0, ", code %#x", g->code);
 		break;
 	default:
 		put(ev, KOF_INSPECT_F_KIND, "event");
@@ -599,9 +606,8 @@ static void row_of(struct row *w, const struct kof_emu_obs_group *g, const uint8
 
 	memset(w, 0, sizeof *w);
 	w->role = g->kind == KOF_EMU_OBS_CALL ? KOF_INSPECT_EMU_CALL : g->kind == KOF_EMU_OBS_EXEC ? KOF_INSPECT_EMU_EXEC :
-		  g->kind == KOF_EMU_OBS_MEMORY ? KOF_INSPECT_EMU_MEMORY : g->kind == KOF_EMU_OBS_IO ? KOF_INSPECT_EMU_IO :
-		  g->kind == KOF_EMU_OBS_IMAGE ? KOF_INSPECT_EMU_IMAGE : g->kind == KOF_EMU_OBS_EXCEPTION ?
-		  KOF_INSPECT_EMU_EXCEPTION : KOF_INSPECT_EMU_SEGMENT;
+		  g->kind == KOF_EMU_OBS_IO ? KOF_INSPECT_EMU_IO : g->kind == KOF_EMU_OBS_EXCEPTION ? KOF_INSPECT_EMU_EXCEPTION :
+		  KOF_INSPECT_EMU_RUN;
 	put(&w->c[0], KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)g->first_seq);
 	if (g->repeat) {                /* the engine's record of a repeat (kof_on_emu): said, not printed again */
 		put(&w->c[1], KOF_INSPECT_F_MINOR, "-");
@@ -619,11 +625,9 @@ static void row_of(struct row *w, const struct kof_emu_obs_group *g, const uint8
 		row_call(w, g, caps);
 	else if (g->kind == KOF_EMU_OBS_EXEC)
 		row_exec(w, g);
-	else if (g->kind == KOF_EMU_OBS_MEMORY)
-		row_memory(w, g, caps);
 	else
 		row_other(w, g);
-	if (g->in_call && g->abi && g->kind != KOF_EMU_OBS_CALL && g->kind != KOF_EMU_OBS_MEMORY) {
+	if (g->in_call && g->abi && g->kind != KOF_EMU_OBS_CALL) {
 		put(d, 0, " via ");
 		put_call_name(d, g, caps != NULL);
 	}
@@ -631,6 +635,14 @@ static void row_of(struct row *w, const struct kof_emu_obs_group *g, const uint8
 		put(d, KOF_INSPECT_F_MINOR, " [stop=%s]", kgenome_emu_stop_name((enum kgenome_emu_stop)g->stop));
 	if (g->count > 1 || g->saturated)
 		put(d, KOF_INSPECT_F_MINOR, " (%u%s times)", g->count, g->saturated ? "+" : "");
+}
+
+static void row_free(struct row *w)
+{
+	unsigned col;
+
+	for (col = 0; col < 4; col++)
+		txt_free(&w->c[col]);
 }
 
 static void emit_row(struct rep *r, const struct row *w, const size_t width[3])
@@ -669,6 +681,7 @@ void kof_inspect_emu_event(const struct kof_emu_obs_group *event, kof_inspect_li
 		put(&w.c[3], 0, "Description");
 	}
 	emit_row(&r, &w, width);
+	row_free(&w);
 }
 
 /* The viewer has the whole profile and can fit columns to its panel. */
@@ -685,6 +698,35 @@ static void table(struct rep *r, const struct row *w, uint32_t n)
 }
 
 /* ---- where the bytes a use read came from ---- */
+
+/* The row a trace record belongs to, as the engine listed it: its own group, or the row of the call it happened inside; NULL when
+ * it is none (a store or a call of a function with no word: the program's mechanics, said by their address). */
+static const struct kof_emu_obs_group *row_at(const struct kof_emu_profile *p, const struct kof_emu_trace *t)
+{
+	uint32_t i;
+
+	if (t->group && t->group <= p->n_group)
+		return &p->group[t->group - 1u];
+	if (!t->call_id || t->kind == KOF_EMU_OBS_CALL)
+		return NULL;
+	for (i = (uint32_t)(t - p->trace); i < p->n_trace; i++)
+		if (p->trace[i].kind == KOF_EMU_OBS_CALL && p->trace[i].call_id == t->call_id && p->trace[i].phase == KOF_EMU_CALL_LEAVE)
+			return p->trace[i].group && p->trace[i].group <= p->n_group ? &p->group[p->trace[i].group - 1u] : NULL;
+	return NULL;
+}
+
+/* "#123" of the row a record belongs to, else "at <address>" of the instruction or call site that made it. */
+static void put_row_ref(struct txt *x, const struct kof_emu_profile *p, const struct kof_emu_trace *t)
+{
+	const struct kof_emu_obs_group *g = row_at(p, t);
+
+	if (g) {
+		put(x, KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)g->first_seq);
+		return;
+	}
+	put(x, 0, "the instruction at ");
+	put_addr(x, t->pc);
+}
 
 /* One use can cross several revisions. Stop at the display budget even for
  * fragmented ranges. Never look beyond the first missing observation. */
@@ -730,7 +772,7 @@ static void uses(struct rep *r, const struct kof_emu_profile *p)
 			if (lines == 1u)
 				say(r, KOF_INSPECT_EMU_RUN, "Where the bytes came from");
 			memset(&x, 0, sizeof x);
-			put(&x, KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)t->seq);
+			put_row_ref(&x, p, t);
 			if (t->kind == KOF_EMU_OBS_EXEC) {
 				put(&x, 0, " instruction byte at ");
 				put_addr(&x, va);
@@ -745,7 +787,7 @@ static void uses(struct rep *r, const struct kof_emu_profile *p)
 				put(&x, 0, "%s ", a->subkind == KOF_EMU_OBS_MEM_ALLOC ? "mapped, not written since, by" :
 				    a->subkind == KOF_EMU_OBS_MEM_DECOMP ? "decompressed by" :
 				    a->subkind == KOF_EMU_OBS_MEM_COPY ? "copied by" : "written by");
-				put(&x, KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)a->seq);
+				put_row_ref(&x, p, a);
 			}
 			emit(r, KOF_INSPECT_EMU_DETAIL, &x);
 			len -= n;
@@ -823,33 +865,25 @@ void kof_inspect_emu_report(const struct kof_result *res, const uint8_t *caps, k
 		caps = none;
 	for (k = 0; k < res->n_emu_profile && !r->stop; k++) {
 		const struct kof_emu_profile *p = &res->emu_profile[k];
-		uint64_t stack_groups = 0, stack_events = 0;
 		struct row *w;
 		uint32_t n = 0;
 
 		summary(r, p);
-		for (i = 0; i < p->n_group; i++)
-			if (kof_emu_obs_stack_write(&p->group[i])) {
-				stack_groups++;
-				stack_events += p->group[i].count;
-			}
-		if (stack_groups)
-			say(r, KOF_INSPECT_EMU_DETAIL, "Stack writes not listed: %llu in %llu places", (unsigned long long)stack_events,
-			    (unsigned long long)stack_groups);
 		if (!p->n_group)
 			continue;
-		/* KNOWN DEFECT EMU-REPORT-ROWS (2026-12-15, R) [sev L]: kof_inspect_emu_report allocates four text cells per group including hidden stack writes.
-		 * Trigger: a profile dominated by stack writes, or a callback that already stopped during summary. The table can be allocated for no output.
-		 * Fix: Honor r->stop immediately and size the table to n_group minus stack_groups. Preserve uses() when no rows are visible. */
+		/* KNOWN DEFECT EMU-REPORT-ROWS (2026-12-15, R) [sev L]: kof_inspect_emu_report allocates the table after a callback that already stopped.
+		 * Trigger: a line callback that sets stop during summary(). The table is allocated and filled for no output.
+		 * Fix: Honor r->stop immediately after summary(). Preserve uses() when no rows are visible. */
 		w = calloc(p->n_group, sizeof *w);
 		if (!w) {
 			say(r, KOF_INSPECT_EMU_WARN, "Events not shown: no memory for the table");
 			continue;
 		}
 		for (i = 0; i < p->n_group; i++)
-			if (!kof_emu_obs_stack_write(&p->group[i]))
-				row_of(&w[n++], &p->group[i], caps);
+			row_of(&w[n++], &p->group[i], caps);
 		table(r, w, n);
+		for (i = 0; i < n; i++)
+			row_free(&w[i]);
 		free(w);
 		uses(r, p);
 	}

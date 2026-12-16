@@ -31,6 +31,7 @@
 #include <stdio.h>
 
 #include "emu_lin_private.h"
+#include "emu_obs_private.h"  /* kgenome_emu_env_add */
 #include <genotype/image/elf_image.h>
 #include <genotype/image/elf_types.h>
 #include <kofdebug.h>
@@ -168,6 +169,8 @@ static int lin_map_stubs(struct kgenome_emu *e, struct kgenome_emu_lin *L)
 	L->main_ret = L->stubs + (uint64_t)L->n * KGENOME_EMU_LIN_STUB;
 	ok = kgenome_emu_map(e, L->stubs, c, size, (size + KGENOME_EMU_PAGE - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u),
 			     KGENOME_EMU_R | KGENOME_EMU_X);
+	if (ok)
+		kgenome_emu_env_add(e, L->stubs, size);         /* libc's part: the CALL record says a run through a stub */
 	free(c);
 	return ok;
 }

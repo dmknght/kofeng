@@ -398,7 +398,8 @@ static int examine(const char *path, int dump)
 static void usage(const char *argv0)
 {
 	fprintf(stderr,
-		"usage: %s [--dump] [--blocks|--hashes] [--scfind] [--emu] [--db <dir>] [--bases <dir>] [--log <file>] <file>...\n"
+		"usage: %s [--dump] [--blocks|--hashes] [--scfind] [--emu] [--db <dir>] [--bases <dir>] [--log <file>|--slog <file>]\n"
+		"       [--width <n>] <file>...\n"
 		"\n"
 		"  --dump     also write each region of each file into a directory\n"
 		"             beside it: <path>/_<name>_dump/<region enum name>\n"
@@ -419,9 +420,15 @@ static void usage(const char *argv0)
 		"  --emu      emulate and stream events (--debug includes stack writes)\n"
 		"             (the viewer's Unpack) and print what the run did: calls,\n"
 		"             code entered, memory, exceptions, images. Needs --db.\n"
-		"  --log <file>  write what would be printed into that file instead\n"
-		"             (made or emptied; uncoloured unless --color). Errors\n"
-		"             still go to stderr.\n"
+		"  --log <file>  also write everything printed into that file (made or\n"
+		"             emptied), whole and uncoloured: an emulator line is cut\n"
+		"             to --width on the screen, never in the file. Errors still\n"
+		"             go to stderr only.\n"
+		"  --slog <file> as --log, and the emulator's lines are not printed on\n"
+		"             the screen (the rest of the report is): they go to the\n"
+		"             file only.\n"
+		"  --width <n>  the screen columns an emulator line is cut to (default\n"
+		"             181; 0: whole).\n"
 		"  --scfind   where a shellcode loader keeps its payload, for an ELF\n"
 		"             object: a place and how it was found, not a verdict.\n"
 		"  --hashes   as --blocks, and also every distinct window hash of each\n"
@@ -444,7 +451,7 @@ int main(int argc, char **argv)
 {
 	const char *db = NULL, *bases = NULL, *log = NULL;
 	kof_engine *eng = NULL;
-	int dump = 0, verbose = 0, colour = -1;
+	int dump = 0, verbose = 0, colour = -1, slog = 0;
 	int i, files = 0, bad = 0;
 
 	/* Before argv is read: on Windows it has already lost anything outside
@@ -487,13 +494,27 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			bases = argv[i];
-		} else if (strcmp(argv[i], "--log") == 0) {
+		} else if (strcmp(argv[i], "--log") == 0 || strcmp(argv[i], "--slog") == 0) {
+			if (log) {
+				fprintf(stderr, "%s: one of --log and --slog, once\n", argv[0]);
+				return 2;
+			}
+			slog = argv[i][2] == 's';
 			if (++i >= argc) {
-				fprintf(stderr, "%s: --log needs a file\n",
-					argv[0]);
+				fprintf(stderr, "%s: %s needs a file\n",
+					argv[0], argv[i - 1]);
 				return 2;
 			}
 			log = argv[i];
+		} else if (strcmp(argv[i], "--width") == 0) {
+			char *end = NULL;
+			unsigned long w;
+
+			if (++i >= argc || !*argv[i] || (w = strtoul(argv[i], &end, 10), *end) || w > 1000000ul) {
+				fprintf(stderr, "%s: --width needs a number of columns\n", argv[0]);
+				return 2;
+			}
+			kex_g_width = (unsigned)w;
 		} else if (strcmp(argv[i], "--help") == 0 ||
 			   strcmp(argv[i], "-h") == 0) {
 			usage(argv[0]);
@@ -514,15 +535,14 @@ int main(int argc, char **argv)
 	 * takes behaviour from the environment (see trace_on in
 	 * libkoforbit/grille/wwalk.c), and the variable said nothing the tty
 	 * test and --no-colour did not already say between them. */
-	/* --log: stdout IS the file from here on, so every printer is unchanged and the tty test below answers "not a
-	 * terminal" (no colour) without a case of its own. */
-	if (log && !freopen(log, "w", stdout)) {
-		fprintf(stderr, "%s: cannot write %s\n", argv[0], log);
-		return 2;
-	}
 	if (colour < 0)
 		colour = kex_stdout_is_tty();
 	kex_colour_enable(colour);
+	/* --log, --slog: the screen and the file from here on (kofexaminer_log.c); the colour is the screen's, the file has none. */
+	if (log && !kex_log_open(log, slog)) {
+		fprintf(stderr, "%s: cannot write %s\n", argv[0], log);
+		return 2;
+	}
 
 	if (kex_g_emu && !db) {
 		fprintf(stderr, "%s: --emu needs --db (the run is the engine's)\n", argv[0]);
@@ -544,7 +564,8 @@ int main(int argc, char **argv)
 	for (i = 1; i < argc; i++) {
 		int r;
 
-		if (strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--bases") == 0 || strcmp(argv[i], "--log") == 0) {
+		if (strcmp(argv[i], "--db") == 0 || strcmp(argv[i], "--bases") == 0 || strcmp(argv[i], "--log") == 0 ||
+		    strcmp(argv[i], "--slog") == 0 || strcmp(argv[i], "--width") == 0) {
 			i++;               /* its value, already taken */
 			continue;
 		}

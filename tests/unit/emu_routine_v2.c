@@ -393,7 +393,7 @@ static void cr_raw(kof_engine *eng)
 	w = grp_find(&g, KOF_EMU_OBS_CALL, "write");
 	x = grp_find(&g, KOF_EMU_OBS_CALL, "exit");
 	printf("  CR raw root: profiles=%u write=%d exit=%d kids=%d\n", g.n_prof, w, x, g.n);
-	CK(g.n_prof == 1 && w >= 0 && x >= 0 && g.prof.stop == 1u);    /* KGENOME_EMU_STOP_EXIT */
+	CK(g.n_prof == 1 && w >= 0 && x < 0 && g.prof.stop == 1u);     /* KGENOME_EMU_STOP_EXIT; exit has no word: no row (oc_emu_row) */
 	got_free(&g);
 
 	opt_dumps = 1;
@@ -991,31 +991,39 @@ static void co_profile(kof_engine *eng)
 	CK(w >= 0 && g.grp[w].first_seq < g.grp[w].last_seq && g.grp[w].first_insn < g.grp[w].last_insn);
 	CK(u >= 0 && g.grp[u].model == KOF_EMU_UNMODELLED && g.grp[u].n_failed == 1 && g.grp[u].count == 1);
 	CK(m >= 0 && g.grp[m].arg[0] == MAPA && g.grp[m].n_success == 1);
-	CK(x >= 0 && g.grp[x].stopped && g.grp[x].stop == 1u && g.grp[x].n_noret == 1);
-	CK(io >= 0 && g.grp[io].subkind == KOF_EMU_OBS_IO_EXPORT && g.grp[io].len == 4 && g.grp[io].from_written);
+	/* ONE ROW PER EVENT (owner, 2026-12-16): exit has no word, so the run's end says it; the buffer write(3) handed out happened
+	 * inside that call, so it is the call's (its data) and the trace's, not a row (oc_emu_row) */
+	CK(x < 0 && io < 0);
+	CK(m >= 0 && g.grp[m].prot != 0);                          /* the mapping mmap made, carried by its row */
 	CK(lay >= 0 && g.grp[lay].subkind == KOF_EMU_OBS_EXEC_LAYER && g.grp[lay].from_label == 1 && g.grp[lay].to_label == 1);
 	/* every record counted once: ENTER and LEAVE of each call, each execution and export event, the end */
 	{
 		uint64_t other = 0;
 		uint32_t i;
 
-		for (i = 0; i < g.prof.n_group && i < GOT_GROUPS; i++)
-			if (g.grp[i].kind != KOF_EMU_OBS_CALL)
-				other += g.grp[i].count;
+		for (i = 0; i < g.prof.n_trace; i++)       /* the trace holds every record but the end */
+			if (g.trace[i].kind != KOF_EMU_OBS_CALL)
+				other++;
 		CK(g.prof.n_group <= GOT_GROUPS && g.prof.events_seen == 2u * g.prof.calls_started + other + 1u);
+		for (i = 0; i < g.prof.n_group && i < GOT_GROUPS; i++)     /* a row is an event: no record of the program's mechanics */
+			CK(g.grp[i].kind != KOF_EMU_OBS_MEMORY && g.grp[i].kind != KOF_EMU_OBS_SEGMENT && g.grp[i].kind != KOF_EMU_OBS_IMAGE &&
+			   (g.grp[i].kind != KOF_EMU_OBS_EXEC || g.grp[i].cap != 0));
 	}
 	CK(g.prof.source[KOF_EMU_OBS_CALL] == KOF_EMU_SRC_ON && g.prof.source[KOF_EMU_OBS_EXEC] == KOF_EMU_SRC_ON &&
 	   g.prof.source[KOF_EMU_OBS_RUN_END] == KOF_EMU_SRC_ON && g.prof.source[KOF_EMU_OBS_MEMORY] == KOF_EMU_SRC_ON &&
 	   g.prof.source[KOF_EMU_OBS_EXCEPTION] == KOF_EMU_SRC_ON);
 	{
-		int alloc = -1;
-		const int first = grp_find(&g, KOF_EMU_OBS_EXEC, NULL);
+		int alloc = -1, first = -1;
 
-		CK(first >= 0 && g.grp[first].subkind == KOF_EMU_OBS_EXEC_ENTER && g.grp[first].pc == BASE + CODE);
-		for (uint32_t i = 0; i < g.prof.n_group && i < GOT_GROUPS; i++)
-			if (g.grp[i].kind == KOF_EMU_OBS_MEMORY && g.grp[i].subkind == KOF_EMU_OBS_MEM_ALLOC)
+		/* entering the image and the mapping are the trace's: the first execution, the allocation inside mmap */
+		for (uint32_t i = 0; i < g.prof.n_trace; i++) {
+			if (first < 0 && g.trace[i].kind == KOF_EMU_OBS_EXEC)
+				first = (int)i;
+			if (g.trace[i].kind == KOF_EMU_OBS_MEMORY && g.trace[i].subkind == KOF_EMU_OBS_MEM_ALLOC)
 				alloc = (int)i;
-		CK(alloc >= 0 && g.grp[alloc].subkind == KOF_EMU_OBS_MEM_ALLOC && g.grp[alloc].va == MAPA);
+		}
+		CK(first >= 0 && g.trace[first].subkind == KOF_EMU_OBS_EXEC_ENTER && g.trace[first].pc == BASE + CODE && !g.trace[first].group);
+		CK(alloc >= 0 && g.trace[alloc].va == MAPA && !g.trace[alloc].group);
 	}
 	CK(g.prof.bytes > 0);
 	CK(g.prof.trace && g.prof.n_trace + 1u == g.prof.events_seen && !g.prof.first_missing_seq);
@@ -1061,7 +1069,7 @@ static void co_profile(kof_engine *eng)
 	CK(g.n_prof == 1 && g.prof.n_group == KOF_EMU_PROF_GROUPS && g.prof.overflow);
 	CK(g.prof.n_trace == KOF_EMU_TRACE_MAX && g.prof.first_missing_seq == KOF_EMU_TRACE_MAX + 1u);
 	CK(g.prof.calls_completed == 2001 && g.prof.calls_incomplete == 0 && g.prof.unmodelled == 2000);
-	CK(g.prof.dropped[KOF_EMU_OBS_CALL] == 2001u - (KOF_EMU_PROF_GROUPS - 1u)); /* initial EXEC takes one slot */
+	CK(g.prof.dropped[KOF_EMU_OBS_CALL] == 2000u - KOF_EMU_PROF_GROUPS);  /* the 2000 unmodelled calls are rows; exit has no word */
 	CK(g.prof.source[KOF_EMU_OBS_CALL] == KOF_EMU_SRC_LOST && g.prof.ended && g.prof.stop == 1u);
 	got_free(&g);
 }
@@ -1132,6 +1140,45 @@ static void cu_unmap(kof_engine *eng)
 	scan(eng, f, sizeof f, &g);
 	printf("  CU unmap: kids=%d extras=%d\n", g.n, g.n ? extra(&g.k[0], 0, NULL, NULL, NULL) : -1);
 	CK(g.n == 1 && extra(&g.k[0], 0, NULL, NULL, NULL) == 0);
+	got_free(&g);
+}
+
+/* ---- C4: ONE ROW PER EVENT, THE ROW CARRIES ITS OWN (owner, 2026-12-16; oc_emu_row, group_update) ----
+ * read(fd, stack, 4) on /dev/urandom writes the buffer inside the call: that write is the trace's, and it is NOT the read's
+ * memory (read's word is file-read/mem-read, not a memory word): the row says no permission and no place. Before the rule, a
+ * fopen row printed the permission of the FILE struct its model allocated (00ae07c9: "fopen(...) = 0x30006000 RW-"). */
+static void c4_rows(kof_engine *eng)
+{
+	static uint8_t f[0x400];
+	struct asm_ a = { f, CODE };
+	struct got g;
+	uint32_t i, at;
+	int r, wrote = 0;
+
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	B(&a, 3, 0x48, 0x8d, 0x3d); at = a.p; I32(&a, 0);             /* lea rdi, [path] (patched below) */
+	B(&a, 2, 0x31, 0xf6);                                          /* xor esi, esi */
+	B(&a, 1, 0xb8); I32(&a, 2);                                    /* open(path, 0) */
+	B(&a, 2, 0x0f, 0x05);
+	B(&a, 2, 0x89, 0xc7);                                          /* mov edi, eax */
+	B(&a, 5, 0x48, 0x8d, 0x74, 0x24, 0xc0);                        /* lea rsi, [rsp-64] */
+	B(&a, 1, 0xba); I32(&a, 4);                                    /* mov edx, 4 */
+	B(&a, 2, 0x31, 0xc0);                                          /* read(fd, rsp-64, 4) */
+	B(&a, 2, 0x0f, 0x05);
+	exit_(&a);
+	put32(f + at, 0x300u - (at + 4u));
+	memcpy(f + 0x300, "/dev/urandom", 13);
+	scan(eng, f, sizeof f, &g);
+	r = grp_find(&g, KOF_EMU_OBS_CALL, "read");
+	for (i = 0; i < g.prof.n_trace; i++)
+		if (g.trace[i].kind == KOF_EMU_OBS_MEMORY && g.trace[i].subkind == KOF_EMU_OBS_MEM_WRITE && g.trace[i].call_id &&
+		    g.trace[i].span == 4)
+			wrote = 1;
+	printf("  C4 rows: read=%d wrote-in-call=%d prot=%u place=%#x\n", r, wrote, r >= 0 ? g.grp[r].prot : 0u,
+	       r >= 0 ? g.grp[r].place : 0u);
+	CK(r >= 0 && g.grp[r].ret_first == 4 && wrote);                /* the read wrote, inside the call (the test is not vacuous) */
+	CK(r >= 0 && g.grp[r].prot == 0 && g.grp[r].place == 0);      /* and its row does not carry that memory */
 	got_free(&g);
 }
 
@@ -1402,6 +1449,7 @@ int main(int argc, char **argv)
 	c3_none(eng);
 	c21_move(eng);
 	cu_unmap(eng);
+	c4_rows(eng);
 	cb_bss(eng);
 	cb2_bss_alloc(eng);
 	cp_pie(eng);

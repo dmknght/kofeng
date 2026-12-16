@@ -13,7 +13,7 @@
 struct kgenome_emu_obs_run {
 	struct kgenome_emu_observer o;          /* off when o.fn is NULL */
 	uint64_t seq;
-	uint64_t wr_va, wr_len, wr_pc, wr_src;
+	uint64_t wr_va, wr_len, wr_pc;
 	uint32_t wr_prot, wr_flags;             /* snapshot at the store, before a later protect or unmap */
 	uint32_t wr_left;                       /* optional store reports remaining, including the cut marker */
 	uint32_t call;                          /* the last call_id given */
@@ -33,6 +33,18 @@ struct kgenome_emu_obs_run {
 	 * record of the instruction after it (via_insn == insn): no second decode, no read of memory that may have moved. */
 	struct kgenome_x86_insn via;
 	uint64_t via_insn;
+	/* THE BYTES THE ACTIVE CALL PRINTED, BUILT OR WROTE (the LEAVE's data_*): emptied at each ENTER, filled by the model
+	 * (kgenome_emu_obs_said) or, for a write-type call, from the guest's buffer at LEAVE. Grown on demand up to
+	 * KGENOME_EMU_OBS_DATA_MAX; said_total counts past it. Freed with the machine. */
+	uint8_t *said;
+	uint64_t said_cap, said_n, said_total;
+	uint32_t said_kind;
 };
+
+struct kgenome_emu;
+/* A model's output for the call being answered (kind KGENOME_EMU_OBS_D_*): appended to the LEAVE's data. Nothing when no
+ * observer is on or no call is open. */
+void kgenome_emu_obs_said(struct kgenome_emu *e, uint32_t kind, const void *p, uint64_t n);
+void kgenome_emu_obs_said_free(struct kgenome_emu *e);
 
 #endif /* KGENOME_EMU_OBS_STATE_H */

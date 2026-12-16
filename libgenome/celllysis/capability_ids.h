@@ -821,6 +821,16 @@ enum kgenome_nucleo_cap {
 	KGENOME_NUCLEO_ACTION_WRITE = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_MEM,
 					 KGENOME_CA_MEM_ACTION_WRITE),
 	/*
+	 * WHAT A CALL DOES TO MEMORY IT WAS HANDED: copy into it (memcpy, memmove, strcpy, RtlMoveMemory), fill it (memset, bzero),
+	 * give it back (free, munmap, VirtualFree, HeapFree). Owner, 2026-12-16: the word of a call is what the CALLED function does;
+	 * these had no word, so an emulated run printed them as "call" and VirtualFree as mem-alloc. A release used to be spelled as
+	 * its resource's word with a rel shape (VirtualFree = mem-alloc, HeapFree = mem-alloc-heap); for memory it is mem-free now,
+	 * with the same rel shape. Not a finding on their own: a node no diagnose names and no link reaches is dropped (diag_hit.c).
+	 */
+	KGENOME_NUCLEO_MEM_COPY = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_MEM, KGENOME_CA_MEM_COPY),
+	KGENOME_NUCLEO_MEM_SET = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_MEM, KGENOME_CA_MEM_SET),
+	KGENOME_NUCLEO_MEM_FREE = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_MEM, KGENOME_CA_MEM_FREE),
+	/*
 	 * AN OPEN REGISTRY KEY, AND IT IS NOT A FINDING.
 	 *
 	 * The row above KGENOME_NUCLEO_REG_SET says the vocabulary takes registry

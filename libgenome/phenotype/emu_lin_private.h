@@ -66,8 +66,20 @@ uint32_t    kgenome_emu_lin_rule_of(const struct kgenome_emu *e, const char *nm)
 int         kgenome_emu_lin_modelled(const struct kgenome_emu *e, unsigned id);
 /* The printf family's expansion (emu_lin_libc_fmt.c): the format is the call's argument `fmt_arg`, its values the arguments
  * after it or (va_arg) the va_list that is the argument after it; the text goes to `out` (0: counted only), at most `cap`
- * bytes with the NUL. Answers the length of the whole text, as snprintf does. */
-struct kgenome_emu_lin_fmt_req { uint64_t out, cap; unsigned fmt_arg; uint8_t va_arg; };
+ * bytes with the NUL, and, when `keep` is a KGENOME_EMU_OBS_D_* kind, whole to the observer's record of the call. Answers the
+ * length of the whole text, as snprintf does. */
+struct kgenome_emu_lin_fmt_req { uint64_t out, cap; unsigned fmt_arg; uint8_t va_arg; uint8_t keep; };
+/* The output calls (emu_lin_libc_fmt.c): what they print goes nowhere and is handed to the observer whole (KGENOME_EMU_OBS_D_PRINTED);
+ * the answer is libc's. STR puts (newline 1) and fputs; BYTES fwrite (size * nmemb, answers nmemb); CHAR fputc and putchar;
+ * PERROR perror ("s: " errno's text, a newline); FORMAT the printf family (fmt_arg the format, va_arg a va_list after it). */
+enum kgenome_emu_lin_out_kind {
+	KGENOME_EMU_LIN_OUT_STR = 1, KGENOME_EMU_LIN_OUT_BYTES, KGENOME_EMU_LIN_OUT_CHAR, KGENOME_EMU_LIN_OUT_PERROR,
+	KGENOME_EMU_LIN_OUT_FORMAT
+};
+struct kgenome_emu_lin_out_req { uint8_t kind, newline, fmt_arg, va_arg; };
+uint64_t    kgenome_emu_lin_out(struct kgenome_emu *e, const struct kgenome_emu_lin_out_req *q);
+/* What strerror answers for every errno here, and what %m and perror print: one spelling (emu_lin_libc_model.c, _fmt.c). */
+#define KGENOME_EMU_LIN_STRERROR "Unknown error"
 uint64_t    kgenome_emu_lin_format(struct kgenome_emu *e, const struct kgenome_emu_lin_fmt_req *q);
 /* The process's surroundings (emu_lin_libc_env.c): struct tm of the UTC time `t` written at `out` (its tm_zone `zone`), and
  * the one user's struct passwd at `pwd`, its strings in `buf` of `len` bytes. tm: 1 written; passwd: 0 or the errno. */

@@ -526,7 +526,6 @@ struct kgenome_emu {
 	/* The x86 entry's vector and FPU state - see struct kgenome_emu_x86. */
 	struct kgenome_emu_x86 x86;
 
-
 	/* The thread pointer, as arch_prctl set it - or, for a Windows guest,
 	 * as emu_unpack_pe_teb.c's thread block builder set it. */
 	uint64_t fs_base, gs_base;
@@ -626,6 +625,7 @@ struct kgenome_emu {
 	uint32_t win_sock_next, n_sock_seen;    /* the scripted peer's sockets: the next handle, the handles read from once */
 	struct kgenome_emu_win_dns *dns;        /* the names the resolver answered (emu_win_net.c), NULL until the first */
 	struct kgenome_emu_lin *lin;            /* a dynamic ELF's import stubs (emu_lin_libc.c), NULL when none were made */
+	uint64_t env_lo[4], env_hi[4]; uint32_t n_env;  /* a Linux run's loader code (libc stubs, init thunk): kgenome_emu_env_add */
 	uint64_t sock_seen[16];
 	uint64_t mod_reads[KGENOME_EMU_WIN_MOD_COUNT];
 	uint8_t  count_mod_reads;
