@@ -171,6 +171,30 @@ int oc_diag_when_met(const struct kof_obj_ctx *ctx,
 	return 1;
 }
 
+/*
+ * A DIAGNOSE THIS OBJECT CAN NEVER BE ASKED, known before anything is computed for it: nothing reads it (oc_diag_used), or one
+ * of its conditions on what the object IS - its format, the set of formats, the set of architectures - does not hold. Those
+ * facts are the parse's and do not move while the object is in hand, and oc_diag_when_met asks the same oc_diag_fact_holds
+ * of them, so 1 here is a 0 there at any stage; every other condition (an anomaly, a count, the imports) is not asked and
+ * never rules out. 0 is "may be asked", not "will be": the similarity feed counts such a diagnose among the readers of the
+ * object (scan_feed.c feed_demand), so a reader this cannot rule out is never dropped (SCAN-DB-INACTIVE-ALL).
+ */
+int oc_diag_ruled_out(const struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kof_diag *d)
+{
+	uint8_t i;
+
+	if (!oc_diag_used(sc, d))
+		return 1;
+	for (i = 0; i < d->n_when; i++) {
+		uint16_t f = d->when[i].fact, base = kof_diag_fact_base(f);
+
+		if ((base == KOF_FACT_FORMAT || base == KOF_FACT_FORMAT_SET || base == KOF_FACT_ARCH_SET) &&
+		    !oc_diag_fact_holds(ctx, f, d->when[i].val))
+			return 1;
+	}
+	return 0;
+}
+
 
 /*
  * TODO(owner): UNKNOWN counted as pass or as fail. Default implemented: UNKNOWN does not block - the gate is a necessary

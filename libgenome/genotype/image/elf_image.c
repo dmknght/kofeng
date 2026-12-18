@@ -817,6 +817,11 @@ int kgenome_elf_image_parse(kof_buf file, struct kgenome_elf_info *info,
 	 * absent from the file, and mapped into a region that is not executable.
 	 * Collapsing them would discard the strongest signals available here.
 	 */
+	/* KNOWN DEFECT ELF-ANOM-ENTRY-OUTSIDE-SECTIONS (2026-12-16, M) [sev M]: no bit says the entry lies outside every executable SECTION, nor that a PT_LOAD
+	 * is covered by no section (bytes appended past the section layout); the anomaly list of a crypted ELF is empty. Trigger: varlab K1-K7 (entry 0x6008a0 in
+	 * an added 0x230 B PT_LOAD, no section) - anom "-" on all; AUTO then gates on entropy only (K6 7.2 < 7.5, never emulated). Reproducer: readelf -lS
+	 * /mnt/games/normtest/varlab/corpus/eragon.static.strip.K7. Fix: two bits, set only when the section table is present and unflagged; measure them on a
+	 * clean corpus first (as ENTRY_ZERO was: 42%). An RWE segment alone is not a sure sign (owner); Inference: -N/omagic links one: keep it out. */
 	if (info->entry_addr != 0 && info->load_count != 0) {
 		int found = 0;
 		for (i = 0; i < info->seg_count; i++) {

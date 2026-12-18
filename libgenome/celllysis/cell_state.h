@@ -8,6 +8,8 @@
 #include <stdint.h>
 
 struct kgenome_cell_insn;
+struct kgenome_cell_operand;
+struct kgenome_cell_mem;
 
 #define KGENOME_CELL_STACK 16u
 
@@ -51,6 +53,28 @@ struct kgenome_cell_state {
 	 * no cursor works on, which pushes the return address as it always did.
 	 */
 	uint8_t  call_plain;
+	/*
+	 * A VALUE READ FROM MEMORY, OPT-IN (2026-12-17, the walk's evidence reader, diag_walk_pack.c: the fd link of E5/E6). NULL `mem`, which is what a
+	 * reset state holds and what every reader but that one keeps, reads nothing: `ld` stays 0 and the map is the constant map above, bit for bit.
+	 * Set, a load into a register whose address the map knows (mov, movzx, movsx, and the source of add/sub/and/or/xor) gives the register the
+	 * WORD THE FILE HOLDS there (`mem->read`; unknown when no byte of the file is there, .bss), and its PROVENANCE: bit i of `ld` says reg[i] came
+	 * from a word read at ld_src[i] (the value itself known only when `known` says so too). What the map computes from such a register (mov, add,
+	 * sub, and, or, xor, inc, dec, not, neg, xchg, cdq, mul by zero, and `lea`, computed: an address, not a load) keeps the provenance; any other
+	 * write drops it, and so does the stack: a register that carries one is pushed as unknown. The bytes
+	 * are the file's, not the memory's at that moment (a relocation, a write before it): an evidence reader's approximation, never a constant
+	 * for a reader that wants one, which is why it is opt-in. x86 operand addressing (kgenome_cell_state_addr).
+	 */
+	const struct kgenome_cell_mem *mem;
+	uint16_t ld;
+	uint64_t ld_src[16];
+};
+
+/* The memory a state set to read loads asks (kgenome_cell_state.mem). */
+struct kgenome_cell_mem {
+	/* The `size`-byte (1, 2, 4, 8) little-endian word the file holds at address `va` into *out: 1, or 0 when the whole word is not in the file. */
+	int  (*read)(void *user, uint64_t va, unsigned size, uint64_t *out);
+	void *user;
+	int   wide;     /* x86-64: an address is 64 bits; else it wraps at 32 */
 };
 
 void kgenome_cell_state_reset(struct kgenome_cell_state *k);
@@ -65,6 +89,15 @@ int  kgenome_cell_state_stack_top(const struct kgenome_cell_state *k, uint64_t *
  * same limit the sweep's origin map states for its callees.
  */
 uint16_t kgenome_cell_call_keeps(unsigned arch);
+/*
+ * THE ADDRESS A MEMORY OPERAND NAMES, from what the map holds (x86): rip-relative (needs in->at_va), absolute, or base (+ index * scale) + disp.
+ * fs:/gs: are thread data and name no address of the image. `wide` 0 wraps it at 32 bits. 0: not known; 1: known from constants; 2: known and a base
+ * or index register carries a value read from memory (opt-in, kgenome_cell_state.mem), whose read address is *src (the base's before the index's).
+ */
+int  kgenome_cell_state_addr(const struct kgenome_cell_state *k, const struct kgenome_cell_insn *in, const struct kgenome_cell_operand *o, int wide,
+			     uint64_t *out, uint64_t *src);
+/* 1 when register r carries a value read from memory (opt-in), with the address it was read at in *src; its value may be unknown. */
+int  kgenome_cell_state_loaded(const struct kgenome_cell_state *k, uint8_t r, uint64_t *src);
 /* Apply one decoded instruction to the map. */
 void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome_cell_insn *in);
 

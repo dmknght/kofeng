@@ -59,7 +59,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "exec", .cap = KGENOME_NUCLEO_EXEC_IMAGE },
 	{ .name = "file.delete", .cap = KGENOME_NUCLEO_FILE_DELETE },
 	{ .name = "file.rename", .cap = KGENOME_NUCLEO_FILE_RENAME },
-	{ .name = "file.copy", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "file.copy", .cap = KGENOME_NUCLEO_FILE_COPY },
 	{ .name = "file.attributes", .cap = KGENOME_NUCLEO_PERM_SET },
 	{ .name = "socket", .cap = KGENOME_NUCLEO_NET_CONNECT },
 	{ .name = "http.geturl", .cap = KGENOME_NUCLEO_HTTP_FETCH },

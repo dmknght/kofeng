@@ -272,11 +272,16 @@ struct kof_engine *kof_db_load_opt(const char *path, const struct kof_db_load_op
 			base += h->n_blk;
 			if (mp->kix) {
 				struct kof_kix_info ki;
+				const struct kof_kix_class *cls;
+				uint32_t n_cls = 0, c;
 
 				src[n_src].kix = mp->kix;
 				mp->kix = NULL;               /* the matcher owns it now */
 				src[n_src].n_blocks = h->n_blk;
 				kof_kix_info(src[n_src].kix, &ki);
+				cls = kof_kix_class(src[n_src].kix, &n_cls);
+				for (c = 0; cls && c < n_cls; c++)
+					e->mutation_pack_mask |= cls[c].mask;
 				if (ki.xf_bytes) {
 					src[n_src].xf.read = kix_xf_rd;
 					src[n_src].xf.ctx = src[n_src].kix;
@@ -290,6 +295,8 @@ struct kof_engine *kof_db_load_opt(const char *path, const struct kof_db_load_op
 				src[n_src].n_blocks = h->n_blk;
 				src[n_src].pool = (const void *)(m + h->sec[KOF_SEC_MUTATION_POOL].off);
 				src[n_src].n_pool = h->n_pool;
+				for (uint32_t j = 0; j < h->n_blk; j++)
+					e->mutation_pack_mask |= src[n_src].blocks[j].scan_mask;
 				fprintf(stderr, "dbloader: pack %u has similarity blocks and no index trailer; "
 					"the index is built in memory (repack to keep it in the pack)\n", i);
 			}

@@ -442,6 +442,9 @@ const char *kgenome_nucleo_cap_name(uint16_t cap)
 	case KGENOME_NUCLEO_PIPE_OPEN:    return "pipe-create";
 	case KGENOME_NUCLEO_FILE_DELETE:  return "file-delete";
 	case KGENOME_NUCLEO_FILE_RENAME:  return "file-rename";
+	case KGENOME_NUCLEO_FILE_COPY:    return "file-copy";
+	case KGENOME_NUCLEO_LIB_SEARCH_PATH: return "lib-search-path";
+	case KGENOME_NUCLEO_SELF_PATH:    return "self-path";
 	case KGENOME_NUCLEO_PERM_SET:     return "file-perm-set";
 	case KGENOME_NUCLEO_ANTI_DEBUG:   return "anti-debug";
 	case KGENOME_NUCLEO_JAIL:         return "namespace-change";

@@ -702,6 +702,18 @@ static void fault_fill(uint8_t *b)
 	memcpy(b + M_DATA, "hello", 6);
 }
 
+/* mempcpy(D + 0x100, "hello", 3): the answer is the end of the copy (audit_emucrash, MalwareLab not-packed/ln: write at 0) */
+static void mpc_fill(uint8_t *b)
+{
+	const uint32_t S = BASE + M_DATA;
+	uint8_t *c = b + O_MAIN;
+	unsigned at = 0;
+
+	at = m_imm(c, at, 0xbf, S + 0x100u); at = m_imm(c, at, 0xbe, S); at = m_imm(c, at, 0xba, 3); at = m_call(c, at, 1);
+	at = m_imm(c, at, 0xb8, 7); c[at++] = 0xc3;
+	memcpy(b + M_DATA, "hello", 6);
+}
+
 #define SEEN 32
 struct seen {
 	unsigned n_leave;
@@ -1085,6 +1097,23 @@ int main(void)
 			CK(st == KGENOME_EMU_STOP_FAULT && S.n_leave == 2u && !strcmp(S.name[1], names[k]) && S.stopped[1]);
 			if (st != KGENOME_EMU_STOP_FAULT)
 				printf("    %s into an unmapped page: stop %d, %u calls\n", names[k], (int)st, S.n_leave);
+		}
+	}
+
+	{
+		/* mempcpy, its glibc-internal name and its _chk form (by the _chk rule): each copies and answers dst + n */
+		static const char *const mp[3] = { "mempcpy", "__mempcpy", "__mempcpy_chk" };
+		unsigned k;
+
+		for (k = 0; k < 3u; k++) {
+			const char *imp[2] = { "__libc_start_main", mp[k] };
+
+			build_writer(imp, 2, mpc_fill);
+			st = run_img(&S, mimg, M_FILE);
+			printf("    %s: stop %d, %u calls, [1] %s ret %#llx\n", mp[k], (int)st, S.n_leave, S.n_leave > 1u ? S.name[1] : "-",
+			       S.n_leave > 1u ? (unsigned long long)S.ret[1] : 0ull);
+			CK(st == KGENOME_EMU_STOP_EXIT);
+			CK(S.n_leave >= 2u && S.ret[1] == BASE + M_DATA + 0x103u && !memcmp(S.data + 0x100, "hel", 3));
 		}
 	}
 

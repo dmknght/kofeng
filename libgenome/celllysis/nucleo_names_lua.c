@@ -87,7 +87,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "posix.chmod", .cap = KGENOME_NUCLEO_PERM_SET },
 	{ .name = "nixio.fs.chmod", .cap = KGENOME_NUCLEO_PERM_SET },
 	{ .name = "nixio.fs.writefile", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "nixio.fs.copy", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "nixio.fs.copy", .cap = KGENOME_NUCLEO_FILE_COPY },
 	{ .name = "lfs.touch", .cap = KGENOME_NUCLEO_TIMESTOMP },
 	/*
 	 * NETWORK: LuaSocket (socket.tcp and socket.udp make the socket, socket.connect and socket.bind do the rest in one call,

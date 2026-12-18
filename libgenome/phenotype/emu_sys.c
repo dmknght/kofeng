@@ -541,6 +541,10 @@ static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, ui
 	case EMU_SYS_EXIT_GROUP:
 		snprintf(e->detail, sizeof e->detail, "%s", nr == EMU_SYS_EXIT ? "exit" : "exit_group");
 		*stop_out = KGENOME_EMU_STOP_EXIT + 1; return 0;
+	/* KNOWN DEFECT EMU-EXECVEAT (2026-12-16, M) [sev M]: execveat (x86-64 322) has no row here or in the number map, so it is an unknown syscall
+	 * answered -ENOSYS, and the memfd_create + write + execveat drop is not ended as the handoff execve is. Trigger: a memfd loader (varlab K8).
+	 * Effect: unksys=322, the exec is answered as a failure, not ended as a handoff. Reproducer: /mnt/games/normtest/varlab/tools/vprobe /mnt/games/normtest/varlab/corpus/eragon.dyn.plain.K8 100000000.
+	 * Fix: map execveat (and i386 358) to this case; when its fd is a memfd the run created, its written bytes are the product. */
 	case EMU_SYS_EXECVE:
 		/* The stub is done and is handing control to what it produced.
 		 * Everything worth dumping has already been written. */
@@ -615,6 +619,10 @@ static uint64_t sys_proc_mem(struct kgenome_emu *e, uint64_t nr, uint64_t a0, ui
 	case EMU_SYS_MUNMAP:
 		kgenome_emu_mem_unmapped(e, a0, a1);    /* observed; a forced run's labels: the allocation is gone */
 		return 0;
+/* KNOWN DEFECT EMU-BRK-ZERO (2026-12-18, M) [sev M]: brk answers 0 for every request, so the break never exists.
+ * Trigger: any static ELF whose malloc calls brk. Effect: malloc falls back to mmap and makes an event row; 15 elf32 rows are a
+ * false mem-alloc-exec. Reproducer: gate_cmp.txt "fewer" rows (audit_emucrash/work/fix/logs). Fix: a per-machine break set by
+ * the loaders (in audit_emucrash/emufix.patch); it moves 74 gate rows, which the owner must accept. */
 	case EMU_SYS_BRK:
 	case EMU_SYS_FTRUNCATE:
 	case EMU_SYS_CLOSE:
@@ -873,6 +881,12 @@ static uint64_t sys_files(struct kgenome_emu *e, uint64_t nr, uint64_t a0, uint6
 {
 	*mine = 1;
 	switch (nr) {
+	/* KNOWN DEFECT EMU-OPEN-SELF (2026-12-16, M) [sev M]: every path not under /proc opens EMU_SELF_FD, which reads the object itself.
+	 * Trigger: a program reads a config or account file whole. Effect: 3ff6b428 (static-pie, 5 MB) read itself as /etc/passwd in
+	 * 4960 readv calls of 0x400, then ran on to "unsupported" at 63.7M insns; what it does with a real file is never seen.
+	 * Reproducer: kofexaminer --emu --db build/release/databases <3ff6b428...> (rows "open(\"/etc/passwd\") = 0x3", "repeated 4958").
+	 * Fix: a path the run did not name as itself (/proc/self/exe, argv[0]) opens an empty file (read answers 0), or a small
+	 * table of plausible contents for /etc/passwd, /etc/hosts, resolv.conf; /proc/self/exe and memfd keep EMU_SELF_FD. */
 	case EMU_SYS_OPEN:
 	case EMU_SYS_OPENAT: {
 		const uint64_t fd = kgenome_emu_sys_proc_open(e, nr == EMU_SYS_OPEN ? a0 : a1);
@@ -1460,6 +1474,10 @@ static uint64_t syscall_do(struct kgenome_emu *e, int *stop_out)
 					 * leaves the callee's cleanup a guess. */
 					*stop_out = 0;
 					e->unmodelled++;
+/* KNOWN DEFECT EMU-STUB-ARGC (2026-12-18, M) [sev M]: an i386 export-only name with an unknown count (255) pops a guess.
+ * Trigger: SetThreadLocale (1 argument, popped 0). Effect: the stack is 4 bytes off, the run returns into the stack (false
+ * exec-memory row). Reproducer: /mnt/games/normtest/audit_emucrash/work/samples/bz/08f5afca1ab3339d.pe32. Fix: counts from the i386 import libraries, refuse an unknown
+ * count at the trap (in audit_emucrash/emufix.patch); next stop there is `read at 0x1` after SetSearchPathMode/SetProcessDEPPolicy misses. */
 					if (e->bits == 32 && kgenome_emu_win_export_argc(wid - KGENOME_EMU_WIN_API_COUNT) ==
 								KGENOME_EMU_WIN_ARGC_UNKNOWN)
 						e->unmodelled_guess++;

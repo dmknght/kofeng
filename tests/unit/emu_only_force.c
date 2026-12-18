@@ -10,8 +10,8 @@
  *     L: xor [rdx+0x40],eax ; loop L                 32 stores into the image, through rdx
  *     mov eax,60 ; xor edi,edi ; syscall              exit
  *
- * Small and low-entropy, so the gate (emu_unpack_gate.c: DENSE_MIN 512 executable bytes at 7.5 bits per byte)
- * refuses it under AUTO. Before the fix ONLY ran 0 instructions (the generic module was filtered out and the run
+ * Small and low-entropy, so the entropy gate refused it under AUTO; since 2026-12-17 the walk gate opens it (E7, the
+ * loop), and the refused case is the same image whose entry jumps past the loop. Before the fix ONLY ran 0 instructions (the generic module was filtered out and the run
  * was not forced), and with the gate bypassed the run stopped after 7 instructions because FNSTENV reported FOP
  * in the dword @16, so the popped rdx was 0x05c?00000400078 and the first store was refused.
  * Why the old tests missed it: (b) no test scanned a small object under ONLY, and the x87 tests compared FOP
@@ -101,14 +101,29 @@ int main(int argc, char **argv)
 	}
 	a = run(eng, f, n, KOF_EMU_AUTO);
 	b = run(eng, f, n, KOF_EMU_ONLY);
-	/* AUTO stays gated: the object is small and plain, nothing vouches for a run. */
-	if (a != 0) {
-		printf("  FAIL AUTO ran %llu instruction(s) on an object the gate refuses\n", (unsigned long long)a);
+	/* REPLACED 2026-12-17 (walk gate, step 1): AUTO was gated here because the object is small and plain. The gate now reads
+	 * the code the entry reaches, and the loop that xors through rdx is a decoding loop (E7), so AUTO opens it too. */
+	if (a < 70) {
+		printf("  FAIL AUTO ran %llu instruction(s); the entry phase did not open the decoding loop\n", (unsigned long long)a);
 		failures++;
 	}
 	/* ONLY runs it, and the GetPC works: 5 setup + 32 x 2 loop + exit >= 70 instructions. */
 	if (b < 70) {
 		printf("  FAIL ONLY ran %llu instruction(s); the GetPC loop needs at least 70\n", (unsigned long long)b);
+		failures++;
+	}
+	/* What the replaced row covered, kept: an object the gate refuses (the same image, the entry jumps straight to the
+	 * exit, so the loop is unreachable and nothing fires) is not run under AUTO and is run under ONLY. */
+	f[0x78] = 0xeb;
+	f[0x79] = 0x0e;                         /* jmp +14: to mov eax,60 at 0x88 */
+	a = run(eng, f, n, KOF_EMU_AUTO);
+	b = run(eng, f, n, KOF_EMU_ONLY);
+	if (a != 0) {
+		printf("  FAIL AUTO ran %llu instruction(s) on an object the gate refuses\n", (unsigned long long)a);
+		failures++;
+	}
+	if (b < 4) {
+		printf("  FAIL ONLY ran %llu instruction(s) on the refused object; jmp and exit are 4\n", (unsigned long long)b);
 		failures++;
 	}
 	keng_close(eng);

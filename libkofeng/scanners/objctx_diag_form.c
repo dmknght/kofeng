@@ -1001,6 +1001,17 @@ void oc_diag_forms(struct kof_scanner *sc, struct kof_obj_ctx *ctx, int sim, str
 			continue;
 		if ((unsigned)(sc->diag.fdone[i >> 3] >> (i & 7u)) & 1u)
 			continue;
+		/*
+		 * KNOWN DEFECT SCAN-DB-RECHECK (2026-12-17, M) [sev M]
+		 * diag_gates already called oc_diag_when_met. form_applies repeats
+		 * the test here and again inside oc_diag_form_ask for each survivor.
+		 * Traced on /usr/bin/ls with 4096 renamed ELF DATA forms, 12288
+		 * checks per scan. Even 4096 rejected PHP forms cost 8192 checks.
+		 * Reuse immutable target results within the object. Keep the direct
+		 * ask path safe and re-evaluate predicates if their inputs change.
+		 * The full gate also checks other requirements and cannot stand in
+		 * for the target predicate alone.
+		 */
 		if (!form_applies(sc, ctx, d)) {
 			KOF_TRACE("[form] %u skipped at %s: used=%d shape=%d\n", (unsigned)i, sim == SX_MATCH_VALUES ? "values" : sim ? "similar" : "detect",
 				  oc_diag_used(sc, d), oc_diag_when_met(ctx, d));

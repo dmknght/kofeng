@@ -138,7 +138,8 @@ const uint8_t *kof_multimatch_hex_anchor(const uint8_t *prog, uint32_t *len);
 /*
  * Is the marker at `at` inside [base, base+span) of the object. For a hex marker `p->b` is the
  * anchor run and `at` is where the run sits. THE verification of a candidate, whichever table found
- * it.
+ * it. 1 yes, 0 no, -1 when a hex walk could not be made (its memory): the answer is unknown and the
+ * caller must not record the region as swept.
  */
 int kof_multimatch_pat_at(const struct kof_match_ctx *m,
 			  const struct kof_multimatch_pat *p,

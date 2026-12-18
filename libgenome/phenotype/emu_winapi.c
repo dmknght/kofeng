@@ -6,6 +6,7 @@
 
 #include "emu_win_private.h"
 #include "emu_obs_private.h"
+#include "emu_lin_private.h"    /* kgenome_emu_lin_format: the one printf expansion (wsprintf) */
 
 /*
  * the sockets of the scripted peer.
@@ -342,6 +343,9 @@ static uint64_t win_loader(struct kgenome_emu *e, unsigned id, int *mine)
 			return h;       /* zero is "not loaded", which is true */
 		}
 	}
+/* KNOWN DEFECT EMU-LOADLIBEX-STUB (2026-12-18, M) [sev M]: LoadLibraryExA/W are export-only and answer 0, unlike LoadLibraryA/W.
+ * Trigger: a UCRT PE64 (with EMU-FLS-STUB). Effect: the CRT takes its fail-fast path at insn 2683. Reproducer:
+ * /mnt/games/normtest/audit_emucrash/work/samples/bz/cba6ec0f*.pe64 (gate_cmp). Fix: route Ex to this case (in audit_emucrash/emufix.patch); exposes EMU-PEB-PARAMS. */
 	case KGENOME_EMU_WIN_LoadLibraryA:
 	case KGENOME_EMU_WIN_LoadLibraryW: {
 		uint64_t p = kgenome_emu_win_arg(e, 0);
@@ -714,6 +718,9 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 		return KGENOME_EMU_WIN_TID;
 	case KGENOME_EMU_WIN_GetCurrentThread:
 		return (uint64_t)-2;            /* the pseudo handle */
+/* KNOWN DEFECT EMU-FLS-STUB (2026-12-18, M) [sev M]: Fls{Alloc,GetValue,SetValue,Free} are export-only stubs answering 0.
+ * Trigger: a UCRT PE64. Effect: with EMU-LOADLIBEX-STUB the CRT fails fast. Reproducer: /mnt/games/normtest/audit_emucrash/work/samples/bz/cba6ec0f*.pe64.
+ * Fix: share the Tls model over its own table (win_fls) so an Fls index never aliases a Tls one (in audit_emucrash/emufix.patch). */
 	case KGENOME_EMU_WIN_TlsAlloc:
 		return e->win_tls_next < 64u ? e->win_tls_next++
 					     : (uint64_t)-1;
@@ -731,6 +738,12 @@ static uint64_t win_heap_time(struct kgenome_emu *e, unsigned id, int *mine)
 	}
 	case KGENOME_EMU_WIN_TlsFree:
 		return 1;
+	/* The environment block: this process has no variables (GetEnvironmentVariable finds none), so the block is
+	 * the empty one, two NULs of its character width, in memory of its own. NULL was "out of memory" to the CRT's
+	 * _setenvp: runtime error R6009, MessageBoxA, ExitProcess(255). */
+	case KGENOME_EMU_WIN_GetEnvironmentStringsA: case KGENOME_EMU_WIN_GetEnvironmentStringsW:
+		return e->bits == 32 ? kgenome_emu_win_alloc32(e, 4u, KGENOME_EMU_R | KGENOME_EMU_W)
+				     : kgenome_emu_win_alloc(e, 4u, KGENOME_EMU_R | KGENOME_EMU_W);
 	default:
 		*mine = 0;
 		return 0;
@@ -1023,6 +1036,10 @@ static uint64_t win_second(struct kgenome_emu *e, unsigned id, int *stop_out, in
 		/* Only cb, which is the field a caller checks. The rest was
 		 * zeroed by whoever allocated it and zero is what a process
 		 * started with no console or redirection has. */
+/* KNOWN DEFECT EMU-STARTUPINFO (2026-12-18, M) [sev M]: only cb is written; the rest of the caller's STARTUPINFO stays stack garbage.
+ * Trigger: a UCRT PE reads cbReserved2/lpReserved2 from a stack STARTUPINFOW. Effect: 38 runs end in the CRT's own fail-fast
+ * (TerminateProcess 0xc0000417), a false anti-debug row. Reproducer: /mnt/games/normtest/audit_emucrash/work/samples/bz/02a97b438854101f.pe32; red test in audit_emucrash/emufix.patch.
+ * Fix: zero the whole 68/104 bytes then write cb (in audit_emucrash/emufix.patch); it exposes EMU-GLOBALLOCK, EMU-TEB-TLS, EMU-RES-STUBS next. */
 		if (out)
 			kgenome_emu_mem_wr(e, out, &cb, 4u);
 		return 0;
@@ -1227,6 +1244,22 @@ static uint64_t win_crt(struct kgenome_emu *e, unsigned id, int *mine)
 {
 	*mine = 1;
 	switch (id) {
+	/* wsprintf(out, fmt, ...) and wvsprintf(out, fmt, va_list): the printf expansion the libc models use, with the
+	 * Windows convention (kgenome_emu_lin_fmt_req.win) and, for the W forms, UTF-16 text. The text stops at 1024
+	 * units, user32's limit for this family (the documentation says 1024 bytes; which unit user32 counts for the W
+	 * form is not verified here); the answer is the units stored, NUL not counted. As stubs answering 0 they wrote
+	 * nothing, and NSIS built the path it loads from whatever the buffer held. */
+	case KGENOME_EMU_WIN_wsprintfA: case KGENOME_EMU_WIN_wsprintfW:
+	case KGENOME_EMU_WIN_wvsprintfA: case KGENOME_EMU_WIN_wvsprintfW: {
+		const int wide = id == KGENOME_EMU_WIN_wsprintfW || id == KGENOME_EMU_WIN_wvsprintfW;
+		const struct kgenome_emu_lin_fmt_req q = {
+			kgenome_emu_win_arg(e, 0), 1024u, 1u,
+			(uint8_t)(id == KGENOME_EMU_WIN_wvsprintfA || id == KGENOME_EMU_WIN_wvsprintfW),
+			KGENOME_EMU_OBS_D_BUILT, 1, (uint8_t)wide };
+		const uint64_t n = kgenome_emu_lin_format(e, &q);
+
+		return n < 1024u ? n : 1023u;
+	}
 	case KGENOME_EMU_WIN_InitializeCriticalSectionAndSpinCount:
 		kgenome_emu_win_cs_init(e);
 		return 1;                       /* TRUE: the section is ready */
@@ -1348,15 +1381,23 @@ static uint64_t win_crt(struct kgenome_emu *e, unsigned id, int *mine)
 		return 0;                       /* STATUS_SUCCESS */
 	}
 	case KGENOME_EMU_WIN_NtAllocateVirtualMemory: {
+		/* (process, *BaseAddress, ZeroBits, *RegionSize, AllocationType, Protect): the VirtualAlloc model with the
+		 * address asked for and the protection asked for (a loader that allocates PAGE_EXECUTE_READWRITE here and
+		 * jumps into it faulted `exec` while every block was read+write), and both pointers written back as
+		 * the kernel does: the base and the size rounded to pages. */
 		uint64_t pbase = kgenome_emu_win_arg(e, 1), psz = kgenome_emu_win_arg(e, 3);
-		uint64_t sz = 0, at;
+		unsigned w = e->bits == 32 ? 4u : 8u;
+		uint64_t sz = 0, want = 0, at;
 
-		kgenome_emu_mem_rd(e, psz, &sz, e->bits == 32 ? 4u : 8u);
-		at = e->bits == 32 ? kgenome_emu_win_alloc32(e, sz, KGENOME_EMU_R | KGENOME_EMU_W)
-				   : kgenome_emu_win_alloc(e, sz, KGENOME_EMU_R | KGENOME_EMU_W);
+		if (!kgenome_emu_mem_rd(e, psz, &sz, w) || !kgenome_emu_mem_rd(e, pbase, &want, w))
+			return 0xc0000005ull;   /* ACCESS_VIOLATION */
+		at = kgenome_emu_win_valloc(e, want, sz, kgenome_emu_win_arg(e, 4), kgenome_emu_win_arg(e, 5));
 		if (!at)
 			return 0xc0000017ull;   /* NO_MEMORY */
-		kgenome_emu_mem_wr(e, pbase, &at, e->bits == 32 ? 4u : 8u);
+		sz = (sz + (at & (KGENOME_EMU_PAGE - 1u)) + KGENOME_EMU_PAGE - 1u) & ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
+		at &= ~(uint64_t)(KGENOME_EMU_PAGE - 1u);
+		kgenome_emu_mem_wr(e, pbase, &at, w);
+		kgenome_emu_mem_wr(e, psz, &sz, w);
 		return 0;
 	}
 	case KGENOME_EMU_WIN_RtlGetVersion: {

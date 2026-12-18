@@ -69,7 +69,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "FileRead", .cap = KGENOME_NUCLEO_FILE_OPEN },
 	{ .name = "FileOpen", .cap = KGENOME_NUCLEO_FILE_OPEN },
 	{ .name = "FileWrite", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "FileCopy", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "FileCopy", .cap = KGENOME_NUCLEO_FILE_COPY },
 	{ .name = "FileUpload", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "FileDelete", .cap = KGENOME_NUCLEO_FILE_DELETE },
 	{ .name = "FileMove", .cap = KGENOME_NUCLEO_FILE_RENAME },

@@ -193,6 +193,11 @@ struct kof_scan_cut {
 	uint32_t                       n_fixed;
 	/* the caller's ledger for the CFG signature of a function unit (cfgsign.h); enabled 2026-12-09 (owner) */
 	const struct kof_cfgsign_host *cfg;
+	/* THE REGIONS SOME READER OF THIS OBJECT ASKS FOR, when `has_demand`: the scanner's answer (sx_feed_cut), the pack blocks and
+	 * the forms the object does not rule out. A region is fed, and the functions are asked for, only when a block asks it AND
+	 * this demand holds it. A tool's rescore leaves it unset: every block the set holds asks. */
+	uint32_t                       demand;
+	uint8_t                        has_demand;
 };
 void kof_scan_mutation_units(const struct kof_obj_ctx *ctx, kof_buf b, uint32_t present,
 			   const struct kof_scan_cut *cut, struct kof_ext_buf *eb,

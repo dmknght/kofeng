@@ -153,6 +153,7 @@ struct kof_scan_obj_diag {
 	 * while a diagnose scan that may build it runs: `walk_in_scan`). */
 	struct kgenome_ledger walk_led;
 	uint8_t walk_in_scan;
+	uint8_t walk_reg;       /* the readers of the walk's decode are registered on it (oc_walk): the holder may be made before them, by the gate (oc_walk_holder) */
 	/*
 	 * WHAT THE CODE DOES WITH EACH DATA ADDRESS, made once, by an observer of
 	 * the walk's one decode (E2, scan_routine_elf.c): registered when the walk

@@ -286,10 +286,13 @@ KGENOME_EMU_INLINE int x86_exec(struct kgenome_emu *e, const struct kgenome_emu_
 	 * writebacks move no architectural state; ENDBR is a landing pad;
 	 * SERIALIZE orders instructions on a machine that has no pipeline;
 	 * FWAIT waits for an x87 exception that is never pending here.
+	 * RDSSPD/RDSSPQ (KGENOME_X86_I_RSSSP, f3 0f 1e c8+r) is a NOP on a CPU
+	 * with CET off, which is what glibc 2.28+ start-up and longjmp expect:
+	 * the destination register keeps its value.
 	 */
 	case KGENOME_X86_I_NOP:
 	case KGENOME_X86_I_LFENCE: case KGENOME_X86_I_SFENCE: case KGENOME_X86_I_MFENCE:
-	case KGENOME_X86_I_PAUSE:  case KGENOME_X86_I_ENDBR:
+	case KGENOME_X86_I_PAUSE:  case KGENOME_X86_I_ENDBR:  case KGENOME_X86_I_RSSSP:
 	case KGENOME_X86_I_PREFETCHT0: case KGENOME_X86_I_PREFETCHT1:
 	case KGENOME_X86_I_PREFETCHT2: case KGENOME_X86_I_PREFETCHNTA:
 	case KGENOME_X86_I_PREFETCHW:

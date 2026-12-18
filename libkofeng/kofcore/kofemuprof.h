@@ -208,6 +208,11 @@ struct kof_emu_obs_group {
 	 * memory word (mem-alloc, mem-copy, ...) mapped, protected or copied into - where it is (M_IN_ALLOC, M_IN_IMAGE, M_STACK) and
 	 * what it held (M_IMAGE_HEAD, M_WRITTEN_BEFORE, M_FILE, M_HOST) - with its permission in `prot`; 0 when none. */
 	uint32_t place;
+	/* APPENDED (owner, 2026-12-16: the "#" of a row counted the emulator's events, which are not rows since one row per event).
+	 * kof_on_emu: the number of this record in the run's stream, 1 for the first one delivered (a repeat's record is one too).
+	 * The profile's groups: the number of the record that delivered the group's first event; 0 when none was delivered (no
+	 * kof_on_emu registered). `first_seq` stays the emulator's event seq, the trace's coordinate. */
+	uint64_t row;
 };
 
 #define KOF_EMU_NET_IPV4 4u

@@ -808,6 +808,18 @@ static void xs(uint8_t *p, uint32_t n)
 	}
 }
 
+/* The one gate, with a walk holder of its own (the entry phase is kept on it, given back with it). */
+static enum kgenome_emu_unp_why gate(const struct kgenome_obj *ob, const uint8_t *f, uint64_t n, unsigned *refused)
+{
+	struct kgenome_emu_unp_gate_res res;
+	struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+
+	(void)kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = ob, .file = f, .n = n, .wk = wk }, &res);
+	kgenome_diag_walk_free(wk);
+	*refused = res.refused;
+	return res.why;
+}
+
 static void t_gate(void)
 {
 	static uint8_t f[ESZ + 0x8000u], pf[PSZ];
@@ -820,7 +832,8 @@ static void t_gate(void)
 	unsigned refused = 99;
 	enum kgenome_emu_unp_why w;
 
-	/* the LOADER shape on a library: a 32 KiB ciphertext PT_LOAD and "mprotect" */
+	/* a DENSE library (the LOADER shape it was - a ciphertext PT_LOAD beside "mprotect" - is retired with that reason, 2026-12-17): its code segment is
+	 * dense but for DT_INIT's `nop; ret`; a fourth program header still maps the old ciphertext block */
 	memset(&o, 0, sizeof o);
 	o.et = 3; o.dyn = 1;
 	build_elf(f, &o);
@@ -832,11 +845,14 @@ static void t_gate(void)
 		w64(ph + 32, 0x8000); w64(ph + 40, 0x8000);
 		xs(f + ESZ, 0x8000);
 		memcpy(f + 0x2900, "mprotect", 9);
+		xs(f + 0x180, 0x1e80);                  /* (past the four program headers, which end at 0x120) */
+		f[0x1010] = 0x90;
+		f[0x1011] = 0xc3;
 	}
 	CK(parse_elf(f, sizeof f, &e, &ob));
 	CK(e.kind == KGENOME_ELF_K_SHARED && e.starts.n == 3);
-	w = kgenome_emu_unp_gate(&ob, &e, f, sizeof f, &refused);
-	CK(w == KGENOME_EMU_UNP_WHY_LOADER && refused == KGENOME_EMU_UNP_RAN);
+	w = gate(&ob, f, sizeof f, &refused);
+	CK(w == KGENOME_EMU_UNP_WHY_DENSE && refused == KGENOME_EMU_UNP_RAN);
 	/* the run starts at the library's first start: DT_INIT */
 	{
 		struct kgenome_emu_unp_report rep;
@@ -859,7 +875,7 @@ static void t_gate(void)
 	}
 	CK(parse_elf(f, sizeof f, &e, &ob));
 	CK(e.kind == KGENOME_ELF_K_PIE_STATIC && e.starts.n == 0);
-	w = kgenome_emu_unp_gate(&ob, &e, f, sizeof f, &refused);
+	w = gate(&ob, f, sizeof f, &refused);
 	CK(w == KGENOME_EMU_UNP_NO && refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY);
 	CK(!strcmp(kgenome_emu_unp_refused_name(refused), "the object has no start point (no entry, constructor or TLS callback)"));
 	/* a refused gate on a plain object leaves `refused` RAN */
@@ -868,7 +884,7 @@ static void t_gate(void)
 	build_elf(f, &o);
 	CK(parse_elf(f, ESZ, &e, &ob));
 	refused = 99;
-	CK(kgenome_emu_unp_gate(&ob, &e, f, ESZ, &refused) == KGENOME_EMU_UNP_NO && refused == KGENOME_EMU_UNP_RAN);
+	CK(gate(&ob, f, ESZ, &refused) == KGENOME_EMU_UNP_NO && refused == KGENOME_EMU_UNP_RAN);
 
 	/* PE: a dense .text; a DLL with entry 0 and no TLS -> NO, said; with a TLS callback -> DENSE, the run starts there */
 	{
@@ -882,13 +898,13 @@ static void t_gate(void)
 		xs(pf + 0x400, 0x1000);
 		CK(parse_pe(pf, PSZ, &p, &ob));
 		refused = 99;
-		CK(kgenome_emu_unp_gate_pe(&ob, &p, pf, PSZ, &refused) == KGENOME_EMU_UNP_NO && refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY);
+		CK(gate(&ob, pf, PSZ, &refused) == KGENOME_EMU_UNP_NO && refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY);
 		po.tls = 1;
 		build_pe(pf, &po);
 		xs(pf + 0x400, 0x1000);
 		pf[0x410] = 0x90; pf[0x411] = 0xc3;
 		CK(parse_pe(pf, PSZ, &p, &ob));
-		CK(kgenome_emu_unp_gate_pe(&ob, &p, pf, PSZ, &refused) == KGENOME_EMU_UNP_WHY_DENSE && refused == KGENOME_EMU_UNP_RAN);
+		CK(gate(&ob, pf, PSZ, &refused) == KGENOME_EMU_UNP_WHY_DENSE && refused == KGENOME_EMU_UNP_RAN);
 		kgenome_budget_default(&bud, PSZ, PSZ);
 		/* the object's one import table, made once by the builder the engine uses and handed over (PIPE-2: the run builds none) */
 		kgenome_pe_imptab_build_led(kof_buf_make(pf, PSZ), &p, &imp, NULL);
@@ -903,7 +919,7 @@ static void t_gate(void)
 		xs(pf + 0x400, 0x1000);
 		CK(parse_pe(pf, PSZ, &p, &ob));
 		CK(p.kind == KGENOME_PE_K_MANAGED_DLL && p.starts.n == 0);
-		CK(kgenome_emu_unp_gate_pe(&ob, &p, pf, PSZ, &refused) == KGENOME_EMU_UNP_NO && refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY);
+		CK(gate(&ob, pf, PSZ, &refused) == KGENOME_EMU_UNP_NO && refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY);
 	}
 }
 

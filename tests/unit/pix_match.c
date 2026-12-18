@@ -41,6 +41,7 @@
 #include "../../libkofeng/detectors/pattern/kofmatch.h"
 #include "../../libkofeng/detectors/pattern/kofpix.h"
 #include "../../libkofeng/detectors/pattern/kofmultimatch.h"
+#include "../../libkofeng/detectors/pattern/kofpix_private.h"
 #include "../../libkofeng/databases/pack/hexprog.h"
 #include "../../libkofeng/databases/pack/dbcore.h"
 #include "../../libkofeng/databases/pack/dbkix.h"
@@ -748,6 +749,151 @@ static void degraded_filter(void)
 	free(sec); free(mk); free(pool); free(hay);
 }
 
+/* A table in memory whose pool is shorter than its records say (a mapping cut short, a table the builder did not write): the
+ * sweep says so and the per-marker path answers the region - never a marker read as absent with no status (PIX-POOL-SILENT,
+ * fixed 2026-12-18: marker_bytes returned no bytes and set nothing, so the region counted as swept). Why the older cases missed
+ * it: every table in memory was opened with the pool it was built from (class b, no short-pool input). */
+/* MARKERS LONGER THAN A CACHE SLOT, from a pool on disk. A marker over KOFPIX_POOL_SLOT bytes is read into the
+ * context's one spare buffer (marker_bytes: `big`, grown when a longer one comes), which the next long marker
+ * replaces; no other test had a marker over 17 bytes, so the path never ran. Lengths rise and fall so the buffer
+ * grows and is reused; half the markers are planted, and the sweep must answer exactly those. */
+static void long_markers(void)
+{
+	enum { NL = 24, LH = 64u * 1024u };
+	static struct kofpix_marker mk[NL];
+	uint8_t *pool = malloc((size_t)NL * 800u), *hay = calloc(1, LH), *sec;
+	uint32_t i, n = 0, at = 64, bad = 0, found = 0;
+	uint64_t seclen = 0, old_len, part_len;
+	struct tbl t;
+	struct kofpix_ctx c;
+	struct kof_match_ctx m;
+	struct kof_range whole = { 0, LH };
+	enum kofpix_status ks;
+	char why[200];
+	const char *path = "build/kof_pix_match_long.tmp";
+	int fd;
+
+	if (!pool || !hay) { fail("long markers", "no memory"); free(pool); free(hay); return; }
+	for (i = 0; i < LH; i++)
+		hay[i] = (uint8_t)('a' + rnd() % 3u);
+	for (i = 0; i < NL; i++) {
+		uint32_t len = 260u + (i % 2u ? 420u : 40u) + i, j;
+
+		for (j = 0; j < len; j++)
+			pool[n + j] = (uint8_t)('A' + rnd() % 26u);
+		memset(&mk[i], 0, sizeof mk[i]);
+		mk[i].bytes = pool + n; mk[i].uid = i; mk[i].off = n; mk[i].regs = 1u << 1;
+		mk[i].len = (uint16_t)len; mk[i].kind = KOF_STR_LITERAL;
+		if (i % 2u == 0 && at + len < LH) {
+			memcpy(hay + at, pool + n, len);
+			at += len + 97u;
+		}
+		n += len;
+	}
+	sec = kofpix_build(mk, NL, &seclen, NULL, NULL);
+	fd = sec ? write_pack_like(path, sec, seclen, NL, pool, n, &old_len, &part_len) : -1;
+	{
+		static struct set S1;     /* open_pack_like reads only pool_len */
+
+		S1.pool_len = n;
+		if (fd < 0 || !open_pack_like(fd, old_len + part_len, &S1, 1u << 16, 0, &t, why, sizeof why, &ks)) {
+			fail("long markers", "the table did not open");
+			goto out;
+		}
+	}
+	kofpix_ctx_init(&c, NULL, 1u << 22);
+	memset(&m, 0, sizeof m);
+	m.data.p = hay; m.data.n = LH;
+	kofpix_ctx_begin(&c);
+	c.io_floor = 1ull << 40;
+	kofpix_sweep(t.set, &c, 1, &m, &whole, 1);
+	for (i = 0; i < NL; i++) {
+		int want = memmem(hay, LH, mk[i].bytes, mk[i].len) != NULL;
+		int got = (kofpix_found_get(&c, i) & (1u << 1)) != 0;
+
+		if (want != got) bad++;
+		found += (uint32_t)got;
+	}
+	if (c.last)
+		fail("long markers", "the sweep stopped");
+	else if (bad || found != NL / 2u)
+		fail("long markers", "a marker longer than a cache slot was answered wrong");
+	else
+		printf("  ok   %u markers of 300..720 bytes from a pool on disk: the %u planted found, none other\n", NL, found);
+	kofpix_ctx_free(&c);
+	tbl_close(&t);
+out:
+	if (fd >= 0) { close(fd); remove(path); }
+	free(sec);
+	free(pool);
+	free(hay);
+}
+
+/* A record whose pool offset lies past the pool of a table held in memory (the packer and the
+ * loader never write one; a table built in RAM may still be handed it). The file path says so
+ * (pool_rd: KOF_KIX_E_IO, the region stops); the in-memory path must too, or the marker reads
+ * absent and nobody is told. Every non-program record is pointed past the pool. */
+static void short_pool(const struct set *S, const uint8_t *sec, uint64_t seclen, const uint8_t *hay)
+{
+	struct tbl t;
+	struct kofpix_open_res res;
+	struct kofpix_ctx c;
+	struct kof_match_ctx m;
+	struct kof_range whole = { 0, HAY };
+	struct kofpix_hdr h;
+	uint8_t *bad = malloc(seclen);
+	uint32_t want[N_MK], bit, i, missed = 0, said = 0, moved = 0;
+
+	memset(&t, 0, sizeof t);
+	if (!bad) { fail("short pool", "no memory"); return; }
+	memcpy(bad, sec, seclen);
+	memcpy(&h, bad, sizeof h);
+	for (bit = 0; bit < KOFPIX_MAX_REG; bit++)
+		for (i = 0; i < h.reg[bit].n_ent; i++) {
+			struct kofpix_rec r;
+			uint64_t at = h.reg[bit].rec_off + (uint64_t)i * KOFPIX_REC_SIZE;
+
+			memcpy(&r, bad + at, sizeof r);
+			if (r.nvh & KOFPIX_HEX)
+				continue;
+			r.off = (uint32_t)S->pool_len + 64u;
+			memcpy(bad + at, &r, sizeof r);
+			moved++;
+		}
+	t.px = open_mem(bad, seclen, S->pool, S->pool_len, 1u << 20, 0, &res);
+	if (!t.px || !tbl_set(&t) || !kofpix_ctx_init(&c, NULL, 1u << 22)) {
+		fail("short pool", "the table did not open");
+		if (t.px) tbl_close(&t);
+		free(bad);
+		return;
+	}
+	memset(&m, 0, sizeof m);
+	m.data.p = hay;
+	m.data.n = HAY;
+	for (bit = 0; bit < KOFPIX_MAX_REG; bit++) {
+		if (!kofpix_region_n(t.px, bit))
+			continue;
+		kofpix_ctx_begin(&c);
+		c.io_floor = 1ull << 40;
+		kofpix_sweep(t.set, &c, bit, &m, &whole, 1);
+		if (c.last) {
+			said++;                 /* not swept, and said: the exact path answers it */
+			continue;
+		}
+		oracle(S, hay, HAY, bit, &whole, 1, want);
+		for (i = 0; i < N_MK; i++)
+			if (want[i] && !(kofpix_found_get(&c, i) & (1u << bit)))
+				missed++;
+	}
+	kofpix_ctx_free(&c);
+	tbl_close(&t);
+	free(bad);
+	if (missed)
+		fail("short pool", "a marker whose bytes lie past the pool was answered absent with no status");
+	else
+		printf("  ok   %u records past the pool: %u region(s) not swept and said, none answered absent\n", moved, said);
+}
+
 int main(void)
 {
 	static struct set S;
@@ -860,6 +1006,8 @@ int main(void)
 	degraded_filter();
 	fuzz_section(&S, sec, seclen, hay);
 	fuzz_part(&S, sec, seclen, N_MK, hay);
+	short_pool(&S, sec, seclen, hay);
+	long_markers();
 
 	/* a corrupt directory is refused */
 	mem_copy = malloc(seclen);

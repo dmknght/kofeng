@@ -644,6 +644,10 @@ phenotype/diag_scan.h              func   kgenome_diag_walk_free                
 phenotype/diag_scan.h              func   kgenome_diag_walk_held_count                 UNTESTED (new)                     decode_held.c
 phenotype/diag_scan.h              func   kgenome_diag_walk_hold                       UNTESTED (new)                     decode_held.c
 phenotype/diag_scan.h              func   kgenome_diag_walk_new                        diag_code_run.c                    api_diag.c
+phenotype/diag_scan.h              func   kgenome_diag_ev_names                        UNTESTED (new, 2026-12-17)         walk_ep.c
+phenotype/diag_scan.h              func   kgenome_diag_walk_ep                         UNTESTED (new, 2026-12-17)         walk_ep.c
+phenotype/diag_scan.h              func   kgenome_diag_walk_ep_bound                   UNTESTED (new, 2026-12-17)         walk_ep.c
+phenotype/diag_scan.h              func   kgenome_diag_walk_ep_served                  UNTESTED (new, 2026-12-17)         walk_ep.c
 phenotype/diag_scan.h              macro  KGENOME_DIAG_FROM_STACK                      diag_nodes.c                       api_constants.c
 phenotype/diag_scan.h              macro  KGENOME_DIAG_H_ARG_UNKNOWN                   diag_nodes.c                       api_constants.c
 phenotype/diag_scan.h              macro  KGENOME_DIAG_H_OPAQUE                        diag_entry.c, diag_wrapper_caller.c, diag_wrapper_limits.c... api_constants.c
@@ -791,7 +795,6 @@ phenotype/emu.h                    type   struct kgenome_emu_syscall            
 phenotype/emu.h                    type   struct kgenome_emu_win_event                 UNTESTED                           api_emu.c, hostile_emu.c
 phenotype/emu_unpack.h             func   kgenome_emu_unp_build                        UNTESTED                           api_unpack.c
 phenotype/emu_unpack.h             func   kgenome_emu_unp_gate                         emu_gate.c                         api_unpack.c
-phenotype/emu_unpack.h             func   kgenome_emu_unp_gate_pe                      emu_pe.c                           api_unpack.c
 phenotype/emu_unpack.h             func   kgenome_emu_unp_pe_image                     UNTESTED                           api_unpack.c
 phenotype/emu_unpack.h             func   kgenome_emu_unp_run                          emu_gate.c                         api_unpack.c
 phenotype/emu_unpack.h             func   kgenome_emu_unp_run_pe                       emu_decl.c, emu_imptab.c, emu_oep.c... api_unpack.c
@@ -802,6 +805,8 @@ phenotype/emu_unpack.h             macro  KGENOME_EMU_SHIM_NAME                 
 phenotype/emu_unpack.h             macro  KGENOME_EMU_UNP_H                            UNTESTED                           (include guard: tools/check_layers.py)
 phenotype/emu_unpack.h             macro  KGENOME_EMU_UNP_PE_RUN_CHUNKS                UNTESTED                           api_constants.c
 phenotype/emu_unpack.h             type   enum kgenome_emu_unp_why                     emu_gate.c                         api_unpack.c
+phenotype/emu_unpack.h             type   struct kgenome_emu_unp_gate_req              UNTESTED (new, 2026-12-17)         walk_ep.c, emu_gate.c, emu_pe.c, kind_starts.c
+phenotype/emu_unpack.h             type   struct kgenome_emu_unp_gate_res              UNTESTED (new, 2026-12-17)         walk_ep.c, emu_gate.c, emu_pe.c, kind_starts.c
 phenotype/emu_unpack.h             type   struct kgenome_emu_decl                      emu_decl.c                         api_unpack.c
 phenotype/emu_unpack.h             type   struct kgenome_emu_iwatch                    UNTESTED                           (through its members)
 phenotype/emu_unpack.h             type   struct kgenome_emu_oep                       UNTESTED                           (through its members)

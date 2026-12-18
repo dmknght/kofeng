@@ -162,6 +162,10 @@ int kgenome_emu_unp_build_teb_pe(struct kgenome_emu *e, unsigned bits, uint64_t 
 		 * what a program checking whether it may install a handler sees
 		 * as "something is already there".
 		 */
+/* KNOWN DEFECT EMU-TEB-TLS (2026-12-18, M) [sev M]: TEB.ThreadLocalStoragePointer (32: +0x2c, 64: +0x58) is left 0.
+ * Trigger: a PE with a TLS directory that reads `fs:[0x2c]` then dereferences it. Effect: fault read at 0. Reproducer:
+ * /mnt/games/normtest/audit_emucrash/work/samples/ml/1689115f*.pe32, ml/d9b70036*.pe32 (with the EMU-STARTUPINFO fix). Fix: implicit TLS: allocate the slot array and copy
+ * the TLS template (StartAddressOfRawData..End, SizeOfZeroFill) into slot 0. */
 		put_w(t + 0u, bits, 0xffffffffu);
 		put_w(t + TEB32_STACK_BASE,  bits, stack_hi);
 		put_w(t + TEB32_STACK_LIMIT, bits, stack_lo);
@@ -177,6 +181,10 @@ int kgenome_emu_unp_build_teb_pe(struct kgenome_emu *e, unsigned bits, uint64_t 
 		put_w(t + TEB64_STACK_LIMIT, bits, stack_lo);
 		put_w(t + TEB64_SELF, bits, teb);
 		put_w(t + TEB64_PEB,  bits, peb);
+/* KNOWN DEFECT EMU-PEB-PARAMS (2026-12-18, M) [sev M]: PEB.ProcessParameters (32: +0x10, 64: +0x20) is 0 in both bitnesses.
+ * Trigger: a UCRT PE64 reading the command line through [[[gs:0x30]+0x60]+0x20]+8. Effect: fault read near 0 at insn 192801.
+ * Reproducer: /mnt/games/normtest/audit_emucrash/work/samples/bz/cba6ec0f*.pe64 with the EMU-LOADLIBEX-STUB and EMU-FLS-STUB fixes. Fix: build an RTL_USER_PROCESS_PARAMETERS
+ * (ImagePathName, CommandLine, Environment) beside the LDR page. */
 		put_w(p + PEB64_HEAP, bits, heap);
 		put_w(p + PEB64_NTGLOBAL, bits, 0);
 		p[PEB64_DEBUG] = 0;

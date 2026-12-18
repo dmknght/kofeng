@@ -335,36 +335,72 @@ static void note_users(struct kof_engine *e, const uint8_t *rec, uint64_t rl,
 }
 
 /*
- * THE STRING STORE OF ONE PACK'S RECORDS, one block. A string a record carries (a
- * node's symbol, a declared symbol) takes at most the bytes it was read from plus
- * its terminator, which the record's own length byte already paid for, so a store
- * of "record length + 1" per record cannot overflow - and, unlike a slot of a
- * fixed size, it does not refuse a diagnose for having a long symbol. The block is
- * kept on the engine and freed with it.
+ * THE STORE OF ONE PACK'S RECORDS, one block kept on the engine and freed with it: the nodes of every record, then the strings
+ * of every record (a node's symbol, a declared symbol). Each record's slice is what kof_diag_needs_bound says it will take -
+ * its declared node count (no more than the loader keeps, KOF_DB_MAX_DIAG_NODE: a record that declares more is refused and
+ * gets none) and its strings with their terminators - so a slice cannot overflow and, unlike a slot of a fixed size, it does
+ * not refuse a diagnose for having a long symbol. A slice is spent whether or not its record loads.
+ *
+ * It was two stores sized without reading the records: nodes for KOF_DB_MAX_DIAG_NODE records per diagnose the packs declare,
+ * allocated for every pack before any was read (DB-LOAD-FORM-NODES: 6 MiB for 4096 forms, none of which has a node), and
+ * strings of "record length + 1" for every record (MEM-6: a detection form carries no string, and the store held its pack's
+ * bytes a second time). Both fixed 2026-12-18; what the block takes is in the engine's heap, so keng_memory_db charges it.
  */
-/* KNOWN DEFECT MEM-6 (2026-10-29, R) [sev L]: the store is "record length + 1" for EVERY record, and a detection form (no node, no symbol) uses none of it: the whole
- * record is mostly the form's hashes. Trigger: any pack of form diagnoses. Effect: the engine holds the pack's bytes a second time for its life (780 KB of 700 forms in
- * tests/unit/mem_diag_forms.c; at most the pack's size, 256 MiB, and it counts in keng_memory_db). Reproducer: tests/unit/mem_diag_forms.c (growth pack, 779 KB, needs 0).
- * Fix: a kof_diag_needs_bound() beside kof_diag_load (the bytes of the record outside its KDIG_SEC_FORM sections) sizes each slice; the section walk stays in kofdiag_load.c. */
-static char *diag_arena_new(struct kof_engine *e, const uint8_t *buf, size_t got,
-			    size_t n_rec)
+struct diag_slice {
+	uint32_t n_node, n_str;
+};
+
+static char *diag_store_new(struct kof_engine *e, const uint8_t *buf, size_t got, size_t n_rec,
+			    struct diag_slice *cut, size_t *str_at)
 {
-	uint64_t total = 0, off, rl;
-	size_t i;
+	uint64_t nodes = 0, strs = 0, off, rl;
+	size_t i, total;
 	char **grown, *a;
 
-	for (i = 0; i < n_rec; i++)
-		if (kdig_record(buf, got, i, &off, &rl))
-			total += rl + 1u;
+	for (i = 0; i < n_rec; i++) {
+		cut[i].n_node = cut[i].n_str = 0;
+		if (!kdig_record(buf, got, i, &off, &rl))
+			continue;
+		cut[i].n_str = kof_diag_needs_bound(kof_buf_make(buf + off, rl), &cut[i].n_node);
+		if (cut[i].n_node > KOF_DB_MAX_DIAG_NODE)
+			cut[i].n_node = 0;
+		nodes += cut[i].n_node;
+		strs += cut[i].n_str;
+	}
+	if (nodes > SIZE_MAX / sizeof(struct kof_diag_node) || strs > SIZE_MAX - nodes * sizeof(struct kof_diag_node) - 1u)
+		return NULL;
+	*str_at = (size_t)nodes * sizeof(struct kof_diag_node);
+	total = *str_at + (size_t)strs;
 	grown = realloc(e->diag_arena, ((size_t)e->n_diag_arena + 1u) * sizeof *grown);
 	if (!grown)
 		return NULL;
 	e->diag_arena = grown;
-	a = calloc(1, (size_t)(total ? total : 1u));
+	a = calloc(1, total ? total : 1u);
 	if (!a)
 		return NULL;
 	e->diag_arena[e->n_diag_arena++] = a;
 	return a;
+}
+
+/*
+ * THE IDS ALREADY ACCEPTED, across every pack of the load: open addressing over a power of two at least twice the diagnoses
+ * the tables were allocated for, a slot holding a diagnose's index plus one. A diagnose is put in only once it is kept (after
+ * its collision test), so one rolled back is never found, and the first holder of an id is the one a collision names. The
+ * test was a scan of every diagnose kept before (DB-LOAD-ID-QUADRATIC: 8,386,560 comparisons, 10.9 of 19.6 ms of a keng_open
+ * of 4096 forms); the table lives for the load only.
+ */
+struct diag_ids {
+	uint32_t *slot;
+	uint32_t  mask;
+};
+
+static uint32_t *diag_ids_at(const struct diag_ids *t, const struct kof_engine *e, uint32_t id)
+{
+	uint32_t h = (id * 0x9E3779B1u) & t->mask;
+
+	while (t->slot[h] && e->diag[t->slot[h] - 1u].id != id)
+		h = (h + 1u) & t->mask;
+	return &t->slot[h];
 }
 
 /*
@@ -460,12 +496,13 @@ static int diag_form_regions(struct kof_engine *e, const struct kof_diag *d)
 	return (mask & KOF_SCAN_STRING) != 0;
 }
 
-static void load_diag_pack(struct kof_engine *e, uint64_t *left, const char *p)
+static void load_diag_pack(struct kof_engine *e, uint64_t *left, const struct diag_ids *ids, const char *p)
 {
 	uint8_t *buf;
-	size_t got, n_rec, i;
+	size_t got, n_rec, i, str_at = 0;
 	char *arena;
-	uint64_t used = 0;
+	struct diag_slice *cut;
+	size_t node_used = 0, str_used = 0;
 
 	buf = read_kdig(e, left, p, "KDGP", "diagnose pack", 8, &got);
 	if (!buf)
@@ -477,10 +514,12 @@ static void load_diag_pack(struct kof_engine *e, uint64_t *left, const char *p)
 		return;
 	}
 	KOF_TRACE("[load] diagnose pack %s: %zu record(s), %u diagnose(s) loaded before it\n", p, n_rec, (unsigned)e->n_diag);
-	arena = diag_arena_new(e, buf, got, n_rec);
+	cut = malloc((n_rec ? n_rec : 1u) * sizeof *cut);
+	arena = cut ? diag_store_new(e, buf, got, n_rec, cut, &str_at) : NULL;
 	if (!arena) {
+		free(cut);
 		free(buf);
-		fprintf(stderr, "dbloader: no memory for the strings of %s\n", p);
+		fprintf(stderr, "dbloader: no memory for the nodes and strings of %s\n", p);
 		e->diag_packs_refused++;
 		return;
 	}
@@ -505,20 +544,21 @@ static void load_diag_pack(struct kof_engine *e, uint64_t *left, const char *p)
 		}
 		{
 			const struct kof_diag_store st = {
-				.node = e->diag_node + (size_t)e->n_diag * KOF_DB_MAX_DIAG_NODE,
-				.max_node = KOF_DB_MAX_DIAG_NODE,
+				.node = (struct kof_diag_node *)(void *)arena + node_used,
+				.max_node = (uint8_t)cut[i].n_node,
 				.name = e->diag_name + (size_t)e->n_diag * KOF_DB_DIAG_NAME,
 				.name_cap = KOF_DB_DIAG_NAME,
-				.needs = arena + used,
-				.needs_cap = (uint32_t)(rl + 1u),
+				.needs = arena + str_at + str_used,
+				.needs_cap = cut[i].n_str,
 			};
 
 			loaded = kof_diag_load(kof_buf_make(buf + off, rl),
 					       &e->diag[e->n_diag], &st);
 			/* The slice is spent whether or not the record loaded: the
-			 * next one starts after it, and a refused one's strings are
-			 * simply never referenced. */
-			used += rl + 1u;
+			 * next one starts after it, and a refused one's nodes and
+			 * strings are simply never referenced. */
+			node_used += cut[i].n_node;
+			str_used += cut[i].n_str;
 		}
 		if (!loaded) {
 			fprintf(stderr, "dbloader: diagnose %zu of %s is not one "
@@ -544,27 +584,25 @@ static void load_diag_pack(struct kof_engine *e, uint64_t *left, const char *p)
 		e->diag[e->n_diag].id =
 			kof_diag_id32_(e->diag[e->n_diag].name);
 		{
-			uint32_t q;
+			uint32_t *at = diag_ids_at(ids, e, e->diag[e->n_diag].id);
 
-			for (q = 0; q < e->n_diag; q++)
-				if (e->diag[q].id == e->diag[e->n_diag].id) {
-					fprintf(stderr, "dbloader: %s and %s "
-						"hash to one 32-bit diagnose id - "
-						"rename one (%s is NOT "
-						"loaded)\n",
-						e->diag[q].name,
-						e->diag[e->n_diag].name,
-						e->diag[e->n_diag].name);
-					e->diag_collide++;
-					break;
-				}
-			if (q < e->n_diag) {
+			if (*at) {
+				fprintf(stderr, "dbloader: %s and %s "
+					"hash to one 32-bit diagnose id - "
+					"rename one (%s is NOT "
+					"loaded)\n",
+					e->diag[*at - 1u].name,
+					e->diag[e->n_diag].name,
+					e->diag[e->n_diag].name);
+				e->diag_collide++;
 				/* Not loaded: its form, and the blocks it put into the set, go with it. */
 				diag_form_unblocks(e, &e->diag[e->n_diag]);
 				kof_diag_form_free(&e->diag[e->n_diag]);
 				memset(&e->diag[e->n_diag], 0, sizeof e->diag[0]);
 				continue;
 			}
+			/* Kept from here on: nothing below refuses the record. */
+			*at = e->n_diag + 1u;
 		}
 		{
 			int values = diag_form_regions(e, &e->diag[e->n_diag]);
@@ -580,6 +618,7 @@ static void load_diag_pack(struct kof_engine *e, uint64_t *left, const char *p)
 	}
 	KOF_TRACE("[load] diagnose pack %s done: %u diagnose(s), %u form(s), %u refused, %u collided\n", p, (unsigned)e->n_diag,
 		  (unsigned)e->n_form, (unsigned)e->diag_refused, (unsigned)e->diag_collide);
+	free(cut);
 	free(buf);
 }
 
@@ -618,6 +657,7 @@ void kof_db_load_diagnoses(struct kof_engine *e, const char *dir)
 	char **names = NULL;
 	uint32_t n = 0, cap_names = 0, i;
 	uint64_t left = KOF_KDIG_ALLOW;
+	struct diag_ids ids = { NULL, 0 };
 
 	if (!d)
 		return;
@@ -677,20 +717,28 @@ void kof_db_load_diagnoses(struct kof_engine *e, const char *dir)
 		e->diag_room = (uint32_t)(room ? room : 1u);
 	}
 	e->diag = calloc(e->diag_room, sizeof *e->diag);
-	e->diag_node = calloc((size_t)e->diag_room * KOF_DB_MAX_DIAG_NODE,
-			      sizeof *e->diag_node);
 	e->diag_name = calloc(e->diag_room, KOF_DB_DIAG_NAME);
+	/* The nodes are each pack's, sized from its records (diag_store_new); the id table is the load's (diag_ids). */
+	{
+		uint32_t slots = 2u;
+
+		while (slots < 2u * e->diag_room)
+			slots <<= 1;
+		ids.mask = slots - 1u;
+		ids.slot = calloc(slots, sizeof *ids.slot);
+	}
 	for (i = 0; i < n; i++) {
 		char p[4096];
 
-		if (e->diag && e->diag_node && e->diag_name &&
+		if (e->diag && e->diag_name && ids.slot &&
 		    (size_t)snprintf(p, sizeof p, "%s/%s", dir, names[i]) <
 			    sizeof p)
-			load_diag_pack(e, &left, p);
+			load_diag_pack(e, &left, &ids, p);
 		else
 			e->diag_packs_refused++;
 		free(names[i]);
 	}
+	free(ids.slot);
 	free(names);
 }
 

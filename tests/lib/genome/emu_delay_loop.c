@@ -17,6 +17,15 @@
  * not in `insn` (the instruction budget and the stall test read that) and ARE in
  * the guest's clock, so a program timing its own wait sees the time the laps would
  * have taken. A body that is not register-only is not skipped at all.
+ *
+ * AND THAT THE SKIP IS SAID (F3, 2026-12-17). The skipped laps are charged to no
+ * bound (every bound counts work done), so a run passes a delay longer than its
+ * instruction bound; what it did not run is reported, kgenome_emu_skipped_insn.
+ * Oracle: the run lap by lap executes the same laps plus one `lea` per lap, so
+ * insn + skipped + laps == the lap-by-lap insn, exactly, for every shape and count.
+ * RED on base (the report did not exist: the skip was invisible to a caller).
+ * Missed because (c): the rows checked that `insn` was small and that the clock
+ * moved, never that the caller is told how much was not run.
  */
 
 #include <stdio.h>
@@ -45,7 +54,8 @@ static const char *const shape_name[] = {
 };
 
 struct out {
-	uint64_t rcx, flags, insn, tsc;
+	uint64_t rcx, flags, insn, tsc, skipped;
+	uint32_t loops;
 	int ok;
 };
 
@@ -158,6 +168,7 @@ static struct out run(enum shape sh, uint32_t n, int extra)
 	o.flags = kgenome_emu_get_reg(e, KGENOME_EMU_RBX) & FLAGS_MASK;
 	o.insn = kgenome_emu_insn_count(e);
 	o.tsc = (uint32_t)(kgenome_emu_get_reg(e, 7) - kgenome_emu_get_reg(e, 6));
+	o.skipped = kgenome_emu_skipped_insn(e, &o.loops);
 	o.ok = 1;
 	kgenome_emu_free(e);
 	return o;
@@ -178,6 +189,20 @@ int main(void)
 				continue;
 			fast = run((enum shape)s, n, 0);
 			slow = run((enum shape)s, n, 1);
+			{
+				/* what was not run is said, to the instruction (header: the oracle) */
+				uint64_t laps = s == DEC_CMP_JNE ? n - 3u : n;
+
+				if (!fast.ok || !slow.ok || slow.skipped || slow.loops ||
+				    fast.insn + fast.skipped + laps != slow.insn ||
+				    fast.loops != (fast.skipped ? 1u : 0u) || (n >= 40u) != (fast.loops == 1u)) {
+					printf("  FAIL %s, %u laps: run %llu + skipped %llu in %u loop(s) + %llu laps, lap by lap %llu (skipped %llu)\n",
+					       shape_name[s], (unsigned)n, (unsigned long long)fast.insn,
+					       (unsigned long long)fast.skipped, fast.loops, (unsigned long long)laps,
+					       (unsigned long long)slow.insn, (unsigned long long)slow.skipped);
+					failures++;
+				}
+			}
 			if (!fast.ok || !slow.ok ||
 			    fast.rcx != slow.rcx || fast.flags != slow.flags) {
 				printf("  FAIL %s, %u laps: counter %#llx flags %#llx, run lap by lap %#llx %#llx\n",
@@ -206,6 +231,37 @@ int main(void)
 		}
 	}
 
+	/* A BOUND SMALLER THAN THE WAIT: the run passes it (the bound counts work, and the skip did none), stops on its own
+	 * hlt with the counter at 0, and says the laps it did not run - (200000 - 17) laps of 2 instructions. */
+	{
+		uint8_t code[64];
+		struct kgenome_emu_cfg cfg = { 0 };
+		struct kgenome_emu *e;
+		unsigned len = build(code, DEC_JNZ, 200000u, 0);
+		enum kgenome_emu_stop st;
+		uint32_t loops = 0;
+		uint64_t sk;
+
+		cfg.bits = 64;
+		cfg.max_insn = 100;
+		e = kgenome_emu_new(&cfg);
+		kgenome_emu_map(e, CODE_VA, code, len, 0x1000, KGENOME_EMU_R | KGENOME_EMU_X);
+		kgenome_emu_map(e, STACK_VA, NULL, 0, 0x1000, KGENOME_EMU_R | KGENOME_EMU_W);
+		kgenome_emu_set_rip(e, CODE_VA);
+		kgenome_emu_set_reg(e, KGENOME_EMU_RSP, STACK_VA + 0x800);
+		st = kgenome_emu_run(e);
+		sk = kgenome_emu_skipped_insn(e, &loops);
+		if (st == KGENOME_EMU_STOP_BUDGET || kgenome_emu_get_reg(e, KGENOME_EMU_RCX) != 0 ||
+		    kgenome_emu_insn_count(e) > 100u || sk != (200000u - 17u) * 2u || loops != 1u ||
+		    kgenome_emu_skipped_insn(NULL, &loops) != 0 || loops != 0) {
+			printf("  FAIL bound 100 over a 200000-lap wait: stop %s rcx %#llx insn %llu skipped %llu in %u loop(s)\n",
+			       kgenome_emu_stop_name(st), (unsigned long long)kgenome_emu_get_reg(e, KGENOME_EMU_RCX),
+			       (unsigned long long)kgenome_emu_insn_count(e), (unsigned long long)sk, loops);
+			failures++;
+		}
+		kgenome_emu_free(e);
+	}
+
 	/* A body that touches memory is not a delay: every lap is run. */
 	{
 		static const uint8_t mem[] = {
@@ -228,9 +284,9 @@ int main(void)
 		kgenome_emu_set_reg(e, KGENOME_EMU_RSP, STACK_VA + 0x800);
 		(void)kgenome_emu_run(e);
 		insn = kgenome_emu_insn_count(e);
-		if (insn < 3000u) {
-			printf("  FAIL a loop that stores was skipped: %llu instructions\n",
-			       (unsigned long long)insn);
+		if (insn < 3000u || kgenome_emu_skipped_insn(e, NULL) != 0) {
+			printf("  FAIL a loop that stores was skipped: %llu instructions, %llu said skipped\n",
+			       (unsigned long long)insn, (unsigned long long)kgenome_emu_skipped_insn(e, NULL));
 			failures++;
 		}
 		kgenome_emu_free(e);

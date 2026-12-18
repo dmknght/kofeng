@@ -102,6 +102,7 @@ struct oc_emu_prof {
 	uint32_t mem_call, mem_prot, mem_place;         /* the call memory was mapped, protected or copied into inside: permission, M_* */
 	uint32_t img_call, img_mech;                    /* the call an image answer was given inside, and what it said (KOF_EMU_I_*) */
 	uint64_t fault_va;                              /* the fault the run ended at (FAULT_END, RAISED): carried by the RUN_END row */
+	uint64_t rows;                                  /* records delivered to kof_on_emu in this run: the last one's `row` (emu_send) */
 	char fault_text[KOF_EMU_PROF_TEXT];
 	uint64_t held;                                  /* charged to the ledger: this struct and the groups */
 	uint64_t rep_held;                              /* charged to the ledger: the fold's payload copies (rep_store) */
@@ -225,8 +226,11 @@ static void group_init(struct kof_emu_obs_group *g, const struct kgenome_emu_obs
 	g->arg_count_known = ev->arg_count_known;
 	g->arg_known = ev->arg_known;
 	g->net_arg = ev->net_arg;
+	/* Only the call's arguments (arg_known, decided by the lib; the peer's place, net_arg): a register past them holds whatever
+	 * it held, no report writes it, and kept here it made equal calls unequal to the repeat fold (owner, 2026-12-16, 3ff6b428:
+	 * ~5000 readv(3, iov, 2) at one site split by r10, r8, r9). The run's trace keeps every register (record). */
 	for (k = 0; k < KGENOME_EMU_OBS_ARGS; k++)
-		g->arg[k] = ev->arg[k];
+		g->arg[k] = (k < 8u && (ev->arg_known >> k & 1u)) || (ev->net_arg && k + 1u == ev->net_arg) ? ev->arg[k] : 0;
 	g->ret_first = ev->ret;
 	g->buf = ev->buf;
 	g->len = ev->len;
@@ -302,6 +306,11 @@ size_t kof_emu_via_text(const struct kof_emu_obs_group *g, char *buf, size_t cap
  * with no word (strlen, memcmp) is the trace's; the handler and the outcome of an exception are its later phases. Before,
  * every record was a row, and one memmove was three rows in three vocabularies.
  */
+/* KNOWN DEFECT EMU-OBS-WRITE-ROW (2026-12-16, M) [sev M]: a store is never a row (MEMORY returns 0 here), yet writing code and running it are two
+ * behaviours: the exec-memory row carries only "page writer=", not what was written (va, span) nor that the writer rewrote its own next bytes.
+ * Trigger: msfvenom shikata_ga_nai ELF, 7 layers in place. Effect: 14 exec rows and no write row; the lib emitted MEM_WRITE 0x40008f+4 and
+ * 0x400093+0x124 by 0x400088 (owner: "hành vi ghi và hành vi exec vẫn khác nhau"). Reproducer: kofexaminer --emu samples/msfvenom-encr/shikata_ga_nai,
+ * /mnt/games/normtest/bzpack/ev_probe. Fix: a write into executable memory (image or program mapping) is a row of its own, folded per writer and range. */
 static int oc_emu_row(const struct kgenome_emu_obs_ev *ev)
 {
 	switch (ev->kind) {
@@ -466,19 +475,28 @@ static int rep_same(const struct oc_emu_rep_ev *a, const struct oc_emu_rep_ev *b
 	       (!a->one.data_len || !memcmp(a->one.data, b->one.data, (size_t)a->one.data_len));
 }
 
+/* THE ONE PLACE A RECORD REACHES THE HOST: it is numbered here, so the number is the row the host prints (kofemuprof.h `row`). */
+static void emu_send(struct kof_scanner *sc, struct oc_emu_prof *p, const struct kof_emu_obs_group *g)
+{
+	struct kof_emu_obs_group r = *g;
+
+	r.row = ++p->rows;
+	sc->emu_cb(sc->cur.name, p->out.run, &r, sc->emu_user);
+}
+
 /* Delivered, and remembered as the last record. A record whose payload could not be kept is delivered and the history is
  * forgotten: what follows it is not the repeat of what came before it. */
 static void rep_deliver(struct kof_scanner *sc, struct oc_emu_prof *p, const struct oc_emu_rep_ev *x)
 {
 	if (!rep_store(sc, p, &p->rep.hist[p->rep.at], x)) {
 		p->rep.n_hist = 0;
-		sc->emu_cb(sc->cur.name, p->out.run, &x->one, sc->emu_user);
+		emu_send(sc, p, &x->one);
 		return;
 	}
 	p->rep.at = (p->rep.at + 1u) % OC_REP_MAX;
 	if (p->rep.n_hist < OC_REP_MAX)
 		p->rep.n_hist++;
-	sc->emu_cb(sc->cur.name, p->out.run, &x->one, sc->emu_user);
+	emu_send(sc, p, &x->one);
 }
 
 /* The repeat ends: its record (when a whole cycle was held), then what was held of an unfinished one. */
@@ -504,7 +522,7 @@ static void rep_flush(struct kof_scanner *sc, struct oc_emu_prof *p)
 		r.last_insn = p->rep.last_insn;
 		r.text_full = first->one.text_full;
 		r.data = first->one.data;
-		sc->emu_cb(sc->cur.name, p->out.run, &r, sc->emu_user);
+		emu_send(sc, p, &r);
 	}
 	p->rep.count = 0;
 	for (i = 0; i < pos; i++)
@@ -696,6 +714,11 @@ void oc_emu_scan_code(struct kof_scanner *sc, const struct oc_emu_scan_point *pt
 /* Which point a record is. Outside the object's image: code entering adjacent program mappings that begin with a header is an
  * image, other code is code; a PROTECT to executable of a range with a header is an image. A fetch from a page that is not
  * there (pc 0, the return sentinel: the fault path) is no code and no point. */
+/* KNOWN DEFECT EMU-OBS-CAPTURE-INIMAGE (2026-12-16, M) [sev M]: code the run rewrote INSIDE the image is no capture point (X_IMAGE returns below), and an
+ * EXEC's va/span is the whole mapping, not the written range, so no point knows which bytes are the new layer. Trigger: shikata_ga_nai ELF: all 14 layer
+ * entries (flags X_IMAGE|X_WRITTEN) give no point; the one point is jmp rsi into an empty mmap. Effect: the decoded layer is scannable only from the end
+ * state. Reproducer: /mnt/games/normtest/bzpack/ev_probe /mnt/games/normtest/shikata/s.elf. Fix: a point at an EXEC with X_WRITTEN wherever it is,
+ * carrying the written range from the store trace (see EMU-OBS-WRITE-ROW). */
 static void oc_emu_scan_point(struct kof_scanner *sc, const struct kgenome_emu_obs_ev *ev)
 {
 	struct oc_emu_scan_point pt;
@@ -761,6 +784,8 @@ static void oc_emu_obs(void *user, const struct kgenome_emu_obs_ev *ev)
 	g = group_of(sc, p, ev);
 	if (!g)
 		return;
+	if (sc->emu_cb && !g->row)
+		g->row = p->rows;       /* a group's first record is the line just delivered: never held by the fold, whose key holds every field of the group's */
 	if (t)
 		t->group = (uint32_t)(g - p->g) + 1u;
 	group_update(g, p, ev);

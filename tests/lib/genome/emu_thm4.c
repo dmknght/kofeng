@@ -25,6 +25,13 @@
  *             SEH frame's two pointers at ebp-12 and ebp-8, GetVersion in the IAT: the prologue is written
  *             back with them and the entry moved to it (RED on base).
  *
+ *   dll_main  (F6, 2026-12-17) i386 and amd64 DLL: DllMain stores its three arguments and returns TRUE. Both the run
+ *             (kgenome_emu_unp_run_pe) and the build-only machine (kgenome_emu_unp_build_pe driven by kgenome_emu_run, as the
+ *             walk's hybrid drives it) call it as DllMain(image base, DLL_PROCESS_ATTACH, 0), and both end with the stop
+ *             FAULT at the sentinel return address, which the run reports as `returned`: the "fault after 14-16
+ *             instructions" the hybrid saw on wine DLLs is this return. GREEN on base: the suspected missing frame was
+ *             not reproduced (one build, pe_build, serves both paths); these rows pin it for i386, where no row ran a DLL.
+ *
  * Why the old tests missed each: (a) none of these repairs existed, so no test asked; emu_thm_rebuild's
  * imports case binds library addresses only (b: no redirected slot, no code reference).
  */
@@ -419,6 +426,72 @@ static void msvc6(void)
 	free(f);
 }
 
+/* DllMain(hinst, reason, reserved) stores its arguments at .data and returns TRUE; run by the run and by the build-only machine. */
+static void dll_main(unsigned bits)
+{
+	static struct kgenome_pe_info pi;
+	const uint64_t base = bits == 64 ? BASE64 : BASE32, dat = base + DAT;
+	uint8_t *f = pe_new(bits, 1), *c;
+	unsigned k = 0, path;
+	char what[160];
+
+	if (!f)
+		return;
+	c = at(f, PRT);
+	if (bits == 64) {
+		c[k++] = 0x48; c[k++] = 0xB8; w64(c + k, dat); k += 8;          /* mov rax, .data */
+		c[k++] = 0x48; c[k++] = 0x89; c[k++] = 0x08;                    /* mov [rax], rcx */
+		c[k++] = 0x48; c[k++] = 0x89; c[k++] = 0x50; c[k++] = 0x08;     /* mov [rax+8], rdx */
+		c[k++] = 0x4C; c[k++] = 0x89; c[k++] = 0x40; c[k++] = 0x10;     /* mov [rax+16], r8 */
+		c[k++] = 0xB8; w32(c + k, 1); k += 4;                           /* mov eax, 1 */
+		c[k++] = 0xC3;                                                  /* ret */
+	} else {
+		unsigned a;
+
+		for (a = 0; a < 3u; a++) {
+			c[k++] = 0x8B; c[k++] = 0x44; c[k++] = 0x24; c[k++] = (uint8_t)(4u + 4u * a);  /* mov eax, [esp+4+4a] */
+			c[k++] = 0xA3; w32(c + k, (uint32_t)(dat + 8u * a)); k += 4;                     /* mov [.data+8a], eax */
+		}
+		c[k++] = 0xB8; w32(c + k, 1); k += 4;                           /* mov eax, 1 */
+		c[k++] = 0xC2; c[k++] = 0x0C; c[k++] = 0x00;                    /* ret 12 */
+	}
+	for (path = 0; path < 2u; path++) {
+		struct kgenome_obj o;
+		struct kgenome_emu_unp_report rep;
+		struct kgenome_budget bud;
+		struct kgenome_pe_imptab it;
+		struct kgenome_emu *e;
+		const struct kgenome_emu_unp_pe_req rq = { .file = f, .n = F_LEN, .info = &pi, .imports = &it, .bud = &bud, .rep = &rep };
+		uint8_t d[24] = { 0 };
+		enum kgenome_emu_stop st = KGENOME_EMU_STOP_BUDGET;
+		uint64_t w = bits == 64 ? ~0ull : 0xffffffffull;
+
+		memset(&o, 0, sizeof o);
+		memset(&bud, 0, sizeof bud);
+		bud.max_insn = 1000;
+		if (!kgenome_pe_image_parse(kof_buf_make(f, F_LEN), itab_pe(&pi), &o) || !pi.valid)
+			break;
+		kgenome_pe_imptab_build_led(kof_buf_make(f, F_LEN), &pi, &it, NULL);
+		if (path == 0) {
+			e = kgenome_emu_unp_run_pe(&rq);
+			st = rep.stop;
+		} else {
+			e = kgenome_emu_unp_build_pe(&rq);
+			if (e)
+				st = kgenome_emu_run(e);
+		}
+		kgenome_pe_imptab_free(&it);
+		snprintf(what, sizeof what, "dll_main %u-bit, %s: DllMain(base, 1, 0) ran and returned to the sentinel%s", bits,
+			 path ? "the build-only machine" : "the run", path ? "" : " (`returned`)");
+		ck(e && kgenome_emu_read(e, dat, d, sizeof d) && (r64(d) & w) == base && (r64(d + 8) & w) == 1u &&
+		   (r64(d + 16) & w) == 0 && st == KGENOME_EMU_STOP_FAULT && kgenome_emu_get_rip(e) == 0xdeadf00dull &&
+		   kgenome_emu_insn_count(e) == (bits == 64 ? 6u : 8u) && (path || rep.returned == 1), what);
+		if (e)
+			kgenome_emu_free(e);
+	}
+	free(f);
+}
+
 int main(void);
 int main(void)
 {
@@ -427,6 +500,8 @@ int main(void)
 	oep_call();
 	dll9();
 	msvc6();
+	dll_main(64);
+	dll_main(32);
 	printf("emu thm4: %s\n", failures ? "FAILED" : "ok");
 	return failures ? 1 : 0;
 }

@@ -1141,6 +1141,10 @@ enum kgenome_status sweep(struct kgenome_x86_sweep *x, struct kgenome_x86_sop *o
 	x->len = I.len;
 	x->rep = I.rep;
 	x->cond = L->cond;
+	/* KNOWN DEFECT X86-REP-WMASK (2026-12-17, M) [sev M]: sweep() takes wmask from the leaf, and the rep/repne string leaves (rep movsb/stosb/movsd,
+	 * repne scasb) carry wgpr 0 (movsb alone: rsi|rdi), so the constant map keeps rsi/rdi/rcx known across them. Trigger: `mov esi, 5; rep movsb`.
+	 * Effect: esi still 5 after it (a wrong constant). Reproducer: kgenome_cell_decode of f3 a4 (wmask 0; a4: 0xc0). Fix: the rep leaves' wgpr in the
+	 * table generator (rcx plus the leaf's index registers), or OR them in here when x->rep and the leaf is a string operation. */
 	wmask = L->wgpr;
 	nexp = L->nexp;
 	octx_init(&c, &I, p);

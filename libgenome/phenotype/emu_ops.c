@@ -52,6 +52,11 @@ int kgenome_emu_run_str(struct kgenome_emu *e, struct kgenome_emu_insn *ixp)
 		if (kgenome_x86_repeated(&ixp->h)) {
 			iter = e->gpr[KGENOME_EMU_RCX];
 			if (!iter) break;
+			/* KNOWN DEFECT EMU-REP-BUDGET-CUT (2026-12-16, M) [sev H]: a REP cut by the budget leaves RCX > 0 yet the loop moves rip past it; the
+			 * resumed run (kgenome_emu_step: 0 iterations, since insn was already counted; a slice of run_while_producing) goes on with a half-done copy.
+			 * Trigger: step loop on bzpack/s Backdoor.Win32.Poison.lguh-17a8...: REP MOVSB at insn 191 leaves ecx 6, run faults at 72124 (one run: no fault).
+			 * Reproducer: /mnt/games/normtest/sdis/stepdiv <file> 200000 (74/101 Bazaar step faults diverge from one run).
+			 * Fix: when the count is cut keep rip on the REP (next = rip) and do at least one iteration, so a resumed run finishes it. */
 			if (iter > e->max_insn - e->insn)
 				iter = e->max_insn - e->insn;
 		}
@@ -201,6 +206,10 @@ int kgenome_emu_run_misc(struct kgenome_emu *e, struct kgenome_emu_insn *ixp)
 		    !kgenome_emu_op_rd(e, ixp, &ixp->op[1], &src))
 			goto unsupported;
 		kgenome_emu_fl_add(e, dst, src, 0, sz);
+/* KNOWN DEFECT EMU-XADD-EA (2026-12-18, M) [sev M]: the source register is written before the memory destination, and the EA is
+ * re-read after it. Trigger: `xadd [rcx], rcx`. Effect: the store goes to the wrong address. Reproducer: tests/lib/genome/emu_rmw.c
+ * oracle (red in audit_emucrash/emufix.patch). Fix: compute the EA once, store the sum first, then SRC = old DEST; makes 60 protector PEs run 26x longer
+ * (1.4M -> 36.3M insns): owner decides. */
 		if (!kgenome_emu_op_wr(e, ixp, &ixp->op[1], dst) ||
 		    !kgenome_emu_op_wr(e, ixp, &ixp->op[0], dst + src))
 			goto unsupported;

@@ -150,12 +150,18 @@ UNIT_LIBS_parse_once := -Wl,--wrap=kgenome_elf_image_parse -Wl,--wrap=kgenome_pe
 # imptab_one_owner counts every build of a PE import table by wrapping the two builders (PIPE-2: no reader builds one of its own)
 UNIT_LIBS_catalog_ids := -Wl,--wrap=readdir -Wl,--wrap=calloc -Wl,--wrap=realloc
 UNIT_LIBS_subtype_one := -Wl,--wrap=kof_genome_obj
+# walk_ep counts every instruction decode by wrapping the one decoder entry (the walk's entry phase and the walk decode a place once between them)
+UNIT_LIBS_walk_ep := -Wl,--wrap=kgenome_cell_decode
+# walk_ep_once counts every graph layout (the build, and the finish of a descent the phase opened) and every decode (EPWALK-GRAPH-REBUILD: one layout)
+UNIT_LIBS_walk_ep_once := -Wl,--wrap=kgenome_cell_decode -Wl,--wrap=kgenome_cfg_obj_build -Wl,--wrap=kgenome_cfg_obj_finish
 UNIT_LIBS_imptab_one_owner := -Wl,--wrap=kgenome_pe_imptab_build -Wl,--wrap=kgenome_pe_imptab_build_led
 # tables_once counts every parse of an ELF symbol record by wrapping the record reader (PIPE-5: one parse per record, by the one walker)
 UNIT_LIBS_tables_once := -Wl,--wrap=kgenome_elf_symbol_at
 # step_order plays a step-2 reader at the first row of the unpack call (sx_open_step) and orders the import set against the walk (fix_pipe 8b)
 UNIT_LIBS_step_order := -Wl,--wrap=sx_open_step -Wl,--wrap=kgenome_impsearch_make -Wl,--wrap=kgenome_diag_walk_new
 UNIT_LIBS_string_declare := -Wl,--wrap=sx_string_declare
+# Observe actual CFG work and filter batches without adding production counters.
+UNIT_LIBS_mutation_demand := -Wl,--wrap=kof_cfgsign_function -Wl,--wrap=kof_fbank_pass_n
 # walk_tables_demand makes the walk at DETECT, before the forms are answered (oc_diag_forms) and a diagnose is asked (E2b)
 UNIT_LIBS_walk_tables_demand := -Wl,--wrap=oc_diag_forms -Wl,--wrap=oc_diag_tables_drop
 # reltab_one_owner counts every build of an ELF relocation table by wrapping the two builders (PIPE-6: the diagnose scan builds no CODE table of its own)
@@ -163,6 +169,8 @@ UNIT_LIBS_reltab_one_owner := -Wl,--wrap=kgenome_elf_reloc_table -Wl,--wrap=kgen
 UNIT_LIBS_codemap_decode_once := -Wl,--wrap=kgenome_cell_decode
 # pe_run_once counts the machines a scan builds (EA8: one run of a PE object from its entry).
 UNIT_LIBS_pe_run_once := -Wl,--wrap=kgenome_emu_new
+# Fail the wide hex walk allocation inside a PIX sweep and compare the direct path.
+UNIT_LIBS_match_contract := -Wl,--wrap=malloc
 UNIT_LIBS_fntab_cov   := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 UNIT_LIBS_fntab_pe_oom := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 UNIT_LIBS_lineage_frame := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=kgenome_cell_decode

@@ -33,6 +33,16 @@
  * iteration leaves - no flag is computed here. The skipped instructions go to
  * `ff_insn`, not to `insn`: see the note at that field.
  *
+ * WHAT A BOUND SEES (2026-12-17). Every instruction bound - the run's max_insn, a
+ * slice's kgenome_emu_limit_insn, the caller's insn_spent and the scan tree's charge
+ * made from it (ledger.emu_insn_left, oc_emu_charge) - bounds the work the host
+ * DID, and the skip does none: a delay of 2^31 laps costs the 16 laps of the probe
+ * and the last one. Charging the skipped laps would make every bound end the wait
+ * this file exists to pass (the 2.2M-instruction wait above), so they are not
+ * charged; they are SAID instead: `dl_skips` loops and `ff_insn` instructions,
+ * read by kgenome_emu_skipped_insn. A slice that must end inside a delay cannot be
+ * made of a one-register loop; that is the definition, not a lapse.
+ *
  * WHAT IT COSTS. A compare on every taken backward branch, and the decode of at
  * most KGENOME_EMU_DELAY_BODY bytes once per loop that reaches the probe count -
  * and a loop that is not a delay is not probed again until another branch has
@@ -83,7 +93,8 @@
  *     next instruction are exact. The test for this shape: after the skip, j ==
  *     80000000h, and the branch at `out` goes to the call, not to the wipe.
  *  4. Charge the skipped work to ff_insn as now. Report the skip as a fact of the run
- *     (a delay of N iterations was skipped, at VA, with K induction variables), so a
+ *     (the count and the instructions are said today, kgenome_emu_skipped_insn; still
+ *     to say: at which VA, with K induction variables), so a
  *     diagnose can treat "a long compute-only delay guarding the next stage" as
  *     evidence on its own: no benign library code counts to 2^31 before its work.
  * Related variants to cover with the same rule: the counter in a global (.data) cell,
@@ -121,6 +132,8 @@ static void skip(struct kgenome_emu *e, unsigned reg, unsigned bytes, uint64_t l
 	uint64_t skipped = n - 1u;
 
 	kgenome_emu_reg_wr(e, reg, bytes, 0, last);
+	if (e->dl_skips != UINT32_MAX)
+		e->dl_skips++;
 	/* A wait of 2^64 iterations is a number and not a loop: saturate. */
 	e->ff_insn = skipped > (~(uint64_t)0 - e->ff_insn) / per
 		   ? ~(uint64_t)0 : e->ff_insn + skipped * per;

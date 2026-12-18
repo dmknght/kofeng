@@ -444,7 +444,7 @@ static void on_emu(const char *object, uint32_t run, const struct kof_emu_obs_gr
 	struct unp_run *u = user;
 	const int end = event->kind == KOF_EMU_OBS_RUN_END;
 
-	if (event->first_seq == 1 || u->emu_run != run) {
+	if (event->row == 1 || u->emu_run != run) {     /* the run's first line (kofemuprof.h `row`): the first event may be no line */
 		u->emu_run = run;
 		u->emu_lines = 0;
 	}

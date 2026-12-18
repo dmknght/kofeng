@@ -102,7 +102,7 @@
 
 enum lin_kind { K_START, K_EXIT, K_SYS, K_HEAP, K_MEM, K_VAL, K_OUT, K_FMT, K_NET, K_FILE, K_CODE, K_THR, K_END };
 enum lin_op {
-	O_NONE, O_MALLOC, O_STR_CREATE, O_CALLOC, O_REALLOC, O_FREE, O_STRDUP, O_STRLEN, O_MEMSET, O_MEMCPY, O_STRCPY, O_STRCMP, O_ISSPACE,
+	O_NONE, O_MALLOC, O_STR_CREATE, O_CALLOC, O_REALLOC, O_FREE, O_STRDUP, O_STRLEN, O_MEMSET, O_MEMCPY, O_MEMPCPY, O_STRCPY, O_STRCMP, O_ISSPACE,
 	O_ERRNO, O_STRERROR, O_PUTS, O_FWRITE, O_FPUTC, O_GUARD_ACQ, O_GUARD_REL, O_ONCE, O_THREAD,
 	O_STPCPY, O_STRNCPY, O_STRNCMP, O_MEMCMP, O_TOLOWER, O_TOUPPER, O_STRTO, O_DIRNAME, O_BASENAME, O_XPG_BASENAME, O_REALPATH,
 	O_SYSCONF, O_GETLOGIN, O_GETLOGIN_R, O_FDELT, O_PAGESIZE, O_ONE, O_ALL_ONES, O_NEWLOCALE, O_DUPLOCALE, O_VA, O_SN,
@@ -156,6 +156,8 @@ static const struct lin_model lin_model[] = {
 	M("_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERjj", 3, K_HEAP, O_STR_CREATE),
 	M("strlen", 1, K_MEM, O_STRLEN), M("memset", 3, K_MEM, O_MEMSET), M("memcpy", 3, K_MEM, O_MEMCPY),
 	M("memmove", 3, K_MEM, O_MEMCPY), M("strcpy", 2, K_MEM, O_STRCPY), M("strcmp", 2, K_MEM, O_STRCMP),
+	/* mempcpy answers the end of the copy (__mempcpy_chk by the _chk rule); unmodelled, `write at 0` (coreutils ln) */
+	M("mempcpy", 3, K_MEM, O_MEMPCPY), M("__mempcpy", 3, K_MEM, O_MEMPCPY),
 	M("isspace", 1, K_MEM, O_ISSPACE),
 	M("stpcpy", 2, K_MEM, O_STPCPY), M("strncpy", 3, K_MEM, O_STRNCPY), M("strncmp", 3, K_MEM, O_STRNCMP),
 	M("memcmp", 3, K_MEM, O_MEMCMP), M("tolower", 1, K_MEM, O_TOLOWER), M("toupper", 1, K_MEM, O_TOUPPER),
@@ -1084,6 +1086,10 @@ static uint64_t lin_mem_more(struct kgenome_emu *e, const struct lin_model *m, i
 /* A copy or fill that could not write all it was asked to is the program's crash (glibc's would take SIGSEGV): the run ends FAULT
  * at the call, the failed write having said where (fault_va). It answered `ans` as if every byte were there, and the program went
  * on (owner, 2026-12-16; emu-memmove-callback-review.md). */
+/* KNOWN DEFECT EMU-FAULT-DETAIL-EMPTY (2026-12-16, M) [sev L]: a FAULT ended here sets no detail, so kgenome_emu_stop_detail is "" where a fault in
+ * guest code says "read at X from rip Y"; nor does it say a READ of the source failed (strcpy from an unmapped address), only the copy's short count.
+ * Trigger: strcpy from an unrelocated pointer (varlab dyn plain, src 0xa34c, EMU-PIE-RELATIVE). Reproducer: /mnt/games/normtest/varlab/tools/vprobe /mnt/games/normtest/varlab/corpus/eragon.dyn.plain
+ * 100000000. Fix: take e and the model's name, and write "<name> read|write at <va> from rip <call site>" into e->detail before the stop. */
 static uint64_t lin_wrote(int all, uint64_t ans, int *stop_out)
 {
 	if (!all)
@@ -1110,7 +1116,8 @@ static uint64_t lin_mem(struct kgenome_emu *e, const struct lin_model *m, int *s
 			;
 		return lin_wrote(i == a2, a0, stop_out);
 	case O_MEMCPY:
-		return lin_wrote(kgenome_emu_mem_copy(e, a0, a1, a2) == a2, a0, stop_out);
+	case O_MEMPCPY:
+		return lin_wrote(kgenome_emu_mem_copy(e, a0, a1, a2) == a2, op == O_MEMPCPY ? a0 + a2 : a0, stop_out);
 	case O_STRCPY:
 		i = lin_strlen(e, a1) + 1u;
 		return lin_wrote(kgenome_emu_mem_copy(e, a0, a1, i) == i, a0, stop_out);
@@ -1206,7 +1213,7 @@ static uint64_t lin_fmt(struct kgenome_emu *e, const struct lin_model *m)
 {
 	const unsigned op = m->op & 0x7fu;
 	const struct kgenome_emu_lin_fmt_req q = { kgenome_emu_lin_arg(e, 0), op == O_SN ? kgenome_emu_lin_arg(e, 1) : UINT64_MAX,
-						   m->fmt, (uint8_t)(op == O_VA || (m->op & 0x80u)), KGENOME_EMU_OBS_D_BUILT };
+						   m->fmt, (uint8_t)(op == O_VA || (m->op & 0x80u)), KGENOME_EMU_OBS_D_BUILT, 0, 0 };
 
 	return kgenome_emu_lin_format(e, &q);
 }

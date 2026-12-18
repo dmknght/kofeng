@@ -592,6 +592,80 @@ static int diag_load_(kof_buf rec, struct kof_diag *out, const struct kof_diag_s
 }
 
 /*
+ * WHAT A RECORD WILL TAKE OF ITS STORE, before it is loaded: the nodes it declares (`*n_node`) and the bytes of the string
+ * store (the answer): a node's symbol and a declared symbol (KDIG_SEC_REFS), each with its terminator, plus one byte, because
+ * diag_load_ reads the trailing sections only when it was given a store at all. The same walk as diag_load_ over the same
+ * bytes, counting where it copies; a record that does not add up answers its length plus one (the old bound) and is refused
+ * by the load anyway. A detection form's bytes (KDIG_SEC_FORM) are not strings and cost nothing here: the store had been the
+ * record length plus one for every record, a second copy of a form pack held for the engine's life (MEM-6, fixed 2026-12-18).
+ */
+uint32_t kof_diag_needs_bound(kof_buf rec, uint32_t *n_node)
+{
+	const uint8_t *b = rec.p;
+	const uint64_t n = rec.n;
+	const uint32_t whole = n < UINT32_MAX ? (uint32_t)n + 1u : UINT32_MAX;
+	uint64_t at, s = 1u;
+	uint32_t nn, i;
+
+	*n_node = 0;
+	if (!b || n < 4u)
+		return whole;
+	nn = (uint32_t)b[0] | ((uint32_t)b[1] << 8);
+	at = 4u + b[3];
+	if (n < at || (n - at) / 8u < nn)
+		return whole;
+	for (i = 0; i < nn; i++) {
+		uint32_t alen, k = 0;
+
+		if (at + 8u > n)
+			return whole;
+		alen = b[at + 7u];
+		at += 8u;
+		if (at + alen > n)
+			return whole;
+		while (k + 2u <= alen) {
+			uint32_t kind = b[at + k], klen = b[at + k + 1u];
+
+			k += 2u;
+			if (k + klen > alen)
+				return whole;
+			if (kind == KDIG_ATTR_SYM && klen)
+				s += klen + 1u;
+			k += klen;
+		}
+		at += alen;
+	}
+	*n_node = nn;
+	if (at < n) {
+		uint32_t cnt = b[at++], k;
+
+		for (k = 0; k < cnt; k++) {
+			if (at >= n || at + 1u + b[at] > n)
+				return whole;
+			at += 1u + b[at];
+		}
+		while (at + 2u <= n) {
+			uint32_t tag = b[at], len = b[at + 1u];
+
+			at += 2u;
+			if (at + len > n)
+				return whole;
+			if (tag == KDIG_SEC_REFS && len >= 1u) {
+				uint64_t p2 = at + 1u, end = at + len;
+				uint32_t z;
+
+				for (z = 0; z < b[at] && p2 < end && p2 + 1u + b[p2] <= end; z++) {
+					s += b[p2] + 1u;
+					p2 += 1u + b[p2];
+				}
+			}
+			at += len;
+		}
+	}
+	return s < whole ? (uint32_t)s : whole;
+}
+
+/*
  * THE RECORD'S DETECTION FORM, if it has one. A diagnose is a graph or a form: a record with nodes and a form, with
  * neither, or whose form does not decode (a stream cut, an index outside its table, an expression that is not a tree, a
  * hex program that is not one) is refused whole, like every other section.

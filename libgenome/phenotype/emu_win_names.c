@@ -23,7 +23,7 @@
  *
  * THE ARGUMENT COUNT is the i386 stdcall one (the callee pops it) and 0xff where it is not known: such a stub
  * returns with no cleanup, and a call of one is counted as guessed (kgenome_emu_unmodelled_guessed), because a guess about
- * the stack is a result that may be wrong and must say so. A cdecl varargs function (wsprintf) is 0.
+ * the stack is a result that may be wrong and must say so. wsprintf, a cdecl varargs function, is modelled (emu_win.c).
  *
  * WHAT A LIST COSTS. A protector's lookup is a walk down the sorted names, so a longer list is more
  * instructions per lookup (the Themida samples spend about 5-7 percent of their run in it). That is a cost
@@ -94,6 +94,10 @@ static const struct kgenome_emu_win_name names_kernel32[] = {
 	{ "FindFirstVolumeW", 255 }, { "FindNLSStringEx", 255 }, { "FindNextChangeNotification", 255 },
 	{ "FindNextFileA", 2 }, { "FindNextFileW", 2 }, { "FindNextStreamW", 255 }, { "FindNextVolumeA", 255 },
 	{ "FindNextVolumeMountPointA", 255 }, { "FindNextVolumeMountPointW", 255 }, { "FindNextVolumeW", 255 },
+/* KNOWN DEFECT EMU-RES-STUBS (2026-12-18, Inference) [sev L]: the resource APIs (FindResource*, LoadIcon*, LoadBitmap*) answer 0.
+ * Trigger: a GUI PE that reads a string resource. Effect: a wide-string scan over NULL (rip M, cause Inference). Reproducer:
+ * /mnt/games/normtest/audit_emucrash/work/samples/ml/15c63318*.pe32 with the EMU-STARTUPINFO fix. Fix: model FindResource/LoadResource/LockResource/SizeofResource
+ * over the image's resource directory. */
 	{ "FindResourceA", 255 }, { "FindResourceExA", 255 }, { "FindResourceExW", 255 }, { "FindResourceW", 255 },
 	{ "FindStringOrdinal", 255 }, { "FindVolumeClose", 255 }, { "FindVolumeMountPointClose", 255 },
 	{ "FlsAlloc", 1 }, { "FlsFree", 1 }, { "FlsGetValue", 1 }, { "FlsSetValue", 2 },
@@ -122,8 +126,8 @@ static const struct kgenome_emu_win_name names_kernel32[] = {
 	{ "GetDevicePowerState", 255 }, { "GetDiskFreeSpaceA", 255 }, { "GetDiskFreeSpaceExA", 4 },
 	{ "GetDiskFreeSpaceExW", 4 }, { "GetDiskFreeSpaceW", 255 }, { "GetDllDirectoryA", 255 },
 	{ "GetDriveTypeA", 1 }, { "GetDriveTypeW", 1 }, { "GetDynamicTimeZoneInformation", 255 },
-	{ "GetEnabledXStateFeatures", 255 }, { "GetEnvironmentStrings", 255 }, { "GetEnvironmentStringsA", 0 },
-	{ "GetEnvironmentStringsW", 0 }, { "GetEnvironmentVariableA", 3 }, { "GetEnvironmentVariableW", 3 },
+	{ "GetEnabledXStateFeatures", 255 }, { "GetEnvironmentStrings", 255 },
+	{ "GetEnvironmentVariableA", 3 }, { "GetEnvironmentVariableW", 3 },
 	{ "GetErrorMode", 255 }, { "GetExitCodeProcess", 2 }, { "GetExitCodeThread", 2 },
 	{ "GetFileAttributesExA", 3 }, { "GetFileAttributesExW", 3 }, { "GetFileAttributesW", 1 },
 	{ "GetFileInformationByHandle", 2 }, { "GetFileInformationByHandleEx", 255 }, { "GetFileSizeEx", 2 },
@@ -177,6 +181,10 @@ static const struct kgenome_emu_win_name names_kernel32[] = {
 	{ "GlobalAddAtomA", 255 }, { "GlobalAddAtomW", 255 }, { "GlobalDeleteAtom", 255 },
 	{ "GlobalFindAtomA", 255 }, { "GlobalFindAtomW", 255 }, { "GlobalFlags", 255 },
 	{ "GlobalGetAtomNameA", 255 }, { "GlobalGetAtomNameW", 255 }, { "GlobalHandle", 255 },
+/* KNOWN DEFECT EMU-GLOBALLOCK (2026-12-18, M) [sev M]: GlobalLock is export-only and answers 0 (a NULL pointer).
+ * Trigger: MFC start-up (29 bz pe32). Effect: MFC writes through NULL or throws CMemoryException; the throw then needs RtlUnwind,
+ * also export-only (EMU-WINEXC). Reproducer: /mnt/games/normtest/audit_emucrash/work/samples/bz/02a97b438854101f.pe32 with the EMU-STARTUPINFO fix.
+ * Fix: model GlobalAlloc/GlobalLock/GlobalUnlock/GlobalFree over the heap (a handle is the pointer), then RtlUnwind. */
 	{ "GlobalLock", 255 }, { "GlobalMemoryStatus", 1 }, { "GlobalMemoryStatusEx", 1 }, { "GlobalReAlloc", 255 },
 	{ "GlobalSize", 255 }, { "GlobalUnWire", 255 }, { "GlobalUnfix", 255 }, { "GlobalUnlock", 255 },
 	{ "GlobalWire", 255 }, { "HeapCompact", 255 }, { "HeapLock", 255 }, { "HeapQueryInformation", 255 },
@@ -606,8 +614,7 @@ static const struct kgenome_emu_win_name names_user32[] = {
 	{ "ValidateRect", 255 }, { "ValidateRgn", 255 }, { "VkKeyScanA", 255 }, { "VkKeyScanExA", 255 },
 	{ "VkKeyScanExW", 255 }, { "VkKeyScanW", 255 }, { "WaitForInputIdle", 255 }, { "WaitMessage", 255 },
 	{ "WinHelpA", 255 }, { "WinHelpW", 255 }, { "WindowFromDC", 255 }, { "WindowFromPoint", 255 },
-	{ "keybd_event", 255 }, { "mouse_event", 255 }, { "wsprintfA", 255 }, { "wsprintfW", 255 },
-	{ "wvsprintfA", 255 }, { "wvsprintfW", 255 },
+	{ "keybd_event", 255 }, { "mouse_event", 255 },
 };
 
 static const struct kgenome_emu_win_name names_advapi32[] = {

@@ -198,6 +198,29 @@ static void x11_rows(void)
 	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_ELF, "XQueryKeymap") == KGENOME_NUCLEO_CAPTURE);
 	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_ELF, "XGrabKeyboard") == KGENOME_NUCLEO_CAPTURE);
 	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "XQueryKeymap") == KGENOME_NUCLEO_NONE);
+	/* a copy is file-copy (owner 2026-12-18: CopyFileA had no row at all), its own word in every table */
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "CopyFileA") == KGENOME_NUCLEO_FILE_COPY);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "CopyFileW") == KGENOME_NUCLEO_FILE_COPY);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "CopyFileExA") == KGENOME_NUCLEO_FILE_COPY);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "CopyFileExW") == KGENOME_NUCLEO_FILE_COPY);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "CopyFile2") == KGENOME_NUCLEO_FILE_COPY);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "MoveFileExA") == KGENOME_NUCLEO_FILE_RENAME);      /* CONTROL */
+	CK(strcmp(kgenome_nucleo_cap_name(KGENOME_NUCLEO_FILE_COPY), "file-copy") == 0);
+	/* owner 2026-12-18: the DLL search path is its own word, the program's own path is not self-hide, WSAStartup is no capability */
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "SetDllDirectoryA") == KGENOME_NUCLEO_LIB_SEARCH_PATH);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "SetDllDirectoryW") == KGENOME_NUCLEO_LIB_SEARCH_PATH);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "AddDllDirectory") == KGENOME_NUCLEO_LIB_SEARCH_PATH);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "SetDefaultDllDirectories") == KGENOME_NUCLEO_LIB_SEARCH_PATH);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "GetModuleFileNameA") == KGENOME_NUCLEO_SELF_PATH);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "GetModuleFileNameW") == KGENOME_NUCLEO_SELF_PATH);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "WinHttpReceiveResponse") == KGENOME_NUCLEO_HTTP_RECV);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "FlushInstructionCache") == KGENOME_NUCLEO_EXEC_REG);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "WSAStartup") == 0);
+	CK(kgenome_nucleo_cap_of_name(KGENOME_NUCLEO_T_PE, "LoadLibraryA") == KGENOME_NUCLEO_LIB_OPEN);       /* CONTROL */
+	CK(KGENOME_NUCLEO_SELF_PATH != KGENOME_NUCLEO_SELF_HIDE);
+	CK(KGENOME_NUCLEO_VALID(KGENOME_NUCLEO_LIB_SEARCH_PATH) && KGENOME_NUCLEO_VALID(KGENOME_NUCLEO_SELF_PATH));
+	CK(strcmp(kgenome_nucleo_cap_name(KGENOME_NUCLEO_LIB_SEARCH_PATH), "lib-search-path") == 0);
+	CK(strcmp(kgenome_nucleo_cap_name(KGENOME_NUCLEO_SELF_PATH), "self-path") == 0);
 }
 
 /*
@@ -255,6 +278,21 @@ static const struct doc pe_docs[] = {
 	{ "DeleteFileA",        { PTH },                              S,  NO },
 	{ "MoveFileExW",        { PTH },                              S,  NO },
 	{ "MoveFileWithProgressW", { PTH, 0, TGT },                           S,  2 },
+	/* CopyFile*: file-copy (owner 2026-12-18); the destination (argument 1) is a second name in one call, as for MoveFile: no role */
+	{ "CopyFileA",          { PTH },                              S,  NO },
+	{ "CopyFileW",          { PTH },                              S,  NO },
+	{ "CopyFileExA",        { PTH, 0, TGT },                      S,  2 },
+	{ "CopyFileExW",        { PTH, 0, TGT },                      S,  2 },
+	{ "CopyFile2",          { PTH },                              S0, NO },
+	/* owner 2026-12-18: the DLL search path, the program's own path, an HTTP response, an instruction cache flush */
+	{ "SetDllDirectoryA",   { PTH },                              S,  NO },
+	{ "SetDllDirectoryW",   { PTH },                              S,  NO },
+	{ "AddDllDirectory",    { PTH },                              H,  NO },
+	{ "SetDefaultDllDirectories", { VAL },                        S,  NO },
+	{ "GetModuleFileNameA", { 0, BUF },                           V,  NO },
+	{ "GetModuleFileNameW", { 0, BUF },                           V,  NO },
+	{ "WinHttpReceiveResponse", { FD },                           S,  NO },
+	{ "FlushInstructionCache", { 0, FD },                         S,  NO },
 	{ "SetFileTime",        { FD },                               S,  NO },
 	{ "CreatePipe",         { 0 },                                S,  NO },
 	{ "CreateNamedPipeW",   { PTH },                              H,  NO },

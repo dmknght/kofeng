@@ -146,9 +146,18 @@ static int rb_place(struct oc_rb *r, const struct oc_rb_lay *L, uint32_t nl, uin
 	{
 		const struct oc_rb_lay *l = &L[label - 1u];
 		uint64_t in = va - l->lo, k = n;
+		uint32_t j;
 
 		if (va < l->lo || va >= l->hi)
 			return 1;
+		/* A RANGE THAT CROSSES THE END of its layout range goes on into the range that holds the next byte: two sections
+		 * or segments on one page carry the page's one label, and the bytes past the first were counted bss_out and lost
+		 * (EMU-RB-STRADDLE, tests/unit/emu_routine_v2.c CST). With no range there, the rules below apply as before. */
+		if (n > l->hi - va)
+			for (j = 0; j < nl; j++)
+				if (j != label - 1u && L[j].lo <= l->hi && l->hi < L[j].hi)
+					return rb_place(r, L, nl, file_n, va, src, l->hi - va, label) &&
+					       rb_place(r, L, nl, file_n, l->hi, src + (l->hi - va), n - (l->hi - va), j + 1u);
 		if (in < l->fsz) {
 			if (in + k > l->fsz)
 				k = l->fsz - in;
@@ -444,8 +453,8 @@ static void emu_dump_take(struct kof_scanner *sc, struct kgenome_emu *e, uint64_
 
 /* The callback the emulator calls with each event: the dispatch's answer, and what CAPTURE needs now. */
 /* The run wrote an executable image into a program allocation (a region label past the parent's layout, the range
- * starting MZ or ELF): what a RUN_END is told (oc_emu_dispatch, note 3). Any other write there (a memset, a buffer)
- * is not a product: tests/unit/emu_routine_v2.c C3. */
+ * starting MZ or \177ELF): what a RUN_END is told (oc_emu_dispatch, note 3). Any other write there (a memset, a buffer)
+ * is not a product: tests/unit/emu_routine_v2.c C3, C3e. */
 static int emu_wrote_allocation(const struct kof_scanner *sc, struct kgenome_emu *e)
 {
 	uint64_t it = 0, va, len;
@@ -453,7 +462,7 @@ static int emu_wrote_allocation(const struct kof_scanner *sc, struct kgenome_emu
 	uint32_t label;
 
 	while (kgenome_emu_next_wrange(e, &it, &va, &bytes, &len, &label))
-		if (label > sc->emu.v2.n_layout && len >= 4u && ((bytes[0] == 'M' && bytes[1] == 'Z') || !memcmp(bytes, "ELF", 4)))
+		if (label > sc->emu.v2.n_layout && len >= 4u && ((bytes[0] == 'M' && bytes[1] == 'Z') || !memcmp(bytes, "\177ELF", 4)))
 			return 1;
 	return 0;
 }
@@ -854,6 +863,11 @@ static void rb_run_child(struct kof_scanner *sc, struct kgenome_emu *e, struct o
 	uint8_t magic[2] = { 0, 0 };
 
 	(void)kgenome_emu_read(e, va, magic, 2u);
+	/* KNOWN DEFECT EMU-EXPORT-CHILD-ALTERED (2026-12-16, R) [sev M]: (symptom M) a PE is tested for file vs memory layout (rb_pe_in_memory), an ELF is not:
+	 * a file-layout ELF the run wrote is always rebuilt (kgenome_elf_rebuild copies PT_LOAD ranges only), so .symtab/.strtab/.shstrtab come out zero and a
+	 * static ET_EXEC loses its section table (bias + shoff misread) - evidence deleted (rule 4). Trigger: memfd loader (varlab K8). Effect: dyn child zero from
+	 * 55296 (5119 B); static child 1784 B short. Reproducer: /mnt/games/normtest/varlab/tools/vkid /mnt/games/normtest/varlab/eng/databases /mnt/games/normtest/varlab/corpus/eragon.dyn.plain.K8 3. Fix: an ELF file-layout
+	 * test (the run holds e_shoff + e_shnum*e_shentsize, every p_offset inside it) takes the run's bytes as they are. */
 	if ((magic[0] != 'M' || rb_pe_in_memory(e, va, n)) && rb_handoff_image(sc, e, 0, va, &cp, &by) && sc->emu.n_rgn > n0) {
 		g = &sc->emu.rgn[n0];
 	} else {

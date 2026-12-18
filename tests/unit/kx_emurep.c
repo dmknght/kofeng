@@ -15,7 +15,8 @@ static int failures;
 #define MAXL 256
 static char want[MAXL][200];
 static unsigned n_want, objects, ended;
-static uint64_t seq;
+static uint64_t seq, rows;
+static uint64_t row_seq[MAXL];     /* first_seq of live line n (1-based), to check a profile group's `row` against */
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *p, uint32_t v) { put16(p, (uint16_t)v); put16(p + 2, (uint16_t)(v >> 16)); }
@@ -85,6 +86,10 @@ static void on_live(const char *object, uint32_t run, const struct kof_emu_obs_g
 	CK(g->repeat ? g->count == g->repeat && g->first_seq < g->last_seq && g->first_seq > seq :
 	   g->count == 1 && g->first_seq == g->last_seq && g->first_seq > seq, "event folded or out of order");
 	seq = g->last_seq;
+	CK(g->row == ++rows, "line %llu is numbered %llu: `row` counts the records delivered, not the emulator's events",
+	   (unsigned long long)rows, (unsigned long long)g->row);
+	if (rows < MAXL)
+		row_seq[rows] = g->first_seq;
 	if (g->kind == KOF_EMU_OBS_RUN_END)
 		ended++;
 	/* a row is an event (oc_emu_row): never a memory, image or segment record, never an exception after it was raised */
@@ -102,6 +107,15 @@ static int on_obj(const char *name, const void *b, uint64_t n, const struct kof_
 		objects++;
 		CK(ended == 1, "object delivered before RUN_END");
 		CK(r->n_emu_profile == 1 && r->emu_profile[0].events_seen == seq, "profile and live sequence disagree");
+		/* a group's `row` is the live line that delivered its first event: groups are made in the order of their first lines */
+		for (uint32_t i = 0; r->n_emu_profile == 1 && i < r->emu_profile[0].n_group; i++) {
+			const struct kof_emu_obs_group *pg = &r->emu_profile[0].group[i];
+
+			CK(pg->row >= 1 && pg->row <= rows && pg->row < MAXL && row_seq[pg->row] == pg->first_seq &&
+			   (!i || pg->row > r->emu_profile[0].group[i - 1].row),
+			   "group %u (seq %llu) has row %llu, not its first line", i, (unsigned long long)pg->first_seq,
+			   (unsigned long long)pg->row);
+		}
 	}
 	return 0;
 }
@@ -529,6 +543,42 @@ static void check_repeat(kof_engine *eng)
 	CK(r.rep_len == 1u && strstr(r.text, "Event repeated 4 times") != NULL, "repeat row: %s", r.text);
 }
 
+/*
+ * A REGISTER PAST THE CALL'S ARGUMENTS IS NOT PART OF IT (owner, 2026-12-16, sample 3ff6b428...: ~5000 readv(3, iov, 2) at one
+ * site printed as runs of equal rows broken by "Event repeated n" and "Last 2 events repeated 1 times", because r10, r8, r9 -
+ * arg[3..5], which no report writes - differed from call to call). write(1, rsp-16, 0) five times with r10 = the loop counter
+ * is one event and a repeat of 4, as with r10 unchanged.
+ */
+static void check_repeat_stale(kof_engine *eng)
+{
+	static const uint8_t code[] = {
+		0xbb, 0x05, 0x00, 0x00, 0x00,                   /* mov ebx, 5 */
+		0x49, 0x89, 0xda,                               /* L: mov r10, rbx (not an argument of write) */
+		0xb8, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00,     /* write(1, */
+		0x31, 0xd2, 0x48, 0x8d, 0x74, 0x24, 0xf0, 0x0f, 0x05,           /* rsp-16, 0) */
+		0xff, 0xcb, 0x75, 0xe6,                         /* dec ebx; jnz L */
+		0xb8, 0x3c, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05    /* exit(0) */
+	};
+	static uint8_t f[0x200];
+	struct rep_seen r;
+	struct kof_scan_option o;
+	kof_scanner *sc = kscan_new(eng);
+
+	if (!sc)
+		return;
+	memset(&r, 0, sizeof r);
+	elf_code(f, sizeof f, code, sizeof code);
+	memset(&o, 0, sizeof o);
+	o.heur_level = KOF_HEUR_LEVEL_MAX;
+	o.emu_use = KOF_EMU_ONLY;
+	kscan_on_emu(sc, on_rep, &r);
+	(void)kscan_bytes(sc, f, sizeof f, "rep-stale", &o, NULL, NULL);
+	kscan_free(sc);
+	printf("  repeat, r10 moving: write=%u repeat-records=%u repeat=%u end=%u row=\"%s\"\n", r.n_w1, r.n_rep, r.rep_n, r.n_end, r.text);
+	CK(r.n_w1 == 1 && r.n_rep == 1 && r.rep_n == 4u && r.rep_len == 1u && r.order_ok && r.n_end == 1,
+	   "five calls equal in their arguments, r10 moving, are not one event and one repeat of 4");
+}
+
 /* A CYCLE IS FOLDED AS ONE (owner, 2026-12-15, sample 458e3e66...: stub entry, pthread_cond_wait, return - three records
  * a turn): write(1) then write(2), five turns, is the two delivered once, then "Last 2 events repeated 4 times", then the end. */
 static void check_cycle(kof_engine *eng)
@@ -723,6 +773,7 @@ int main(void)
 	check_description();
 	check_args();
 	check_repeat(eng);
+	check_repeat_stale(eng);
 	check_cycle(eng);
 	check_said_fold(eng);
 	check_fault_end(eng);
@@ -767,6 +818,24 @@ int main(void)
 		   "missing call, pointer result, permission or run end; or exit (no word) listed:\n%s", at ? at : out);
 		CK(!strstr(out, "Where the bytes came from") && !strstr(out, "Lead:") && !strstr(out, "completed"),
 		   "profile summary leaked into --emu");
+		/* the "#" of a row is the row's number (the engine's `row`): 1, 2, 3.. in the order printed, not the emulator's event seq */
+		{
+			const char *l = at;
+			unsigned long next = 1, nrow = 0;
+
+			while (l && (l = strstr(l, "\n      #")) != NULL) {
+				char *e;
+				const unsigned long v = strtoul(l + 8, &e, 10);
+
+				l += 8;
+				if (e == l)
+					continue;       /* the column header */
+				CK(v == next, "row %lu is numbered #%lu:\n%s", next, v, at);
+				next = v + 1u;
+				nrow++;
+			}
+			CK(nrow >= 2, "fewer than two numbered rows (%lu)", nrow);
+		}
 		for (i = 0; at && i < n_want; i++) {
 			char line[220];
 
@@ -832,7 +901,7 @@ int main(void)
 		snprintf(cmd, sizeof cmd, "build/release/bin/kofexaminer --no-color --emu --width 40 --db %s %s --log %s", db, path, logp);
 		out = run(cmd);
 		lb = slurp(logp);
-		CK(out && !strstr(out, "mmap(0, 0x1000") && strstr(out, "\n      #4     0x400121        mem-allo...\n") &&
+		CK(out && !strstr(out, "mmap(0, 0x1000") && strstr(out, "\n      #1     0x400121        mem-allo...\n") &&
 		   strstr(out, "UNCLAIMED=0 SLIB_CODE=0"), "--width 40: an emulator line not cut, or another line cut:\n%s", out ? out : "");
 		CK(lb && plain && !strcmp(lb, plain), "--width: the file was cut");
 		free(out);

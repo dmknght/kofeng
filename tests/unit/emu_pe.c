@@ -289,7 +289,7 @@ static void refuses_arm64(void)
 		goto out;
 	}
 	gobj = &(ctx)->obj;
-	ck(kgenome_emu_unp_gate_pe(gobj, info, f, len, NULL) == KGENOME_EMU_UNP_NO,
+	ck(kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = gobj, .file = f, .n = len }, NULL) == KGENOME_EMU_UNP_NO,
 	   "the gate refuses a machine the decoder cannot read");
 out:
 	free(info);
@@ -404,13 +404,27 @@ static void selects_appended(void)
 	ck(info->entry_sec == info->sec_count - 1u,
 	   "the entry is in the last section");
 	gobj = &(ctx)->obj;
-	ck(kgenome_emu_unp_gate_pe(gobj, info, f, len, NULL) == KGENOME_EMU_UNP_WHY_APPENDED,
-	   "the gate selects it, and for the appended-stub reason");
+	/* THE APPENDED REASON IS RETIRED (2026-12-17): the entry in the last section beside a dense blob, with a stub that only returns, opens nothing now -
+	 * the decision reads the code the entry reaches, and `ret` does nothing a stub does */
+	{
+		struct kgenome_diag_walk *wk = kgenome_diag_walk_new();
+		struct kgenome_emu_unp_gate_res res;
+
+		ck(kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = gobj, .file = f, .n = len, .wk = wk }, &res) == KGENOME_EMU_UNP_NO,
+		   "the appended shape alone (a stub that only returns) is not opened");
+		ck(res.ep.status == KGENOME_OK && res.ep.n_insn == 1u && !res.ep.ev.fired, "the entry phase read the one `ret` and found nothing");
+		/* the same stub writing into its own (executable) section: E4, the new reason */
+		memcpy(f + AP_STUB_OFF, "\xc6\x05\x10\x00\x00\x00\x90\xc3", 8);     /* mov byte [rip+0x10], 0x90; ret */
+		ck(kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = gobj, .file = f, .n = len, .wk = wk }, &res) == KGENOME_EMU_UNP_WHY_WALK,
+		   "a stub that writes into executable memory is opened, for the walk's reason");
+		ck((res.ep.ev.fired & KGENOME_DIAG_EV_E4) && res.ep.ev.at[4] == AP_STUB_OFF, "E4 at the store");
+		kgenome_diag_walk_free(wk);
+	}
 out:
 	free(info);
 	free(ctx);
 	free(f);
-	printf("pe emulation: appended stub selected by the gate - %s\n",
+	printf("pe emulation: appended stub decided by the code its entry reaches - %s\n",
 	       failures ? "FAILED" : "ok");
 }
 

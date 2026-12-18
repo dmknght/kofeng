@@ -107,6 +107,13 @@ struct wl {
 	uint64_t off, from;     /* a place to read, and the branch or call that named it (KGENOME_BROKEN for a seed) */
 };
 
+/* A path to read: a worklist entry (prev NIL), or a RESUMED one (an open descent's, kgenome_cfg_obj_open: `prev` the record its path read last before it was
+ * paused at `off`, not a leader). Kept apart from the worklist (ctx.rs): the paused paths are a few, and a worklist entry stays 16 bytes. */
+struct wpath {
+	uint64_t off, from;
+	uint32_t prev;
+};
+
 /* A jump table read: the targets swt[first .. + n) of the indirect jump at `at`. */
 struct swj {
 	uint64_t at;
@@ -134,7 +141,14 @@ struct badw {
 #define REFUSED_N 4096u         /* a power of two (REFUSED_SH is its shift from 64): a miss only decodes the place once more, the answer is the same */
 #define REFUSED_SH 52u
 struct ctx {
-	const struct kgenome_cfg_obj_req *rq;
+	const struct kgenome_cfg_obj_req *rq;   /* the request of the call in progress (NULL between the steps of an open descent: it is not read then) */
+	struct kgenome_cfg_mem mem;     /* the caller's allocator (the request's; kept, because an open descent is given back after its request is gone) */
+	int live;               /* an open descent (kgenome_cfg_obj_open / _more): a path the bound or `stop` ends is paused, not stopped; the waiting calls stay waiting */
+	int paused;             /* the work bound paused it (live): read_all reads no further until a finish raises the bound */
+	unsigned want_read;     /* every Q_* a step of this descent read with (what a finish's replay must add: kgenome_cfg_obj_resumable) */
+	struct kgenome_cfg_obj_seed *sd;        /* the seeds of the last step (entries() answers the finish's) */
+	uint32_t n_sd;
+	uint64_t ext_sum;       /* the extents' bytes (a request with no max_insn: the bound) */
 	struct kgenome_cfg_obj *out;
 	const struct kgenome_cfg_isa *isa;
 	struct kgenome_cell_space sp;   /* the caller's, with `held` counted */
@@ -166,6 +180,8 @@ struct ctx {
 	struct rec **rc;        /* the records, REC_CHUNK a chunk, in the order read (REC); the first chunk holds cap_r0 (it grows up to REC_CHUNK) */
 	uint32_t n_r, n_rc, cap_rc, cap_r0;
 	struct wl *wl;
+	struct wpath *rs;               /* the paths an open descent paused (wl_back), read first by the finish */
+	uint32_t n_rs, cap_rs;
 	uint32_t n_wl, cap_wl;
 	struct ie *ie;
 	uint32_t n_ie, cap_ie;
@@ -258,14 +274,14 @@ static __attribute__((noinline)) int grow_slow(struct ctx *c, void **v, uint32_t
 	while (nc < need)
 		nc = nc > UINT32_MAX / 2u ? UINT32_MAX : nc * 2u;
 	/* GROWN IN PLACE where the allocator can (MEM-1): what is asked is the growth alone, and nothing is copied (realloc remaps a large block) */
-	if (*v && (!c->rq->mem.alloc || c->rq->mem.resize)) {
+	if (*v && (!c->mem.alloc || c->mem.resize)) {
 		const uint64_t more = (uint64_t)(nc - *cap) * each;
 
 		if (kgenome_cfg_over(c->rq->budget, c->held + more)) {
 			c->over = 1;
 			return 0;
 		}
-		nv = c->rq->mem.alloc ? c->rq->mem.resize(c->rq->mem.user, *v, (size_t)*cap * each, (size_t)nc * each) : realloc(*v, (size_t)nc * each);
+		nv = c->mem.alloc ? c->mem.resize(c->mem.user, *v, (size_t)*cap * each, (size_t)nc * each) : realloc(*v, (size_t)nc * each);
 		if (!nv) {
 			c->nomem = 1;
 			return 0;
@@ -280,14 +296,14 @@ static __attribute__((noinline)) int grow_slow(struct ctx *c, void **v, uint32_t
 		c->over = 1;
 		return 0;
 	}
-	nv = kgenome_cfg_alloc(&c->rq->mem, (size_t)nc * each);
+	nv = kgenome_cfg_alloc(&c->mem, (size_t)nc * each);
 	if (!nv) {
 		c->nomem = 1;
 		return 0;
 	}
 	if (*v) {
 		memcpy(nv, *v, (size_t)*cap * each);
-		kgenome_cfg_release(&c->rq->mem, *v, (size_t)*cap * each);
+		kgenome_cfg_release(&c->mem, *v, (size_t)*cap * each);
 	}
 	c->held += (uint64_t)(nc - *cap) * each;
 	*v = nv;
@@ -385,7 +401,7 @@ static __attribute__((noinline)) struct pg *page_of(const struct ctx *cc, uint64
 			c->over = 1;
 			return NULL;
 		}
-		if (!(slot = kgenome_cfg_pdir_slot(&c->dir, p, &c->rq->mem)) || !(sb = kgenome_cfg_alloc(&c->rq->mem, sizeof *sb + sz))) {
+		if (!(slot = kgenome_cfg_pdir_slot(&c->dir, p, &c->mem)) || !(sb = kgenome_cfg_alloc(&c->mem, sizeof *sb + sz))) {
 			if (slot)
 				c->held += more;        /* a block made stays the directory's (dir.bytes), given back with it */
 			c->nomem = 1;
@@ -401,7 +417,7 @@ static __attribute__((noinline)) struct pg *page_of(const struct ctx *cc, uint64
 	} else if (kgenome_cfg_over(c->rq->budget, c->held + more)) {
 		c->over = 1;    /* (a page of the slab in hand costs the allowance nothing more; its directory block may) */
 		return NULL;
-	} else if (!(slot = kgenome_cfg_pdir_slot(&c->dir, p, &c->rq->mem))) {
+	} else if (!(slot = kgenome_cfg_pdir_slot(&c->dir, p, &c->mem))) {
 		c->nomem = 1;
 		return NULL;
 	}
@@ -578,6 +594,7 @@ static int push(struct ctx *c, uint64_t off, uint64_t from, uint8_t flag)
 	m = map_at(c, k, off);
 	/* KNOWN DEFECT ADV-OVERLAP (2026-12-01, M) [sev M]: push() refuses a target inside an instruction another path decoded (loose W_OVERLAP), so only the rhythm read first is kept.
 	 * Trigger: a conditional branch into the second byte of a bait E8; every byte of a region a branch target. Effect: the other rhythm is not read and its callee is no function (3276 of 4096 dense targets never decoded).
+	 * Also on ordinary files (2026-12-17, M): reversing the seed order alone changes the walk graph on 130/190 bz, 322/763 clean, 13/632 wine (/mnt/games/normtest/fix_ep3a/REPORT.md, X1).
 	 * Reproducer: tests/lib/genome/adv_decode.c row ADV-A1, adv_dos.c row ADV-F2a. Fix: keep both rhythms per (offset, mode), mark the contested range, let the flow decide (emulate on a tie). */
 	if ((*m & M_STATE) == M_BODY) {
 		loose(c, from, off, KGENOME_CFG_OBJ_W_OVERLAP);
@@ -918,7 +935,7 @@ static int rec_slot(struct ctx *c, uint32_t *out)
 			c->over = 1;
 			return 0;
 		}
-		if (!(ch = kgenome_cfg_alloc(&c->rq->mem, (size_t)REC_CHUNK * sizeof *ch))) {
+		if (!(ch = kgenome_cfg_alloc(&c->mem, (size_t)REC_CHUNK * sizeof *ch))) {
 			c->nomem = 1;
 			return 0;
 		}
@@ -1230,8 +1247,21 @@ static void refused_note(struct ctx *c, uint64_t at)
 	c->refused[(at * 0x9E3779B97F4A7C15ull) >> REFUSED_SH] = at + 1u;
 }
 
+/* A PATH AN OPEN DESCENT PAUSES (kgenome_cfg_obj_open: its caller's `stop`, or the work bound) is not stopped: its place is kept (ctx.rs) with the record it read
+ * last (`prev`), with no leader bit and no R given, so that the finish reads on from it as if the path had never paused - the record before it gets the R of
+ * what follows (drain finds it by its bytes) and the layout cuts no block there. A path that read nothing is kept as it was. */
+static void wl_back(struct ctx *c, uint64_t off, uint64_t from, uint32_t prev)
+{
+	if (!grow(c, (void **)&c->rs, &c->cap_rs, c->n_rs + 1u, sizeof *c->rs))
+		return;         /* (refused: `over` / `nomem` say so, and kgenome_cfg_obj_resumable answers CUT) */
+	c->rs[c->n_rs].off = off;
+	c->rs[c->n_rs].from = from;
+	c->rs[c->n_rs].prev = prev;
+	c->n_rs++;
+}
+
 /* Read one path from the worklist's entry `w`. A call does not end the path: the bytes after it are read at once (the callee's answer is a label). */
-static void run(struct ctx *c, const struct wl *w)
+static void run(struct ctx *c, const struct wpath *w)
 {
 	struct kgenome_cell_cur cur;
 	/* WHERE AN INSTRUCTION IS DECODED (2026-11-30, perf idea 2: two copies of 120 bytes an instruction, into the path's list and into the one before, were
@@ -1240,6 +1270,7 @@ static void run(struct ctx *c, const struct wl *w)
 	const struct kgenome_cell_insn *prev_tb = NULL;
 	uint64_t at = w->off;
 	const int sw = (c->rq->want & KGENOME_CFG_OBJ_Q_SWITCH) != 0;
+	const uint8_t *const stopf = c->rq->stop;
 	int k = ext_of(c, at);
 	struct pst ps = { NIL, 0, 1, 0 };
 	uint32_t first = c->n_r, p1 = NIL, prev_pin = NIL, open = NIL, nread = 0;
@@ -1276,8 +1307,8 @@ static void run(struct ctx *c, const struct wl *w)
 			/* a join: the path runs into an instruction read before (the start of the path that read it: a leader); what it reaches is this path's too */
 			const uint32_t j = *ix_at(c, k, at);
 
-			if (c->n_r > first && j != NIL && (REC(c, head_of(c, j))->fx & X_RET))
-				cont_ret(c, c->n_r - 1u);
+			if ((c->n_r > first || w->prev != NIL) && j != NIL && (REC(c, head_of(c, j))->fx & X_RET))
+				cont_ret(c, c->n_r > first ? c->n_r - 1u : w->prev);
 			return;
 		}
 		if ((*m & M_STATE) == M_BODY) {
@@ -1289,8 +1320,18 @@ static void run(struct ctx *c, const struct wl *w)
 			goto stop;
 		}
 		if (c->out->n_insn >= c->max_insn) {
+			if (c->live && !ps.slots) {
+				c->paused = 1;          /* an open descent: paused here, read on by the finish under its own bound (wl_back) */
+				goto pause;
+			}
 			c->over = 1;
 			why = KGENOME_CFG_OBJ_W_BUDGET;
+			goto stop;
+		}
+		if (stopf && *stopf) {
+			if (c->live && !ps.slots)
+				goto pause;     /* an open descent: the caller's reader has what it needed; the finish reads on from here */
+			why = KGENOME_CFG_OBJ_W_STOPPED;        /* the caller's reader has what it needed (kgenome_cfg_obj_req.stop) */
 			goto stop;
 		}
 		served0 = c->served;
@@ -1347,7 +1388,7 @@ static void run(struct ctx *c, const struct wl *w)
 			in_pin = 1;
 		}
 		if (c->rq->on_insn) {
-			const uint64_t x = c->rq->on_insn(c->rq->on_insn_user, in, nread++ == 0);
+			const uint64_t x = c->rq->on_insn(c->rq->on_insn_user, in, nread++ == 0 && w->prev == NIL);     /* (a resumed path goes on) */
 
 			if (x != KGENOME_BROKEN) {              /* a call target the caller resolved (a MIPS `jalr $t9` through the GOT): entered, assumed to return */
 				if (c->phase1)
@@ -1395,13 +1436,21 @@ static void run(struct ctx *c, const struct wl *w)
 		}
 		continue;
 stop:
-		if (c->n_r > first) {
-			REC(c, c->n_r - 1u)->stop = why;
-			cont_ret(c, c->n_r - 1u);
+		if (c->n_r > first || w->prev != NIL) {
+			const uint32_t last = c->n_r > first ? c->n_r - 1u : w->prev;
+
+			REC(c, last)->stop = why;
+			cont_ret(c, last);
 		} else {
 			loose(c, w->from, w->off, why);
 			orphan(c, k, w->off);
 		}
+		return;
+pause:
+		if (c->n_r > first)
+			wl_back(c, at, w->from, c->n_r - 1u);
+		else
+			wl_back(c, w->off, w->from, w->prev);
 		return;
 	}
 }
@@ -1456,9 +1505,9 @@ struct proof {
 static void proof_free(struct ctx *c, struct proof *p)
 {
 	if (p->num)
-		kgenome_cfg_release(&c->rq->mem, p->num, p->bytes);
+		kgenome_cfg_release(&c->mem, p->num, p->bytes);
 	c->held -= p->bytes;
-#define PF(a, cap, each) do { if (a) kgenome_cfg_release(&c->rq->mem, a, (size_t)(cap) * (each)); c->held -= (uint64_t)(cap) * (each); } while (0)
+#define PF(a, cap, each) do { if (a) kgenome_cfg_release(&c->mem, a, (size_t)(cap) * (each)); c->held -= (uint64_t)(cap) * (each); } while (0)
 	PF(p->low, p->cap_low, sizeof *p->low);
 	PF(p->scc, p->cap_scc, sizeof *p->scc);
 	PF(p->stk, p->cap_stk, sizeof *p->stk);
@@ -1479,7 +1528,7 @@ static int proof_new(struct ctx *c, struct proof *p)
 		c->over = 1;
 		return 0;
 	}
-	p->num = kgenome_cfg_alloc(&c->rq->mem, p->bytes);
+	p->num = kgenome_cfg_alloc(&c->mem, p->bytes);
 	if (!p->num) {
 		c->nomem = 1;
 		return 0;
@@ -1868,11 +1917,11 @@ static int seed_radix(struct ctx *c, struct kgenome_cfg_obj_seed *sd, uint32_t n
 		hi |= sd[i].off;
 	if (n < 256u || kgenome_cfg_over(c->rq->budget, c->held + (uint64_t)n * sizeof *t + 2048u * sizeof *cnt))
 		return 0;
-	t = kgenome_cfg_alloc(&c->rq->mem, (size_t)n * sizeof *t);
-	cnt = t ? kgenome_cfg_alloc(&c->rq->mem, 2048u * sizeof *cnt) : NULL;
+	t = kgenome_cfg_alloc(&c->mem, (size_t)n * sizeof *t);
+	cnt = t ? kgenome_cfg_alloc(&c->mem, 2048u * sizeof *cnt) : NULL;
 	if (!cnt) {
 		if (t)
-			kgenome_cfg_release(&c->rq->mem, t, (size_t)n * sizeof *t);
+			kgenome_cfg_release(&c->mem, t, (size_t)n * sizeof *t);
 		return 0;
 	}
 	b = t;
@@ -1895,8 +1944,8 @@ static int seed_radix(struct ctx *c, struct kgenome_cfg_obj_seed *sd, uint32_t n
 	}
 	if (a != sd)
 		memcpy(sd, a, (size_t)n * sizeof *sd);
-	kgenome_cfg_release(&c->rq->mem, cnt, 2048u * sizeof *cnt);
-	kgenome_cfg_release(&c->rq->mem, t, (size_t)n * sizeof *t);
+	kgenome_cfg_release(&c->mem, cnt, 2048u * sizeof *cnt);
+	kgenome_cfg_release(&c->mem, t, (size_t)n * sizeof *t);
 	return 1;
 }
 
@@ -1968,10 +2017,20 @@ static void entries(struct ctx *c, struct kgenome_cfg_obj_seed *sd, uint32_t n)
 	}
 }
 
+static void ctx_release(struct ctx *c, const struct kgenome_cfg_mem *mem);
+
 void kgenome_cfg_obj_free(struct kgenome_cfg_obj *g, const struct kgenome_cfg_mem *mem)
 {
 	if (!g)
 		return;
+	if (g->live_) {                 /* an open descent: its context, through the allocator it was made with */
+		struct ctx *c = g->live_;
+		const struct kgenome_cfg_mem m = c->mem;
+
+		ctx_release(c, &m);
+		kgenome_cfg_release(&m, c, sizeof *c);
+		g->live_ = NULL;
+	}
 	if (g->b)
 		kgenome_cfg_release(mem, g->b, (size_t)g->cap_b_ * sizeof *g->b);
 	if (g->call)
@@ -2082,6 +2141,7 @@ static int extents(struct ctx *c, const struct kgenome_cfg_obj_req *req)
 		total = c->ext[i].map + c->ext[i].len;
 		sum += c->ext[i].len;
 	}
+	c->ext_sum = sum;
 	c->max_insn = req->max_insn ? req->max_insn : sum;
 	if (total > UINT32_MAX || c->n_ext > EXT_MAX) {
 		c->over = 1;            /* (a record holds its place in the map in 32 bits and its extent in 16: a larger request is refused, said) */
@@ -2107,9 +2167,10 @@ static int extents(struct ctx *c, const struct kgenome_cfg_obj_req *req)
 /* Step (1): read until nothing is left (a path, then the R it gave handed back). */
 static void read_all(struct ctx *c)
 {
-	while (c->n_wl && !c->nomem && !(c->over && c->out->n_insn >= c->max_insn)) {
-		const struct wl w = c->wl[--c->n_wl];
+	while (c->n_wl && !c->nomem && !c->paused && !(c->over && c->out->n_insn >= c->max_insn) && !(c->rq->stop && *c->rq->stop)) {
+		const struct wpath w = { c->wl[c->n_wl - 1u].off, c->wl[c->n_wl - 1u].from, NIL };
 
+		c->n_wl--;
 		run(c, &w);
 		drain(c);
 	}
@@ -2122,10 +2183,12 @@ static void descend(struct ctx *c)
 
 	for (;;) {
 		read_all(c);
-		if (c->nomem || (c->over && c->out->n_insn >= c->max_insn) || !c->n_wait)
+		if (c->nomem || c->paused || (c->over && c->out->n_insn >= c->max_insn) || !c->n_wait || (c->rq->stop && *c->rq->stop))
 			break;
 		resolve(c);
 	}
+	if (c->live)
+		return;         /* an open descent: what still waits waits for what the finish reads */
 	/* the work bound or memory stopped the descent with calls unanswered: they stay unlabelled (assumed to return) */
 	for (i = 0; i < c->n_r && c->n_wait; i++)
 		if (REC(c, i)->fx & X_WAIT) {
@@ -2223,157 +2286,446 @@ static void lib_probe(struct ctx *c, uint64_t entry)
 	closure_enter(c, d0);
 }
 
+/* ---- the steps: one descent, laid out once ---------------------------------------------------------------------------------------------------------------------------------- */
+
+/* The context of a request (a build, or an open): its tables empty, the extents and the map made. 0: refused (`over` / `nomem` say which) or no ISA row (UNSUPPORTED in out). */
+static int ctx_init(struct ctx *c, const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *out)
+{
+	memset(c, 0, sizeof *c);
+	c->ie_free = NIL;
+	c->rq = req;
+	c->mem = req->mem;
+	c->self = c;
+	c->out = out;
+	c->isa = kgenome_cfg_isa_of(req->sp->arch);
+	if (!c->isa) {
+		out->status = KGENOME_UNSUPPORTED;
+		return 0;
+	}
+	c->code_be = req->sp->be && !req->sp->code_le;
+	c->wide = kgenome_cfg_wide(req->sp->arch);
+	c->limit = UINT64_MAX;
+	c->collapse = c->isa->delay_slots == 0;
+	c->sp_all = kgenome_cfg_isa_sp_all(c->isa);
+	out->anchor = KGENOME_BROKEN;
+	return extents(c, req);
+}
+
+/* The space of the request (a finish reads with its own: the walk's `held`), counted. */
+static void ctx_space(struct ctx *c, const struct kgenome_cfg_obj_req *req)
+{
+	c->sp = *req->sp;
+	if (req->sp->held) {
+		c->sp.held = held_counted;
+		c->sp.held_priv = c;
+	}
+}
+
+/* The seeds of the request, kept for entries(): the library rule first (the map's gate and its probe, else the anchor), then each seed marked and pushed. 0: refused. */
+static int ctx_seeds(struct ctx *c, const struct kgenome_cfg_obj_req *req)
+{
+	uint32_t i;
+
+	if (c->sd) {
+		kgenome_cfg_release(&c->mem, c->sd, (size_t)c->n_sd * sizeof *c->sd);
+		c->held -= (uint64_t)c->n_sd * sizeof *c->sd;
+		c->sd = NULL;
+		c->n_sd = 0;
+	}
+	if (req->n_seed) {
+		if (kgenome_cfg_over(req->budget, c->held + (uint64_t)req->n_seed * sizeof *c->sd)) {
+			c->over = 1;
+			return 0;
+		}
+		if (!(c->sd = kgenome_cfg_alloc(&c->mem, (size_t)req->n_seed * sizeof *c->sd))) {
+			c->nomem = 1;
+			return 0;
+		}
+		memcpy(c->sd, req->seed, (size_t)req->n_seed * sizeof *c->sd);
+		c->n_sd = req->n_seed;
+		c->held += (uint64_t)req->n_seed * sizeof *c->sd;
+	}
+	/* ONE NOTION OF "A LIBRARY IS NOT ENTERED": the object's map when it holds one (a target in a STATICLIB run is refused by push, the entry routine is probed when it
+	 * is in one), else the anchor heuristic. Both on one object would be two answers to one question. (A finish never has either: kgenome_cfg_obj_resumable.) */
+	c->lib_gate = req->regions && req->sp->size && kgenome_regions_has(req->regions, 0, req->sp->size, KGENOME_REG_STATICLIB);
+	if (c->lib_gate) {
+		if (req->entry != KGENOME_BROKEN && ext_of(c, req->entry) >= 0 && in_lib(c, req->entry))
+			lib_probe(c, req->entry);
+		else
+			KOF_TRACE("[cfg] library gate on, no probe (entry %llu %s)\n", (unsigned long long)req->entry, req->entry != KGENOME_BROKEN ? "not in a library run" : "unknown");
+	} else if (req->anchor.root != KGENOME_BROKEN && req->anchor.root) {
+		anchor_find(c, &req->anchor);
+	}
+	for (i = 0; i < c->n_sd; i++) {
+		const int k = ext_of(c, c->sd[i].off);
+
+		if (k >= 0 && (*map_at(c, k, c->sd[i].off) & M_STATE) != M_BODY)
+			*map_at(c, k, c->sd[i].off) |= M_SEED;
+		(void)push(c, c->sd[i].off, KGENOME_BROKEN, 0);
+	}
+	return 1;
+}
+
+/* The descent's own queues, given back. */
+#define CTX_FREE(a, cap) do { if (c->a) { kgenome_cfg_release(mem, c->a, (size_t)c->cap * sizeof *c->a); c->held -= (uint64_t)c->cap * sizeof *c->a; c->a = NULL; c->cap = 0; } } while (0)
+static void ctx_queues_free(struct ctx *c, const struct kgenome_cfg_mem *mem)
+{
+	CTX_FREE(wl, cap_wl);
+	CTX_FREE(rs, cap_rs);
+	c->n_rs = 0;
+	c->n_wl = 0;
+	CTX_FREE(q, cap_q);
+	c->n_q = 0;
+	CTX_FREE(ie, cap_ie);
+	c->n_ie = 0;
+	c->ie_free = NIL;
+	CTX_FREE(pin, cap_pin);
+	c->n_pin = 0;
+}
+
+/* (3) THE LAYOUT, ONCE: the blocks, the calls, the successors, the entries, the map's answer. */
+static void ctx_layout(struct ctx *c)
+{
+	/* THE DESCENT'S QUEUES GO BACK BEFORE THE BLOCKS ARE BUILT: nothing after it reads them, and a descent the ledger cut has used the room
+	 * the blocks of what it read now need - held to the end, they were the reason a cut walk came back with its instructions and 0 blocks
+	 * (ADV-F1a at a limit of a quarter of the roomy peak, once the peak itself fell with in-place growth, MEM-1). The edges (8 bytes each: gdb, 1.45 M
+	 * instructions, holds 4.2 MB of them) and the switch path's instruction list are the descent's too: the record's `in` that names the first edge is read
+	 * only by it (run, drain, set_ret), and blocks() and entries() read neither (heaptrack, aarch64 gdb: ie 4.19 MB of the 93 MB the walk holds there). */
+	ctx_queues_free(c, &c->mem);
+	if (!c->nomem)
+		blocks(c);
+	if (!c->nomem && c->sd)
+		entries(c, c->sd, c->n_sd);
+	if (!c->nomem)
+		declare_map(c);
+}
+
+/* Everything the context holds, given back (the graph's arrays are the caller's). */
+static void ctx_release(struct ctx *c, const struct kgenome_cfg_mem *mem)
+{
+	uint32_t i;
+
+	if (c->sd)
+		kgenome_cfg_release(mem, c->sd, (size_t)c->n_sd * sizeof *c->sd);
+	c->sd = NULL;
+	if (c->dir.blk)
+		kgenome_cfg_pdir_free(&c->dir, mem);
+	while (c->slabs) {
+		struct pg_slab *sb = c->slabs;
+
+		c->slabs = sb->next;
+		kgenome_cfg_release(mem, sb, sb->bytes);
+	}
+	for (i = 0; i < c->n_rc; i++)
+		if (c->rc[i])
+			kgenome_cfg_release(mem, c->rc[i], (size_t)(i ? REC_CHUNK : c->cap_r0) * sizeof *c->rc[i]);
+	CTX_FREE(rc, cap_rc);
+	ctx_queues_free(c, mem);
+	CTX_FREE(ext, cap_ext);
+	CTX_FREE(bt, cap_bt);
+	CTX_FREE(def, cap_def);
+	CTX_FREE(def2, cap_def2);
+	CTX_FREE(late, cap_late);
+	CTX_FREE(p1, cap_p1);
+	CTX_FREE(swj, cap_swj);
+	CTX_FREE(swt, cap_swt);
+	CTX_FREE(bad, cap_bad);
+}
+#undef CTX_FREE
+
+static enum kgenome_status ctx_status(const struct ctx *c, struct kgenome_cfg_obj *out)
+{
+	if (c->nomem) {
+		kgenome_cfg_obj_free(out, &c->mem);
+		return out->status = KGENOME_NOMEM;
+	}
+	return out->status = (c->over || c->paused) ? KGENOME_OVER_BUDGET : KGENOME_OK;
+}
+
+static int req_ok(const struct kgenome_cfg_obj_req *req)
+{
+	return req && req->sp && req->sp->base && (!req->n_ext || req->ext) && (!req->n_seed || req->seed);
+}
+
 enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *out)
 {
 	struct ctx c;
-	struct kgenome_cfg_obj_seed *sd = NULL;
-	uint32_t i;
+	struct kgenome_cfg_mem mem;
 
 	if (!out)
 		return KGENOME_BAD_INPUT;
 	memset(out, 0, sizeof *out);
-	if (!req || !req->sp || !req->sp->base || (req->n_ext && !req->ext) || (req->n_seed && !req->seed))
+	if (!req_ok(req))
 		return out->status = KGENOME_BAD_INPUT;
-	memset(&c, 0, sizeof c);
-	c.ie_free = NIL;
-	c.rq = req;
-	c.self = &c;
-	c.out = out;
-	c.isa = kgenome_cfg_isa_of(req->sp->arch);
-	if (!c.isa)
-		return out->status = KGENOME_UNSUPPORTED;
-	c.sp = *req->sp;
-	c.code_be = req->sp->be && !req->sp->code_le;
-	c.wide = kgenome_cfg_wide(req->sp->arch);
-	c.limit = UINT64_MAX;
-	c.collapse = c.isa->delay_slots == 0;
-	c.sp_all = kgenome_cfg_isa_sp_all(c.isa);
-	out->anchor = KGENOME_BROKEN;
-	if (req->sp->held) {
-		c.sp.held = held_counted;
-		c.sp.held_priv = &c;
+	mem = req->mem;
+	if (!ctx_init(&c, req, out)) {
+		if (out->status == KGENOME_UNSUPPORTED)
+			return out->status;
+		ctx_release(&c, &mem);
+		return ctx_status(&c, out);
 	}
-	if (!extents(&c, req))
-		goto done;
+	ctx_space(&c, req);
+	c.want_read = req->want;
 	/* (1) the descent: the seeds first, then every place the flow names */
-	if (req->n_seed) {
-		if (kgenome_cfg_over(req->budget, c.held + (uint64_t)req->n_seed * sizeof *sd)) {
-			c.over = 1;
-			goto done;
-		}
-		sd = kgenome_cfg_alloc(&req->mem, (size_t)req->n_seed * sizeof *sd);
-		if (!sd) {
-			c.nomem = 1;
-			goto done;
-		}
-		memcpy(sd, req->seed, (size_t)req->n_seed * sizeof *sd);
-		c.held += (uint64_t)req->n_seed * sizeof *sd;
-	}
-	/* ONE NOTION OF "A LIBRARY IS NOT ENTERED": the object's map when it holds one (a target in a STATICLIB run is refused by push, the entry routine is probed when it
-	 * is in one), else the anchor heuristic. Both on one object would be two answers to one question. */
-	c.lib_gate = req->regions && req->sp->size && kgenome_regions_has(req->regions, 0, req->sp->size, KGENOME_REG_STATICLIB);
-	if (c.lib_gate) {
-		if (req->entry != KGENOME_BROKEN && ext_of(&c, req->entry) >= 0 && in_lib(&c, req->entry))
-			lib_probe(&c, req->entry);
-		else
-			KOF_TRACE("[cfg] library gate on, no probe (entry %llu %s)\n", (unsigned long long)req->entry, req->entry != KGENOME_BROKEN ? "not in a library run" : "unknown");
-	} else if (req->anchor.root != KGENOME_BROKEN && req->anchor.root) {
-		anchor_find(&c, &req->anchor);
-	}
-	for (i = 0; i < req->n_seed; i++) {
-		const int k = ext_of(&c, sd[i].off);
-
-		if (k >= 0 && (*map_at(&c, k, sd[i].off) & M_STATE) != M_BODY)
-			*map_at(&c, k, sd[i].off) |= M_SEED;
-		(void)push(&c, sd[i].off, KGENOME_BROKEN, 0);
-	}
 	/* KNOWN DEFECT AUD-WALK-WHOLE (2026-12-10, M) [sev M]: the descent holds the byte map, the index pages, the records (one per RUN since 2026-12-11) and the block array of EVERY function it reaches until blocks() has run (records are in read order, blocks() walks address order, so none can be given back on the way).
 	 * Trigger: any object whose pack asks for the function table (gdb aarch64: 1.45 M instructions, 261578 blocks; walk peak 51.35 -> 27.13 MB and heap peak 84.0 -> 59.87 MB with a record a run, pages 13.2 MB now the largest part; python3.14 54.1 -> 41.14 MB). Effect: the walk peak follows the code of the object, not its largest function; the blocks it leaves are the product wk->g that origin, sweep, codemap and lineage read.
 	 * Reproducer: heaptrack of kofscanner --no-cache on /usr/bin/gdb (see MEM-WALK-PEAK). Fix: not a function at a time (those readers want the whole graph, and cutting the seeds loses 96% of the units, see the seeds note in diag_wrapper_seed.c): the pages (map byte + index word per place), or one read order that is address order. */
-	descend(&c);
-	/* THE DESCENT'S QUEUES GO BACK BEFORE THE BLOCKS ARE BUILT: nothing after it reads them, and a descent the ledger cut has used the room
-	 * the blocks of what it read now need - held to the end, they were the reason a cut walk came back with its instructions and 0 blocks
-	 * (ADV-F1a at a limit of a quarter of the roomy peak, once the peak itself fell with in-place growth, MEM-1) */
-	if (c.wl) {
-		kgenome_cfg_release(&req->mem, c.wl, (size_t)c.cap_wl * sizeof *c.wl);
-		c.held -= (uint64_t)c.cap_wl * sizeof *c.wl;
-		c.wl = NULL;
-		c.n_wl = c.cap_wl = 0;
-	}
-	if (c.q) {
-		kgenome_cfg_release(&req->mem, c.q, (size_t)c.cap_q * sizeof *c.q);
-		c.held -= (uint64_t)c.cap_q * sizeof *c.q;
-		c.q = NULL;
-		c.n_q = c.cap_q = 0;
-	}
-	/* The edges (8 bytes each: gdb, 1.45 M instructions, holds 4.2 MB of them) and the switch path's instruction list (a cell per instruction of the longest path) are the
-	 * descent's too: the record's `in` that names the first edge is read only by it (run, drain, set_ret), and blocks() and entries() read neither. Measured with
-	 * the queues above: they were held through the blocks, at the walk's peak (heaptrack, aarch64 gdb: ie 4.19 MB of the 93 MB the walk holds there). */
-	if (c.ie) {
-		kgenome_cfg_release(&req->mem, c.ie, (size_t)c.cap_ie * sizeof *c.ie);
-		c.held -= (uint64_t)c.cap_ie * sizeof *c.ie;
-		c.ie = NULL;
-		c.n_ie = c.cap_ie = 0;
-	}
-	if (c.pin) {
-		kgenome_cfg_release(&req->mem, c.pin, (size_t)c.cap_pin * sizeof *c.pin);
-		c.held -= (uint64_t)c.cap_pin * sizeof *c.pin;
-		c.pin = NULL;
-		c.n_pin = c.cap_pin = 0;
-	}
-	/* (3) the blocks, the calls, the successors, the entries */
-	if (!c.nomem)
-		blocks(&c);
-	if (!c.nomem && sd)
-		entries(&c, sd, req->n_seed);
-	if (!c.nomem)
-		declare_map(&c);
-done:
-	if (sd)
-		kgenome_cfg_release(&req->mem, sd, (size_t)req->n_seed * sizeof *sd);
-	if (c.dir.blk)
-		kgenome_cfg_pdir_free(&c.dir, &req->mem);
-	while (c.slabs) {
-		struct pg_slab *sb = c.slabs;
+	if (ctx_seeds(&c, req))
+		descend(&c);
+	ctx_layout(&c);
+	ctx_release(&c, &mem);
+	return ctx_status(&c, out);
+}
 
-		c.slabs = sb->next;
-		kgenome_cfg_release(&req->mem, sb, sb->bytes);
+enum kgenome_status kgenome_cfg_obj_open(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *out)
+{
+	struct ctx *c;
+	struct kgenome_cfg_mem mem;
+
+	if (!out)
+		return KGENOME_BAD_INPUT;
+	memset(out, 0, sizeof *out);
+	if (!req_ok(req))
+		return out->status = KGENOME_BAD_INPUT;
+	mem = req->mem;
+	/* the context itself (the refused-place memo is most of it) is held while the descent is open: through the caller's allocator, inside its allowance */
+	if (kgenome_cfg_over(req->budget, sizeof *c)) {
+		out->status = KGENOME_OVER_BUDGET;
+		return out->status;
 	}
-	for (i = 0; i < c.n_rc; i++)
-		if (c.rc[i])
-			kgenome_cfg_release(&req->mem, c.rc[i], (size_t)(i ? REC_CHUNK : c.cap_r0) * sizeof *c.rc[i]);
-	if (c.rc)
-		kgenome_cfg_release(&req->mem, c.rc, (size_t)c.cap_rc * sizeof *c.rc);
-	if (c.wl)
-		kgenome_cfg_release(&req->mem, c.wl, (size_t)c.cap_wl * sizeof *c.wl);
-	if (c.ie)
-		kgenome_cfg_release(&req->mem, c.ie, (size_t)c.cap_ie * sizeof *c.ie);
-	if (c.q)
-		kgenome_cfg_release(&req->mem, c.q, (size_t)c.cap_q * sizeof *c.q);
-	if (c.ext)
-		kgenome_cfg_release(&req->mem, c.ext, (size_t)c.cap_ext * sizeof *c.ext);
-	if (c.bt)
-		kgenome_cfg_release(&req->mem, c.bt, (size_t)c.cap_bt * sizeof *c.bt);
-	if (c.def)
-		kgenome_cfg_release(&req->mem, c.def, (size_t)c.cap_def * sizeof *c.def);
-	if (c.def2)
-		kgenome_cfg_release(&req->mem, c.def2, (size_t)c.cap_def2 * sizeof *c.def2);
-	if (c.late)
-		kgenome_cfg_release(&req->mem, c.late, (size_t)c.cap_late * sizeof *c.late);
-	if (c.p1)
-		kgenome_cfg_release(&req->mem, c.p1, (size_t)c.cap_p1 * sizeof *c.p1);
-	if (c.pin)
-		kgenome_cfg_release(&req->mem, c.pin, (size_t)c.cap_pin * sizeof *c.pin);
-	if (c.swj)
-		kgenome_cfg_release(&req->mem, c.swj, (size_t)c.cap_swj * sizeof *c.swj);
-	if (c.swt)
-		kgenome_cfg_release(&req->mem, c.swt, (size_t)c.cap_swt * sizeof *c.swt);
-	if (c.bad)
-		kgenome_cfg_release(&req->mem, c.bad, (size_t)c.cap_bad * sizeof *c.bad);
-	if (c.nomem) {
-		kgenome_cfg_obj_free(out, &req->mem);
+	if (!(c = kgenome_cfg_alloc(&mem, sizeof *c)))
+		return out->status = KGENOME_NOMEM;
+	if (!ctx_init(c, req, out)) {
+		const enum kgenome_status st = out->status == KGENOME_UNSUPPORTED ? KGENOME_UNSUPPORTED : (c->nomem ? KGENOME_NOMEM : KGENOME_OVER_BUDGET);
+
+		ctx_release(c, &mem);
+		kgenome_cfg_release(&mem, c, sizeof *c);
+		return out->status = st;
+	}
+	c->held += sizeof *c;
+	c->live = 1;
+	ctx_space(c, req);
+	c->want_read = req->want;
+	if (ctx_seeds(c, req))
+		descend(c);
+	if (c->nomem) {
+		ctx_release(c, &mem);
+		kgenome_cfg_release(&mem, c, sizeof *c);
+		kgenome_cfg_obj_free(out, &mem);
 		return out->status = KGENOME_NOMEM;
 	}
-	out->status = c.over ? KGENOME_OVER_BUDGET : KGENOME_OK;
-	return out->status;
+	c->rq = NULL;           /* not read again until the next step hands its own */
+	out->live_ = c;
+	return out->status = (c->over || c->paused) ? KGENOME_OVER_BUDGET : KGENOME_OK;
+}
+
+enum kgenome_status kgenome_cfg_obj_more(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *g, const struct kgenome_cfg_obj_seed *seed, uint32_t n, uint32_t flag)
+{
+	struct ctx *c;
+	uint32_t i;
+
+	if (!g || !(c = g->live_) || !req_ok(req) || (n && !seed))
+		return KGENOME_BAD_INPUT;
+	c->rq = req;
+	for (i = 0; i < n; i++) {
+		const int k = ext_of(c, seed[i].off);
+
+		if (!flag && k >= 0 && (*map_at(c, k, seed[i].off) & M_STATE) != M_BODY)
+			*map_at(c, k, seed[i].off) |= M_SEED;
+		(void)push(c, seed[i].off, KGENOME_BROKEN, flag & KGENOME_CFG_OBJ_B_CALLED ? M_CALLED : 0u);
+	}
+	descend(c);
+	c->rq = NULL;
+	if (c->nomem) {
+		const struct kgenome_cfg_mem mem = c->mem;
+
+		kgenome_cfg_obj_free(g, &mem);
+		return g->status = KGENOME_NOMEM;
+	}
+	return g->status = (c->over || c->paused) ? KGENOME_OVER_BUDGET : KGENOME_OK;
+}
+
+/* The extents of `req` as extents() makes them (sorted, clipped, merged), compared with the context's. */
+static int same_extents(const struct ctx *c, const struct kgenome_cfg_obj_req *req)
+{
+	struct ext t[64];
+	uint32_t i, j, n = 0;
+
+	if (req->n_ext > 64u)
+		return 0;       /* (more than the walk's spans: not compared, not continued) */
+	for (i = 0; i < req->n_ext; i++) {
+		uint64_t off = req->ext[i].off, len = req->ext[i].len;
+
+		if (off >= req->sp->size || !len)
+			continue;
+		if (len > req->sp->size - off)
+			len = req->sp->size - off;
+		t[n].off = off;
+		t[n++].len = len;
+	}
+	qsort(t, n, sizeof *t, ext_cmp);
+	for (i = 1, j = n ? 1u : 0u; i < n; i++) {
+		if (t[i].off <= t[j - 1u].off + t[j - 1u].len) {
+			if (t[i].off + t[i].len > t[j - 1u].off + t[j - 1u].len)
+				t[j - 1u].len = t[i].off + t[i].len - t[j - 1u].off;
+			continue;
+		}
+		t[j++] = t[i];
+	}
+	if (j != c->n_ext)
+		return 0;
+	for (i = 0; i < j; i++)
+		if (t[i].off != c->ext[i].off || t[i].len != c->ext[i].len)
+			return 0;
+	return 1;
+}
+
+uint32_t kgenome_cfg_obj_resumable(const struct kgenome_cfg_obj *g, const struct kgenome_cfg_obj_req *req)
+{
+	const struct ctx *c = g ? g->live_ : NULL;
+
+	if (!c || !req_ok(req))
+		return KGENOME_CFG_OBJ_R_NONE;
+	if (c->over || c->nomem)
+		return KGENOME_CFG_OBJ_R_CUT;
+	if (req->want & ~(c->want_read | KGENOME_CFG_OBJ_Q_CODEPTR))
+		return KGENOME_CFG_OBJ_R_WANT;
+	if ((req->anchor.root != KGENOME_BROKEN && req->anchor.root) ||
+	    (req->regions && req->sp->size && kgenome_regions_has(req->regions, 0, req->sp->size, KGENOME_REG_STATICLIB)))
+		return KGENOME_CFG_OBJ_R_LIBRARY;
+	if (!same_extents(c, req) || req->sp->arch != c->sp.arch || req->sp->base != c->sp.base || req->sp->size != c->sp.size)
+		return KGENOME_CFG_OBJ_R_EXTENTS;
+	if (!req->replay || req->n_replay != g->n_insn)
+		return KGENOME_CFG_OBJ_R_REPLAY;
+	return KGENOME_CFG_OBJ_R_OK;
+}
+
+uint64_t kgenome_cfg_obj_held(const struct kgenome_cfg_obj *g)
+{
+	const struct ctx *c = g ? g->live_ : NULL;
+
+	return c ? c->held : 0u;
+}
+
+/* The finish's replay: every instruction already read, handed to the request's on_insn once (the caller's readers see each instruction of the graph once), and
+ * read for code pointers when this request wants them and no step before did. A call target the reader resolves is entered as run() enters it. */
+static void ctx_replay(struct ctx *c, const struct kgenome_cfg_obj_req *req)
+{
+	const int ptrs = (req->want & KGENOME_CFG_OBJ_Q_CODEPTR) && !(c->want_read & KGENOME_CFG_OBJ_Q_CODEPTR);
+	uint32_t i;
+
+	for (i = 0; i < req->n_replay && !c->nomem; i++) {
+		int ps = 0;
+		const struct kgenome_cell_insn *in = req->replay(req->replay_user, i, &ps);
+
+		if (!in)
+			continue;
+		if (req->on_insn) {
+			const uint64_t x = req->on_insn(req->on_insn_user, in, ps);
+
+			if (x != KGENOME_BROKEN)
+				(void)push(c, x, in->at, M_CALLED);
+		}
+		if (ptrs && !kgenome_cfg_isa_call(c->isa, in) && !kgenome_cfg_op_is_flow(in->op))
+			code_ptrs(c, in);
+	}
+}
+
+enum kgenome_status kgenome_cfg_obj_finish(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *g)
+{
+	struct ctx *c;
+	struct kgenome_cfg_mem mem;
+
+	if (!g || !(c = g->live_) || !req_ok(req))
+		return KGENOME_BAD_INPUT;
+	if (kgenome_cfg_obj_resumable(g, req) != KGENOME_CFG_OBJ_R_OK)
+		return KGENOME_BAD_INPUT;       /* (the caller asks first; a request that cannot continue it does not touch it) */
+	mem = req->mem;
+	c->rq = req;
+	c->mem = req->mem;
+	c->live = 0;
+	c->paused = 0;
+	ctx_space(c, req);
+	c->max_insn = req->max_insn ? req->max_insn : c->ext_sum;
+	if (c->max_insn < g->n_insn)
+		c->max_insn = g->n_insn;        /* (a bound below what the open read reads nothing more: OVER_BUDGET below, said) */
+	g->n_adopted = g->n_insn;
+	ctx_replay(c, req);
+	c->want_read |= req->want;
+	if (ctx_seeds(c, req)) {
+		/* the paths the open paused go on first, the last paused first (a worklist's order): they are what it was reading when it paused, so the caller's
+		 * readers see each go on after its own replayed instructions (on_insn's path_start 0); then the worklist (its pending places, the new seeds) */
+		while (c->n_rs && !c->nomem && !(c->over && c->out->n_insn >= c->max_insn) && !(c->rq->stop && *c->rq->stop)) {
+			const struct wpath w = c->rs[--c->n_rs];
+
+			run(c, &w);
+			drain(c);
+		}
+		descend(c);
+	}
+	ctx_layout(c);
+	{
+		const int nomem = c->nomem, over = c->over;
+
+		ctx_release(c, &mem);
+		g->live_ = NULL;
+		kgenome_cfg_release(&mem, c, sizeof *c);
+		if (nomem) {
+			kgenome_cfg_obj_free(g, &mem);
+			return g->status = KGENOME_NOMEM;
+		}
+		return g->status = over ? KGENOME_OVER_BUDGET : KGENOME_OK;
+	}
+}
+
+uint32_t kgenome_cfg_obj_terminals(const struct kgenome_cfg_obj *g, int (*fn)(void *user, const struct kgenome_cfg_obj_term_at *t), void *user)
+{
+	const struct ctx *c = g ? g->live_ : NULL;
+	uint32_t e, n = 0;
+
+	if (!c || !fn)
+		return 0;
+	for (e = 0; e < c->n_ext; e++) {
+		const uint64_t lo = c->ext[e].map, hi = lo + c->ext[e].len;
+		uint64_t mo;
+
+		for (mo = lo; mo < hi; mo++) {
+			const struct pg *pg = kgenome_cfg_pdir_get(&c->dir, mo >> PG_BITS);
+			const struct rec *r;
+			struct kgenome_cfg_obj_term_at t;
+			uint8_t m;
+			uint32_t i;
+
+			if (!pg) {
+				mo |= PG_N - 1u;        /* a page no path asked: nothing read on it */
+				continue;
+			}
+			m = pg->m[mo & (PG_N - 1u)];
+			if ((m & M_STATE) != M_START || (mo & c->ix_mask) || (i = pg->x[(mo & (PG_N - 1u)) >> c->ix_sh]) >= c->n_r)
+				continue;
+			r = REC(c, i);
+			if ((uint32_t)mo != r->tp)
+				continue;       /* a plain place of a run: no facts of its own */
+			memset(&t, 0, sizeof t);
+			t.at = c->ext[e].off + (mo - lo);
+			t.len = r->len;
+			t.lead = (m & M_LEAD) != 0;
+			t.call = (r->flags & R_CALL) != 0;
+			t.cflags = (uint8_t)(((r->flags & R_INDIRECT) ? KGENOME_CFG_OBJ_C_INDIRECT : 0u) | ((r->flags & R_LINKED) ? KGENOME_CFG_OBJ_C_LINKED : 0u) |
+					     ((REC(c, head_of(c, i))->fx & X_DEAD) ? KGENOME_CFG_OBJ_C_NORET : 0u));
+			t.term = (r->flags & R_FLOW) ? r->term : (uint8_t)KGENOME_CFG_OBJ_T_FALL;
+			t.target = (t.call && !(r->flags & R_INDIRECT)) || t.term == KGENOME_CFG_OBJ_T_COND || t.term == KGENOME_CFG_OBJ_T_JUMP ? r->target : KGENOME_BROKEN;
+			if (t.target != KGENOME_BROKEN) {
+				const int k = ext_of(c, t.target);
+				const uint64_t tmo = k >= 0 ? c->ext[k].map + (t.target - c->ext[k].off) : 0u;
+				const struct pg *tg = k >= 0 ? kgenome_cfg_pdir_get(&c->dir, tmo >> PG_BITS) : NULL;   /* (a page never made: nothing read there; none is made here) */
+
+				t.tgt_read = tg && (tg->m[tmo & (PG_N - 1u)] & M_STATE) == M_START;
+			}
+			n++;
+			if (fn(user, &t))
+				return n;
+		}
+	}
+	return n;
 }

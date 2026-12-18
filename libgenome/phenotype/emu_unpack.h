@@ -29,6 +29,7 @@
 #include <genotype/image/obj.h>
 #include <phenotype/emu.h>
 #include "../kgenome_budget.h"   /* struct kgenome_budget */
+#include <phenotype/diag_scan.h>    /* struct kgenome_diag_walk_ep_res: the gate's walk evidence */
 
 /*
  * Why this object is worth emulating - and the answer is never "because it
@@ -65,78 +66,19 @@ enum kgenome_emu_unp_why {
 	KGENOME_EMU_UNP_WHY_DENSE = 1,
 
 	/*
-	 * The header cannot be loaded as written, and THIS IS THE FAIL-SAFE.
-	 *
-	 * A hand-written loader, a stripped and patched binary, a file whose
-	 * program header table was overwritten by the thing that packed it: the
-	 * collector reports these as anomalies rather than refusing, so the
-	 * facts to act on are already in hand. A static unpacker has nothing to
-	 * work with here - it needs structure to read - while an interpreter
-	 * needs only somewhere to start, and can be given one. So the case that
-	 * defeats every other module is the case this handles best.
+	 * 2, 3 and 4 were BROKEN (the header cannot be loaded as written), LOADER (a ciphertext block beside an exec-enabling import) and APPENDED (a PE whose
+	 * entry is in its last section beside a 16 KiB dense blob). RETIRED 2026-12-17 (owner: "bỏ cái gate kia đi. giờ dùng thuật toán mới"): the evidence
+	 * read from the code the entry reaches (WHY_WALK) is the one decision when the code is not dense, and two paths doing one job are not kept (rule 10).
+	 * What dropping them changed is measured in the patch's report (REPORT_step1.md). The numbers are not reused: a stored report keeps its meaning.
 	 */
-	KGENOME_EMU_UNP_WHY_BROKEN = 2,
 
 	/*
-	 * A payload sits ENCRYPTED in a segment that is not code, and the file
-	 * imports something that can turn memory into code.
-	 *
-	 * This is the C-loader shape: the executable segments decode as ordinary
-	 * code, so the DENSE test says nothing, but a block of a writable or
-	 * read-only segment has the entropy of ciphertext and the object imports
-	 * mprotect or memfd_create - the two ways a program hands itself a page
-	 * it can execute. Neither fact alone is worth a run: a resource, a
-	 * certificate or a compressed asset is a high-entropy block with no
-	 * intent, and mprotect is imported by anything with a JIT. Together they
-	 * are a program carrying code it means to run and hide until it does.
-	 *
-	 * Measured over 846 clean binaries: a block of at least 8 KB at 7.2 bits
-	 * per byte in a non-executable PT_LOAD, AND the string "mprotect" or
-	 * "memfd_create" present, fires on none of them. It only sees STRONG
-	 * encryption - a single-byte XOR leaves code at the entropy of code and
-	 * passes straight through, which is a limit of the signal, not a bug in
-	 * it. What it catches is the RC4/AES-wrapped payload an interpreter can
-	 * decrypt by running the loader that was written to decrypt it.
+	 * THE CODE THE ENTRY REACHES DOES WHAT A STUB DOES (2026-12-17). The entry phase of the walk (kgenome_diag_walk_ep, diag_scan.h: the entry and a PE's
+	 * TLS callbacks, direct flow, bounded) read one of the evidence classes E3..E8 there: a store into another region or into executable memory, a loop
+	 * that transforms what it stores, an alloc/protect/resolve import or system call. It sees a packer whose code is NOT dense - an XOR crypter, a loader
+	 * that decodes into an allocation - which DENSE cannot. Which classes fired is the gate's result (kgenome_emu_unp_gate_res.ep.ev).
 	 */
-	KGENOME_EMU_UNP_WHY_LOADER = 3,
-	/*
-	 * THE ENTRY POINT IS IN THE LAST SECTION, and there is compressed data
-	 * somewhere in the file. A PE reason; the ELF gate never returns it.
-	 *
-	 * This is the shape a packer leaves whatever its codec: it appends a
-	 * stub section, points AddressOfEntryPoint at it, and puts the
-	 * compressed original wherever it likes. A linker does the opposite -
-	 * code goes first and the entry goes with it.
-	 *
-	 * Measured over 2678 clean x86/x64 PEs from System32 and SysWOW64, and
-	 * the distribution is not close:
-	 *
-	 *   entry in section 0                  2331
-	 *   entry in section 1                     7
-	 *   entry in no section at all           340   (resource-only DLLs)
-	 *   ENTRY IN THE LAST SECTION              0
-	 *
-	 *   a >= 16KB high-entropy blob          144   (5.4%)
-	 *   both together                          0
-	 *
-	 * WHY IT IS HERE AND DENSE WAS NOT ENOUGH. DENSE measures the entropy
-	 * of EXECUTABLE sections, so it only sees a packer that leaves its
-	 * compressed data somewhere the CPU could run from. The record this
-	 * project kept of its own ASPack sample says that one did not: it had
-	 * "the zero-raw section without the writable-executable one" - the
-	 * compressed original was not in an executable section, so DENSE reads
-	 * the stub, finds ordinary code entropy, and says no. A whole family
-	 * of packers was therefore invisible to the gate while matching the
-	 * most obvious structural tell there is.
-	 *
-	 * IT SELECTS "PACKED", NOT "MALICIOUS", and that is the right job for
-	 * a gate: it decides whether to spend an emulation budget. A legitimate
-	 * installer that is genuinely packed will fire, and firing on it is
-	 * correct - it IS packed. The corpus above is Microsoft system
-	 * binaries, which is a narrow sample of "clean" and is named rather
-	 * than dressed up as the whole world.
-	 */
-	KGENOME_EMU_UNP_WHY_APPENDED = 4
+	KGENOME_EMU_UNP_WHY_WALK = 5
 };
 
 /* What the run did, for the caller to report rather than guess at. */
@@ -233,14 +175,33 @@ struct kgenome_emu_unp_kept {
 };
 
 /*
- * Cheap enough to ask about every ELF object: one pass over the executable
- * segments, and only when the object is x86-64 to begin with.
+ * THE GATE (2026-12-17): ONE DECISION for an ELF and a PE, made in one place, when nothing forced the run.
+ *   (a) the metadata: the code is too dense to be code (DENSE, 7.5 bits per byte over the executable segments or sections). Supplementary and cheap:
+ *       a dense object is opened without reading its code.
+ *   (b) otherwise the evidence of the code the entry reaches (WHY_WALK, kgenome_diag_walk_ep): an object with low entropy can still be packed.
+ * Then the start points: a shape that fired on an object with nothing a loader would start is NO, refused NO_ENTRY (the caller says so).
+ * It does not replace a known packer: a module that recognised its packer asks for a run that does not come here (the caller's `force`).
+ * x86 and x86-64 only (the interpreter's); everything else is NO.
  */
-/* `refused` (may be NULL) is set to KGENOME_EMU_UNP_REFUSED_NO_ENTRY when the shape fired and the object has no start point
- * (the answer is then NO: the route does not apply, and the caller says so), else to KGENOME_EMU_UNP_RAN. */
-enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_obj *obj,
-				      const struct kgenome_elf_info *info,
-				      const uint8_t *file, uint64_t n, unsigned *refused);
+struct kgenome_pe_imptab;
+struct kgenome_emu_unp_gate_req {
+	const struct kgenome_obj *obj;          /* an ELF or a PE, its parsed view in file_header */
+	const uint8_t *file;
+	uint64_t n;
+	struct kgenome_diag_walk *wk;           /* the object's walk holder: the entry phase is kept on it for the walk made later. NULL: the metadata alone
+						 * decides and the walk's evidence is unknown (res.ep.status BAD_INPUT) */
+	const struct kgenome_pe_imptab *imports;        /* PE: the import table of these bytes (E8); NULL: E8 by import unknown */
+	uint64_t max_insn;                      /* the entry phase's bound; 0: kgenome_diag_walk_ep_bound */
+	/* (2026-12-17, step 2b) the entry phase's hybrid resolution: the caller's slice and machine budget (kgenome_diag_walk_ep_req.hybrid); NULL: none */
+	const struct kgenome_budget *hybrid;
+};
+struct kgenome_emu_unp_gate_res {
+	enum kgenome_emu_unp_why why;
+	unsigned refused;                       /* enum kgenome_emu_unp_refusal: NO_ENTRY when a shape fired and nothing starts, else RAN */
+	int dense;                              /* (a) decided (the entry phase was not run) */
+	struct kgenome_diag_walk_ep_res ep;     /* what the entry phase read and found; zero when (a) decided */
+};
+enum kgenome_emu_unp_why kgenome_emu_unp_gate(const struct kgenome_emu_unp_gate_req *rq, struct kgenome_emu_unp_gate_res *res);
 
 /*
  * Build a process image and run it. Returns the emulator on success - the
@@ -353,17 +314,8 @@ struct kgenome_emu *kgenome_emu_unp_build_raw(const struct kgenome_emu_unp_raw_r
  * on a Metasploit stager and three rebuilds of it that change the hash.)
  *
  * x86 AND x86-64 ONLY, because the decoder decodes those. An ARM64 PE is refused
- * by the gate rather than started and left to fault on its first instruction.
- *
- * TWO REASONS, NOT THREE. The gate answers DENSE or BROKEN and never LOADER:
- * the conjunction that reason is built on loses its discriminating half on
- * Windows, where 16.6% of clean system binaries name VirtualAlloc. The
- * measurement is beside kgenome_emu_unp_gate_pe in the .c, along with what a
- * Windows-shaped replacement would have to be.
+ * by the gate (kgenome_emu_unp_gate, above) rather than started and left to fault on its first instruction.
  */
-enum kgenome_emu_unp_why kgenome_emu_unp_gate_pe(const struct kgenome_obj *obj,
-					 const struct kgenome_pe_info *info,
-					 const uint8_t *file, uint64_t n, unsigned *refused);
 
 /*
  * `oep` and `n_oep` are ranges, as RVAs, where the object's program will be
@@ -563,5 +515,14 @@ struct kgenome_emu_unp_pe_req {
 };
 
 struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *rq);
+
+/*
+ * THE SAME PE IMAGE, STOPPED AT ITS FIRST INSTRUCTION (2026-12-17), as kgenome_emu_unp_build is for an ELF: the machine kgenome_emu_unp_run_pe
+ * builds (the one build, emu_unpack_pe.c pe_build), not run - rip on the TLS callbacks' thunk when the image declares callbacks, else on the
+ * entry. For a caller that drives the machine itself (kgenome_emu_run, kgenome_emu_break_at, kgenome_emu_step: the walk's hybrid resolution,
+ * diag_walk_ep.c). `rep` gets what the build knows (entry, base, stack, improvised, refused); `hand_back`, `extensions` and `resume` are the
+ * run's and are not read. NULL when no machine was made (rep->refused says NO_IMPORTS when the import table is not of these bytes).
+ */
+struct kgenome_emu *kgenome_emu_unp_build_pe(const struct kgenome_emu_unp_pe_req *rq);
 
 #endif /* KGENOME_EMU_UNP_H */

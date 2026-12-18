@@ -431,6 +431,8 @@ struct kof_mutation_set *kof_mutation_build_req(const struct kof_mutation_build_
 			s->top = in.top;
 		for (c = 0; c < p->n_class; c++) {
 			s->asks_any = 1;
+			/* The union over every class, whatever reads it: a yes says some loaded block asks, on any format. What
+			 * the readers of ONE object ask is the scanner's (scan_feed.c feed_demand, SCAN-DB-INACTIVE-ALL). */
 			s->asks_mask |= p->cls[c].mask;
 		}
 	}
@@ -1502,6 +1504,11 @@ void kof_mutation_cfg_unit(struct kof_mutation_ctx *c, uint32_t scan_mask, uint3
 		c->status |= KOF_MTN_S_STATE_NOMEM | KOF_MTN_S_WALK_TRUNCATED;
 		return;
 	}
+	/* SCAN-DB-PERF-1. The filter bank can save index probes only after
+	 * mutation_feed_func has obtained the CFG keys. Even rejecting every
+	 * key here leaves the cost of the walk and signing intact. The LOW
+	 * and MISS cases in mutation_demand.c separate rejection by s->top
+	 * from a Bloom miss. Readers the object rules out are pruned before the cut (scan_feed.c feed_demand). */
 	np = kof_fbank_pass_n(s->fb, cand, flat, m, keep);
 	for (i = 0; i < np; i++)
 		c->sv[nb++] = keep[i];
@@ -1580,6 +1587,9 @@ uint32_t kof_mutation_matched(const struct kof_mutation_ctx *c, uint32_t b)
  * across the whole set. Averaging percentages would let a 200-byte block and a
  * 20KB one weigh the same.
  */
+/* KNOWN DEFECT MTN-COUNTS-SILENT (2026-12-18, R) [sev M]: kof_mutation_counts (and kof_mutation_block_copy) read the block record with kof_kix_block(..., NULL): a short read or a record that fails its bound answers "no counts" and sets no status.
+ * Trigger: a pack shortened or modified after load, then a scan that credits that block. Effect: the block reads 0 percent and no KOF_MTN_S_IO_ERROR reaches the object (a silent miss).
+ * Reproducer: none yet (read). Fix: pass the context's kof_kix_io (the context is const here: a status out-parameter or a mutable io member) and fold its err into the object status as kof_mutation_feed does. */
 int kof_mutation_counts(const struct kof_mutation_ctx *c, uint32_t b,
 		      uint32_t *seen, uint32_t *n_hash)
 {

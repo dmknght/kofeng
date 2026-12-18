@@ -162,8 +162,8 @@ void *kgenome_diag_wrapper_walk_alloc(void *user, size_t n)
 		return NULL;
 	}
 	if (wk->lg)
-		wk->g_charged += n;
-	wk->g_bytes += n;
+		*(wk->ep_mem ? &wk->ep.g_charged : &wk->g_charged) += n;
+	*(wk->ep_mem ? &wk->ep.g_bytes : &wk->g_bytes) += n;
 	return p;
 }
 
@@ -202,15 +202,16 @@ void *kgenome_diag_wrapper_walk_resize(void *user, void *p, size_t old, size_t n
 		return NULL;
 	}
 	if (wk->lg)
-		wk->g_charged += more;
-	wk->g_bytes += more;
+		*(wk->ep_mem ? &wk->ep.g_charged : &wk->g_charged) += more;
+	*(wk->ep_mem ? &wk->ep.g_bytes : &wk->g_bytes) += more;
 	return q;
 }
 
 void kgenome_diag_wrapper_walk_release(void *user, void *p, size_t n)
 {
 	struct kgenome_diag_walk *wk = user;
-	const uint64_t back = n < wk->g_charged ? n : wk->g_charged;
+	uint64_t *const gb = wk->ep_mem ? &wk->ep.g_bytes : &wk->g_bytes, *const gc = wk->ep_mem ? &wk->ep.g_charged : &wk->g_charged;
+	const uint64_t back = n < *gc ? n : *gc;
 
 	if (!p)
 		return;
@@ -218,10 +219,10 @@ void kgenome_diag_wrapper_walk_release(void *user, void *p, size_t n)
 		kof_unmap_anon(p, n);
 	else
 		free(p);
-	wk->g_bytes = n < wk->g_bytes ? wk->g_bytes - n : 0u;
+	*gb = n < *gb ? *gb - n : 0u;
 	if (wk->lg && back) {
 		kgenome_ledger_release(wk->lg, back);
-		wk->g_charged -= back;
+		*gc -= back;
 	}
 }
 
@@ -687,6 +688,7 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	struct kgenome_diag_walk_routes rt;
 	uint16_t *rt_keep;
 	struct kgenome_diag_scan *const into = wk->prod_into;
+	const struct kgenome_diag_walk_epc ep = wk->ep;
 
 	kgenome_diag_walk_prod_free(wk);        /* (first: the product's scan reads the walk) */
 	kgenome_diag_wrapper_walk_drop_trace(wk);
@@ -727,6 +729,7 @@ static void walk_reset(struct kgenome_diag_walk *wk)
 	wk->want = want;                /* nor who reads its decode (kgenome_diag_walk_want, kgenome_diag_walk_observe) */
 	wk->n_obs = n_obs;
 	memcpy(wk->obs, obs, sizeof obs);
+	wk->ep = ep;                    /* nor what the entry phase decoded before the making: the making reads it (diag_walk_ep.c) */
 }
 
 /*
@@ -761,6 +764,7 @@ static void walk_bind(struct kgenome_diag_walk *wk, struct kgenome_ledger *lg)
 	}
 	if (wk->lg)
 		kgenome_ledger_release(wk->lg, wk->lg_charged + wk->g_charged);
+	kgenome_diag_walk_ep_rebind(wk, wk->lg, lg);
 	wk->lg = lg;
 	wk->lg_charged = wk->g_charged = 0;
 	if (lg) {
@@ -795,6 +799,7 @@ void kgenome_diag_walk_free(struct kgenome_diag_walk *wk)
 	if (!wk)
 		return;
 	wk->n_obs = 0;                  /* (freed, not made again: an observer is not told to start over) */
+	kgenome_diag_walk_ep_drop(wk);
 	walk_reset(wk);
 	free(wk->rt_keep);
 	if (wk->lg && wk->lg->evict_user == wk) {      /* the ledger outlives the walk: it must not ask a freed walk to evict */
@@ -909,9 +914,11 @@ int kgenome_diag_walk_ensure(struct kgenome_diag_walk *wk, const struct kgenome_
 	wk->has_trace = keep;
 	wk->tr_on = wk->has_trace && size <= 0xffffffffu;
 	if (!kgenome_diag_wrapper_reach(&c)) {
+		kgenome_diag_walk_ep_drop(wk);
 		walk_reset(wk);
 		return 0;
 	}
+	kgenome_diag_walk_ep_drop(wk);  /* the entry phase's instructions were read by the descent (or are of other bytes): given back */
 	kgenome_diag_wrapper_tgt_unique(&c);
 	kgenome_diag_walk_fnw_make(wk);         /* what each called function writes, from the blocks' builders, which go now (diag_origin.c) */
 	kgenome_diag_walk_report_done(wk);      /* the tables the decode reported, in address order (diag_walk_obs.c) */

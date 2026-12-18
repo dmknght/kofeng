@@ -8,6 +8,7 @@
  *   so_ctor     ELF64 ET_DYN, e_entry 0, a PT_DYNAMIC whose DT_INIT_ARRAY names one constructor, the LOADER shape
  *               (a 32 KiB high-entropy run in a non-code PT_LOAD beside "mprotect"). The loader runs the constructor
  *               when it maps the library (an LD_PRELOAD implant's shape). OLD: the gate answered NO and nothing ran.
+ *               2026-12-17: the LOADER shape is retired (walk gate, step 1) and the row now pins that it does not run.
  *   dll_tls     PE32+ x64 DLL, AddressOfEntryPoint 0, a TLS callback, its code section dense (DENSE shape). The loader
  *               calls the callback. OLD: the gate answered NO and nothing ran.
  *   dll_res     the same DLL with no TLS directory: nothing starts. NEW and OLD: no instruction; NEW also counts it in
@@ -204,14 +205,18 @@ int main(int argc, char **argv)
 	n = build_so(f, 1);
 	b = run(eng, f, n, "ctor.so", &st);
 	printf("  so_ctor   insn %llu broken %u\n", (unsigned long long)st.emu_insn, b);
-	check(st.emu_insn > 0, "so_ctor: a library whose loader runs a constructor was not emulated from it");
+	/* REPLACED 2026-12-17 (gate step 1): the LOADER shape this row was opened by is retired. The walk gate seeds its entry
+	 * phase from the entry and the PE TLS callbacks only, so a constructor is not read and nothing fires: no run. Limit, not
+	 * a verdict on the library; next: seed the phase from the object's start points (kgenome_elf_info.starts). */
+	check(st.emu_insn == 0, "so_ctor: the retired LOADER shape still opened a library");
 	check(b != KOF_BROKEN_DAMAGED, "so_ctor: a valid library reads Damaged object");
 	n = build_so(f, 0);
 	b = run(eng, f, n, "noctor.so", &st);
 	printf("  so_plain  insn %llu broken %u\n", (unsigned long long)st.emu_insn, b);
 	check(st.emu_insn == 0 && b == KOF_BROKEN_NONE, "so_plain: a library with nothing to start was run or marked");
 #ifndef KIND_RED_OLD   /* the run against the code before the change: the field did not exist */
-	check(st.emu_no_start == 1, "so_plain: the route not applying was not counted (emu_no_start)");
+	/* REPLACED 2026-12-17: no shape fires on it any more (LOADER retired), so the gate never reaches "nothing to start" */
+	check(st.emu_no_start == 0, "so_plain: counted as a shape with nothing to start, but no shape fires on it");
 #endif
 	n = build_dll(f, 1);
 	b = run(eng, f, n, "tls.dll", &st);

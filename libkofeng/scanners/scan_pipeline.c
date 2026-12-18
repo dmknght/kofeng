@@ -822,6 +822,11 @@ static void st_open(struct kof_pipeline *p)
 /* Whether the rows of the current group produced a child that is not a carve:
  * a carve is a file glued on, so the host is still the subject - see
  * KOF_ANALYZE_CARVE. The one place this is asked. */
+/* KNOWN DEFECT PIPE-EMU-ROOT-UNEXAMINED (2026-12-16, M) [sev H]: the interpreter's child of the root (UNPACK, Generic-Emulation) counts as the group's
+ * yield, so CARVE ends the chain and EMBED and SIMILAR never run on the root; similarity-only diagnoses (Mirai strings, KOF_DIAG_SIMILAR over ELF_DATA)
+ * are never asked (examined=0), and a raw dump child has no ELF_DATA region. Trigger: AUTO run opening a packed root. Effect: Mirai.A with emu_use 0, no
+ * verdict with 1. Reproducer: /mnt/games/normtest/varlab/tools/vkid /mnt/games/normtest/varlab/eng/databases /mnt/games/normtest/varlab/corpus/Eragon2.0.dyn.plain.K3 1 (vs 0). Fix: do not count a child the interpreter
+ * made (KOF_XF_EMULATED / opened by the emulate module) as the group's yield, as a carve is not; the root's later rows still run. */
 static int group_yielded(const struct kof_pipeline *p)
 {
 	return p->sc->child.n - p->kids0 != p->sc->child.n_lvl[KOF_LEVEL_EMBEDDED] - p->carved0;
@@ -889,6 +894,10 @@ static void st_embed(struct kof_pipeline *p)
  * phase 1 does not end the scan ("Nothing a module says stops the scan", kofeng/CLAUDE.md). Blocks are used by their
  * KIND at their phase (the kind is carried in the pack: note above struct kof_mutation_block, kofmod/kofmutation.h).
  */
+/* KNOWN DEFECT SCAN-DB-PERF-1 (2026-12-16, M) [sev H]: the first ELF CODE similarity reader costs a whole static walk (oc_funcs -> kgenome_fntab_build_walk -> kgenome_cfg_obj_build), and pipeline[] runs it for every ELF.
+ * Trigger: a form with an ELF CODE block (diag-botnet, diag-trojan). Effect (2026-12-18, 254 x86-64 ELF, emulation forbidden, CPU in kscan_bytes, medians of 3): 0.27 s with a DATA form, 3.38 s with a CODE form.
+ * Reproducer: tests/unit/mutation_demand.c rows code+none and data+code (a CODE reader walks; data+php no longer does: SCAN-DB-INACTIVE-ALL fixed). Callgrind of 20 files: walk 84%, signing 8%, 1.0002 decodes an instruction, one walk an object.
+ * Fix: cut the walk's own cost an instruction (run and kgenome_cfg_obj_build about 900 Ir exclusive, the decoder about 530), or the owner's two phases above (code facts only for an object an eligible code rule reads). */
 static const struct stage_row {
 	enum kof_stage    stage;
 	enum kof_analyze  step;         /* meaningful for the opening rows */

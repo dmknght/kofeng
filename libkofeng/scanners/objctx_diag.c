@@ -1,22 +1,17 @@
 /*
- * OLD-DISEASE (owner, 2026-10-28): the parts of this file about diseases are the OLD logic - a disease as (maltype, free-text
- * behaviour path), its id and its records in the pack. The NEW disease is the pair (ACT, OBJ) of kofmod/diseaselist.h and has no
- * text. Nothing is removed yet: this is marked for review and removal in the disease rework (changing the pack layout or version is
- * the owner's decision). `grep -rn OLD-DISEASE` lists every marked place.
- */
-/*
+ * OLD-DISEASE (owner, 2026-10-28): the parts of this file about diseases are the OLD logic - a disease as (maltype, free-text behaviour path), its id
+ * and its records in the pack. The NEW disease is the pair (ACT, OBJ) of kofmod/diseaselist.h and has no text. Nothing is removed yet: this is marked
+ * for review and removal in the disease rework (changing the pack layout or version is the owner's decision). `grep -rn OLD-DISEASE` lists every marked place.
+ *
  * objctx_diag.c - the diagnose analysis and the symbol block, as a module sees them.
  *
- * WHAT THIS SERVES: the calls a rule makes to ask what a diagnose found (kof_diag,
- * kof_diag_share, kgenome_diag_str, the graph), the object's symbols (completed from
- * what a serving diagnose resolved), and the routing that decides whether the
- * analysis runs on an object at all (the facts, the gates, the demand).
+ * WHAT THIS SERVES: the calls a rule makes to ask what a diagnose found (kof_diag, kof_diag_share, kgenome_diag_str, the graph), the object's symbols
+ * (completed from what a serving diagnose resolved), and the routing that decides whether the analysis runs on an object at all (the facts, the gates,
+ * the demand); and the object's walk holder (oc_walk_holder, oc_walk).
  *
- * OPEN: "reading is asking" (oc_diag_demand) infers the demand for the analysis
- * from which accessor a rule called. A rule that touches the diagnose surface
- * should declare it and the loader refuse one that does not; removing the inference first makes every such rule read an empty analysis
- * (twelve detections, measured). The relocation bias in ref_note is x86's and is
- * applied only to x86 machines.
+ * OPEN: "reading is asking" (oc_diag_demand) infers the demand for the analysis from which accessor a rule called. A rule that touches the diagnose
+ * surface should declare it and the loader refuse one that does not; removing the inference first makes every such rule read an empty analysis
+ * (twelve detections, measured). The relocation bias in ref_note is x86's and is applied only to x86 machines.
  */
 
 /* ------------------------------------------------------------ */
@@ -489,31 +484,38 @@ static void walk_allow(struct kof_scanner *sc, uint64_t room)
 
 static const struct kgenome_elf_relocs *sc_relocs(struct kof_scanner *sc, const struct kof_obj_ctx *ctx);
 
-/* The object's walk, empty until the first reader fills it, held on the object's walk ledger; each ask gives it the room the scanner has left (not while a
- * diagnose scan runs: that one gave it its share before it began). */
-static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+/* THE OBJECT'S WALK HOLDER, empty until filled (the gate keeps the entry phase on it, objctx_emu.c emu_gate, 2026-12-17; oc_walk adds the readers). */
+struct kgenome_diag_walk *oc_walk_holder(struct kof_scanner *sc)
 {
-	/* STEP 3 READS STEP 2: the walk's seeds are the object's .dynsym records (kgenome_obj.tables). A diagnose asked in DETECT runs the walk before
-	 * step 2 (the CONTENTS row, scan_pipeline.c), so the walk asks the whole step first (oc_contents, latched): the same one build, made at this ask,
-	 * and the import set before the disasm (owner 2026-12-01; fix_pipe 8b: this asked the tables only, tests/unit/step_order.c).
-	 * TODO(owner): the case where the step order (header -> unpack -> contents -> walk) is not kept: a rule in DETECT that needs the walk. */
-	oc_contents(sc, ctx);
 	if (!sc->obj.diag.walk) {
 		sc->obj.diag.walk = kgenome_diag_walk_new();
 		kgenome_ledger_init(&sc->obj.diag.walk_led, 1u);
 		sc->obj.diag.walk_led.account = oc_ledger_account;
 		sc->obj.diag.walk_led.account_user = sc;
 		kgenome_diag_walk_hold_ledger(sc->obj.diag.walk, &sc->obj.diag.walk_led);
-		/* A quarter of the caller's allowance, never above the lib's 32 MiB:
-		 * the trace is a cache and must not be the one thing that eats a small
-		 * allowance (the default 128 MiB gives the lib's own figure). Of the
-		 * allowance and not of what is left: what is left is the ledger's to
-		 * answer, softly, on every growth. */
+		/* A quarter of the caller's allowance, never above the lib's 32 MiB: the trace is a cache and must not eat a small allowance (the default 128 MiB
+		 * gives the lib's own figure). Of the allowance and not of what is left: what is left is the ledger's to answer, softly, on every growth. */
 		kgenome_diag_walk_set_cap(sc->obj.diag.walk, sc->ledger.resident_max / 4u);
-		/* THE LIBRARY DECLARED AT STEP 2 IS NOT ENTERED (oc_contents ran above): the walk is handed the object's map and refuses a target inside a STATICLIB run, reading only the entry
-		 * routine's own flow when that is one (cfg.h `regions`). Measured 2026-12-13 on an aarch64 static ELF (a_static): 15664 blocks / 73247 instructions without the map; with a map that
-		 * skipped the library whole `main` was lost (23 blocks); with the entry probe, see the checklist row REGIONS-API-3 for the numbers. */
+		/* THE LIBRARY DECLARED AT STEP 2 IS NOT ENTERED (oc_walk runs oc_contents before the walk is made): the walk is handed the object's map and refuses a target inside a STATICLIB
+		 * run, reading only the entry routine's own flow when that is one (cfg.h `regions`). Measured 2026-12-13 on an aarch64 static ELF (a_static): 15664 blocks / 73247 instructions
+		 * without the map; with a map that skipped the library whole `main` was lost (23 blocks); with the entry probe, see the checklist row REGIONS-API-3 for the numbers. */
 		kgenome_diag_walk_set_regions(sc->obj.diag.walk, &sc->obj.regions);
+	}
+	if (!sc->obj.diag.walk_in_scan)
+		walk_allow(sc, oc_scan_room(sc));
+	return sc->obj.diag.walk;
+}
+
+/* The object's walk with its readers registered; each ask gives it the room the scanner has left (not while a diagnose scan runs: that gave it its share). */
+static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	/* STEP 3 READS STEP 2: the walk's seeds are the object's .dynsym records (kgenome_obj.tables). A diagnose asked in DETECT runs the walk before step 2 (the CONTENTS row,
+	 * scan_pipeline.c), so the walk asks the whole step first (oc_contents, latched): the same one build, made at this ask, and the import set before the disasm (owner 2026-12-01;
+	 * fix_pipe 8b: this asked the tables only, tests/unit/step_order.c). TODO(owner): the case where the step order (header -> unpack -> contents -> walk) is not kept: a rule in
+	 * DETECT that needs the walk. */
+	oc_contents(sc, ctx);
+	if (oc_walk_holder(sc) && !sc->obj.diag.walk_reg) {
+		sc->obj.diag.walk_reg = 1;
 		/* E2 (owner: "báo với engine và dùng lại kết quả"): who reads the walk's one decode, registered before anything makes it - the lib's tables (the codemap's references, every call and jmp)
 		 * and the format's observers. E2b: a table is made only when a reader of it can run on this object - the routes a diagnose scan of it could run
 		 * (oc_diag_run_bound: the gates rest on steps 1 and 2, which oc_contents has made); "the database holds diagnoses" made them for every walk of the
@@ -526,8 +528,6 @@ static struct kgenome_diag_walk *oc_walk(struct kof_scanner *sc, const struct ko
 		oc_strings_register(sc, ctx);
 		oc_walk_host(sc, ctx);                /* the host's collector of the decode (objctx_diag_route.c) */
 	}
-	if (!sc->obj.diag.walk_in_scan)
-		walk_allow(sc, oc_scan_room(sc));
 	return sc->obj.diag.walk;
 }
 
@@ -1036,6 +1036,15 @@ static void diag_gates(struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
 		n = sc->diag.cap;
 	if (!n)
 		return;
+	/*
+	 * KNOWN DEFECT SCAN-DB-GATE-SCRATCH (2026-12-17, M) [sev M]
+	 * Both arrays scale with the entire DB before the first target check.
+	 * With 4096 PHP-only forms on /usr/bin/ls these calls requested 12288
+	 * and 131072 bytes per object even though no form applied. Direct calloc
+	 * bypasses scanner accounting, so peak_resident misses this scratch.
+	 * Compact candidates first and charge reusable scratch to the scanner.
+	 * Preserve the closed gate and limit report on allocation failure.
+	 */
 	unmet = calloc(n, 3u);
 	hit = calloc(n, 2u * sizeof *hit);
 	if (!unmet || !hit) {

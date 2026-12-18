@@ -460,6 +460,9 @@ uint64_t kofpix_set_resident(const struct kofpix_set *set)
  * small database holds a few hundred kilobytes, not three megabytes. */
 #define SURV_CAP_MEM  (1u << 12)
 
+/* KNOWN DEFECT PIX-SCRATCH-UNCHARGED (2026-12-18, R) [sev L]: kofpix_ctx_init's context later grows `big` (marker_bytes, a long marker) and `tab_cnt` (flush, a region of several tables), and neither is in kofpix_ctx_fixed or kofpix_ctx_held.
+ * Trigger: a marker longer than KOFPIX_POOL_SLOT, or several packs' tables in one region. Effect: up to one marker's length and 8 bytes a table stay with the scanner outside its ledger.
+ * Reproducer: none (read). Fix: count big_cap and the tab_cnt size in kofpix_ctx_held (charged by pix_charge in scan_feed.c). */
 int kofpix_ctx_init(struct kofpix_ctx *c, const struct kofpix_set *set, uint64_t found_max_bytes)
 {
 	uint64_t cap_max = found_max_bytes / 8u, cm = FOUND_START;
@@ -657,8 +660,10 @@ static const uint8_t *marker_bytes(struct fl *f, uint32_t off, uint32_t len, int
 	if (f->px->src.pool_mem) {
 		const uint8_t *p = f->px->src.pool_mem + off;
 
-		if ((uint64_t)off + len > f->px->src.pool_len)
+		if ((uint64_t)off + len > f->px->src.pool_len) {
+			c->status |= KOFPIX_S_FORMAT;   /* said, as pool_rd says it for a pool on disk */
 			return NULL;
+		}
 		if (!hex)
 			return p;
 		/* validated once per program: the cache holds the offsets that passed */
@@ -715,6 +720,7 @@ static void candidate(struct fl *f, const struct kofpix_rec *r, uint64_t pos)
 	struct kof_multimatch_pat p;
 	const uint8_t *bytes;
 	uint32_t uid = f->px->uid_base + r->uid;
+	int v;
 
 	if (r->koff > pos - f->base)
 		return;
@@ -767,9 +773,15 @@ static void candidate(struct fl *f, const struct kofpix_rec *r, uint64_t pos)
 		p.len = r->len;
 	}
 	c->n_verify++;
-	if (kof_multimatch_pat_at(m, &p, pos - r->koff, f->base, f->span) &&
-	    !found_or(c, uid, f->bitmask))
+	v = kof_multimatch_pat_at(m, &p, pos - r->koff, f->base, f->span);
+	if (v < 0) {
+		/* a walk could not be made: its answer is unknown, so the region is not swept and the exact
+		 * per-marker path answers it (MATCH-PIX-OOM: this was read as "absent") */
+		c->status |= KOFPIX_S_NOMEM;
+		f->stop = 1;
+	} else if (v && !found_or(c, uid, f->bitmask)) {
 		f->stop = 1;            /* nowhere to record it: the region is not swept */
+	}
 }
 
 /*

@@ -526,10 +526,10 @@ struct kgenome_emu {
 	/* The x86 entry's vector and FPU state - see struct kgenome_emu_x86. */
 	struct kgenome_emu_x86 x86;
 
-	/* The thread pointer, as arch_prctl set it - or, for a Windows guest,
-	 * as emu_unpack_pe_teb.c's thread block builder set it. */
+	/* The thread pointer, as arch_prctl set it - or, for a Windows guest, as emu_unpack_pe_teb.c's thread block builder set it. */
 	uint64_t fs_base, gs_base;
-	int      iw_skip;       /* suppress the instruction watch once */
+	int      iw_skip;       /* suppress the instruction watch once (the address pauses below too) */
+	uint64_t brk[KGENOME_EMU_BREAK_MAX]; uint32_t n_brk;    /* addresses to pause at (kgenome_emu_break_at), unordered */
 
 	/*
 	 * The Windows environment's three addresses and its error word. Zero
@@ -698,15 +698,15 @@ struct kgenome_emu {
 	/*
 	 * A COUNTED DELAY LOOP IS ACCOUNTED BY ITERATIONS, NOT RUN - see
 	 * emu_loop.c. `dl_at` is the backward branch taken last and `dl_n` how
-	 * many times in a row it was; `ff_insn` is the instructions the loops that
-	 * were skipped would have executed. They are NOT in `insn`: the budget is a
-	 * bound on work done, and the stall test reads `insn`, so a skipped wait
+	 * many times in a row it was; `ff_insn` is the instructions the `dl_skips`
+	 * loops skipped would have executed (kgenome_emu_skipped_insn says both). NOT in `insn`: the budget
+	 * bounds work done, and the stall test reads `insn`, so a skipped wait
 	 * neither spends the one nor trips the other. The guest's clock does see
 	 * them (kgenome_emu_tsc_read), so a timing check around a delay reads the
 	 * time the loop would have taken.
 	 */
 	uint64_t dl_at;
-	uint32_t dl_n;
+	uint32_t dl_n, dl_skips;
 	uint64_t ff_insn;
 	/*
 	 * WHAT THE RUN HAD PRODUCED at the previous clock read.

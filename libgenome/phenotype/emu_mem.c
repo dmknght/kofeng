@@ -490,6 +490,11 @@ int kgenome_emu_mem_rd(struct kgenome_emu *e, uint64_t va, void *dst, unsigned n
 		}
 	}
 
+	/* KNOWN DEFECT EMU-READ-NOPERM (2026-12-18, M) [sev L]: a read checks that the page exists, never its read permission.
+	 * Trigger: a page mprotect'ed PROT_NONE or VirtualProtect'ed/allocated PAGE_NOACCESS after it was written (a guard-page probe).
+	 * Effect: the read answers the bytes where a process faults; an anti-emulation test that expects the fault sees an emulator.
+	 * Reproducer: tests/lib/genome/emu_rmw.c (KM_CHECK EMU-READ-NOPERM). Fix: a page with no R, W or X faults a read (x86 reads any
+	 * page with one of them, so only the empty mask), measured on the hot path first. */
 	for (i = 0; i < n; i++) {
 		struct kgenome_emu_page *p = kgenome_emu_page_lookup(e, va + i);
 

@@ -80,19 +80,30 @@ static void build(uint8_t *f, uint64_t entry, int phoff_past_eof)
 	w64(ph + 0x30, 0x1000);
 }
 
-static enum kgenome_emu_unp_why gate_of(const uint8_t *f)
+/* the gate as the engine asks it: with a walk holder, so the entry phase runs when the code is not dense */
+static enum kgenome_emu_unp_why gate_n(const uint8_t *f, uint64_t n, struct kgenome_emu_unp_gate_res *res)
 {
 	struct kgenome_elf_info info;
-	itab_elf(&info);
 	struct kof_obj_ctx ctx;
-	const struct kgenome_obj *gobj;
+	struct kgenome_diag_walk *wk;
+	enum kgenome_emu_unp_why why;
 
 	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&ctx, 0, sizeof ctx);
-	if (!kof_elf_parse(kof_buf_make(f, FSIZE), &info, &ctx))
+	memset(res, 0, sizeof *res);
+	if (!kof_elf_parse(kof_buf_make(f, n), &info, &ctx))
 		return KGENOME_EMU_UNP_NO;
-	gobj = &(&ctx)->obj;
-	return kgenome_emu_unp_gate(gobj, &info, f, FSIZE, NULL);
+	wk = kgenome_diag_walk_new();
+	why = kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = &ctx.obj, .file = f, .n = n, .wk = wk }, res);
+	kgenome_diag_walk_free(wk);
+	return why;
+}
+
+static enum kgenome_emu_unp_why gate_of(const uint8_t *f)
+{
+	struct kgenome_emu_unp_gate_res res;
+
+	return gate_n(f, FSIZE, &res);
 }
 
 int main(void)
@@ -152,7 +163,31 @@ int main(void)
 	if (why != KGENOME_EMU_UNP_WHY_DENSE)
 		fail("a dense executable segment was not selected");
 
-	/* 3. The fail-safe: the program header table is not there to read. */
+	/*
+	 * 3. The same decrypting stub behind a readable header: the entry phase reads
+	 *    a store to a known address inside the executable segment (E4).
+	 */
+	{
+		struct kgenome_emu_unp_gate_res res;
+
+		build(f, IMG + BODY, 0);
+		memcpy(f + BODY, stub, sizeof stub);
+		w64(f + BODY + 2, IMG + BODY + 0x40);
+		why = gate_n(f, FSIZE, &res);
+		printf("  stub giải mã (header đọc được)  -> %d ev=%#x\n", (int)why, (unsigned)res.ep.ev.fired);
+		if (why != KGENOME_EMU_UNP_WHY_WALK || !(res.ep.ev.fired & KGENOME_DIAG_EV_E4))
+			fail("a stub writing into its own executable segment was not opened for the walk's reason");
+		if (res.ep.ev.at[4] != BODY + 0x18u)
+			fail("E4 is not reported at the store `mov [rsi], al`");
+	}
+
+	/*
+	 * 3b. The fail-safe: the program header table is not there to read.
+	 *     THE BROKEN REASON IS RETIRED (2026-12-17): the gate no longer opens an object
+	 *     for its header alone, and with no segment the entry phase has no code to read,
+	 *     so the answer is NO. The fallback image below is still pinned: a forced run
+	 *     (a known packer) of such an object must still work.
+	 */
 	build(f, IMG + BODY, 1);
 	memcpy(f + BODY, stub, sizeof stub);
 	w64(f + BODY + 2, IMG + BODY + 0x40);
@@ -161,8 +196,8 @@ int main(void)
 
 	why = gate_of(f);
 	printf("  header không đọc được          -> %d\n", (int)why);
-	if (why != KGENOME_EMU_UNP_WHY_BROKEN)
-		fail("an unreadable program header table was not recognised");
+	if (why != KGENOME_EMU_UNP_NO)
+		fail("an unreadable program header table alone opened the object");
 
 	memset(&info, 0, sizeof info); itab_elf(&info);
 	memset(&ctx, 0, sizeof ctx);
@@ -203,10 +238,11 @@ int main(void)
 	kgenome_emu_free(e);
 
 	/*
-	 * 4. The loader: ordinary code, a big high-entropy block in a segment
+	 * 4. The loader shape: ordinary code, a big high-entropy block in a segment
 	 *    that is not executable, and the string an exec-enabling import
-	 *    leaves in the file. None of the three alone is worth a run; the
-	 *    three together are.
+	 *    leaves in the file. THE LOADER REASON IS RETIRED (2026-12-17): the shape
+	 *    alone opens nothing now (NO), and the same file whose entry calls
+	 *    mprotect is opened for the walk's reason (E8).
 	 *
 	 * A separate, larger buffer because the block has to clear 16 KB and the
 	 * fixture above is one page. The layout is two PT_LOADs - R+X code and
@@ -218,11 +254,8 @@ int main(void)
 		       LDATA = 0x2000, LDLEN = 0x6000,
 		       LSIZE = LDATA + LDLEN + 16 };
 		static uint8_t g[LSIZE];
-		struct kgenome_elf_info li;
-		itab_elf(&li);
-		struct kof_obj_ctx lc;
-		const struct kgenome_obj *gobj;
 		uint8_t *ph;
+		struct kgenome_emu_unp_gate_res lr;
 		uint32_t s2 = 0x9e3779b9u, j;
 		enum kgenome_emu_unp_why lw;
 
@@ -264,25 +297,17 @@ int main(void)
 		/* the import name, as the dynamic string table would hold it */
 		memcpy(g + LDATA + LDLEN, "mprotect\0", 9);
 
-		memset(&li, 0, sizeof li); itab_elf(&li);
-		memset(&lc, 0, sizeof lc);
-		kof_elf_parse(kof_buf_make(g, sizeof g), &li, &lc);
-		gobj = &(&lc)->obj;
-		lw = kgenome_emu_unp_gate(gobj, &li, g, sizeof g, NULL);
+		lw = gate_n(g, sizeof g, &lr);
 		printf("  loader (ciphertext + import)   -> %d\n", (int)lw);
-		if (lw != KGENOME_EMU_UNP_WHY_LOADER)
-			fail("an encrypted payload beside an exec import was not selected");
-
-		/* The import alone, with no ciphertext block, must NOT fire. */
-		memset(g + LDATA, 0, LDLEN);
-		memset(&li, 0, sizeof li); itab_elf(&li);
-		memset(&lc, 0, sizeof lc);
-		kof_elf_parse(kof_buf_make(g, sizeof g), &li, &lc);
-		gobj = &lc.obj;
-		lw = kgenome_emu_unp_gate(gobj, &li, g, sizeof g, NULL);
-		printf("  import without ciphertext      -> %d\n", (int)lw);
 		if (lw != KGENOME_EMU_UNP_NO)
-			fail("the exec import alone was enough to select an object");
+			fail("the loader shape alone (ciphertext beside an exec import, plain code) opened the object");
+
+		/* the entry asks mprotect: mov eax, 10; syscall; then the NOPs */
+		memcpy(g + LOFF, "\xb8\x0a\x00\x00\x00\x0f\x05", 7);
+		lw = gate_n(g, sizeof g, &lr);
+		printf("  entry calls mprotect           -> %d ev=%#x\n", (int)lw, (unsigned)lr.ep.ev.fired);
+		if (lw != KGENOME_EMU_UNP_WHY_WALK || !(lr.ep.ev.fired & KGENOME_DIAG_EV_E8) || lr.ep.ev.at[8] != LOFF + 5u)
+			fail("an entry that calls mprotect was not opened for the walk's reason (E8 at the syscall)");
 	}
 
 	printf("emu gate: %s\n", failures ? "FAILED" : "ok");

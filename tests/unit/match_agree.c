@@ -1,5 +1,5 @@
 /*
- * match_agree - the three matcher entry points must answer the same question.
+ * match_agree - the matcher entry points must answer the same question.
  *
  * kof_match_in says whether a pattern is in a range, kof_match_where says where,
  * and kof_match_at says whether it is at one offset. They are three doors into one
@@ -19,6 +19,8 @@
  *   3  at(where) is true
  *   4  where is the FIRST one: at(p) is false for every p before it
  *   5  restarting past a hit makes progress - strictly greater, or BROKEN
+ *
+ *   6  starts agrees with the inclusive set of possible start positions
  *
  * Five is what a walk over every occurrence depends on, and the one whose failure
  * is an infinite loop rather than a wrong answer.
@@ -80,15 +82,15 @@ static uint32_t rnd_n(uint32_t n) { return n ? (uint32_t)(rnd() % n) : 0; }
  *
  * Random bytes make a pattern of more than two bytes essentially unique, so every
  * search finds nothing and the interesting invariants - first match, progress over
- * repeats - are never exercised. Four symbols make repeats the normal case.
+ * repeats - are never exercised. Use mixed case, separators and binary bytes to exercise both word modes.
  */
 static uint32_t make_hay(uint8_t *h)
 {
-	static const uint8_t sym[] = { 'A', 'B', 0x00, 0xff };
+	static const uint8_t sym[] = { 'A', 'B', 'a', 'b', ' ', '!', 0x00, 0xff };
 	uint32_t n = 8u + rnd_n(HAY_MAX - 8u), i;
 
 	for (i = 0; i < n; i++)
-		h[i] = sym[rnd_n(4)];
+		h[i] = sym[rnd_n(sizeof sym)];
 	return n;
 }
 
@@ -101,24 +103,13 @@ static uint32_t make_hay(uint8_t *h)
  * and that difference is the contract, not a fault: so the brute force below
  * has to apply the range rule when it is checking a range search.
  */
-/*
- * AND A WIDE PATTERN IS BOUNDED BY CHARACTERS - the reference has to know the
- * rule too, or randomising KOF_STR_WIDE only proves the matcher differs from a
- * check that was never taught it. The expressions mirror match_one's exactly;
- * `n` is the haystack, needed because the wide tests read one byte further out
- * than the byte-level ones do.
- */
-/*
- * The reference has to know BOTH boundary classes, for the reason it had to be
- * taught the wide one: randomising a flag the check does not model proves only
- * that the matcher differs from a check that was never told about it.
- *
- * The alphabet is {A, B, 0x00, 0xFF} plus a space injected below, so "word" is
- * A or B and "space" is the space. KOF_STR_TOKEN asks the opposite question -
- * anything that is not whitespace continues the run.
- */
-static int is_word(uint8_t c) { return c == 'A' || c == 'B'; }
-static int is_space(uint8_t c) { return c == ' ' || c == '\t' || c == '\n'; }
+static int is_word(uint8_t c)
+{
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+	       (c >= '0' && c <= '9') || c == '_';
+}
+
+static int is_space(uint8_t c) { return c == ' ' || (c >= 9 && c <= 13); }
 
 static int abuts_ref(uint8_t c, int token)
 {
@@ -126,7 +117,7 @@ static int abuts_ref(uint8_t c, int token)
 }
 
 static int word_ok_in_range(const uint8_t *h, uint64_t p, uint32_t span,
-			    uint64_t off, uint64_t len, uint64_t n, int wide,
+			    uint64_t off, uint64_t len, int wide,
 			    int token)
 {
 	int lok = wide
@@ -134,7 +125,7 @@ static int word_ok_in_range(const uint8_t *h, uint64_t p, uint32_t span,
 		   !abuts_ref(h[p - 2], token))
 		: ((p == off) || !abuts_ref(h[p - 1], token));
 	int rok = (p + span >= off + len) || !abuts_ref(h[p + span], token) ||
-		  (wide && (p + span + 1u >= n || h[p + span + 1u] != 0));
+		  (wide && (p + span + 1u >= off + len || h[p + span + 1u] != 0));
 
 	return lok && rok;
 }
@@ -155,7 +146,8 @@ static uint32_t brute(struct kof_match_ctx *m, uint64_t n, const uint8_t *pat,
 
 static void one_round(void)
 {
-	uint8_t hay[HAY_MAX], pat[64], prog[KOF_HEX_MAX_PROG];
+	uint8_t hay[HAY_MAX], pat[64];
+	_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG];
 	uint8_t kind = KOF_STR_LITERAL, flags = 0;
 	const uint8_t *use = pat;
 	uint32_t hn = make_hay(hay), plen, span;
@@ -167,7 +159,7 @@ static void one_round(void)
 	/* --- the pattern: a slice of the haystack, or noise --- */
 	plen = 1u + rnd_n(6u);
 	if (rnd_n(4)) {
-		uint32_t from = rnd_n(hn > plen ? hn - plen : 1u);
+		uint32_t from = rnd_n(hn - plen + 1u);
 
 		memcpy(pat, hay + from, plen);
 	} else {
@@ -198,6 +190,8 @@ static void one_round(void)
 		span = st.min_span;
 		use = prog;
 		kind = KOF_STR_HEX;
+		if (rnd_n(2)) flags |= KOF_STR_ICASE;
+		if (rnd_n(3) == 0) flags |= KOF_STR_FULLWORD;
 		g_case = "hex";
 	} else {
 		span = plen;
@@ -229,8 +223,10 @@ static void one_round(void)
 	g_flags = flags; g_hay = hay; g_pat = pat; g_hn = hn;
 	g_plen = (kind == KOF_STR_HEX) ? 0u : plen; g_span = span;
 	memset(&m, 0, sizeof m);
-	if (!kof_match_state_init(&m, 0, 0))
+	if (!kof_match_state_init(&m, 0, 0)) {
+		fail("matcher setup failed");
 		return;
+	}
 	kof_match_begin(&m, kof_buf_make(hay, hn));
 
 	/*
@@ -260,14 +256,12 @@ static void one_round(void)
 	if (flags & KOF_STR_BOUNDED) {
 		for (i = 0; i < n_brute; i++) {
 			uint64_t p = brute_at[i];
-			int want = word_ok_in_range(hay, p, span, 0, hn, hn,
+			int want = word_ok_in_range(hay, p, span, 0, hn,
 						    (flags & KOF_STR_WIDE) != 0,
 						    (flags & KOF_STR_TOKEN) != 0);
 			int got = kof_match_at(&m, p, use, (uint16_t)plen,
 					       kind, flags);
 
-			if (kind == KOF_STR_HEX)
-				break;  /* hex carries no word option */
 			if (!got != !want) {
 				g_off = p; g_len = 0;
 				fail(want
@@ -283,6 +277,47 @@ static void one_round(void)
 	/* --- a random sub range, because a module names its own --- */
 	off = rnd_n(hn);
 	len = rnd_n((uint32_t)(hn - off) + 1u);
+	/* Test the inclusive start window separately from a byte extent.
+	 * The match may extend past the final start, including at span zero.
+	 * Bounded windows and variable spans have their own independent
+	 * exhaustive oracle in match_contract.c. */
+	{
+		uint64_t end = off + len;
+		int want = 0;
+
+		for (i = 0; i < n_brute; i++)
+			want |= brute_at[i] >= off && brute_at[i] <= end;
+		g_off = off; g_len = len;
+		if (kof_match_starts(&m, off, end, use, (uint16_t)plen, kind,
+		                     (uint8_t)(flags & ~(unsigned)KOF_STR_BOUNDED)) != want)
+			fail("STARTS disagrees with the list of possible starts");
+	}
+	/* Exercise nonzero bases on the original object. For bounded hex
+	 * and WIDE also compare with a view clipped to the extent: the edges
+	 * of an extent are its own, so the two answer the same (MATCH-EXTENT,
+	 * fixed 2026-12-17), and IN always agrees with WHERE. */
+	if ((flags & KOF_STR_BOUNDED) && (kind == KOF_STR_HEX || (flags & KOF_STR_WIDE))) {
+		uint64_t original = kof_match_where(&m, off, len, use, (uint16_t)plen, kind, flags);
+		uint64_t sliced;
+
+		if (kof_match_in(&m, off, len, use, (uint16_t)plen, kind, flags) != (original != KGENOME_BROKEN))
+			fail("IN and WHERE disagree on the original extent");
+		kof_match_begin(&m, kof_buf_make(hay + off, len));
+		sliced = kof_match_where(&m, 0, len, use, (uint16_t)plen, kind, flags);
+		if (sliced == KGENOME_BROKEN) {
+			if (original != KGENOME_BROKEN)
+				fail("original extent contains a hit absent from the slice");
+		} else if (original != off + sliced) {
+			fail("extent and standalone slice disagree on the first match");
+		}
+		g_hay = hay + off;
+		g_hn = (uint32_t)len;
+		hn = (uint32_t)len;
+		n_brute = brute(&m, hn, use, (uint16_t)plen, kind,
+		                (uint8_t)(flags & ~(unsigned)KOF_STR_BOUNDED),
+		                brute_at, HAY_MAX);
+		off = 0;
+	}
 	g_off = off; g_len = len;
 
 	at = kof_match_where(&m, off, len, use, (uint16_t)plen, kind, flags);
@@ -295,9 +330,11 @@ static void one_round(void)
 			     "whether the pattern is in the range");
 	}
 	if (at != KGENOME_BROKEN) {
-		if (at < off || at >= off + len)
-			fail("kof_match_where returned an offset outside the "
-			     "range it was given");
+		if (at < off || at >= off + len || span > off + len - at) {
+			fail("kof_match_where returned a hit outside the range");
+			kof_match_state_free(&m);
+			return;
+		}
 		/*
 		 * Checked without the word flag plus the range rule, for the
 		 * reason above: at the edge of the range the two boundaries
@@ -308,7 +345,7 @@ static void one_round(void)
 			fail("kof_match_at says no at the offset "
 			     "kof_match_where returned");
 		if ((flags & KOF_STR_BOUNDED) &&
-		    !word_ok_in_range(hay, at, span, off, len, hn,
+		    !word_ok_in_range(g_hay, at, span, off, len,
 				      (flags & KOF_STR_WIDE) != 0,
 				      (flags & KOF_STR_TOKEN) != 0))
 			fail("kof_match_where returned a hit the word rule "
@@ -324,8 +361,8 @@ static void one_round(void)
 			if (brute_at[i] >= off &&
 			    brute_at[i] + span <= off + len &&
 			    (!(flags & KOF_STR_BOUNDED) ||
-			     word_ok_in_range(hay, brute_at[i], span, off,
-					      len, hn,
+			     word_ok_in_range(g_hay, brute_at[i], span, off,
+					      len,
 					      (flags & KOF_STR_WIDE) != 0,
 				      (flags & KOF_STR_TOKEN) != 0)))
 				fail("kof_match_where skipped an earlier "
@@ -344,8 +381,8 @@ static void one_round(void)
 			if (brute_at[i] >= off &&
 			    brute_at[i] + span <= off + len &&
 			    (!(flags & KOF_STR_BOUNDED) ||
-			     word_ok_in_range(hay, brute_at[i], span, off,
-					      len, hn,
+			     word_ok_in_range(g_hay, brute_at[i], span, off,
+					      len,
 					      (flags & KOF_STR_WIDE) != 0,
 				      (flags & KOF_STR_TOKEN) != 0)))
 				fail("kof_match_where found nothing where "

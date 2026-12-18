@@ -175,24 +175,15 @@ void oc_emu_denied(struct kof_scanner *sc)
 	OC_LIMIT(sc, "the tree's interpreter allowance is spent");
 }
 
-/*
- * THE GATE'S SHAPE FIRED AND THE OBJECT HAS NOTHING A LOADER WOULD START (kgenome_emu_unp_gate: its start points are
- * empty - a resource DLL, an IL-only image, a library with no constructor and no entry). The route does not apply: not
- * damage, not a limit, and not silent either (rule 4) - counted in kof_stats.emu_no_start and traced.
- */
-static void emu_no_start(struct kof_scanner *sc, unsigned refused)
-{
-	if (refused != KGENOME_EMU_UNP_REFUSED_NO_ENTRY)
-		return;
-	sc->st.emu_no_start++;
-	KOF_TRACE("[emu] gate: %s\n", kgenome_emu_unp_refused_name(refused));
-}
+static uint64_t emu_pages(const struct kof_scanner *sc);
+static int emu_account(void *user, int64_t bytes);
 
 /*
- * What an OPTIONAL emulation may execute: `own` (its per-object limit) or what is left
- * if that is less, and 0 - denied and said - when less than EMU_OPT_MIN is left.
+ * What an OPTIONAL emulation may execute: `own` (its per-object limit) or what is left if that is less, and 0 when less than EMU_OPT_MIN is left.
+ * emu_afford_quiet only answers; oc_emu_afford also says a refusal (oc_emu_denied). The gate's hybrid asks quietly and says a refusal only when the
+ * entry phase had a transfer to resolve (emu_gate).
  */
-uint64_t oc_emu_afford(struct kof_scanner *sc, uint64_t own)
+static uint64_t emu_afford_quiet(const struct kof_scanner *sc, uint64_t own)
 {
 	const uint64_t left = sc->ledger.emu_insn_left;
 
@@ -200,7 +191,74 @@ uint64_t oc_emu_afford(struct kof_scanner *sc, uint64_t own)
 		return own;
 	if (left >= (own < EMU_OPT_MIN ? own : EMU_OPT_MIN))
 		return left;
-	oc_emu_denied(sc);
+	return 0;
+}
+
+uint64_t oc_emu_afford(struct kof_scanner *sc, uint64_t own)
+{
+	const uint64_t grant = emu_afford_quiet(sc, own);
+
+	if (!grant)
+		oc_emu_denied(sc);
+	return grant;
+}
+
+/*
+ * THE GATE, when nothing forced the run (2026-12-17; owner: "bỏ cái gate kia đi. giờ dùng thuật toán mới"): ONE decision, the lib's
+ * (kgenome_emu_unp_gate) - dense code (the metadata), else the evidence of the code the entry reaches. The walk's entry phase it runs is kept on the
+ * object's walk holder (oc_walk_holder), so the walk made later decodes none of it again; a PE's import table is the object's (oc_pe_imports: step 2,
+ * latched, the run reads the same one). A known packer is not decided here: its module asks with `force`.
+ *
+ * THE HYBRID RESOLUTION (2026-12-17, step 2b; diag_walk_ep.h): a transfer the entry phase could not follow is resolved by a slice of the run. The slice
+ * is OPTIONAL evidence under the tree's allowance - KGENOME_DIAG_WALK_EP_HY_INSN, or what is left (emu_afford_quiet) - its machine built in the scan's
+ * own address space and charged as it is taken (emu_pages, emu_account, as the unpack run's), what it executed charged to the tree (oc_emu_charge).
+ * The machine is not kept for the unpack run (the owner accepts running it again).
+ *
+ * Said, never silent (rule 4): the decision as a trace line; a shape that fired on an object with nothing a loader would start in
+ * kof_stats.emu_no_start; an entry phase cut at its bound (or the ledger) that found nothing is a decision the object could not establish -
+ * the cap is reported on the object (OC_LIMIT), the evidence it may have hidden being the gate's own; the same for a hybrid whose slice (or whose bound
+ * of sites or descents) ended it with a transfer unresolved and nothing found; a slice the allowance could not pay, with a transfer to resolve, is
+ * the allowance's refusal (oc_emu_denied: KOF_BROKEN_LIMIT, limit_hits, emu_budget_denied).
+ */
+static int emu_gate(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, kof_buf b)
+{
+	struct kgenome_emu_unp_gate_res res;
+	struct kgenome_budget kb;
+	uint64_t spent = 0;
+	char ev[32];
+
+	kgenome_budget_default(&kb, b.n, b.n);
+	kb.max_insn = emu_afford_quiet(sc, KGENOME_DIAG_WALK_EP_HY_INSN);
+	kb.max_bytes = emu_pages(sc) * KGENOME_EMU_PAGE;
+	kb.account = emu_account;
+	kb.account_user = (void *)sc;
+	kb.insn_spent = &spent;
+	(void)kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){
+			.obj = &ctx->obj,
+			.file = b.p,
+			.n = b.n,
+			.wk = kgenome_diag_walkable(&ctx->obj) ? oc_walk_holder(sc) : NULL,
+			.imports = ctx->format == KOF_FMT_PE ? oc_pe_imports(sc, ctx) : NULL,
+			.hybrid = &kb,
+		}, &res);
+	oc_emu_charge(sc, spent);
+	KOF_TRACE("[emu] gate: why=%u%s ep status=%d insn=%llu/%llu stopped=%u kept=%u fired=%s hybrid=%u sites=%u hit=%u resolved=%u insn=%llu cut=%#x\n",
+		  (unsigned)res.why, res.dense ? " (dense)" : "", (int)res.ep.status, (unsigned long long)res.ep.n_insn, (unsigned long long)res.ep.max_insn,
+		  res.ep.stopped, res.ep.kept, kgenome_diag_ev_names(res.ep.ev.fired, ev, sizeof ev), res.ep.hy.status, res.ep.hy.n_site, res.ep.hy.n_hit,
+		  res.ep.hy.n_resolved, (unsigned long long)spent, res.ep.hy.cut);
+	(void)ev;
+	if (res.ep.hy.status == KGENOME_DIAG_WALK_EP_HY_REFUSED)
+		oc_emu_denied(sc);
+	if (res.why != KGENOME_EMU_UNP_NO)
+		return 1;
+	if (res.refused == KGENOME_EMU_UNP_REFUSED_NO_ENTRY) {
+		sc->st.emu_no_start++;
+		KOF_TRACE("[emu] gate: %s\n", kgenome_emu_unp_refused_name(res.refused));
+	} else if (res.ep.status == KGENOME_OVER_BUDGET) {
+		OC_LIMIT(sc, "the gate's entry phase reached its bound with no evidence: the decision is not established");
+	} else if (res.ep.hy.cut) {
+		OC_LIMIT(sc, "the gate's hybrid resolution reached its bound with a transfer unresolved and no evidence: the decision is not established");
+	}
 	return 0;
 }
 
@@ -248,8 +306,6 @@ void oc_emu_diag_end(struct kof_scanner *sc, const struct oc_emu_diag *acct,
 		kgenome_diag_note(ds, KGENOME_OVER_BUDGET);
 }
 
-static uint64_t emu_pages(const struct kof_scanner *sc);
-static int emu_account(void *user, int64_t bytes);
 
 /*
  * THE PE'S API-RESOLUTION PRODUCT, made under the tree's allowance: the resolver's run
@@ -470,13 +526,17 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	int is_pe, layers, img;
 	unsigned raw_bits;
 	struct kgenome_emu_events ev;
-	unsigned refused = KGENOME_EMU_UNP_RAN;
 	uint64_t kept_insn = 0;
 
 	if (!sc || !sc->cur.src)
 		return 0;
 	/* Memory an emulated run already executed (its layer dumps, its end state, KOF_XF_EMULATED): running it again is the
 	 * same activities twice, and a dump of that run would be dumped and run again (tests/unit/emu_routine_v2.c CR). */
+	/* KNOWN DEFECT EMU-CHILD-NOT-EMULATED (2026-12-16, R) [sev H]: (symptom M) oc_rebuild_take marks EVERY region it takes KOF_XF_EMULATED, including a
+	 * forced run's handoff capture (KOF_EMU_RGN_FILE, an ELF whose entry is the OEP) whose code from the OEP has not run; this refuses it silently (no
+	 * counter). Trigger: forced run of a packed ELF (varlab dyn K6). Effect: emu_insn = the root's 236452 only; the payload's behaviour is never seen.
+	 * Reproducer: /mnt/games/normtest/varlab/tools/vkid /mnt/games/normtest/varlab/eng/databases /mnt/games/normtest/varlab/corpus/eragon.dyn.plain.K6 3. Fix: set KOF_XF_EMULATED only on layer dumps and end-state snapshots,
+	 * not on a handoff capture, or exempt KOF_EMU_RGN_FILE here; count a refusal. */
 	if (kof_src_xf_of(sc->cur.src, NULL) & KOF_XF_EMULATED)
 		return 0;
 	img = oc_emu_is_image(ctx);
@@ -531,14 +591,8 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	} else if (is_pe) {
 		const struct kgenome_pe_info *info = kof_pe(ctx);
 
-		const struct kgenome_obj *gobj;
-
-		gobj = &(ctx)->obj;
-		if (!force && kgenome_emu_unp_gate_pe(gobj, info, b.p, b.n, &refused) ==
-			      KGENOME_EMU_UNP_NO) {
-			emu_no_start(sc, refused);
+		if (!force && !emu_gate(sc, ctx, b))
 			return 0;
-		}
 		KOF_TRACE("[emu] start pe kind=%s from=%s\n", kgenome_pe_kind_name(info->kind),
 			  info->starts.n ? kgenome_start_src_name(info->starts.v[0].src) : "-");
 		{
@@ -656,12 +710,8 @@ uint32_t kof_scan_emu_unpack(const struct kof_obj_ctx *ctx, int force)
 	} else {
 		const struct kgenome_elf_info *info = kof_elf(ctx);
 
-		const struct kgenome_obj *gobj = &ctx->obj;
-		if (!force && kgenome_emu_unp_gate(gobj, info, b.p, b.n, &refused) ==
-			      KGENOME_EMU_UNP_NO) {
-			emu_no_start(sc, refused);
+		if (!force && !emu_gate(sc, ctx, b))
 			return 0;
-		}
 		KOF_TRACE("[emu] start elf kind=%s from=%s\n", kgenome_elf_kind_name(info->kind),
 			  info->starts.n ? kgenome_start_src_name(info->starts.v[0].src) : "-");
 		{

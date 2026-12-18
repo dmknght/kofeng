@@ -224,6 +224,10 @@ static int emit_cluster(uint64_t from, uint64_t to, const struct kgenome_regions
 
 /* The next printable run closed by a NUL at or after `pos`. Found from the NUL, which is the rarer
  * byte: the search is a memchr and the run is read backwards from it. */
+/* KNOWN DEFECT STR-NUL-RUN (2026-12-16, M) [sev M]: in a run of zero bytes every NUL is one memchr call that finds a 0-byte string and steps one byte.
+ * Trigger: any object with zero-filled data or padding. Effect: 240fe01d (static, 14 MB): 8.55M memchr calls, next_string 354M Ir = 14% of the scan.
+ * next_cluster also finds again the string whose gap ended a cluster (R, not measured). Reproducer: callgrind kofscanner on symwalk/samples/240fe01d.
+ * Fix: skip the NUL run before the next memchr (or search for a printable byte first); keep the looked-ahead string for the next cluster. */
 static int next_string(const uint8_t *p, uint64_t pos, uint64_t end,
 		       uint64_t *s, uint64_t *e)
 {

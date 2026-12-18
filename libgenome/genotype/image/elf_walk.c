@@ -534,6 +534,11 @@ uint32_t kgenome_elf_relcalls(kof_buf f, const struct kgenome_elf_info *p,
  * a file offset is the caller's, because a caller wants the address (a call through the slot
  * computes it) and not the byte.
  */
+/* KNOWN DEFECT EMU-IMPORTS-SECTAB (2026-12-16, M) [sev M]: imports are read only through relocation SECTIONS linked to SHT_DYNSYM; a linked object
+ * with no section table (e_shnum 0, legal: the loader needs only PT_DYNAMIC) has no import, so the emulator binds no libc stub. Trigger: dyn ELF
+ * without section headers (varlab N0, K5). Effect: HLT at insn 49 (N0), 13 insns after the OEP (K5); the run ends before main.
+ * Reproducer: /mnt/games/normtest/varlab/tools/vprobe /mnt/games/normtest/varlab/corpus/eragon.dyn.plain.N0 1000000. Fix: fall back to PT_DYNAMIC (DT_JMPREL/DT_PLTRELSZ, DT_RELA/DT_RELASZ or
+ * DT_REL/DT_RELSZ, DT_SYMTAB, DT_STRTAB) when no relocation section names the dynamic symbol table. */
 uint32_t kgenome_elf_imports(kof_buf f, const struct kgenome_elf_info *p,
 			 kgenome_elf_import_fn fn, void *user,
 			 enum kgenome_status *status)

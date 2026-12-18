@@ -11,7 +11,7 @@
  *   REPEAT  the same object scanned again on the same scanner costs the same again (no figure shrinks: nothing is cached across scans, nothing is built twice
  *           inside one), and a second scanner of the engine counts from zero (the counters belong to the scanner).
  *   CATALOG diagnoses that carry catalog facts (tests/agree/alt_a, the sample run1 when it exists): work_catalogs == the objects whose verdict was made from
- *           them (1: the normalised view), work_verdicts == the objects that reached the verdict stage.
+ *           them. The pipeline normalises values in place and produces one verdict for the original object.
  *
  * usage: api_work_once
  */
@@ -165,7 +165,7 @@ static void catalog_facts(void)
 	  * Fix: build the sample at run time from the scene (as the det_acc2_fmt tests generate their fixtures) and fail, not skip, when it cannot. */
 	const char *run1 = "/mnt/games/normtest/scan_run1/run1";
 	char db[400], p[400];
-	unsigned i, seen = 0, with = 0;
+	unsigned i, seen = 0;
 	kof_engine *e;
 	kof_scanner *sc;
 	struct w w;
@@ -187,19 +187,24 @@ static void catalog_facts(void)
 		CK(system(cmd) == 0, "copy run1");
 	}
 	e = keng_open(db);
-	/* Seven: the six whose blocks are cut from functions (not scored: function units carry no similarity signature, prototype 2026-10-30) and
-	 * one whose block is data (trojan_zorg_zorg-wave_07), the only one that matches. */
+	/* Six CODE forms and one DATA form share one feed. Since 2026-12-09
+	 * the pipeline normalises values when read, with no separate view. */
 	CK(e && kdb_diagnoses(e) == 7u, "alt_a database");
 	if (!e)
 		return;
 	sc = kscan_new(e);
-	(void)kscan_path(sc, p, &(struct kof_scan_option){ .recurse_dirs = 1 }, cb, &seen);
+	CK(sc != NULL, "alt_a scanner");
+	if (!sc) {
+		keng_close(e);
+		return;
+	}
+	CK(kscan_path(sc, p, &(struct kof_scan_option){ .recurse_dirs = 1 }, cb, &seen) > 0, "scan run1");
 	w = take(sc);
-	with = 1;                       /* the normalised view: the one object whose verdict is made of the diagnoses that match (the data one) */
-	CK(w.objects == 2u, "run1 is %llu objects (the file and its view)", (unsigned long long)w.objects);
-	CK(w.catalogs == with, "work_catalogs %llu, %u object(s) have a verdict made from catalog facts", (unsigned long long)w.catalogs, with);
-	CK(w.verdicts == w.objects, "work_verdicts %llu for %llu objects", (unsigned long long)w.verdicts, (unsigned long long)w.objects);
-	CK(w.feeds <= w.objects && w.feeds >= 1u, "feeds %llu", (unsigned long long)w.feeds);
+	CK(w.objects == 1u && seen == 1u, "run1 produced %llu objects and %u callbacks", (unsigned long long)w.objects, seen);
+	CK(w.catalogs == 1u && w.verdicts == 1u, "catalogs %llu verdicts %llu",
+	   (unsigned long long)w.catalogs, (unsigned long long)w.verdicts);
+	CK(w.feeds == 1u && w.asks == 7u && w.matchers == 7u, "feeds %llu asks %llu matchers %llu",
+	   (unsigned long long)w.feeds, (unsigned long long)w.asks, (unsigned long long)w.matchers);
 	printf("  run1 over alt_a: objects %llu feeds %llu asks %llu matchers %llu verdicts %llu catalogs %llu\n", (unsigned long long)w.objects, (unsigned long long)w.feeds,
 	       (unsigned long long)w.asks, (unsigned long long)w.matchers, (unsigned long long)w.verdicts, (unsigned long long)w.catalogs);
 	kscan_free(sc);

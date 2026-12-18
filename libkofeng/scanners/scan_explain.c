@@ -135,6 +135,9 @@ static int unit_cb(void *user, uint32_t region, uint64_t off, uint64_t len, uint
 		} else
 #endif /* DISABLED by the owner 2026-11-15 (CFG) */
 		{
+			/* KNOWN DEFECT EXPLAIN-CFG-PLACE (2026-12-18, M) [sev M]: scoring holds a CFG block by key overlap (kof_mutation_cfg_unit), this replay (func_hold disabled) tests window membership, so a CFG hit is never located.
+			 * Trigger: ELF_CODE SIMILAR block scoring 100% on a CFG-signed function. Effect: hit=1, place=0, no unit id.
+			 * Reproducer: run.sh regions (audit 2026-12-18). Fix: keep the winning unit when the score is made, or replay the same CFG eligibility and kgenome_cfg_overlap. */
 			memset(bits, 0, sizeof bits);
 			kgenome_mutation_member(p->hash, p->n, w->bytes + off, len, bits);
 			c = popcount_bits(bits, p->n);
@@ -226,10 +229,16 @@ void oc_explain_parts(const struct kof_obj_ctx *ctx, uint32_t i, struct kof_diag
 					if (at != KGENOME_BROKEN) {
 						part->place = 1;
 						part->off = at;
+						/* KNOWN DEFECT EXPLAIN-MARKER-PLACE (2026-12-18, M) [sev M]: plen is e.len, which for HEX is the compiled program size, and region is the constant 0.
+						 * Trigger: HEX "61 6c ?? 68 61" at offset 6 of a 16-byte RAW view; a marker in an UNKNOWN extent. Effect: plen=74 instead of 5; region=0 instead of KOF_SCAN_UNKNOWN.
+						 * Reproducer: run.sh diag_form_engine (audit 2026-12-18). Fix: take the end of the successful match from kof_match_where (gaps vary) and the region of the extent that holds it. */
 						part->plen = e.len;
 						part->region = 0;
 					}
 				}
+				/* KNOWN DEFECT EXPLAIN-STRING-HIT (2026-12-18, M) [sev M]: fx_find counts a STRING marker by sx_value_hit, this replay asks only byte ranges and symbols, so a part the form counted shows hit=0.
+				 * Trigger: KOF_SCAN_STRING (or a mixed mask) form matched on collected values. Effect: found=2/2 with hit=0 on both parts (value_pair, value_mixed).
+				 * Reproducer: run.sh diag_form_engine (audit 2026-12-18). Fix: read the same sx_value_hit by form and marker id; keep place=0 when the value has no file offset. */
 				part->hit = (uint8_t)(part->place || ((m->mask & KOF_SCAN_SYM) && oc_find_str_mask(ctx, m->mask, &e, bytes)));
 			} else {
 				const struct kof_form_block *b = &f->block[m->arg[a]];

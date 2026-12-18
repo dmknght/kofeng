@@ -68,7 +68,7 @@ static int unhex(const char *t, uint8_t *out, size_t cap)
  */
 static void check(const char *tag, const char *pat, const char *hay, int want)
 {
-	uint8_t prog[KOF_HEX_MAX_PROG], data[512];
+	_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG], data[512];
 	struct kof_match_ctx m;
 	struct kof_hex_stat st;
 	uint32_t plen;
@@ -99,19 +99,17 @@ static void check(const char *tag, const char *pat, const char *hay, int want)
 		fail(tag, want >= 0 ? "searched and did not find it"
 				    : "found something that is not there");
 
+	if (kof_match_where(&m, 0, (uint64_t)dlen, prog, (uint16_t)plen, KOF_STR_HEX, 0)
+	    != (want < 0 ? KGENOME_BROKEN : (uint64_t)want))
+		fail(tag, "wrong first offset");
 	if (want >= 0) {
-		if (!kof_match_at(&m, (uint64_t)want, prog, (uint16_t)plen,
-				  KOF_STR_HEX, 0))
-			fail(tag, "does not compare equal at the offset it was "
-				  "expected at");
-		/* One byte off must not match, or the pattern is anchored on
-		 * nothing and the search result above was luck. */
-		if (want > 0 &&
-		    kof_match_at(&m, (uint64_t)want - 1, prog, (uint16_t)plen,
-				 KOF_STR_HEX, 0) &&
-		    kof_match_at(&m, (uint64_t)want + 1, prog, (uint16_t)plen,
-				 KOF_STR_HEX, 0))
-			fail(tag, "matches at every neighbouring offset too");
+		uint64_t pos = (uint64_t)want;
+
+		if (!kof_match_at(&m, pos, prog, (uint16_t)plen, KOF_STR_HEX, 0) ||
+		    !kof_match_starts(&m, pos, pos, prog, (uint16_t)plen, KOF_STR_HEX, 0))
+			fail(tag, "match missing at expected offset");
+		if (pos && kof_match_starts(&m, 0, pos - 1u, prog, (uint16_t)plen, KOF_STR_HEX, 0))
+			fail(tag, "match before expected first offset");
 	}
 	kof_match_state_free(&m);
 }
@@ -120,7 +118,7 @@ static void check(const char *tag, const char *pat, const char *hay, int want)
 
 static void refuse(const char *tag, const char *pat)
 {
-	uint8_t prog[KOF_HEX_MAX_PROG];
+	_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG];
 
 	if (kof_hex_compile(pat, prog, sizeof prog, NULL) != 0)
 		fail(tag, "compiled a pattern that should have been refused");
@@ -139,7 +137,7 @@ static void refuse(const char *tag, const char *pat)
  */
 static void bounds(const char *tag, const char *pat)
 {
-	uint8_t prog[KOF_HEX_MAX_PROG];
+	_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG];
 	struct kof_match_ctx m;
 	uint8_t *data;
 	uint32_t plen;
@@ -203,7 +201,7 @@ static void bounds(const char *tag, const char *pat)
 static void opt(const char *tag, const char *pat, const char *hay,
 		uint8_t flags, int want)
 {
-	uint8_t prog[KOF_HEX_MAX_PROG], data[512];
+	_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG], data[512];
 	struct kof_match_ctx m;
 	struct kof_hex_stat st;
 	uint32_t plen;
@@ -290,7 +288,7 @@ static void hex_options(void)
  */
 static void rx(const char *tag, const char *pat, const char *hay, int want)
 {
-	uint8_t prog[KOF_HEX_MAX_PROG], data[512];
+	_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG], data[512];
 	struct kof_match_ctx m;
 	struct kof_hex_stat st;
 	uint32_t plen;
@@ -322,7 +320,7 @@ static void rx(const char *tag, const char *pat, const char *hay, int want)
 
 static void rx_no(const char *tag, const char *pat)
 {
-	uint8_t prog[KOF_HEX_MAX_PROG];
+	_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG];
 
 	if (kof_regex_compile(pat, prog, sizeof prog, NULL) != 0)
 		fail(tag, "compiled something that cannot be walked forward");
@@ -465,7 +463,7 @@ int main(void)
 	 * here is "62 b4", after the exclusion, not "f4 23 !00 62 b4".
 	 */
 	{
-		uint8_t prog[KOF_HEX_MAX_PROG];
+		_Alignas(8) uint8_t prog[KOF_HEX_MAX_PROG];
 		struct kof_hex_stat st;
 
 		memset(&st, 0, sizeof st);

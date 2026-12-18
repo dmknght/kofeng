@@ -141,7 +141,7 @@ static void table(void)
 	{
 		static const struct { unsigned mod; const char *name; unsigned argc; } row[] = {
 			{ KGENOME_EMU_WIN_MOD_K32, "CreateFileW", 7 }, { KGENOME_EMU_WIN_MOD_K32, "CopyFileExW", 6 },
-			{ KGENOME_EMU_WIN_MOD_K32, "MapViewOfFile", 5 }, { KGENOME_EMU_WIN_MOD_USER32, "wsprintfA", 255 },
+			{ KGENOME_EMU_WIN_MOD_K32, "MapViewOfFile", 5 }, { KGENOME_EMU_WIN_MOD_USER32, "keybd_event", 255 },
 			{ KGENOME_EMU_WIN_MOD_ADVAPI32, "RegOpenKeyA", 3 }, { KGENOME_EMU_WIN_MOD_ADVAPI32, "OpenThreadToken", 4 },
 			{ KGENOME_EMU_WIN_MOD_NTDLL, "DbgBreakPoint", 0 },
 			{ KGENOME_EMU_WIN_MOD_WS2, "getaddrinfo", 4 }, { KGENOME_EMU_WIN_MOD_WS2, "gethostbyname", 1 },
@@ -155,7 +155,7 @@ static void table(void)
 
 				if (!cmp) {
 					found = 1;
-					CK(w[mid].argc == row[i].argc || !strcmp(row[i].name, "wsprintfA"),
+					CK(w[mid].argc == row[i].argc,
 					   "%s takes %u arguments (table says %u)", row[i].name, row[i].argc, w[mid].argc);
 					break;
 				}
@@ -242,7 +242,7 @@ static void counter(void)
 		return;
 	CK(call0(e, 32, kgenome_emu_win_addr_of(e, "SwitchToThread")) == 0, "a known-count name returns");
 	CK(kgenome_emu_unmodelled_guessed(e) == 0, "its count is known: nothing guessed");
-	CK(call0(e, 32, kgenome_emu_win_addr_of(e, "wsprintfA")) == 0, "a name of unknown count returns");
+	CK(call0(e, 32, kgenome_emu_win_addr_of(e, "keybd_event")) == 0, "a name of unknown count returns");
 	CK(kgenome_emu_unmodelled_guessed(e) == 1, "and the run counts that its stack cleanup was a guess");
 	kgenome_emu_free(e);
 	printf("unmodelled calls: counted, registry answers 2, unknown stdcall count is reported - %s\n", fails ? "FAILED" : "ok");

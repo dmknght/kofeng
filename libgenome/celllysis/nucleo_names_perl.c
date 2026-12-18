@@ -82,7 +82,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "chmod", .cap = KGENOME_NUCLEO_PERM_SET },
 	{ .name = "chown", .cap = KGENOME_NUCLEO_PERM_SET },
 	{ .name = "utime", .cap = KGENOME_NUCLEO_TIMESTOMP },
-	{ .name = "copy", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "copy", .cap = KGENOME_NUCLEO_FILE_COPY },
 	/*
 	 * NETWORK: the built-in socket functions, which are what the bots and the reverse shells here are made of: socket 7/2624
 	 * benign, 12/31 malware, connect 10/2624 benign, 12/31 malware, send 15/2624 benign, 10/31 malware (the function;

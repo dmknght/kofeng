@@ -14,6 +14,13 @@
  * where guessing would produce a number that looks like an answer, and the
  * whole value of this over the interpreter is that its answers are either
  * derived or absent.
+ *
+ * THE ONE EXCEPTION IS OPT-IN (kgenome_cell_state.mem, cell_state.h): the walk's
+ * evidence reader asks for the word the FILE holds at a load's address, and for
+ * where each register's value was read, because the link it looks for (a value
+ * read from one region written into another) is a fact about provenance and not
+ * about constants. A state with no `mem` - every other reader - never reads, and
+ * every `ld` operation below is then an operation on zero.
  */
 
 #include <stdint.h>
@@ -96,6 +103,54 @@ static inline void cell_forget_written(struct kgenome_cell_state *k, const struc
 	if ((unsigned)keep_reg < 16u)
 		m &= ~(1u << keep_reg);
 	k->known &= (uint16_t)~m;
+	k->ld &= (uint16_t)~m;          /* what replaced the value came from nowhere the map knows (opt-in: see kgenome_cell_state.mem) */
+}
+
+/* ---- the provenance of a value read from memory (opt-in, kgenome_cell_state.mem): always zero in a state that does not read ---- */
+
+/* Register d now carries a value read at `src` (on), or none. A whole-register write. */
+static inline void ld_put(struct kgenome_cell_state *k, uint8_t d, int on, uint64_t src)
+{
+	if (d >= 16u)
+		return;
+	if (on) {
+		k->ld |= (uint16_t)(1u << d);
+		k->ld_src[d] = src;
+	} else {
+		k->ld &= (uint16_t)~(1u << d);
+	}
+}
+
+/* Register d is computed from itself and a source that carries one (on): it keeps its own read address, else takes the source's. */
+static inline void ld_merge(struct kgenome_cell_state *k, uint8_t d, int on, uint64_t src)
+{
+	if (d < 16u && on && !(k->ld & (1u << d)))
+		ld_put(k, d, 1, src);
+}
+
+/* A register operand that carries a value read from memory. */
+static int ld_reg(const struct kgenome_cell_state *k, const struct kgenome_cell_operand *o, uint64_t *src)
+{
+	if (o->kind != KGENOME_CELL_O_REG || o->reg >= 16u || !(k->ld & (1u << o->reg)))
+		return 0;
+	*src = k->ld_src[o->reg];
+	return 1;
+}
+
+/* A memory source operand, read (opt-in): 0 not a load the map reads, 1 read (*v the word), 2 the address is known and the word is not in the file.
+ * *src is the address it was read at. */
+static int src_load(const struct kgenome_cell_state *k, const struct kgenome_cell_insn *in, const struct kgenome_cell_operand *o, uint64_t *v,
+		    uint64_t *src)
+{
+	uint64_t a, s;
+
+	if (!k->mem || o->kind != KGENOME_CELL_O_MEM || !(o->size == 1u || o->size == 2u || o->size == 4u || o->size == 8u) ||
+	    !kgenome_cell_state_addr(k, in, o, k->mem->wide, &a, &s))
+		return 0;
+	*src = a;
+	if (!k->mem->read || !k->mem->read(k->mem->user, a, o->size, v))
+		return 2;
+	return 1;
 }
 
 /*
@@ -172,9 +227,9 @@ static int src_val(const struct kgenome_cell_state *k, const struct kgenome_cell
 void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome_cell_insn *in)
 {
 	uint8_t d;
-	uint64_t a, b;
-	int have_b;
-	uint16_t known0;
+	uint64_t a, b, b_src = 0;
+	int have_b, b_ld = 0;
+	uint16_t known0, ld0;
 
 	/*
 	 * THE STACK FIRST, because the idiom that matters most goes through
@@ -212,6 +267,7 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 		 */
 		if (!(in->at_va != KGENOME_BROKEN && in->target_va == in->at_va + in->len)) {
 			k->known &= k->call_keeps;
+			k->ld &= k->call_keeps;
 			cell_forget_written(k, in, -1);
 		}
 		return;
@@ -220,8 +276,8 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 			stk_push(k, in->o[0].imm, 1);
 		else if (in->n_op && in->o[0].kind == KGENOME_CELL_O_REG &&
 			 in->o[0].reg < 16u &&
-			 (k->known & (1u << in->o[0].reg)))
-			stk_push(k, k->reg[in->o[0].reg], 1);
+			 (k->known & (1u << in->o[0].reg)) && !(k->ld & (1u << in->o[0].reg)))
+			stk_push(k, k->reg[in->o[0].reg], 1);   /* (a value read from memory is pushed unknown: the stack keeps no provenance) */
 		else
 			stk_push(k, 0, 0);
 		return;
@@ -239,6 +295,7 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 			} else {
 				k->known &= (uint16_t)~(1u << in->o[0].reg);
 			}
+			ld_put(k, in->o[0].reg, 0, 0);
 		} else {
 			uint64_t v;
 
@@ -272,6 +329,7 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 		    k->reg[KGENOME_CELL_REG_AX] < 0x80000000u) {
 			k->reg[KGENOME_CELL_REG_DX] = 0;
 			k->known |= (uint16_t)(1u << KGENOME_CELL_REG_DX);
+			ld_put(k, KGENOME_CELL_REG_DX, (k->ld >> KGENOME_CELL_REG_AX) & 1u, k->ld_src[KGENOME_CELL_REG_AX]);
 			return;
 		}
 		cell_forget_written(k, in, -1);
@@ -299,16 +357,54 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 	 * just put there.
 	 */
 	known0 = k->known;      /* before the forgetting: an exchange reads BOTH of its registers */
+	ld0 = k->ld;
 	cell_forget_written(k, in, (int)d);
 
-	/* One source, and only three kinds of it can be a number. */
+	/* One source, and only three kinds of it can be a number (four with a state that reads memory: a load, opt-in). */
 	have_b = 0;
 	b = 0;
-	if (in->n_op > 1u)
+	if (in->n_op > 1u) {
 		have_b = src_val(k, &in->o[1], &b);
+		b_ld = ld_reg(k, &in->o[1], &b_src);
+		if (k->mem && in->o[1].kind == KGENOME_CELL_O_MEM &&
+		    (in->op == KGENOME_CELL_MOV || in->op == KGENOME_CELL_MOVZX || in->op == KGENOME_CELL_MOVSX || in->op == KGENOME_CELL_ADD ||
+		     in->op == KGENOME_CELL_SUB || in->op == KGENOME_CELL_AND || in->op == KGENOME_CELL_OR || in->op == KGENOME_CELL_XOR)) {
+			const int r = src_load(k, in, &in->o[1], &b, &b_src);
+
+			b_ld = r != 0;
+			have_b = r == 1;
+		}
+	}
 	a = k->reg[d];
 	if (in->o[0].size == 1u && (in->o[0].flags & KGENOME_CELL_OF_HIGH8))
 		a >>= 8;
+
+	/* OPT-IN (kgenome_cell_state.mem): `lea` computes the address its operand names (no load), with the provenance of its base or index; and a
+	 * widening load gives the word extended. A state that does not read takes neither: `lea` and movzx/movsx forget their destination below. */
+	if (k->mem && in->op == KGENOME_CELL_LEA && in->n_op >= 2u && in->o[1].kind == KGENOME_CELL_O_MEM) {
+		uint64_t s = 0;
+		const int r = kgenome_cell_state_addr(k, in, &in->o[1], k->mem->wide, &a, &s);
+
+		if (r)
+			cell_put(k, d, &in->o[0], a);
+		else
+			k->known &= (uint16_t)~(1u << d);
+		ld_put(k, d, r == 2, s);
+		cell_forget_written(k, in, d);
+		return;
+	}
+	if (b_ld && in->o[1].kind == KGENOME_CELL_O_MEM && (in->op == KGENOME_CELL_MOVZX || in->op == KGENOME_CELL_MOVSX)) {
+		if (have_b && in->op == KGENOME_CELL_MOVSX)
+			b = in->o[1].size == 1u ? (uint64_t)(int64_t)(int8_t)b : in->o[1].size == 2u ? (uint64_t)(int64_t)(int16_t)b :
+			    in->o[1].size == 4u ? (uint64_t)(int64_t)(int32_t)b : b;
+		if (have_b && in->o[0].size >= 4u)
+			cell_put(k, d, &in->o[0], b);
+		else
+			k->known &= (uint16_t)~(1u << d);
+		ld_put(k, d, 1, b_src);
+		cell_forget_written(k, in, d);
+		return;
+	}
 
 	/*
 	 * THE THREE-OPERAND FORM, `d = x op y`, which ARM spells whenever the
@@ -320,8 +416,10 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 	if (in->n_op >= 3u &&
 	    (in->op == KGENOME_CELL_ADD || in->op == KGENOME_CELL_SUB || in->op == KGENOME_CELL_AND ||
 	     in->op == KGENOME_CELL_OR || in->op == KGENOME_CELL_XOR)) {
-		uint64_t x, y, r = 0;
+		uint64_t x, y, r = 0, s1 = 0, s2 = 0;
+		const int l1 = ld_reg(k, &in->o[1], &s1), l2 = ld_reg(k, &in->o[2], &s2);
 
+		ld_put(k, d, l1 || l2, l1 ? s1 : s2);
 		if (src_val(k, &in->o[1], &x) && src_val(k, &in->o[2], &y)) {
 			switch (in->op) {
 			case KGENOME_CELL_ADD: r = x + y; break;
@@ -347,6 +445,10 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 			cell_put(k, d, &in->o[0], b);
 		else
 			k->known &= (uint16_t)~(1u << d);
+		if (in->o[0].size >= 4u || in->o[0].size == 0u)
+			ld_put(k, d, b_ld, b_src);
+		else
+			ld_merge(k, d, b_ld, b_src);    /* a part replaced: the rest keeps what it carried */
 		cell_forget_written(k, in, d);
 		return;
 	case KGENOME_CELL_XCHG:
@@ -370,12 +472,17 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 				ve &= 0xffffffffu;
 				va &= 0xffffffffu;
 			}
+			const uint64_t sa = k->ld_src[d], se = k->ld_src[e];
+
 			k->reg[d] = ve; k->reg[e] = va;
 			k->known = (uint16_t)(k->known & ~((1u << d) | (1u << e)));
 			if (ke) k->known |= (uint16_t)(1u << d);
 			if (ka) k->known |= (uint16_t)(1u << e);
+			ld_put(k, d, (ld0 >> e) & 1u, se);
+			ld_put(k, e, (ld0 >> d) & 1u, sa);
 		} else {
 			k->known &= (uint16_t)~(1u << d);
+			ld_put(k, d, 0, 0);
 			cell_forget_written(k, in, -1);
 		}
 		return;
@@ -387,14 +494,20 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 		 * msfvenom opens with `xor edi,edi` - so the map started
 		 * blind at the first instruction.
 		 */
+		/* KNOWN DEFECT CELL-SELF-HIGH8 (2026-12-17, M) [sev M]: kgenome_cell_state_track takes `sub dl, dh` / `xor ah, al` for a register against itself
+		 * (o[1].reg == d, the HIGH8 flag not compared) and writes a zero. Trigger: a byte op between a register's low and high byte. Effect: a wrong
+		 * constant (edx 0x1234 -> 0x1200, not 0x1222). Reproducer: tests/lib/genome/walk_ev_fd.c t_self_high8. Fix: compare the HIGH8 flag of both operands too. */
 		if (in->n_op > 1u && in->o[1].kind == KGENOME_CELL_O_REG &&
 		    in->o[1].reg == d) {
 			cell_put(k, d, &in->o[0], 0);
+			if (in->o[0].size >= 4u || in->o[0].size == 0u)
+				ld_put(k, d, 0, 0);     /* a part zeroed: the rest keeps what it carried */
 			cell_forget_written(k, in, d);
 			return;
 		}
 		/* fall through */
 	case KGENOME_CELL_ADD: case KGENOME_CELL_AND: case KGENOME_CELL_OR:
+		ld_merge(k, d, b_ld, b_src);
 		if (!have_b || !(k->known & (1u << d))) {
 			k->known &= (uint16_t)~(1u << d);
 			cell_forget_written(k, in, d);
@@ -446,6 +559,13 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 			k->reg[KGENOME_CELL_REG_DX] = 0;
 			k->known |= (uint16_t)((1u << KGENOME_CELL_REG_AX) |
 					       (1u << KGENOME_CELL_REG_DX));
+			{
+				uint64_t s = 0;
+				const int l = ld_reg(k, &in->o[0], &s);
+
+				ld_put(k, KGENOME_CELL_REG_AX, l, s);
+				ld_put(k, KGENOME_CELL_REG_DX, l, s);
+			}
 			return;
 		}
 		cell_forget_written(k, in, -1);
@@ -463,8 +583,10 @@ void kgenome_cell_state_track(struct kgenome_cell_state *k, const struct kgenome
 		 * that survived and kept two that did not.
 		 */
 		cell_forget_written(k, in, -1);
-		if (in->o[0].flags & KGENOME_CELL_OF_WRITE)
+		if (in->o[0].flags & KGENOME_CELL_OF_WRITE) {
 			k->known &= (uint16_t)~(1u << d);
+			ld_put(k, d, 0, 0);
+		}
 		return;
 	}
 }
@@ -498,4 +620,47 @@ int kgenome_cell_state_reg(const struct kgenome_cell_state *k, uint8_t r, uint64
 		return 0;
 	*out = k->reg[r];
 	return 1;
+}
+
+int kgenome_cell_state_loaded(const struct kgenome_cell_state *k, uint8_t r, uint64_t *src)
+{
+	if (!k || r >= 16u || !(k->ld & (1u << r)))
+		return 0;
+	if (src)
+		*src = k->ld_src[r];
+	return 1;
+}
+
+int kgenome_cell_state_addr(const struct kgenome_cell_state *k, const struct kgenome_cell_insn *in, const struct kgenome_cell_operand *o, int wide,
+			    uint64_t *out, uint64_t *src)
+{
+	uint64_t a = 0, v, s = 0;
+	int ld = 0;
+
+	if (!k || !in || !o || !out || o->kind != KGENOME_CELL_O_MEM || o->seg == KGENOME_CELL_SEG_FS || o->seg == KGENOME_CELL_SEG_GS)
+		return 0;
+	if (o->flags & KGENOME_CELL_OF_RIPREL) {
+		if (in->at_va == KGENOME_BROKEN)
+			return 0;
+		a = in->at_va + in->len + (uint64_t)o->disp;
+	} else {
+		if (o->reg != KGENOME_CELL_REG_NONE) {
+			if (!kgenome_cell_state_reg(k, o->reg, &v))
+				return 0;
+			a = v;
+			ld = kgenome_cell_state_loaded(k, o->reg, &s);
+		}
+		if (o->index != KGENOME_CELL_REG_NONE) {
+			if (!kgenome_cell_state_reg(k, o->index, &v))
+				return 0;
+			a += v * (o->scale ? o->scale : 1u);
+			if (!ld)
+				ld = kgenome_cell_state_loaded(k, o->index, &s);
+		}
+		a += (uint64_t)o->disp;
+	}
+	*out = wide ? a : a & 0xffffffffu;
+	if (src)
+		*src = s;
+	return ld ? 2 : 1;
 }

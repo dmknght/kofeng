@@ -203,6 +203,13 @@ static const struct {
 	{ KGENOME_EMU_WIN_MOD_NTDLL, "RtlRemoveVectoredExceptionHandler", 1 },
 	{ KGENOME_EMU_WIN_MOD_MSCOREE, "_CorExeMain",         0 },
 	{ KGENOME_EMU_WIN_MOD_MSCOREE, "_CorDllMain",         3 },
+	{ KGENOME_EMU_WIN_MOD_K32, "GetEnvironmentStringsA",  0 },
+	{ KGENOME_EMU_WIN_MOD_K32, "GetEnvironmentStringsW",  0 },
+	/* wsprintf is cdecl (WINAPIV): the caller pops, so the stub pops nothing; wvsprintf is stdcall with three. */
+	{ KGENOME_EMU_WIN_MOD_USER32, "wsprintfA",            0 },
+	{ KGENOME_EMU_WIN_MOD_USER32, "wsprintfW",            0 },
+	{ KGENOME_EMU_WIN_MOD_USER32, "wvsprintfA",           3 },
+	{ KGENOME_EMU_WIN_MOD_USER32, "wvsprintfW",           3 },
 
 };
 

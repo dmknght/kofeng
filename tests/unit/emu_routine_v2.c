@@ -26,6 +26,7 @@
  *   CO   the behaviour profile (kof_result.emu_profile) of a forced run: calls paired and grouped by site, the model and the
  *        outcome said, the layer and the export, the end; CO2 2000 keys -> 1024 groups, the rest counted, LOST, the end said.
  *   C3   NONE: data copied into an allocation and the stack written, nothing run -> no child; the stack counted.
+ *   C3e  an MZ or an ELF header copied into an allocation, nothing run -> that allocation a child (EMU-RB-ELFMAGIC).
  *   C21  DECRYPT then a handover into an allocation -> UNPACK (the case moves one way).
  *   CU   DECRYPT, an allocation written then unmapped -> its bytes are not in the child (the label died).
  *   CB   DECRYPT, a write past p_filesz inside p_memsz of the segment that ends the file -> the file grows by that
@@ -1097,6 +1098,34 @@ static void c3_none(kof_engine *eng)
 	got_free(&g);
 }
 
+/* ---- C3e: an image header copied into an allocation, nothing run, no layer: the RUN_END is told the run wrote an image
+ * (emu_wrote_allocation), so the dispatch answers DECRYPT and CAPTURE (objctx_emu_dispatch.c note 3) and the allocation is
+ * a child. The MZ and the ELF header must be read alike: the ELF magic is "\177ELF" (EMU-RB-ELFMAGIC: it was compared to
+ * "ELF\0", which no ELF starts with, so an ELF written into an allocation was NONE and no child). ---- */
+static void c3e_header(kof_engine *eng, int elf)
+{
+	static uint8_t f[0x400];
+	struct asm_ a = { f, CODE };
+	struct got g;
+
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	mmap_fixed(&a, MAPA, 0x1000);
+	copy_to(&a, 0x300, MAPA, 0x80);
+	exit_(&a);
+	if (elf)
+		memcpy(f + 0x300, "\x7f" "ELF", 4);
+	else
+		f[0x300] = 'M', f[0x301] = 'Z';
+	memcpy(f + 0x310, marker, sizeof marker);
+	scan(eng, f, sizeof f, &g);
+	printf("  C3e %s header in an allocation: kids=%d name=%s level=%u fmt=%u n=%llu extras=%d\n", elf ? "ELF" : "MZ", g.n, g.n ? g.k[0].name : "-",
+	       g.n ? g.k[0].level : 0u, g.n ? g.k[0].fmt : 0u, g.n ? (unsigned long long)g.k[0].n : 0ull, g.n ? extra(&g.k[0], 0, NULL, NULL, NULL) : -1);
+	CK(g.n == 1 && count(g.k[0].b, g.k[0].n, marker, sizeof marker) == 1);
+	CK(g.n == 1 && count(g.k[0].b, g.k[0].n, elf ? (const uint8_t *)"\x7f" "ELF" : (const uint8_t *)"MZ", elf ? 4u : 2u) >= 1);
+	got_free(&g);
+}
+
 /* ---- C21: a layer, then a handover into an allocation ---- */
 static void c21_move(kof_engine *eng)
 {
@@ -1204,6 +1233,49 @@ static void cb_bss(kof_engine *eng)
 	CK(g.n == 1 && ld64(g.k[0].b + 64 + 32) == sizeof f + 0x18u);           /* p_filesz follows */
 	CK(g.n == 1 && g.k[0].n >= sizeof f + 0x14u && ld32(g.k[0].b + sizeof f + 0x10u) == 0x42424242u);
 	CK(g.n == 1 && extra(&g.k[0], 0, NULL, NULL, NULL) == 0);
+	got_free(&g);
+}
+
+/* ---- CST: one write across two PT_LOADs that share a page (EMU-RB-STRADDLE) ----
+ * seg0 [0, 0x300) and seg1 [0x300, 0x400) of the file, at BASE and BASE + 0x300: one page, two layout ranges. A layer, then
+ * 16 bytes written at BASE + 0x2f8: eight in seg0's file bytes, eight in seg1's. The child is the parent with all sixteen. */
+static void put_ph(uint8_t *ph, uint64_t off, uint64_t va, uint64_t sz)
+{
+	put32(ph, 1); put32(ph + 4, 7);
+	put64(ph + 8, off); put64(ph + 16, va); put64(ph + 24, va);
+	put64(ph + 32, sz); put64(ph + 40, sz); put64(ph + 48, 0x1000);
+}
+
+static void cst_straddle(kof_engine *eng)
+{
+	static uint8_t f[0x400];
+	struct asm_ a = { f, CODE };
+	uint32_t l, i, got16 = 0;
+	struct got g;
+
+	memset(f, 0, sizeof f);
+	elf_head(f, sizeof f);
+	put64(f + 32, 0x380);                                           /* e_phoff: past the code */
+	put16(f + 56, 2);                                               /* e_phnum */
+	put_ph(f + 0x380, 0, BASE, 0x300);
+	put_ph(f + 0x380 + 56, 0x300, BASE + 0x300, 0x100);
+	l = layer(&a, 0x47);
+	mov_rdi(&a, BASE + 0x2f8);
+	mov_ecx(&a, 16);
+	B(&a, 2, 0xb0, 0x5a);                                           /* mov al, 0x5a */
+	B(&a, 2, 0xf3, 0xaa);                                           /* rep stosb */
+	exit_(&a);
+	layer_close(&a, l, 0x47);
+	scan(eng, f, sizeof f, &g);
+	for (i = 0; g.n == 1 && g.k[0].n >= 0x308u && i < 16u; i++)
+		got16 += g.k[0].b[0x2f8u + i] == 0x5a;
+	printf("  CST straddle: kids=%d n=%llu written bytes kept %u/16 (seg0 %u, seg1 %u) unknown=%llu\n", g.n,
+	       g.n ? (unsigned long long)g.k[0].n : 0ull, got16,
+	       g.n == 1 && g.k[0].n >= 0x300u ? (unsigned)(g.k[0].b[0x2f8] == 0x5a) * 8u : 0u,
+	       g.n == 1 && g.k[0].n >= 0x308u ? (unsigned)(g.k[0].b[0x300] == 0x5a) * 8u : 0u,
+	       (unsigned long long)st.emu_rebuild_unknown);
+	CK(g.n == 1 && g.k[0].n == sizeof f);
+	CK(got16 == 16u && st.emu_rebuild_unknown == 0);  /* every written byte placed, none counted unknown */
 	got_free(&g);
 }
 
@@ -1447,11 +1519,14 @@ int main(int argc, char **argv)
 	co_sources();
 	co_profile(eng);
 	c3_none(eng);
+	c3e_header(eng, 0);
+	c3e_header(eng, 1);
 	c21_move(eng);
 	cu_unmap(eng);
 	c4_rows(eng);
 	cb_bss(eng);
 	cb2_bss_alloc(eng);
+	cst_straddle(eng);
 	cp_pie(eng);
 	cs_sparse(eng);
 	h_hostile(eng);

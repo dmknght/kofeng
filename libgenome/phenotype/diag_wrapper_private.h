@@ -19,6 +19,7 @@
 #include <celllysis/nucleo.h>
 #include <celllysis/space.h>
 #include <celllysis/cfg_private.h>     /* kgenome_cfg_pdir: the pages of `starts` */
+#include <celllysis/cell_state.h>      /* the entry phase's evidence reader keeps one */
 
 /*
  * HOW FAR A WRAPPER MAY SPAN: the length of its FUNCTION - from its entry to the
@@ -370,6 +371,32 @@ struct kgenome_diag_wrapper_seg {
 
 struct kgenome_regions;
 
+/*
+ * THE INSTRUCTIONS THE ENTRY PHASE DECODED, kept for the walk that is made after it (diag_walk_ep.c, 2026-12-17): sorted by offset, in the form the cursor
+ * hands a reader (`at` the offset), answered to the walk's descent through the space's `held` (diag_wrapper_reach.c pre_held) so that what the entry phase
+ * read is not decoded again. Of the bytes `base`/`size` only. Charged SOFT to the walk's ledger (`charged`): a cache, a refusal only means the walk decodes
+ * those instructions itself (`refused`). Given back when the walk is made (kgenome_diag_walk_ensure) and with the walk. `served`: what the walk took from it.
+ */
+struct kgenome_diag_walk_epc {
+	struct kgenome_cell_insn *v;
+	uint32_t n, cap;
+	uint64_t charged;
+	const uint8_t *base;
+	uint64_t size;
+	uint64_t served;
+	uint32_t refused;
+	/* (2026-12-18, EPWALK-GRAPH-REBUILD) THE ORDER THE PHASE READ THEM IN: the offset of each, in read order, bit 63 set on the first of a path (KGENOME_DIAG_EP_RO_PATH); the
+	 * walk that continues the phase's descent hands them to its readers once, in this order (kgenome_cfg_obj_req.replay). Charged with `charged`. */
+	uint64_t *ro;
+	uint32_t n_ro, cap_ro;
+	/* THE PHASE'S DESCENT, STILL OPEN (kgenome_cfg_obj_open: the map, the leaders, the records, the paused paths; no block laid out): the walk continues it
+	 * (diag_wrapper_reach.c, kgenome_cfg_obj_finish) and lays the graph out once. Given back on a packer decision (kgenome_diag_walk_ep_drop_graph, the gate), with
+	 * the cache otherwise. Its bytes go through the walk's allocator with `ep_mem` set and are counted here, not in the walk's g_bytes, until the walk takes it. */
+	struct kgenome_cfg_obj *g;
+	uint64_t g_bytes, g_charged;
+};
+#define KGENOME_DIAG_EP_RO_PATH (1ull << 63)
+
 struct kgenome_diag_walk {
 	const uint8_t *base;            /* what it was made from */
 	struct kgenome_regions *regions;        /* the object's map of decided bytes, or NULL (kgenome_diag_walk_set_regions) */
@@ -495,6 +522,16 @@ struct kgenome_diag_walk {
 	uint32_t n_fsig;
 	int fsig_made;
 	enum kgenome_status fsig_status;
+	/* (2026-12-17) what the entry phase decoded before the walk was made (diag_walk_ep.c): kept across walk_reset, given back once the walk is made */
+	struct kgenome_diag_walk_epc ep;
+	/* what the last making's descent read through `ep` (the work-once count: decodes = instructions - this, for the instructions the entry phase decoded) */
+	uint64_t ep_served;
+	/* (2026-12-18) the walk's allocator counts into ep.g_bytes / ep.g_charged while set (the entry phase's descent, diag_walk_ep.c) */
+	uint8_t ep_mem;
+	/* the last making: whether it continued the phase's descent (KGENOME_CFG_OBJ_R_OK) or why not (KGENOME_CFG_OBJ_R_*; R_NONE: no phase graph), and the
+	 * instructions it took from it unread (kgenome_diag_walk_ep_adopted) */
+	uint32_t ep_adopt_why;
+	uint64_t ep_adopted;
 };
 
 /* One function's signature as the walk keeps it (diag_walk_sig.c): the entry block, the counts the floor reads, the shape's canonical hash and sketch. */
@@ -861,6 +898,53 @@ void kgenome_diag_wrapper_trace_store(struct kgenome_diag_wrapper_ctx *c, unsign
 int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c);
 void kgenome_diag_wrapper_tgt_unique(struct kgenome_diag_wrapper_ctx *c);
 void kgenome_diag_wrapper_walk_drop_trace(struct kgenome_diag_walk *wk);
+/* THE CODE SPANS A WALK READS (diag_wrapper_reach.c): the object's code extents (kgenome_fntab_code_extents) sorted and merged where they touch or overlap
+ * (.init .plt .text .fini are one run of bytes). The one rule for the walk and for its entry phase (diag_walk_ep.c), so both read the same bytes as code. */
+uint32_t kgenome_diag_walk_spans(const struct kgenome_obj *obj, uint64_t size, struct kgenome_fntab_extent *seg, uint32_t cap);
+/*
+ * THE EVIDENCE READER OF THE ENTRY PHASE (diag_walk_pack.c): fed each instruction the entry phase's descent reads, in the order read (`path_start` on the
+ * first of a path: the constant map starts over there), it answers E3, E4, E6 and E8 as they come (a fired one is `decisive`: the descent may stop) and E5
+ * (recorded, not decisive); E7 is read after the descent, from the terminals of its open records (kgenome_cfg_obj_terminals: no layout) and the instructions it kept (kgenome_diag_walk_ep_rd_loops). The regions are the object's sections (segments when
+ * there is no section table), every one the parse holds: the table is the larger of the parsers' own bounds (sections, segments), so none is dropped (a
+ * region past it would be "no region": rg_cut, and E3/E4 are then `unknown`, never a silent no - unreachable while the bounds hold).
+ */
+#define KGENOME_DIAG_WALK_EP_RGN_MAX (KGENOME_ELF_MAX_SECTIONS > KGENOME_PE_MAX_SECTIONS ? \
+	(KGENOME_ELF_MAX_SECTIONS > KGENOME_ELF_MAX_SEGMENTS ? KGENOME_ELF_MAX_SECTIONS : KGENOME_ELF_MAX_SEGMENTS) : \
+	(KGENOME_PE_MAX_SECTIONS > KGENOME_ELF_MAX_SEGMENTS ? KGENOME_PE_MAX_SECTIONS : KGENOME_ELF_MAX_SEGMENTS))
+struct kgenome_diag_walk_ep_rgn {
+	uint64_t va, len;
+	uint32_t perm;                          /* KGENOME_PERM_R / W / X (the PE bits are the same) */
+};
+struct kgenome_diag_walk_ep_rd {
+	const struct kgenome_obj *obj;
+	const uint8_t *base;
+	uint64_t size;
+	const struct kgenome_pe_imptab *imports;        /* NULL, or not of these bytes: E8 by import is unknown */
+	int wide;
+	struct kgenome_cell_state st;           /* reads loads (st.mem = &mem): the fd link of E5/E6 is a value's provenance (diag_walk_pack.c) */
+	struct kgenome_cell_mem mem;            /* the file's words, at an address of the image */
+	uint16_t keeps;                         /* kgenome_cell_call_keeps of the architecture */
+	struct kgenome_diag_walk_ep_rgn rg[KGENOME_DIAG_WALK_EP_RGN_MAX];
+	uint32_t n_rg, rg_cut;
+	struct kgenome_diag_walk_ep_ev *ev;
+	uint8_t decisive;                       /* a class that needs no graph fired: the descent's `stop` */
+};
+void kgenome_diag_walk_ep_rd_init(struct kgenome_diag_walk_ep_rd *rd, const struct kgenome_obj *obj, const uint8_t *base, uint64_t size,
+				  const struct kgenome_pe_imptab *imports, struct kgenome_diag_walk_ep_ev *ev);
+void kgenome_diag_walk_ep_rd_insn(struct kgenome_diag_walk_ep_rd *rd, const struct kgenome_cell_insn *in, int path_start);
+/* E7 over the OPEN descent `g` (its terminals: kgenome_cfg_obj_open, no layout) and the instructions `v[0, n)` sorted by offset; `whole` 0 when the cache does not hold every instruction read (a loop
+ * with no fired transform is then `unknown`, not a no). It is also the end of the descent for E5/E6: they leave `unknown` only here, when `g` read its
+ * whole closure (status OK, not stopped on decisive evidence). */
+void kgenome_diag_walk_ep_rd_loops(struct kgenome_diag_walk_ep_rd *rd, const struct kgenome_cfg_obj *g, const struct kgenome_cell_insn *v, uint32_t n, int whole);
+/* A cache of instructions sorted by offset (diag_wrapper_reach.c; the walk's held instructions and the entry phase's): the index of the first at or after
+ * `off`, and the instruction at `off` as the decoder writes it for the cursor (`at` and `target` the address's), its length, 0 when not held. */
+uint32_t kgenome_diag_wrapper_insn_find(const struct kgenome_cell_insn *v, uint32_t n, uint64_t off);
+uint32_t kgenome_diag_wrapper_insn_held(const struct kgenome_cell_insn *v, uint32_t n, uint64_t off, uint64_t va, uint32_t left, struct kgenome_cell_insn *out);
+/* The entry phase's cache given back (diag_walk_ep.c): its charge returned to the walk's ledger, nothing kept. */
+void kgenome_diag_walk_ep_drop(struct kgenome_diag_walk *wk);
+
+/* The walk changes ledgers (walk_bind): the cache's charge moves with it, or the cache is dropped when the new ledger has no room (diag_walk_ep.c). */
+void kgenome_diag_walk_ep_rebind(struct kgenome_diag_walk *wk, struct kgenome_ledger *from, struct kgenome_ledger *to);
 
 
 #endif /* KGENOME_DIAG_WRAPPER_PRIVATE_H */

@@ -157,9 +157,9 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "os.chmod", .cap = KGENOME_NUCLEO_PERM_SET },
 	{ .name = "os.chown", .cap = KGENOME_NUCLEO_PERM_SET },
 	{ .name = "os.utime", .cap = KGENOME_NUCLEO_TIMESTOMP },
-	{ .name = "shutil.copy", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "shutil.copyfile", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "shutil.copy2", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "shutil.copy", .cap = KGENOME_NUCLEO_FILE_COPY },
+	{ .name = "shutil.copyfile", .cap = KGENOME_NUCLEO_FILE_COPY },
+	{ .name = "shutil.copy2", .cap = KGENOME_NUCLEO_FILE_COPY },
 	/*
 	 * NETWORK: socket.socket opens one (17/1695 benign, 5/42 malware), create_connection connects; the methods are the class's
 	 * (connect 16/1695 benign, 3/42 malware, bind, listen, accept, recv, send, sendall, sendto, as members of anything; the

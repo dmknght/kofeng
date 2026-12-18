@@ -42,6 +42,12 @@
 
 #include <stdint.h>
 
+/* KNOWN DEFECT STATIC-SYMTAB-LIMIT (2026-12-16, M) [sev M]: PARKED HERE (owner) - the sink is NOT found and is not in the emulator (emu_insn=0).
+ * Trigger: a static glibc ELF that keeps .symtab (3310 symbols) ends broken=Limit reached, limit_hits=1, incomplete=0, emu_use 0 and 1 alike; strip -s
+ * or no section table: no limit; strip -g (symtab kept): still Limit. Not EMBED/SIMILAR (a root that skipped them still says Limit). Candidate (Inference):
+ * elf_lib_facts "library spans not whole (trueline list bound)", KGENOME_TRUE_MAX_SPANS_ALL 2048; also objctx_diag.c "function table cut", objctx_libcode.c,
+ * objctx_strings.c. Reproducer: /mnt/games/normtest/varlab/tools/vkid /mnt/games/normtest/varlab/eng/databases /mnt/games/normtest/varlab/corpus/eragon.static.plain 1.
+ * Fix: one make DEBUG=1 run grepping [cap]/[cut] names the site; move this comment above it and bound the input there, not the result (rule 4). */
 struct kgenome_emu;
 
 /* Page size of the emulated address space. Not the host's; this is a property
@@ -668,6 +674,15 @@ int      kgenome_emu_shim_api(struct kgenome_emu *e, const char *name, uint64_t 
 /* How many instructions were retired, and where it stopped. For deciding
  * whether a dump is worth taking and for reporting what a build cannot do. */
 uint64_t    kgenome_emu_insn_count(const struct kgenome_emu *e);
+/*
+ * THE WORK A COUNTED DELAY LOOP DID NOT DO (emu_loop.c): the instructions the skipped laps would have executed, and in
+ * `*loops` (may be NULL) how many loops were skipped. They are not in kgenome_emu_insn_count, so no instruction bound
+ * (cfg.max_insn, kgenome_emu_limit_insn, the caller's insn_spent and the tree charge made from it) counts them: a bound
+ * here bounds the work the host did, and a skip is made only after 16 laps were run (the probe) and runs the last lap,
+ * so its cost is in `insn`. A run that passed a wait longer than its bound did so honestly; this is where it says so.
+ * Saturates at UINT64_MAX.
+ */
+uint64_t    kgenome_emu_skipped_insn(const struct kgenome_emu *e, uint32_t *loops);
 
 /* Faults offered to a guest exception handler, faults a handler took, and how
  * many vectored handlers the guest registered. See the exception dispatcher in
@@ -797,6 +812,17 @@ int kgenome_emu_watch_insn(struct kgenome_emu *e, const uint8_t *bytes, unsigned
  * bytes. 0 means "do not care".
  */
 void kgenome_emu_watch_insn_len(struct kgenome_emu *e, unsigned len);
+
+/*
+ * AND AN ADDRESS TO PAUSE AT (2026-12-17, the walk's hybrid resolution, diag_walk_ep.c): the run stops BEFORE the instruction at `va`
+ * executes, as a watched instruction does (KGENOME_EMU_STOP_INSN, rip on it, resumable), and kgenome_emu_step runs it. A watched ADDRESS and
+ * not kgenome_emu_watch_exec: that one stops on ENTERING a range and leaves no way past the instruction it stopped on (the edge is the run's
+ * own state). The table is KGENOME_EMU_BREAK_MAX addresses, a compare each per instruction while any is armed (a CPU bound on a caller's
+ * declaration, nothing the file supplies); an address past it answers 0 and sets KGENOME_EMU_HIT_DECL. kgenome_emu_break_del disarms one.
+ */
+#define KGENOME_EMU_BREAK_MAX 64u
+int  kgenome_emu_break_at(struct kgenome_emu *e, uint64_t va);
+void kgenome_emu_break_del(struct kgenome_emu *e, uint64_t va);
 
 /*
  * AND WHERE THE CIPHERTEXT IS.

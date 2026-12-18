@@ -162,6 +162,13 @@ enum {
 
 	KGENOME_EMU_WIN_CorExeMain,
 	KGENOME_EMU_WIN_CorDllMain,
+	/* audit_emucrash 2026-12-18: as export-only stubs answering 0 these left the caller's buffer or pointer unset. */
+	KGENOME_EMU_WIN_GetEnvironmentStringsA,
+	KGENOME_EMU_WIN_GetEnvironmentStringsW,
+	KGENOME_EMU_WIN_wsprintfA,
+	KGENOME_EMU_WIN_wsprintfW,
+	KGENOME_EMU_WIN_wvsprintfA,
+	KGENOME_EMU_WIN_wvsprintfW,
 
 	/*
 	 * THE COUNT COMES FROM THE ENUM AND THE ENUM IS CHECKED AGAINST THE

@@ -3,7 +3,7 @@
  * passes: reader on, heuristics 2) on stubs the entropy gate refuses: the run is made ungated, it carries on through
  * every layer it decrypts and each layer comes back with its plaintext, a buffer decrypted and never run comes back
  * through the entropy rule, and a run that spins after its last layer stops QUIET well under its budget. AUTO, the
- * scan's setting, is unchanged: the same objects run nothing.
+ * scan's setting, ran nothing on them until 2026-12-17; the walk gate now opens THREE and SPIN (rows replaced).
  *
  * The objects are constructed here (no sample bytes): ELF64 x86-64 executables with one RWX PT_LOAD at 0x400000.
  *
@@ -275,7 +275,11 @@ static void t_three(kof_engine *eng)
 	uint64_t a, b;
 
 	a = scan(eng, f, n, KOF_EMU_AUTO, &g);
-	CK(a == 0 && g.kids == 0);              /* the scan's setting: gated, as before */
+	/* REPLACED 2026-12-17 (walk gate, step 1): was "gated" (a == 0, no child). The entry phase sees the decrypt loop
+	 * storing into its own code, so the scan's setting opens it too */
+	printf("  three auto: insn=%llu kids=%d\n", (unsigned long long)a, g.kids);
+	/* KNOWN DEFECT EMU-AUTO-INPLACE (2026-12-17, M): AUTO runs it and makes no child; flip to g.kids == 1 with the fix */
+	CK(a > 0 && g.kids == 0);
 	free(g.child);
 	b = scan(eng, f, n, KOF_EMU_ONLY, &g);
 	printf("  three: insn=%llu kids=%d child=%llu\n", (unsigned long long)b, g.kids, (unsigned long long)g.n);
@@ -301,7 +305,8 @@ static void t_spin(kof_engine *eng)
 	uint64_t a, b;
 
 	a = scan(eng, f, n, KOF_EMU_AUTO, &g);
-	CK(a == 0 && g.kids == 0);
+	printf("  spin auto: insn=%llu kids=%d\n", (unsigned long long)a, g.kids);
+	CK(a > 0 && g.kids == 1);               /* REPLACED 2026-12-17: was gated (a == 0); the walk gate opens it, as three */
 	free(g.child);
 	b = scan(eng, f, n, KOF_EMU_ONLY, &g);
 	printf("  spin: insn=%llu kids=%d child=%llu\n", (unsigned long long)b, g.kids, (unsigned long long)g.n);

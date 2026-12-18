@@ -1561,16 +1561,13 @@ static void gate_draft(void)
 		header();
 		run1 = explain_of("build/release/databases", b1, n1, &res1);
 		OKF(run1 && res1, "the engine explains run1");
-		/* SG-D1, measured: the engine's normalised view of run1 holds the parent's description and its word, which has no
-		 * anomaly, where the dashboard (its own parse of the view's bytes) lists three (golden run1_norm_dash_overview). */
-		{
-			const struct kdet_object *view = run1 ? kdet_run_find(run1, "sample" KOF_OBJ_SEP "0:norm") : NULL;
-
-			OKF(view && view->res.anomaly_fmt == KOF_FMT_ELF && view->res.anomalies == 0u,
-			    "run1's view: the engine's word is the parent's (none): fmt %d word %llx", view ? view->res.anomaly_fmt : -1,
-			    view ? (unsigned long long)view->res.anomalies : 0ull);
-		}
 		if (run1 && res1) {
+			/* The gate reads the ELF root. Per-value text normalization
+			 * must leave its anomaly word intact and create no ELF view. */
+			OKF(res1->level == KOF_LEVEL_NONE && res1->anomaly_fmt == KOF_FMT_ELF && !res1->anomalies,
+			    "run1 root expected ELF with no anomalies, got format %d word %llx",
+			    (int)res1->anomaly_fmt, (unsigned long long)res1->anomalies);
+			OKF(!kdet_run_find(run1, "sample" KOF_OBJ_SEP "0:norm"), "unexpected normalized ELF child");
 			offers_are_engine("run1", res1, &a1, &n1n);
 			OKF(n1n >= 1u, "run1 offers nucleo (%u)", n1n);
 			/* every condition picked from the lists passes the engine's gate on run1 */

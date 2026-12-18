@@ -1029,6 +1029,9 @@ void kof_slices_done(struct kof_slices *s)
 	memset(s, 0, sizeof *s);
 }
 
+/* KNOWN DEFECT KIX-SLICE-TOCTOU (2026-12-18, R) [sev M]: kof_slices_read checks a slice's CRC from one read (slice_check) and returns bytes from a second read, and a slice once good stays good; kof_kix_block reads block records and hashes with no CRC at all after load.
+ * Trigger: the pack file rewritten in place after a slice was checked (or after keng_open, for blocks and pool). Effect: unchecked bytes are used and no KOF_KIX_E_CRC is said; also the first read of a slice reads it twice.
+ * Reproducer: none yet (read): open a pack, read a slice, overwrite a byte of it in the file, read again. Fix: serve the read from the buffer slice_check verified (or re-check the file's identity per object); give blocks and pool a slice table. */
 int kof_slices_read(const struct kof_slices *s, uint64_t off, void *out, size_t n,
 		    struct kof_kix_io *io)
 {

@@ -12,6 +12,7 @@
 #include <kofmod/pe.h>
 #include "../../libkofeng/detectors/linkage/kofmeta.h"
 #include "../../libkofeng/detectors/linkage/kofdiag.h"
+#include "../../libkofeng/databases/pack/diagform.h"
 #include "../info_itab.h"
 
 static int fails;
@@ -265,12 +266,152 @@ static void pe_file(void)
 	CK(kof_meta_names(&d, attr(KOF_MG_PE_SECTION, "name"), w, 8) == 1u);
 }
 
+/* A query must survive a round trip independently of its source storage.
+ * Structural validation is separate from checking what the attribute means. */
+static void query_list(void)
+{
+	struct kof_form_query *q, *copy;
+	uint8_t wire[128];
+	size_t n;
+	const char *why = NULL;
+
+	CK(kof_form_query_check(NULL) && !kof_form_query_size(NULL));
+	CK(!kof_form_query_new(256));
+	q = kof_form_query_new(2);
+	CK(q && q->val && q->n_val == 2);
+	if (!q)
+		return;
+	q->group = KOF_MG_ELF_SECTION;
+	q->attr = attr(q->group, "name");
+	q->op = KOF_MO_IS;
+	q->id = 7;
+	q->val[0].tag = q->val[1].tag = KOF_MV_TEXT;
+	q->val[0].text_n = 5;
+	q->val[1].text_n = 4;
+	memcpy(q->val[0].text, ".text", 6);
+	memcpy(q->val[1].text, ".bss", 5);
+	CK(!kof_form_query_check(q) && !kof_meta_query_why(q));
+	n = kof_form_query_size(q);
+	if (!n || n >= sizeof wire) {
+		CK(0 && "query size outside fixture");
+		kof_form_query_free(q);
+		return;
+	}
+	memset(wire, 0xa5, sizeof wire);
+	CK(kof_form_query_write(q, wire) == n && wire[n] == 0xa5);
+	for (size_t len = 0; len <= n + 1; len++) {
+		if (len == n)
+			continue;
+		copy = kof_form_query_read(wire, len, &why);
+		CK(!copy && why);
+		kof_form_query_free(copy);
+	}
+	copy = kof_form_query_read(wire, n, &why);
+	memset(wire, 0, sizeof wire);
+	CK(copy && !why);
+	if (copy) {
+		CK(copy->attr == q->attr && copy->group == q->group && copy->op == q->op && copy->id == 7);
+		CK(copy->n_val == 2 && !strcmp(copy->val[0].text, ".text") && !strcmp(copy->val[1].text, ".bss"));
+		kof_form_query_free(copy);
+	}
+	q->op = KOF_MO_GE;
+	CK(!kof_form_query_check(q) && kof_meta_query_why(q));
+	q->op = KOF_MO_IS;
+	q->field_on = 1;
+	CK(kof_form_query_check(q));
+	q->field_on = 0;
+	q->val[0].text[2] = 0;
+	CK(kof_form_query_check(q) && !kof_form_query_write(q, wire));
+	kof_form_query_free(q);
+
+	/* The list count fits one byte, yet the full item may exceed 16 bits. */
+	q = kof_form_query_new(255);
+	CK(q && q->n_val == 255);
+	if (!q)
+		return;
+	for (unsigned i = 0; i < q->n_val; i++) {
+		q->val[i].tag = KOF_MV_TEXT;
+		q->val[i].text_n = 255;
+		memset(q->val[i].text, 'x', 255);
+	}
+	CK(kof_form_query_check(q) && !kof_form_query_size(q));
+	q->val[0].text_n = 1;
+	q->val[0].text[1] = 0;
+	CK(!kof_form_query_check(q) && kof_form_query_size(q) > 65000);
+	kof_form_query_free(q);
+}
+
+static void query_objects(void)
+{
+	static struct kgenome_elf_info elf;
+	struct kof_obj_ctx ctx = {0};
+	struct kof_form_query q = {0};
+	struct kof_meta_query_req rq = {0};
+	struct kof_meta_query_res res;
+	uint64_t bits[3] = {UINT64_MAX, UINT64_MAX, UINT64_MAX};
+
+	itab_elf(&elf);
+	elf.valid = 1;
+	elf.sec_count = 66;
+	elf.sec[1].file_size = elf.sec[63].file_size = elf.sec[64].file_size = 32;
+	ctx.format = KOF_FMT_ELF;
+	ctx.file_header = &elf;
+	rq.desc.ctx = &ctx;
+	rq.q = &q;
+	q.group = KOF_MG_ELF_SECTION;
+	q.attr = attr(q.group, "size");
+	q.op = KOF_MO_EQ;
+	q.num = 32;
+	CK(!kof_meta_query_why(&q));
+	CK(kof_meta_query(&rq, &res) && res.hit && res.objects == 2 && res.miss == KOF_MM_NONE);
+	/* A bound query must visit every row. IDs across a word boundary
+	 * must land in separate words and unused output bits must be cleared. */
+	q.id = 1;
+	rq.bits = bits;
+	rq.bits_n = 66;
+	CK(kof_meta_query(&rq, &res) && res.objects == 66);
+	CK(bits[0] == ((UINT64_C(1) << 63) | 2u) && bits[1] == 1 && bits[2] == UINT64_MAX);
+	q.num = 33;
+	CK(!kof_meta_query(&rq, &res) && !res.hit && res.objects == 66 && res.miss == KOF_MM_NONE);
+	CK(!bits[0] && !bits[1] && bits[2] == UINT64_MAX);
+	rq.bits = NULL;
+	rq.bits_n = 0;
+	q.id = 0;
+	elf.sec_count = 1;
+	elf.sec[0].file_off = 16;
+	elf.sec[0].file_size = 32;
+	q.field_on = 1;
+	q.field = attr(q.group, "offset");
+	q.arith = KOF_MA_MUL;
+	q.num = 2;
+	CK(kof_meta_query(&rq, &res) && res.objects == 1);
+	q.arith = KOF_MA_DIV;
+	q.num = 0;
+	CK(!kof_meta_query(&rq, &res) && res.miss == KOF_MM_DIV_ZERO);
+	q.arith = KOF_MA_SUB;
+	q.num = 17;
+	CK(!kof_meta_query(&rq, &res) && res.miss == KOF_MM_OVERFLOW);
+	q.arith = KOF_MA_ADD;
+	q.num = UINT64_MAX;
+	CK(!kof_meta_query(&rq, &res) && res.miss == KOF_MM_OVERFLOW);
+	q.arith = KOF_MA_MUL;
+	CK(!kof_meta_query(&rq, &res) && res.miss == KOF_MM_OVERFLOW);
+	q.field = attr(KOF_MG_ENTRY, "offset");
+	CK(kof_meta_query_why(&q));
+	q.field = attr(q.group, "offset");
+	elf.sec_count = 0;
+	CK(!kof_meta_query(&rq, &res) && !res.objects && res.miss == KOF_MM_NO_OBJECT);
+}
+
 int main(void)
 {
 	vocabulary();
 	facts();
 	elf_file();
 	pe_file();
+	query_list();
+	query_objects();
+	itab_release();
 	printf("kofmeta: %d failure(s)\n", fails);
 	return fails != 0;
 }

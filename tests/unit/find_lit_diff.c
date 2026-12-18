@@ -59,6 +59,12 @@ static int ref_find_exact(const uint8_t *h, uint64_t hl, const uint8_t *n,
 	return 0;
 }
 
+/* Keep the oracle independent of the production ASCII folding table. */
+static uint8_t ascii_lower(uint8_t c)
+{
+	return c >= 'A' && c <= 'Z' ? (uint8_t)(c + ('a' - 'A')) : c;
+}
+
 /* The definition the optimised one has to agree with: fold both sides, compare at
  * every position, leftmost wins. */
 static int ref_find(const uint8_t *h, uint64_t hl, const uint8_t *n, uint64_t nl,
@@ -70,7 +76,7 @@ static int ref_find(const uint8_t *h, uint64_t hl, const uint8_t *n, uint64_t nl
 		return 0;
 	for (i = 0; i + nl <= hl; i++) {
 		for (j = 0; j < nl; j++)
-			if (kof_lower_byte(h[i + j]) != kof_lower_byte(n[j]))
+			if (ascii_lower(h[i + j]) != ascii_lower(n[j]))
 				break;
 		if (j == nl) {
 			*f = i;
@@ -88,8 +94,27 @@ int main(void)
 	long cases = 0, mism = 0;
 	int hl, nl;
 
-	for (hl = 1; hl <= 6; hl++)
-		for (nl = 1; nl <= 3; nl++) {
+	/* Every single-byte pair, including NUL, punctuation and high bytes. */
+	for (unsigned i = 0; i < 256; i++)
+		for (unsigned j = 0; j < 256; j++) {
+			hay[0] = (uint8_t)i;
+			nee[0] = (uint8_t)j;
+			for (int fold_case = 0; fold_case < 2; fold_case++) {
+				uint64_t at = UINT64_MAX;
+				int want = fold_case ? ascii_lower(hay[0]) == ascii_lower(nee[0]) : i == j;
+				int got = find_lit(hay, 1, nee, 1, fold_case, &at);
+
+				cases++;
+				if (got != want || (got && at != 0)) {
+					if (mism < 5)
+						printf("byte mismatch hay=%02X needle=%02X fold=%d\n", i, j, fold_case);
+					mism++;
+				}
+			}
+		}
+
+	for (hl = 0; hl <= 6; hl++)
+		for (nl = 0; nl <= 3; nl++) {
 			long H = 1, N = 1, ih, in;
 			int t;
 

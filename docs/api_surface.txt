@@ -3,7 +3,7 @@
 # and tools/merge_gate.sh fails on any name added or removed that the patch manifest does not allow.
 # Flags: exports_kept = named in docs/exports_kept.txt (the reason is there); no_public_header = no header declares it.
 
-== libkofeng.a (2521)
+== libkofeng.a (2550)
 kdb_diag_collisions  [exports_kept]
 kdb_diag_full  [exports_kept]
 kdb_diag_packs_refused  [exports_kept]
@@ -112,6 +112,8 @@ kgenome_cell_reg
 kgenome_cell_seek
 kgenome_cell_slot_of
 kgenome_cell_space_init
+kgenome_cell_state_addr
+kgenome_cell_state_loaded
 kgenome_cell_state_reg
 kgenome_cell_state_reset
 kgenome_cell_state_stack_top
@@ -141,7 +143,13 @@ kgenome_cfg_jtab_target
 kgenome_cfg_keys_sign  [exports_kept]
 kgenome_cfg_obj_block_at  [exports_kept]
 kgenome_cfg_obj_build  [exports_kept]
+kgenome_cfg_obj_finish
 kgenome_cfg_obj_free  [exports_kept]
+kgenome_cfg_obj_held
+kgenome_cfg_obj_more
+kgenome_cfg_obj_open
+kgenome_cfg_obj_resumable
+kgenome_cfg_obj_terminals
 kgenome_cfg_of_obj
 kgenome_cfg_over
 kgenome_cfg_overlap  [exports_kept]
@@ -204,6 +212,7 @@ kgenome_diag_emu_skip_cmp
 kgenome_diag_emu_skip_first
 kgenome_diag_emu_stop_status
 kgenome_diag_emu_worth_remembering
+kgenome_diag_ev_names
 kgenome_diag_extent
 kgenome_diag_extent_count
 kgenome_diag_fn_bits
@@ -333,6 +342,16 @@ kgenome_diag_walk_capped
 kgenome_diag_walk_cmrefs
 kgenome_diag_walk_ensure
 kgenome_diag_walk_entries
+kgenome_diag_walk_ep
+kgenome_diag_walk_ep_adopted
+kgenome_diag_walk_ep_bound
+kgenome_diag_walk_ep_drop
+kgenome_diag_walk_ep_drop_graph
+kgenome_diag_walk_ep_rd_init
+kgenome_diag_walk_ep_rd_insn
+kgenome_diag_walk_ep_rd_loops
+kgenome_diag_walk_ep_rebind
+kgenome_diag_walk_ep_served
 kgenome_diag_walk_fn_blocks
 kgenome_diag_walk_fn_graph
 kgenome_diag_walk_fn_of
@@ -360,6 +379,7 @@ kgenome_diag_walk_routes
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
 kgenome_diag_walk_set_regions
+kgenome_diag_walk_spans
 kgenome_diag_walk_starts_free
 kgenome_diag_walk_tables_for
 kgenome_diag_walk_tables_free
@@ -386,6 +406,8 @@ kgenome_diag_wrapper_glob_load
 kgenome_diag_wrapper_glob_put
 kgenome_diag_wrapper_gpend_add
 kgenome_diag_wrapper_grow
+kgenome_diag_wrapper_insn_find
+kgenome_diag_wrapper_insn_held
 kgenome_diag_wrapper_is_kernel_entry
 kgenome_diag_wrapper_param_settle
 kgenome_diag_wrapper_pass_b
@@ -631,6 +653,8 @@ kgenome_emu_adopt
 kgenome_emu_arch_of
 kgenome_emu_arch_seed
 kgenome_emu_arch_x86
+kgenome_emu_break_at
+kgenome_emu_break_del
 kgenome_emu_count_mod_reads
 kgenome_emu_d2f
 kgenome_emu_decodes
@@ -804,6 +828,7 @@ kgenome_emu_sig_armed
 kgenome_emu_sig_begin
 kgenome_emu_sig_free
 kgenome_emu_sig_return
+kgenome_emu_skipped_insn
 kgenome_emu_snap_take
 kgenome_emu_snap_written
 kgenome_emu_step
@@ -825,13 +850,13 @@ kgenome_emu_unmodelled_calls
 kgenome_emu_unmodelled_guessed
 kgenome_emu_unp_build
 kgenome_emu_unp_build_module_pe
+kgenome_emu_unp_build_pe
 kgenome_emu_unp_build_raw
 kgenome_emu_unp_build_stack_pe
 kgenome_emu_unp_build_teb_pe
 kgenome_emu_unp_emu_run_while_producing
 kgenome_emu_unp_fill_iat_pe
 kgenome_emu_unp_gate
-kgenome_emu_unp_gate_pe
 kgenome_emu_unp_go
 kgenome_emu_unp_iat_find
 kgenome_emu_unp_iat_fix_guard_sites
@@ -1543,6 +1568,7 @@ kof_diag_graph_build
 kof_diag_load  [exports_kept]
 kof_diag_match  [exports_kept]
 kof_diag_match_known
+kof_diag_needs_bound
 kof_diag_op_name
 kof_diag_scan_name
 kof_disease_check
@@ -1725,6 +1751,7 @@ kof_gzip_parse
 kof_gzip_region_bits  [no_public_header]
 kof_gzip_region_name
 kof_gzip_sniff
+kof_hex_anchor_start
 kof_hex_compile
 kof_hex_error
 kof_hex_prog_valid
@@ -2268,6 +2295,7 @@ oc_diag_gate_waits
 oc_diag_keep_caps
 oc_diag_ready
 oc_diag_routes
+oc_diag_ruled_out
 oc_diag_run_bound
 oc_diag_run_of
 oc_diag_scan_text
@@ -2463,6 +2491,7 @@ oc_unpack_mszip
 oc_unpack_peek
 oc_unpack_textcode
 oc_view_next
+oc_walk_holder
 oc_walk_host
 oc_walk_host_done
 oc_walk_routes
@@ -2526,7 +2555,7 @@ sx_views_release
 sx_walk_check
 sx_walk_result
 
-== libkgenome.a (1361)
+== libkgenome.a (1386)
 kentropy_eighths
 kentropy_hist
 kentropy_hist_centi
@@ -2587,6 +2616,8 @@ kgenome_cell_reg
 kgenome_cell_seek
 kgenome_cell_slot_of
 kgenome_cell_space_init
+kgenome_cell_state_addr
+kgenome_cell_state_loaded
 kgenome_cell_state_reg
 kgenome_cell_state_reset
 kgenome_cell_state_stack_top
@@ -2616,7 +2647,13 @@ kgenome_cfg_jtab_target
 kgenome_cfg_keys_sign  [exports_kept]
 kgenome_cfg_obj_block_at  [exports_kept]
 kgenome_cfg_obj_build  [exports_kept]
+kgenome_cfg_obj_finish
 kgenome_cfg_obj_free  [exports_kept]
+kgenome_cfg_obj_held
+kgenome_cfg_obj_more
+kgenome_cfg_obj_open
+kgenome_cfg_obj_resumable
+kgenome_cfg_obj_terminals
 kgenome_cfg_of_obj
 kgenome_cfg_over
 kgenome_cfg_overlap  [exports_kept]
@@ -2679,6 +2716,7 @@ kgenome_diag_emu_skip_cmp
 kgenome_diag_emu_skip_first
 kgenome_diag_emu_stop_status
 kgenome_diag_emu_worth_remembering
+kgenome_diag_ev_names
 kgenome_diag_extent
 kgenome_diag_extent_count
 kgenome_diag_fn_bits
@@ -2808,6 +2846,16 @@ kgenome_diag_walk_capped
 kgenome_diag_walk_cmrefs
 kgenome_diag_walk_ensure
 kgenome_diag_walk_entries
+kgenome_diag_walk_ep
+kgenome_diag_walk_ep_adopted
+kgenome_diag_walk_ep_bound
+kgenome_diag_walk_ep_drop
+kgenome_diag_walk_ep_drop_graph
+kgenome_diag_walk_ep_rd_init
+kgenome_diag_walk_ep_rd_insn
+kgenome_diag_walk_ep_rd_loops
+kgenome_diag_walk_ep_rebind
+kgenome_diag_walk_ep_served
 kgenome_diag_walk_fn_blocks
 kgenome_diag_walk_fn_graph
 kgenome_diag_walk_fn_of
@@ -2835,6 +2883,7 @@ kgenome_diag_walk_routes
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
 kgenome_diag_walk_set_regions
+kgenome_diag_walk_spans
 kgenome_diag_walk_starts_free
 kgenome_diag_walk_tables_for
 kgenome_diag_walk_tables_free
@@ -2861,6 +2910,8 @@ kgenome_diag_wrapper_glob_load
 kgenome_diag_wrapper_glob_put
 kgenome_diag_wrapper_gpend_add
 kgenome_diag_wrapper_grow
+kgenome_diag_wrapper_insn_find
+kgenome_diag_wrapper_insn_held
 kgenome_diag_wrapper_is_kernel_entry
 kgenome_diag_wrapper_param_settle
 kgenome_diag_wrapper_pass_b
@@ -3106,6 +3157,8 @@ kgenome_emu_adopt
 kgenome_emu_arch_of
 kgenome_emu_arch_seed
 kgenome_emu_arch_x86
+kgenome_emu_break_at
+kgenome_emu_break_del
 kgenome_emu_count_mod_reads
 kgenome_emu_d2f
 kgenome_emu_decodes
@@ -3279,6 +3332,7 @@ kgenome_emu_sig_armed
 kgenome_emu_sig_begin
 kgenome_emu_sig_free
 kgenome_emu_sig_return
+kgenome_emu_skipped_insn
 kgenome_emu_snap_take
 kgenome_emu_snap_written
 kgenome_emu_step
@@ -3300,13 +3354,13 @@ kgenome_emu_unmodelled_calls
 kgenome_emu_unmodelled_guessed
 kgenome_emu_unp_build
 kgenome_emu_unp_build_module_pe
+kgenome_emu_unp_build_pe
 kgenome_emu_unp_build_raw
 kgenome_emu_unp_build_stack_pe
 kgenome_emu_unp_build_teb_pe
 kgenome_emu_unp_emu_run_while_producing
 kgenome_emu_unp_fill_iat_pe
 kgenome_emu_unp_gate
-kgenome_emu_unp_gate_pe
 kgenome_emu_unp_go
 kgenome_emu_unp_iat_find
 kgenome_emu_unp_iat_fix_guard_sites
@@ -3931,7 +3985,7 @@ kuncoat_status_name  [exports_kept]
 kuncoat_strfn
 kuncoat_transform
 
-== header-func (2993)
+== header-func (3024)
 KOF_HEAPSORT
 X
 _Static_assert
@@ -4107,6 +4161,8 @@ kgenome_cell_reg
 kgenome_cell_seek
 kgenome_cell_slot_of
 kgenome_cell_space_init
+kgenome_cell_state_addr
+kgenome_cell_state_loaded
 kgenome_cell_state_reg
 kgenome_cell_state_reset
 kgenome_cell_state_stack_top
@@ -4140,7 +4196,13 @@ kgenome_cfg_keys_sign
 kgenome_cfg_mix
 kgenome_cfg_obj_block_at
 kgenome_cfg_obj_build
+kgenome_cfg_obj_finish
 kgenome_cfg_obj_free
+kgenome_cfg_obj_held
+kgenome_cfg_obj_more
+kgenome_cfg_obj_open
+kgenome_cfg_obj_resumable
+kgenome_cfg_obj_terminals
 kgenome_cfg_of_obj
 kgenome_cfg_op_is_flow
 kgenome_cfg_over
@@ -4212,6 +4274,7 @@ kgenome_diag_emu_skip_cmp
 kgenome_diag_emu_skip_first
 kgenome_diag_emu_stop_status
 kgenome_diag_emu_worth_remembering
+kgenome_diag_ev_names
 kgenome_diag_extent
 kgenome_diag_extent_count
 kgenome_diag_fixed_arch
@@ -4342,6 +4405,16 @@ kgenome_diag_walk_capped
 kgenome_diag_walk_cmrefs
 kgenome_diag_walk_ensure
 kgenome_diag_walk_entries
+kgenome_diag_walk_ep
+kgenome_diag_walk_ep_adopted
+kgenome_diag_walk_ep_bound
+kgenome_diag_walk_ep_drop
+kgenome_diag_walk_ep_drop_graph
+kgenome_diag_walk_ep_rd_init
+kgenome_diag_walk_ep_rd_insn
+kgenome_diag_walk_ep_rd_loops
+kgenome_diag_walk_ep_rebind
+kgenome_diag_walk_ep_served
 kgenome_diag_walk_fn_blocks
 kgenome_diag_walk_fn_graph
 kgenome_diag_walk_fn_of
@@ -4371,6 +4444,7 @@ kgenome_diag_walk_routes
 kgenome_diag_walk_runs
 kgenome_diag_walk_set_cap
 kgenome_diag_walk_set_regions
+kgenome_diag_walk_spans
 kgenome_diag_walk_starts_byte
 kgenome_diag_walk_starts_free
 kgenome_diag_walk_tables_for
@@ -4399,6 +4473,8 @@ kgenome_diag_wrapper_glob_load
 kgenome_diag_wrapper_glob_put
 kgenome_diag_wrapper_gpend_add
 kgenome_diag_wrapper_grow
+kgenome_diag_wrapper_insn_find
+kgenome_diag_wrapper_insn_held
 kgenome_diag_wrapper_is_kernel_entry
 kgenome_diag_wrapper_param_settle
 kgenome_diag_wrapper_pass_b
@@ -4646,6 +4722,9 @@ kgenome_emu_adopt
 kgenome_emu_arch_of
 kgenome_emu_arch_seed
 kgenome_emu_arch_x86
+kgenome_emu_break_at
+kgenome_emu_break_del
+kgenome_emu_brk_hit
 kgenome_emu_bytes_eq
 kgenome_emu_count_mod_reads
 kgenome_emu_d2f
@@ -4836,6 +4915,7 @@ kgenome_emu_sig_armed
 kgenome_emu_sig_begin
 kgenome_emu_sig_free
 kgenome_emu_sig_return
+kgenome_emu_skipped_insn
 kgenome_emu_snap_take
 kgenome_emu_snap_written
 kgenome_emu_step
@@ -4861,13 +4941,13 @@ kgenome_emu_unmodelled_calls
 kgenome_emu_unmodelled_guessed
 kgenome_emu_unp_build
 kgenome_emu_unp_build_module_pe
+kgenome_emu_unp_build_pe
 kgenome_emu_unp_build_raw
 kgenome_emu_unp_build_stack_pe
 kgenome_emu_unp_build_teb_pe
 kgenome_emu_unp_emu_run_while_producing
 kgenome_emu_unp_fill_iat_pe
 kgenome_emu_unp_gate
-kgenome_emu_unp_gate_pe
 kgenome_emu_unp_go
 kgenome_emu_unp_iat_find
 kgenome_emu_unp_iat_fix_guard_sites
@@ -5695,6 +5775,7 @@ kof_diag_id_
 kof_diag_load
 kof_diag_match
 kof_diag_match_known
+kof_diag_needs_bound
 kof_diag_op_name
 kof_diag_scan_name
 kof_disease_act_from_name
@@ -5923,6 +6004,7 @@ kof_hash_bytes
 kof_hash_step
 kof_heap_in_use
 kof_heap_trim
+kof_hex_anchor_start
 kof_hex_byte
 kof_hex_compile
 kof_hex_digit
@@ -6363,6 +6445,7 @@ kof_st_le32
 kof_st_le64
 kof_step_hides_program
 kof_str_abuts
+kof_str_stands
 kof_strdup_n
 kof_streams_close
 kof_streams_next
@@ -6643,6 +6726,7 @@ oc_diag_gate_waits
 oc_diag_keep_caps
 oc_diag_ready
 oc_diag_routes
+oc_diag_ruled_out
 oc_diag_run_bound
 oc_diag_run_of
 oc_diag_scan_text
@@ -6847,6 +6931,7 @@ oc_unpack_mszip
 oc_unpack_peek
 oc_unpack_textcode
 oc_view_next
+oc_walk_holder
 oc_walk_host
 oc_walk_host_done
 oc_walk_routes
@@ -6926,7 +7011,7 @@ wide_run
 zero_run
 zlib_hdr_len
 
-== header-type (1015)
+== header-type (1027)
 anon:KDET_KIND_FORM
 anon:KDET_M_FIND
 anon:KDET_M_NO
@@ -7054,6 +7139,7 @@ kgenome_cap_groups_fit
 kgenome_cell_cur
 kgenome_cell_insn
 kgenome_cell_insn_fn
+kgenome_cell_mem
 kgenome_cell_op_class
 kgenome_cell_op_kind
 kgenome_cell_operand
@@ -7084,6 +7170,7 @@ kgenome_cfg_obj_loose
 kgenome_cfg_obj_req
 kgenome_cfg_obj_seed
 kgenome_cfg_obj_term
+kgenome_cfg_obj_term_at
 kgenome_cfg_obj_why
 kgenome_cfg_pdir
 kgenome_cfg_sign
@@ -7157,6 +7244,13 @@ kgenome_diag_text_req
 kgenome_diag_text_work
 kgenome_diag_walk
 kgenome_diag_walk_bw
+kgenome_diag_walk_ep_ev
+kgenome_diag_walk_ep_hy
+kgenome_diag_walk_ep_rd
+kgenome_diag_walk_ep_req
+kgenome_diag_walk_ep_res
+kgenome_diag_walk_ep_rgn
+kgenome_diag_walk_epc
 kgenome_diag_walk_fnw
 kgenome_diag_walk_fsig
 kgenome_diag_walk_obs
@@ -7289,6 +7383,8 @@ kgenome_emu_stop
 kgenome_emu_sysabi
 kgenome_emu_syscall
 kgenome_emu_unp_extent
+kgenome_emu_unp_gate_req
+kgenome_emu_unp_gate_res
 kgenome_emu_unp_iat
 kgenome_emu_unp_kept
 kgenome_emu_unp_map
@@ -7645,6 +7741,7 @@ kof_format_group
 kof_gate_state
 kof_gzip_info
 kof_hex_alt
+kof_hex_anchor_req
 kof_hex_hdr
 kof_hex_stat
 kof_hex_step
@@ -7943,7 +8040,7 @@ pending
 sink_carry
 walk
 
-== header-member (6427)
+== header-member (6543)
 dec_out.cap
 dec_out.limit
 dec_out.n
@@ -8088,6 +8185,9 @@ kgenome_cell_insn.op
 kgenome_cell_insn.target
 kgenome_cell_insn.target_va
 kgenome_cell_insn.wmask
+kgenome_cell_mem.read
+kgenome_cell_mem.user
+kgenome_cell_mem.wide
 kgenome_cell_operand._pad
 kgenome_cell_operand.disp
 kgenome_cell_operand.flags
@@ -8132,6 +8232,9 @@ kgenome_cell_space.size
 kgenome_cell_state.call_keeps
 kgenome_cell_state.call_plain
 kgenome_cell_state.known
+kgenome_cell_state.ld
+kgenome_cell_state.ld_src
+kgenome_cell_state.mem
 kgenome_cell_state.reg
 kgenome_cell_state.stk
 kgenome_cell_state.stk_known
@@ -8224,7 +8327,9 @@ kgenome_cfg_obj.fn_over
 kgenome_cfg_obj.fn_status
 kgenome_cfg_obj.lib_probe_cut
 kgenome_cfg_obj.lib_probe_insn
+kgenome_cfg_obj.live_
 kgenome_cfg_obj.loose
+kgenome_cfg_obj.n_adopted
 kgenome_cfg_obj.n_assumed
 kgenome_cfg_obj.n_b
 kgenome_cfg_obj.n_beyond
@@ -8297,15 +8402,28 @@ kgenome_cfg_obj_req.ext
 kgenome_cfg_obj_req.max_insn
 kgenome_cfg_obj_req.mem
 kgenome_cfg_obj_req.n_ext
+kgenome_cfg_obj_req.n_replay
 kgenome_cfg_obj_req.n_seed
 kgenome_cfg_obj_req.on_insn
 kgenome_cfg_obj_req.on_insn_user
 kgenome_cfg_obj_req.regions
+kgenome_cfg_obj_req.replay
+kgenome_cfg_obj_req.replay_user
 kgenome_cfg_obj_req.seed
 kgenome_cfg_obj_req.sp
+kgenome_cfg_obj_req.stop
 kgenome_cfg_obj_req.want
 kgenome_cfg_obj_seed.off
 kgenome_cfg_obj_seed.src
+kgenome_cfg_obj_term_at.at
+kgenome_cfg_obj_term_at.call
+kgenome_cfg_obj_term_at.cflags
+kgenome_cfg_obj_term_at.lead
+kgenome_cfg_obj_term_at.len
+kgenome_cfg_obj_term_at.pad_
+kgenome_cfg_obj_term_at.target
+kgenome_cfg_obj_term_at.term
+kgenome_cfg_obj_term_at.tgt_read
 kgenome_cfg_pdir.blk
 kgenome_cfg_pdir.bytes
 kgenome_cfg_pdir.n_blk
@@ -8757,6 +8875,11 @@ kgenome_diag_walk.cap_tr
 kgenome_diag_walk.cap_xf
 kgenome_diag_walk.capped
 kgenome_diag_walk.cm
+kgenome_diag_walk.ep
+kgenome_diag_walk.ep_adopt_why
+kgenome_diag_walk.ep_adopted
+kgenome_diag_walk.ep_mem
+kgenome_diag_walk.ep_served
 kgenome_diag_walk.fnb
 kgenome_diag_walk.fnb0
 kgenome_diag_walk.fnw
@@ -8828,6 +8951,68 @@ kgenome_diag_walk_bw.pop
 kgenome_diag_walk_bw.push
 kgenome_diag_walk_bw.retn
 kgenome_diag_walk_bw.wr
+kgenome_diag_walk_ep_ev.at
+kgenome_diag_walk_ep_ev.fired
+kgenome_diag_walk_ep_ev.n
+kgenome_diag_walk_ep_ev.unknown
+kgenome_diag_walk_ep_hy.cut
+kgenome_diag_walk_ep_hy.insn
+kgenome_diag_walk_ep_hy.n_hit
+kgenome_diag_walk_ep_hy.n_known
+kgenome_diag_walk_ep_hy.n_map
+kgenome_diag_walk_ep_hy.n_outside
+kgenome_diag_walk_ep_hy.n_resolved
+kgenome_diag_walk_ep_hy.n_round
+kgenome_diag_walk_ep_hy.n_site
+kgenome_diag_walk_ep_hy.status
+kgenome_diag_walk_ep_hy.stop
+kgenome_diag_walk_ep_rd.base
+kgenome_diag_walk_ep_rd.decisive
+kgenome_diag_walk_ep_rd.ev
+kgenome_diag_walk_ep_rd.imports
+kgenome_diag_walk_ep_rd.keeps
+kgenome_diag_walk_ep_rd.mem
+kgenome_diag_walk_ep_rd.n_rg
+kgenome_diag_walk_ep_rd.obj
+kgenome_diag_walk_ep_rd.rg
+kgenome_diag_walk_ep_rd.rg_cut
+kgenome_diag_walk_ep_rd.size
+kgenome_diag_walk_ep_rd.st
+kgenome_diag_walk_ep_rd.wide
+kgenome_diag_walk_ep_req.base
+kgenome_diag_walk_ep_req.hybrid
+kgenome_diag_walk_ep_req.imports
+kgenome_diag_walk_ep_req.max_insn
+kgenome_diag_walk_ep_req.obj
+kgenome_diag_walk_ep_req.size
+kgenome_diag_walk_ep_req.wk
+kgenome_diag_walk_ep_res.ev
+kgenome_diag_walk_ep_res.hy
+kgenome_diag_walk_ep_res.kept
+kgenome_diag_walk_ep_res.max_insn
+kgenome_diag_walk_ep_res.n_decoded
+kgenome_diag_walk_ep_res.n_insn
+kgenome_diag_walk_ep_res.n_seed
+kgenome_diag_walk_ep_res.n_tls
+kgenome_diag_walk_ep_res.status
+kgenome_diag_walk_ep_res.stopped
+kgenome_diag_walk_ep_rgn.len
+kgenome_diag_walk_ep_rgn.perm
+kgenome_diag_walk_ep_rgn.va
+kgenome_diag_walk_epc.base
+kgenome_diag_walk_epc.cap
+kgenome_diag_walk_epc.cap_ro
+kgenome_diag_walk_epc.charged
+kgenome_diag_walk_epc.g
+kgenome_diag_walk_epc.g_bytes
+kgenome_diag_walk_epc.g_charged
+kgenome_diag_walk_epc.n
+kgenome_diag_walk_epc.n_ro
+kgenome_diag_walk_epc.refused
+kgenome_diag_walk_epc.ro
+kgenome_diag_walk_epc.served
+kgenome_diag_walk_epc.size
+kgenome_diag_walk_epc.v
 kgenome_diag_walk_fnw.kind
 kgenome_diag_walk_fnw.pad_
 kgenome_diag_walk_fnw.pop
@@ -9543,6 +9728,7 @@ kgenome_emu.account_user
 kgenome_emu.acct
 kgenome_emu.arch
 kgenome_emu.bits
+kgenome_emu.brk
 kgenome_emu.cache_base
 kgenome_emu.cache_page
 kgenome_emu.cap_hop
@@ -9556,6 +9742,7 @@ kgenome_emu.deadline_ms
 kgenome_emu.detail
 kgenome_emu.dl_at
 kgenome_emu.dl_n
+kgenome_emu.dl_skips
 kgenome_emu.dns
 kgenome_emu.env_hi
 kgenome_emu.env_lo
@@ -9658,6 +9845,7 @@ kgenome_emu.max_vma
 kgenome_emu.mmap32_next
 kgenome_emu.mmap_next
 kgenome_emu.mod_reads
+kgenome_emu.n_brk
 kgenome_emu.n_env
 kgenome_emu.n_hop
 kgenome_emu.n_iw
@@ -9909,6 +10097,8 @@ kgenome_emu_lin_fmt_req.fmt_arg
 kgenome_emu_lin_fmt_req.keep
 kgenome_emu_lin_fmt_req.out
 kgenome_emu_lin_fmt_req.va_arg
+kgenome_emu_lin_fmt_req.wide
+kgenome_emu_lin_fmt_req.win
 kgenome_emu_lin_out_req.fmt_arg
 kgenome_emu_lin_out_req.kind
 kgenome_emu_lin_out_req.newline
@@ -10047,6 +10237,17 @@ kgenome_emu_unp_extent.off
 kgenome_emu_unp_extent.perm
 kgenome_emu_unp_extent.skip_past_end
 kgenome_emu_unp_extent.va
+kgenome_emu_unp_gate_req.file
+kgenome_emu_unp_gate_req.hybrid
+kgenome_emu_unp_gate_req.imports
+kgenome_emu_unp_gate_req.max_insn
+kgenome_emu_unp_gate_req.n
+kgenome_emu_unp_gate_req.obj
+kgenome_emu_unp_gate_req.wk
+kgenome_emu_unp_gate_res.dense
+kgenome_emu_unp_gate_res.ep
+kgenome_emu_unp_gate_res.refused
+kgenome_emu_unp_gate_res.why
 kgenome_emu_unp_iat.base
 kgenome_emu_unp_iat.bp
 kgenome_emu_unp_iat.cap
@@ -12035,6 +12236,7 @@ kof_emu_obs_group.repeat
 kof_emu_obs_group.repeat_len
 kof_emu_obs_group.ret_first
 kof_emu_obs_group.ret_last
+kof_emu_obs_group.row
 kof_emu_obs_group.saturated
 kof_emu_obs_group.span
 kof_emu_obs_group.src
@@ -12113,7 +12315,6 @@ kof_engine.diag_arena
 kof_engine.diag_collide
 kof_engine.diag_full
 kof_engine.diag_name
-kof_engine.diag_node
 kof_engine.diag_packs_refused
 kof_engine.diag_refused
 kof_engine.diag_room
@@ -12131,6 +12332,7 @@ kof_engine.mods
 kof_engine.mutation
 kof_engine.mutation_bytes
 kof_engine.mutation_keys
+kof_engine.mutation_pack_mask
 kof_engine.mutation_status
 kof_engine.n_blk
 kof_engine.n_cat_name
@@ -12337,6 +12539,14 @@ kof_gzip_info.xfl
 kof_hex_alt.data_off
 kof_hex_alt.flags
 kof_hex_alt.len
+kof_hex_anchor_req.cut
+kof_hex_anchor_req.d
+kof_hex_anchor_req.flags
+kof_hex_anchor_req.lo
+kof_hex_anchor_req.prog
+kof_hex_anchor_req.q
+kof_hex_anchor_req.smax
+kof_hex_anchor_req.smin
 kof_hex_hdr.alts_off
 kof_hex_hdr.anchor_before_max
 kof_hex_hdr.anchor_before_min
@@ -13231,8 +13441,10 @@ kof_scan_cur.want
 kof_scan_cur.want_level
 kof_scan_cur.xw
 kof_scan_cut.cfg
+kof_scan_cut.demand
 kof_scan_cut.fixed
 kof_scan_cut.funcs
+kof_scan_cut.has_demand
 kof_scan_cut.lib
 kof_scan_cut.n_fixed
 kof_scan_diag.bind
@@ -13393,6 +13605,7 @@ kof_scan_obj_diag.use_cut
 kof_scan_obj_diag.walk
 kof_scan_obj_diag.walk_in_scan
 kof_scan_obj_diag.walk_led
+kof_scan_obj_diag.walk_reg
 kof_scan_obj_emu.after_static
 kof_scan_obj_emu.cipher_decrypted
 kof_scan_obj_emu.deferred

@@ -112,7 +112,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "child_process.fork", .cap = KGENOME_NUCLEO_EXEC_IMAGE },
 	/*
 	 * FILE: node's fs, with the words the PHP table uses for the same acts - the open and read is file-open, the whole-file and
-	 * appending writes and the copy are file-write, and unlink, rename, chmod and utimes are the file-delete, file-rename,
+	 * appending writes are file-write, the copy is file-copy, and unlink, rename, chmod and utimes are the file-delete, file-rename,
 	 * perm-set and timestomp. [Unverified: fs.readFileSync is 44/3286 benign, 0/1356 malware, fs.writeFileSync 14/3286 benign,
 	 * 1/1356 malware, fs.unlinkSync 8/3286 benign, 1/1356 malware; none of the malware here is node, so these are counts of
 	 * tools and editors.]
@@ -125,8 +125,8 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "fs.appendFile", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "fs.appendFileSync", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "fs.createWriteStream", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "fs.copyFile", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "fs.copyFileSync", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "fs.copyFile", .cap = KGENOME_NUCLEO_FILE_COPY },
+	{ .name = "fs.copyFileSync", .cap = KGENOME_NUCLEO_FILE_COPY },
 	{ .name = "fs.unlink", .cap = KGENOME_NUCLEO_FILE_DELETE },
 	{ .name = "fs.unlinkSync", .cap = KGENOME_NUCLEO_FILE_DELETE },
 	{ .name = "fs.rm", .cap = KGENOME_NUCLEO_FILE_DELETE },

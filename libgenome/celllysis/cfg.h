@@ -449,8 +449,9 @@ enum kgenome_cfg_obj_why {
 	KGENOME_CFG_OBJ_W_BUDGET,               /* the work bound fired before it was read */
 	KGENOME_CFG_OBJ_W_ISA,                  /* a call into the other instruction set (ARM `blx label`: Thumb code), or a place whose interworking bit names it (an odd
 						 * ARM place, kgenome_cfg_isa_place): not read with this space */
-	KGENOME_CFG_OBJ_W_ALIGN                 /* (appended 2026-12-07, F3) not on an instruction boundary of a fixed-width ISA (a seed, a target or a code pointer at
+	KGENOME_CFG_OBJ_W_ALIGN,                /* (appended 2026-12-07, F3) not on an instruction boundary of a fixed-width ISA (a seed, a target or a code pointer at
 						 * +1..3 of a word): not entered, counted in n_misaligned */
+	KGENOME_CFG_OBJ_W_STOPPED               /* (appended 2026-12-17) the caller's `stop` was set: the descent ends before this place (kgenome_cfg_obj_req.stop) */
 };
 
 #define KGENOME_CFG_OBJ_B_SEED     0x01u        /* a seed starts it */
@@ -568,6 +569,16 @@ struct kgenome_cfg_obj_req {
 	 * decoded is declared DECODED and every byte it tried and could not, FAILED. */
 	struct kgenome_regions *regions;
 	uint64_t entry;                         /* the object's entry point, a file offset; KGENOME_BROKEN: unknown. Read only with `regions` (the probe): a caller that hands a map sets it (a payload's entry is offset 0) */
+	/* (appended 2026-12-17) optional: read before each instruction is decoded and before each path is taken from the worklist; nonzero ends the descent there
+	 * (the path stops KGENOME_CFG_OBJ_W_STOPPED), what was read kept and built (the caller's reader of on_insn found what it needed: the walk's entry phase,
+	 * diag_walk_ep.c). The status says nothing of it: the caller set it. */
+	const uint8_t *stop;
+	/* (appended 2026-12-18, EPWALK-GRAPH-REBUILD) read only by kgenome_cfg_obj_finish: the instructions an earlier kgenome_cfg_obj_open read, in the order it read
+	 * them (`*path_start` 1 for the first of a path), each handed once to `on_insn` (and, when this request wants code pointers and the open did not, read for
+	 * them) instead of being read again. `n_replay` must be the graph's n_insn (kgenome_cfg_obj_resumable). */
+	const struct kgenome_cell_insn *(*replay)(void *user, uint32_t i, int *path_start);
+	void *replay_user;
+	uint32_t n_replay;
 };
 
 struct kgenome_cfg_obj {
@@ -609,6 +620,10 @@ struct kgenome_cfg_obj {
 	uint64_t n_staticlib;
 	uint64_t lib_probe_insn;
 	uint32_t lib_probe_cut;
+	/* (appended 2026-12-18, EPWALK-GRAPH-REBUILD) private: the descent still open (kgenome_cfg_obj_open), NULL once built; kgenome_cfg_obj_free gives it back */
+	void *live_;
+	/* instructions an open read before kgenome_cfg_obj_finish continued it: in n_insn, read once (not read again by the finish) */
+	uint64_t n_adopted;
 };
 
 /* Build the blocks. The result is zeroed first, so it is always safe to free. Returns out->status. */
@@ -616,6 +631,53 @@ enum kgenome_status kgenome_cfg_obj_build(const struct kgenome_cfg_obj_req *req,
 void kgenome_cfg_obj_free(struct kgenome_cfg_obj *g, const struct kgenome_cfg_mem *mem);
 /* The block that holds file offset `off` (O(log n)), or KGENOME_CFG_NONE. */
 uint32_t kgenome_cfg_obj_block_at(const struct kgenome_cfg_obj *g, uint64_t off);
+
+/*
+ * ONE DESCENT IN TWO STEPS (2026-12-18, EPWALK-GRAPH-REBUILD; owner: "sửa chỉ dựng đồ thị đúng 1 lần duy nhất", "chỉ lưu các vị trí node có thể tạo cạnh ... khi có
+ * đủ thông tin mới chạy analysis để dựng đồ thị"). kgenome_cfg_obj_open reads from its seeds as kgenome_cfg_obj_build does and KEEPS the descent - the byte map with
+ * every leader, the records, the edges waiting on places, the worklist - and lays out NO block (b, call, e, loose... stay empty; n_insn and the counters are set).
+ * A path the caller's `stop` or the work bound ended is not ended: its place is kept on the worklist with the record before it (it is resumed, not a stop), and the
+ * calls still waiting stay waiting. kgenome_cfg_obj_more pushes more seeds into it and reads on (same request). kgenome_cfg_obj_finish continues it with another
+ * request (the walk's: its seeds, its wants, its on_insn, its bound, its allowance), hands the instructions already read to on_insn once (`replay`), reads what is
+ * left and lays out the blocks ONCE from the whole leader set. kgenome_cfg_obj_build is open and finish in one call, with no step between. Between the steps the
+ * request is not read (its memory may be gone); kgenome_cfg_obj_free gives an open descent back. What is order-dependent stays so: a target inside an instruction
+ * another path read first is refused when it is met (ADV-OVERLAP), so a descent continued from another one's first paths may keep the other rhythm.
+ */
+enum kgenome_status kgenome_cfg_obj_open(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *out);
+/* `flag`: KGENOME_CFG_OBJ_B_CALLED (the place is a transfer's target) or 0 (a seed, marked B_SEED). */
+enum kgenome_status kgenome_cfg_obj_more(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *g, const struct kgenome_cfg_obj_seed *seed, uint32_t n, uint32_t flag);
+enum kgenome_status kgenome_cfg_obj_finish(const struct kgenome_cfg_obj_req *req, struct kgenome_cfg_obj *g);
+/* Can `req` continue the open descent `g` (kgenome_cfg_obj_finish)? KGENOME_CFG_OBJ_R_OK, else the one reason it cannot; the caller builds anew then. */
+#define KGENOME_CFG_OBJ_R_OK       0u
+#define KGENOME_CFG_OBJ_R_NONE     1u   /* no open descent */
+#define KGENOME_CFG_OBJ_R_CUT      2u   /* the open descent ran out of its allowance (bytes) or memory: what it holds is not whole */
+#define KGENOME_CFG_OBJ_R_WANT     3u   /* the request wants what the open did not read and a replay cannot give (Q_HOLES) */
+#define KGENOME_CFG_OBJ_R_LIBRARY  4u   /* the request has a library anchor or a STATICLIB map: the open read without it, so it may hold a library's code */
+#define KGENOME_CFG_OBJ_R_EXTENTS  5u   /* other extents */
+#define KGENOME_CFG_OBJ_R_REPLAY   6u   /* the replay does not hold every instruction read (n_replay != n_insn) */
+#define KGENOME_CFG_OBJ_R_N        7u
+uint32_t kgenome_cfg_obj_resumable(const struct kgenome_cfg_obj *g, const struct kgenome_cfg_obj_req *req);
+/* The bytes the open descent holds against its allowance (a request that continues it gives its allowance this much more: it was charged already). */
+uint64_t kgenome_cfg_obj_held(const struct kgenome_cfg_obj *g);
+
+/*
+ * THE TERMINALS OF AN OPEN DESCENT, in address order: the read of the records a caller of kgenome_cfg_obj_open makes instead of a layout (the walk's entry phase:
+ * its loop reader and its hybrid sites, diag_walk_ep.c). A terminal is the last instruction of a record (struct rec in cfg_obj.c): every flow instruction and every
+ * call is one. `lead` is the map's leader bit at it (a place a path was pushed to, or the instruction after a block end); the cuts the layout adds after a call that
+ * does not return and at a call target beyond the anchor are NOT in it. `fn` returns nonzero to stop. Returns the terminals visited; 0 on a graph not open.
+ */
+struct kgenome_cfg_obj_term_at {
+	uint64_t at;                            /* its file offset */
+	uint64_t target;                        /* a direct branch's or call's target, KGENOME_BROKEN otherwise */
+	uint32_t len;
+	uint8_t  term;                          /* enum kgenome_cfg_obj_term when it changes the flow (T_SWITCH: a table was read), else T_FALL */
+	uint8_t  call;                          /* 1: a call */
+	uint8_t  cflags;                        /* KGENOME_CFG_OBJ_C_* of a call */
+	uint8_t  lead;                          /* see above */
+	uint8_t  tgt_read;                      /* an instruction the descent read starts at `target` */
+	uint8_t  pad_[7];
+};
+uint32_t kgenome_cfg_obj_terminals(const struct kgenome_cfg_obj *g, int (*fn)(void *user, const struct kgenome_cfg_obj_term_at *t), void *user);
 
 /*
  * THE GRAPH OF ONE FUNCTION IS THE OBJECT'S BLOCKS IT OWNS (2026-12-07, BLOCK step 2; owner: "block chỉ cắt 1 lần qua walk, dispatch theo cut. Cái này là

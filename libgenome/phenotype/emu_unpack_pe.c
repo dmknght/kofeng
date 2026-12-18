@@ -835,55 +835,49 @@ static int pe_tls_skip(struct kgenome_emu *e, const struct kgenome_pe_info *info
 	return 1;
 }
 
-struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *rq)
+/* The machine's configuration from the request's budget and the image's width (both the run and the build-only path). */
+static void pe_cfg(const struct kgenome_emu_unp_pe_req *rq, struct kgenome_emu_cfg *cfg)
+{
+	const struct kgenome_budget *bud = rq->bud;
+
+	memset(cfg, 0, sizeof *cfg);
+	cfg->max_insn = bud ? bud->max_insn : 0;
+	cfg->max_pages = bud ? (bud->max_bytes + KGENOME_EMU_PAGE - 1u) / KGENOME_EMU_PAGE : 0;
+	cfg->account = bud ? bud->account : NULL;
+	cfg->account_user = bud ? bud->account_user : NULL;
+	cfg->insn_spent = bud ? bud->insn_spent : NULL;
+	/*
+	 * The width comes from the FILE, exactly as on the ELF side: PE32
+	 * holds i386 code and PE32+ holds amd64, and the parser has already
+	 * decided which magic this carries.
+	 */
+	cfg->bits = rq->info->pe32_plus ? 64u : 32u;
+	cfg->null_read_zero = 1;
+}
+
+/* What the build knows that the run half reads: where the image is, where it starts, whether the mapping was guessed. */
+struct pe_built {
+	uint64_t base, entry;
+	int improvised;
+};
+
+/* Steps 1 to 6: a fresh machine, STOPPED AT ITS FIRST INSTRUCTION (the TLS thunk, or the entry). NULL when no machine could be made (the
+ * import table refused: rep->refused). The ONE build both kgenome_emu_unp_run_pe and kgenome_emu_unp_build_pe use. */
+static struct kgenome_emu *pe_build(const struct kgenome_emu_unp_pe_req *rq, const struct kgenome_emu_cfg *cfg, struct pe_built *out)
 {
 	const uint8_t *file = rq->file;
 	const uint64_t n = rq->n;
 	const struct kgenome_pe_info *info = rq->info;
 	const struct kgenome_pe_imptab *imports = rq->imports;
-	const struct kgenome_budget *bud = rq->bud;
-	const uint64_t idle = rq->idle;
-	const int hand_back = rq->hand_back;
-	const unsigned extensions = rq->extensions;
-	const struct kgenome_emu_oep *oep = rq->oep;
 	const unsigned n_oep = rq->n_oep;
 	const struct kgenome_emu_decl *decl = rq->decl;
 	struct kgenome_emu_unp_report *rep = rq->rep;
-	struct kgenome_emu_cfg cfg;
 	uint8_t *patched = NULL;
 	const uint8_t *img;
 	struct kgenome_emu *e;
 	uint64_t base, entry = 0;
 	struct kgenome_emu_unp_map m;
 
-	if (rep)
-		memset(rep, 0, sizeof *rep);
-	if (!file || !n || !info || !info->valid) {
-		if (rq->resume) {               /* taken over whatever the answer */
-			kgenome_emu_free(rq->resume->em);
-			rq->resume->em = NULL;
-		}
-		return NULL;
-	}
-
-	memset(&cfg, 0, sizeof cfg);
-	cfg.max_insn = bud ? bud->max_insn : 0;
-	cfg.max_pages = bud ? (bud->max_bytes + KGENOME_EMU_PAGE - 1u) / KGENOME_EMU_PAGE : 0;
-	cfg.account = bud ? bud->account : NULL;
-	cfg.account_user = bud ? bud->account_user : NULL;
-	cfg.insn_spent = bud ? bud->insn_spent : NULL;
-	/*
-	 * The width comes from the FILE, exactly as on the ELF side: PE32
-	 * holds i386 code and PE32+ holds amd64, and the parser has already
-	 * decided which magic this carries.
-	 */
-	cfg.bits = info->pe32_plus ? 64u : 32u;
-	cfg.null_read_zero = 1;
-	if (rq->resume) {
-		e = pe_resume(rq, &cfg);
-		if (e)
-			return e;
-	}
 	/*
 	 * THE IMPORT TABLE IS THE OBJECT'S, made by its owner from these bytes and handed over; the run never builds one
 	 * (PIPE-2, 2026-12-06: it built its own when the caller's was missing or of other bytes). One that is not of these
@@ -895,7 +889,7 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 			rep->refused = KGENOME_EMU_UNP_REFUSED_NO_IMPORTS;
 		return NULL;
 	}
-	e = kgenome_emu_new(&cfg);
+	e = kgenome_emu_new(cfg);
 	if (!e)
 		return NULL;
 
@@ -907,7 +901,7 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 	}
 
 	base = info->image_base ? info->image_base
-			        : (cfg.bits == 64 ? KGENOME_EMU_UNP_PE_BASE_64 : KGENOME_EMU_UNP_PE_BASE_32);
+			        : (cfg->bits == 64 ? KGENOME_EMU_UNP_PE_BASE_64 : KGENOME_EMU_UNP_PE_BASE_32);
 	if (rq->events) {                       /* a forced run: regions at this base, events to the engine */
 		struct kgenome_emu_events ev = *rq->events;
 
@@ -933,38 +927,93 @@ struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *
 	}
 
 	if (rep) {
-		uint64_t top = cfg.bits == 32 ? KGENOME_EMU_UNP_STACK_TOP_32 : KGENOME_EMU_UNP_STACK_TOP;
+		uint64_t top = cfg->bits == 32 ? KGENOME_EMU_UNP_STACK_TOP_32 : KGENOME_EMU_UNP_STACK_TOP;
 
 		rep->stack_hi = top;
 		rep->stack_lo = top - (uint64_t)KGENOME_EMU_UNP_STACK_PAGES * KGENOME_EMU_PAGE;
 	}
-	if (!pe_build_guest(e, file, n, info, imports, base, cfg.bits)) {
+	if (!pe_build_guest(e, file, n, info, imports, base, cfg->bits)) {
 		kgenome_emu_free(e);
 		return NULL;
 	}
-	pe_watch_handover(e, info, base, oep, n_oep, rq->oep_file, pe32_base_of_data(file, n));
+	pe_watch_handover(e, info, base, rq->oep, n_oep, rq->oep_file, pe32_base_of_data(file, n));
 	if (n_oep)
 		pe_antidump(e, file, n, base, info);
 	pe_set_run_state(e, &(const struct pe_run_req){ .file = file, .n = n, .info = info, .base = base,
-			 .bits = cfg.bits, .idle = idle, .entry = entry, .n_oep = n_oep });
+			 .bits = cfg->bits, .idle = rq->idle, .entry = entry, .n_oep = n_oep });
 	pe_declare_watches(e, decl, rep);
 	if (!n_oep)
-		pe_tls_thunk(e, info, base, cfg.bits, entry);
+		pe_tls_thunk(e, info, base, cfg->bits, entry);
+	out->base = base;
+	out->entry = entry;
+	out->improvised = m.improvised;
+	return e;
+}
+
+struct kgenome_emu *kgenome_emu_unp_build_pe(const struct kgenome_emu_unp_pe_req *rq)
+{
+	struct kgenome_emu_cfg cfg;
+	struct pe_built b;
+	struct kgenome_emu *e;
+
+	if (!rq)
+		return NULL;
+	if (rq->rep)
+		memset(rq->rep, 0, sizeof *rq->rep);
+	if (!rq->file || !rq->n || !rq->info || !rq->info->valid)
+		return NULL;
+	pe_cfg(rq, &cfg);
+	e = pe_build(rq, &cfg, &b);
+	if (e && rq->rep) {
+		rq->rep->entry = b.entry;
+		rq->rep->improvised = b.improvised;
+		rq->rep->base = b.base;
+	}
+	return e;
+}
+
+struct kgenome_emu *kgenome_emu_unp_run_pe(const struct kgenome_emu_unp_pe_req *rq)
+{
+	const struct kgenome_pe_info *info = rq->info;
+	const struct kgenome_budget *bud = rq->bud;
+	struct kgenome_emu_unp_report *rep = rq->rep;
+	struct kgenome_emu_cfg cfg;
+	struct kgenome_emu *e;
+	struct pe_built b;
+
+	if (rep)
+		memset(rep, 0, sizeof *rep);
+	if (!rq->file || !rq->n || !info || !info->valid) {
+		if (rq->resume) {               /* taken over whatever the answer */
+			kgenome_emu_free(rq->resume->em);
+			rq->resume->em = NULL;
+		}
+		return NULL;
+	}
+	pe_cfg(rq, &cfg);
+	if (rq->resume) {
+		e = pe_resume(rq, &cfg);
+		if (e)
+			return e;
+	}
+	e = pe_build(rq, &cfg, &b);
+	if (!e)
+		return NULL;
 	{
 		struct pe_tls tls;
 		enum kgenome_emu_stop st;
 
-		if (n_oep)
-			pe_tls_init(e, info, base, &tls);
+		if (rq->n_oep)
+			pe_tls_init(e, info, b.base, &tls);
 		else
 			memset(&tls, 0, sizeof tls);
 		do
-			st = kgenome_emu_unp_emu_run_while_producing(e, bud ? bud->max_insn : 0, hand_back, extensions);
+			st = kgenome_emu_unp_emu_run_while_producing(e, bud ? bud->max_insn : 0, rq->hand_back, rq->extensions);
 		while (st == KGENOME_EMU_STOP_HANDOFF && !kgenome_emu_lay_captured(e) && pe_tls_skip(e, info, &tls));
 		kgenome_emu_lay_run_end(e, st);
-		pe_report(e, rep, st, entry, m.improvised);
+		pe_report(e, rep, st, b.entry, b.improvised);
 		if (rep)
-			rep->base = base;     /* a forced run's region base */
+			rep->base = b.base;   /* a forced run's region base */
 	}
 	if (rep && (kgenome_emu_hit(e) & KGENOME_EMU_HIT_DECL))
 		rep->decl_cut++;        /* a range or pattern the emulator's own bound refused */

@@ -70,15 +70,17 @@ static int on_object(const char *name, const void *bytes, uint64_t len,
 	struct note_list got;
 	uint32_t i;
 
-	(void)bytes; (void)len;
+	(void)name; (void)bytes; (void)len;
 	notes_here(&got);
 	s->objects++;
-	if (!res)
+	if (!res || got.lost) {
+		fail(s->want, "missing result or truncated note list");
 		return 0;
+	}
 	for (i = 0; i < got.n; i++)
 		if (strstr(got.name[i], s->want)) {
 			s->hit++;
-			if (name && strstr(name, "//"))
+			if (res->level != KOF_LEVEL_NONE)
 				s->hit_child++;
 			else
 				s->hit_parent++;
@@ -93,23 +95,18 @@ static int scan_where(struct kof_engine *eng, const uint8_t *p, size_t n,
 	struct kof_scanner *sc = kscan_new(eng);
 	struct seen s;
 
-	if (!sc)
+	if (!sc) {
+		fail("setup", "could not create scanner");
 		return -1;
+	}
 	notes_watch(sc);
 	memset(&s, 0, sizeof s);
 	s.want = want;
 	memset(&opt, 0, sizeof opt);
-	/*
-	 * EVERY RULE THAT FIRES, not the first one.
-	 *
-	 * A scan stops at the first finding by default, and the ELF below
-	 * carries two rules on purpose - one declared over the whole object and
-	 * one declared in the headers. Without this the second was never
-	 * reached and read as the engine having gone silent about it, which is
-	 * a fault in the test and not in the pass it is about.
-	 */
-	if (kscan_bytes(sc, p, n, "fixture.bin", &opt, on_object, &s) <= 0)
+	if (kscan_bytes(sc, p, n, "fixture.bin", &opt, on_object, &s) <= 0 || !s.objects) {
+		fail(want, "scan returned no object");
 		s.hit = -1;
+	}
 	kscan_free(sc);
 	if (on_parent)
 		*on_parent = s.hit_parent;
@@ -151,17 +148,25 @@ static void elf_paths(struct kof_engine *eng)
 	size_t n;
 
 	if (!f) {
-		printf("  (no plain-elf64 fixture - the region walk is not "
-		       "tested)\n");
+		puts("SKIP mutation_object region checks require the plain-elf64 fixture");
 		return;
 	}
 	n = fread(buf, 1, sizeof buf, f);
-	fclose(f);
-	if (!n)
+	if (!n || fgetc(f) != EOF || ferror(f)) {
+		fail("plain-elf64", "empty, truncated or unreadable fixture");
+		fclose(f);
 		return;
-	if (scan_named(eng, buf, n, "AnyRegion") <= 0)
-		fail("whole-object block", "a block declared KOF_SCAN_ALL did "
-		     "not reach NOLOAD, where it was cut from");
+	}
+	fclose(f);
+	/* Text normalization is per value. The raw NOLOAD block belongs to
+	 * the root ELF and must be credited exactly once on that object. */
+	{
+		int parent = 0, child = 0;
+
+		if (scan_where(eng, buf, n, "AnyRegion", &parent, &child) != 1 ||
+		    parent != 1 || child != 0)
+			fail("whole-object block", "expected one AnyRegion on the root ELF only");
+	}
 	if (scan_named(eng, buf, n, "InHeader") <= 0)
 		fail("header block", "a block that names the header region was "
 		     "not looked for there");
@@ -170,29 +175,9 @@ static void elf_paths(struct kof_engine *eng)
 	if (scan_named(eng, buf, n, "MaskOr") <= 0)
 		fail("region set", "a block declared over CODE | NOLOAD was not "
 		     "found in NOLOAD");
-	if (scan_named(eng, buf, n, "MaskMiss") > 0)
+	if (scan_named(eng, buf, n, "MaskMiss") != 0)
 		fail("region set miss", "a block declared over CODE | DATA fired "
 		     "on bytes that are in neither");
-	/*
-	 * THE VIEW, NOT THE PARENT. This fixture normalises (it carries a library
-	 * to cut and wide text), and a block is cut from the view - so when there
-	 * is one the rule is scored on it and the parent is not: the stage that
-	 * runs similarity rules comes after the step that makes the view, and a
-	 * step that produced a child ends the chain for the object it was made
-	 * from. Run with the detectors, as it used to be, the parent was the one
-	 * scored and the verdict carried its number.
-	 */
-	{
-		int on_parent = 0, on_child = 0;
-
-		(void)scan_where(eng, buf, n, "AnyRegion", &on_parent, &on_child);
-		if (on_child <= 0)
-			fail("view scored", "the object has a normalised view and "
-			     "the rule was not scored on it");
-		if (on_parent > 0)
-			fail("parent not scored", "the rule was scored on the "
-			     "parent although its view exists");
-	}
 }
 
 int main(int argc, char **argv)
@@ -209,8 +194,8 @@ int main(int argc, char **argv)
 
 	eng = keng_open(db);
 	if (!eng) {
-		printf("mutation object: no database at %s - nothing tested\n", db);
-		return 0;
+		fprintf(stderr, "mutation object: cannot load test database %s\n", db);
+		return 1;
 	}
 
 	/* whole */
@@ -232,13 +217,13 @@ int main(int argc, char **argv)
 	 */
 	memcpy(hay, blk, BLK);
 	memset(hay, 0x00, BLK / 4u);
-	if (scan_it(eng, hay, sizeof hay) == 0)
+	if (scan_it(eng, hay, sizeof hay) <= 0)
 		fail("damaged block", "a quarter overwritten and the rule went "
 		     "silent, though it asks for half");
 
 	/* absent */
 	memset(hay, 0x5A, sizeof hay);
-	if (scan_it(eng, hay, sizeof hay) > 0)
+	if (scan_it(eng, hay, sizeof hay) != 0)
 		fail("absent block", "the rule fired on bytes that do not "
 		     "contain it");
 

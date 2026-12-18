@@ -785,6 +785,32 @@ static inline int kof_str_abuts(uint8_t c, uint8_t flags)
 #define KOF_STR_BOUNDED  (KOF_STR_FULLWORD | KOF_STR_TOKEN)
 
 /*
+ * THE WORD RULE, ONE COPY (2026-12-17): the literal search, the hex walk and the multi-pattern verify all ask it,
+ * so the three paths cannot disagree about one marker (they did: the hex walk used the FULLWORD test for TOKEN,
+ * MATCH-HEX-TOKEN, and read the byte below the extent it was asked about, MATCH-EXTENT).
+ *
+ * The match is [at, end) and the EDGES are [lo, hi): the extent searched, or the object for a call that has none.
+ * A byte outside the edges is no neighbour, so a match that touches an edge stands on that side. The neighbour
+ * continues the match when kof_str_abuts says so (a word byte for FULLWORD, anything but white space for TOKEN).
+ * WIDE reads characters: the one before is [at-2, at-1] with a zero high half; the one after counts only when its
+ * high half at end+1 is inside the edges and zero.
+ */
+static inline int kof_str_stands(const uint8_t *p, uint64_t lo, uint64_t hi, uint64_t at, uint64_t end, uint8_t flags)
+{
+	if (!(flags & KOF_STR_BOUNDED))
+		return 1;
+	if (flags & KOF_STR_WIDE) {
+		if (at >= lo + 2u && p[at - 1u] == 0 && kof_str_abuts(p[at - 2u], flags))
+			return 0;
+	} else if (at > lo && kof_str_abuts(p[at - 1u], flags)) {
+		return 0;
+	}
+	if (end >= hi || !kof_str_abuts(p[end], flags))
+		return 1;
+	return (flags & KOF_STR_WIDE) && (end + 1u >= hi || p[end + 1u] != 0);
+}
+
+/*
  * One declared string: where its bytes are, and how to match them.
  *
  * A pool with (offset, length) rather than an inline buffer. Measured on the

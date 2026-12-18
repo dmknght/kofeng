@@ -1,0 +1,1330 @@
+path	behaviour	activities	run_end	rc	seconds
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f5d2d48d1ee65457.elf64	1	file-open:1	stalled (25036 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c87de2578ed7e8eb.elf64	1	file-open:1	exit (239 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f79995a40c148b39.elf64	0	-	exit (274 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e3b37904b6e2e5e7.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d5a4911380366733.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6f962efa0a36d772.elf64	0	-	exit (99 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a5b20141f71c53d5.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/67c72d238d7846ef.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/88ba171c3dbe9fc3.elf64	0	-	fault (316 instructions): write at 0x10	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/54b9a7cf36075e82.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ca8821f3c1f39869.elf64	0	-	exit (641 instructions)	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2afcefec68d80d4a.elf64	0	-	exit (176 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f1e6c83559edb601.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bae330169abee915.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/86e3b08bc1c7a552.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1661a4818d085d08.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a195cf1611b34f2f.elf64	0	-	exit (167 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/24c85c291dd8e717.elf64	0	-	exit (315 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/840f51dd9099642a.elf64	0	-	fault (259 instructions): exec at 0x55555555b01d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/61f97013f0e2eff9.elf64	0	-	fault (180925 instructions): fetch at 0x197090	0	0.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b6aec0daf6b37175.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/53fed9077151865f.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4aa4906e9f5dd410.elf64	0	-	fault (201 instructions): fetch at 0x6080	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b9b69989edf522e7.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/91d5f2ecf4b57a5e.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d92a3c13e6e90c4.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a1f9bf17d3e1abe0.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1e893636cf2cec80.elf64	0	-	fault (225 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/aacf8471ab855236.elf64	1	file-open:1	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e66d7275ffcf927c.elf64	0	-	exit (562 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0fa26be2fe69ed79.elf64	0	-	exit (180 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/762a706dfa23225c.elf64	2	cred-modify:2	fault (292 instructions): read at 0x1f56c0	0	0.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dcc871c231362693.elf64	2	fd-redirect:1,file-open:1	exit (448 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/509a1f0e299bbab2.elf64	0	-	exit (641 instructions)	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7b064a5d593180b5.elf64	0	-	exit (169 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e053e44d87eadc93.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5be971f2ab852156.elf64	0	-	exit (230 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b3b163bd806aa651.elf64	0	-	fault (86 instructions): write at 0x1e0d80	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/987c770d4a5b746f.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e0de0d51fea5c1a4.elf64	1	file-open:1	exit (247 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a9abe5605e1a8d32.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/73977a6a1152681a.elf64	0	-	fault (131 instructions): write at 0x5050	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c3c618852f9063ce.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/772ea69c1a1d7a92.elf64	0	-	exit (308 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/791889aed3fd8b39.elf64	0	-	exit (184 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/285786799bde62b4.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b221c847070fe874.elf64	0	-	fault (12697 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/92eae81db2a7296c.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f7fc337f2bf20439.elf64	0	-	stalled (20997460 instructions)	0	2.35
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9547d8f010ded35d.elf64	0	-	exit (89 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eeadd30e15e1e0de.elf64	1	file-open:1	exit (917 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/64faf489ba20cdcf.elf64	1	file-open:1	exit (1482 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f5d9c408f38f2ef6.elf64	0	-	fault (6994 instructions): write at 0	0	0.32
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9b3e06f266d4f1e8.elf64	1	file-open:1	exit (767 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ef44ba3aa5dd212f.elf64	4	fd-redirect:1,pipe-create:1,proc-fork:1,proc-start:1	handoff (732 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cbc816dcb70fc029.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0ecb295bb509539a.elf64	0	-	-	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b2c7460483b0b1f1.elf64	0	-	exit (178 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/90ddbf5b2b8f3aff.elf64	0	-	fault (180925 instructions): fetch at 0x197090	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/38768f0a732bfd8a.elf64	0	-	exit (138 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/97d894a3c0953c3b.elf64	0	-	budget (38989824 instructions)	0	2.42
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2f6537b7d3e16908.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/13a388c5cdda6347.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4378393338ccadff.elf64	0	-	exit (147 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3ce1a4076f579975.elf64	0	-	fault (406 instructions): fetch at 0x70a8	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6c0eb0cef4afe51f.elf64	0	-	exit (156 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9d1fda0706105814.elf64	6	cred-modify:2,file-open:2,proc-fork:1,proc-start:1	handoff (33024 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dba0f719868487b1.elf64	0	-	exit (226 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f73c502fd05cadac.elf64	0	-	exit (228 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f0aabc1807fd3a7c.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.42
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8a85ccca23fd130b.elf64	0	-	fault (12697 instructions): read at 0x21cfd	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3b41c2038889fe56.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4619c954074e1823.elf64	0	-	fault (12721 instructions): read at 0x16a65	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f39fe5c355f725d6.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e582a826a35c6492.elf64	0	-	exit (282 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e92ce1b92703042.elf64	0	-	fault (225 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e38f19072f53a338.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d58ee78daae1f6f6.elf64	0	-	exit (713 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8d4888fe25b4eea7.elf64	2	namespace-change:1,proc-start:1	handoff (188 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/56ff91c3f5a829dc.elf64	0	-	exit (1240 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c1340015c71b34e1.elf64	0	-	fault (3313 instructions): fetch at 0x15dd10	0	0.42
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fa3eb5a96f61b9ad.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bb064ecc065d1870.elf64	0	-	exit (193 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b5a0a8e04dedbc8a.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/10cc8c4448d8cfdc.elf64	0	-	fault (687 instructions): read at 0x6bb48	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/28415bb07a6381e8.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/121a8665ea190f80.elf64	1	file-open:1	stalled (25036 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cacfe24f81b79aa0.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7f7f61263132caef.elf64	0	-	exit (89 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4a7de3ce5aebada7.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e6aa6688be70686.elf64	0	-	exit (112 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/53d299de19a4eadb.elf64	0	-	exit (170 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/137f046844f71a09.elf64	0	-	exit (194 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/13696b9ce0004395.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8486849d81eb82ed.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9b8b22fe0e22a0a2.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/90623078c4320549.elf64	1	file-open:1	stalled (19398945 instructions)	0	2.28
+/mnt/games/normtest/audit_emucrash/work/samples/ml/622435b50292a1aa.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c1507f5ba911791c.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4c28d1af786c9620.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3de4e310f94656b2.elf64	0	-	exit (1240 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bb2ee73832bf45e9.elf64	0	-	exit (740 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/07bda9ccf9f8641e.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1253b2b3a7092aa9.elf64	0	-	exit (607 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e62079b8f06bb80.elf64	0	-	fault (316 instructions): write at 0x10	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bf3e0e9f2f5291df.elf64	0	-	exit (57567 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c4d16f156d37520b.elf64	6	cred-modify:2,file-open:2,proc-fork:1,proc-start:1	handoff (33024 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1d5ee4d715482af3.elf64	0	-	exit (280 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/93fd50926dca278f.elf64	1	file-open:1	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0d4e89c3b814ce99.elf64	0	-	fault (3564 instructions): read at 0x2da9a	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e0af7ad61a562121.elf64	0	-	fault (219 instructions): read at 0xa070	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a66f51d2a1c8a8db.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/91db1e64064f0bf5.elf64	0	-	exit (182 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/65914d9bfc336192.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/404e35b38f9646a0.elf64	1	file-open:1	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cb8b7d2b7cb9b630.elf64	0	-	exit (123 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c16111c32ce34826.elf64	0	-	exit (101 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/927edde689031700.elf64	0	-	exit (290 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eccb812ba8958e49.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9703ac9cd101dde8.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cc8d8c2fff497619.elf64	0	-	exit (729 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0ab1bb5fa176aa13.elf64	0	-	exit (185 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d3b61dbfba7c4cad.elf64	0	-	fault (283 instructions): read at 0xe090	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/46b5f4f78f6f88b8.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/39214499f884820b.elf64	0	-	fault (15650 instructions): fetch at 0x6620	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ef081c5e6f938958.elf64	0	-	exit (460 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ee96317bfdc9a4b6.elf64	1	file-open:1	fault (388 instructions): read at 0x6a48	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e20fb1aa259979a2.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5965a417100fe3de.elf64	0	-	exit (207 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fa898da7db9b6b57.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/627bbd912b0263aa.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4a1b0ef25ddc7b84.elf64	0	-	exit (562 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b5f65ee302bd3078.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/371021b0c9ab1a3c.elf64	0	-	exit (1451 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f670081e9e8fa430.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/570c289e83e326ec.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2ec18b06a491121f.elf64	0	-	exit (100 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3f6f0e6538d27b9a.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e66dcef0e6c9592e.elf64	0	-	exit (8335 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4bb57bdceb34db04.elf64	0	-	exit (171 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/123b3718ce060241.elf64	0	-	stalled (4194661 instructions)	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8c4924662887aa10.elf64	1	file-open:1	stalled (25036 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4409be2b106efde3.elf64	1	file-open:1	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d688564b56a82858.elf64	0	-	exit (242 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1350cbe3a3710fee.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1e769b0a63ebd676.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/39d392c0e2f1815a.elf64	1	file-open:1	budget (24297472 instructions)	0	2.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/00a13a5ac8606dbe.elf64	0	-	exit (1028 instructions)	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6510846913202ab1.elf64	0	-	fault (1145 instructions): write at 0xffffffffffffffc4	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/58e1876b60c0c4e8.elf64	0	-	exit (82 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7beb3f5dd622520c.pe32	0	-	fault (538785234 instructions): write at 0x2f0004c4	0	23.62
+/mnt/games/normtest/audit_emucrash/work/samples/ml/93cc16dfe8c10579.pe32	0	-	exit (2928 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c83b1f21b3c13741.pe32	0	-	fault (183 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/44be3153c15c2d18.pe32	0	-	fault (250 instructions): fetch at 0x38960	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e3eef0b543a6d5c9.pe64	0	-	exit (72190 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/99eea427939797c6.elf32	8	file-open:1,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-start:1	handoff (22335 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d0681c030a51811e.pe32	0	-	fault (247 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e486d481c158ed9d.pe32	0	-	exit (3262 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7ef67dc60e6feeff.elf32	4100	file-open:1,mem-alloc-exec:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (35272704 instructions)	0	1.75
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e7b7b6d88c769e7f.pe32	0	-	fault (44 instructions): fetch at 0xffffffff8e773ce1	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a746597e9b0877a8.pe32	0	-	exit (3842 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1edd0bb51dfb04e4.pe32	0	-	handoff (6 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e7d0c568b14225b6.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (46 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6fc5c0b09ee18143.pe32	0	-	fault (713 instructions): read at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9a61e776585dc88a.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/21bc43587dc1f19e.pe64	0	-	fault (156 instructions): read at 0x1dcf8f0	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f8ba98c4f7f9ccf0.pe32	4	anti-debug:1,reg-open:3	exit (8643 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8f4f5226cf3a6363.pe32	1	anti-debug:1	fault (151411 instructions): read at 0x8	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e7cf16e7e4fac1aa.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/99785489b3e1cee3.pe32	0	-	fault (755 instructions): fetch at 0x80000011	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b2ae93d30c8beb0b.pe32	0	-	fault (250 instructions): fetch at 0xa34d2	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/582150ba43791222.pe32	4	anti-debug:1,reg-open:3	exit (8836 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/41e98b9873320657.elf32	10	file-delete:1,file-open:1,mem-alloc-exec:1,net-connect:2,net-open:2,net-send:1,proc-fork:1,proc-start:1	handoff (4757001 instructions)	0	0.55
+/mnt/games/normtest/audit_emucrash/work/samples/ml/25914a593caf810e.pe32	0	-	fault (6033 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f75256397d86a3e7.elf32	7	file-open:2,mem-alloc-exec:1,net-connect:1,net-open:1,proc-fork:1,sleep:1	stalled (129301765 instructions)	0	8.61
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fd79e8fa5e380110.pe64	0	-	stalled (134217730 instructions)	0	36.32
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f05700c9cb3ee995.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dd47342f809e86e4.pe32	0	-	exit (4399 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/247cacbc1369158b.pe64	0	-	-	0	0.20
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dda5f44eaf04f21d.pe32	0	-	fault (71105990 instructions): fetch at 0x6392	0	15.61
+/mnt/games/normtest/audit_emucrash/work/samples/ml/14cf7f5e94dba384.pe32	1	io-port:1	fault (48 instructions): priv at 0x401904	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/31f33078ee56172d.pe32	0	-	unsupported (131906 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bb63b3e2db3819a6.pe32	1	anti-debug:1	exit (7664 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b6cf019dca618ebc.pe32	1	anti-debug:1	exit (8825 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d9dbfefd52213204.pe32	1	anti-debug:1	exit (7661 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/32f8a7972ce0593b.pe32	0	-	fault (114 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/51c3cebd8c8fe19e.pe32	1	anti-debug:1	exit (8836 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fa6aea596a04b6bd.pe32	0	-	fault (247 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9ee5379c0d773b42.elf32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f8199777f8b41771.pe32	0	-	exit (4399 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/50ab57ec39642fb2.pe32	1	anti-debug:1	exit (7661 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/06cd81198082d843.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/232a7888f79f09c4.pe32	0	-	fault (1088612 instructions): read at 0xffefe000	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d82562a1db289dff.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3f7c187c9539e39d.pe32	0	-	fault (1664 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0127ebf8628f963a.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e220d3ad9c8d7eb0.pe32	1	anti-debug:1	exit (3133 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8546ae6b82eea734.pe32	3	file-open:2,proc-start:1	exit (1385 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/16490165fc2bcb3f.elf32	3074	net-connect:1025,net-open:1025,proc-fork:1,sleep:1023	budget (16777216 instructions)	0	1.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4cf90ed4044d8025.pe32	0	-	fault (247 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b082cba27efc5e6d.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/89874ce8677ad470.pe32	1	anti-debug:1	fault (668440 instructions): read at 0	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/748a570bb1c45340.pe32	0	-	handoff (4 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5136a49a682ac8d7.pe32	0	-	fault (250 instructions): fetch at 0x67c82	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/65a5017e05c78e8f.pe32	0	-	fault (114 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cc58a99b6e68b699.pe32	1	anti-debug:1	exit (7744 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4246b1740af95e95.pe32	0	-	fault (1088612 instructions): read at 0xffefe000	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d5335cb7e978f712.pe32	0	-	exit (4399 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5882c3fc7e730d71.pe32	0	-	exit (1826 instructions): read at 0xffffffff	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2db7fd3c9c3c4b67.pe32	0	-	fault (250 instructions): fetch at 0x67c82	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/644770baab7ff1c2.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/609d40811c74cba5.pe64	0	-	fault (142 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/023df126fecee107.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/52c3f05c14d79764.pe32	0	-	handoff (3 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9b587748263b72e2.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8c562994dbe535d4.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/db1c2f4d174c3064.pe32	0	-	exit (52519 instructions): raise at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fee54efb01bab4e5.pe32	0	-	handoff (23 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/37586dafcc6c0401.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f1511c275f089120.pe32	1	io-port:1	fault (4220 instructions): priv at 0x6b2c12	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6e9fcfd94b394637.pe32	0	-	fault (15 instructions): fetch at 0xffffffffdccb12c8	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5a9e5f7fd246eb8b.pe32	1	anti-debug:1	exit (7664 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fabcd6dc0e99ca5d.pe64	0	-	fault (122 instructions): fetch at 0x38937e6	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/177de2e81e59660d.elf32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f450e7ab58e7ec82.pe32	0	-	fault (1 instructions): fetch at 0x355879c1	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b14a43816be48e56.pe64	0	-	fault (305 instructions): fetch at 0x2041e	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/929030c5ca3c01f2.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cdfb3a8ed030bb04.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d9ee093a42ef44cd.elf32	9	file-open:1,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-fork:1,sleep:1	budget (38199296 instructions)	0	2.27
+/mnt/games/normtest/audit_emucrash/work/samples/ml/48eaa86ebc158ce8.elf64	7	file-open:2,net-connect:1,net-open:2,proc-fork:1,sleep:1	budget (23724032 instructions)	0	1.60
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d547489ba7588967.pe64	0	-	fault (2417 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/89373f83f2101957.pe64	65	anti-debug:2,exec-memory:63	fault (16765490 instructions): fetch at 0xdeadf00d	0	0.59
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5022496f74264b58.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1689115f18f0a6a8.pe32	1	anti-debug:1	exit (7857 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f782adaee5f0e008.pe32	0	-	fault (180 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8c89c2c5bb7e1e77.elf32	5	file-open:1,mem-alloc-exec:1,net-connect:1,net-open:1,proc-fork:1	fault (801683 instructions): read at 0x20138844	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/75976b1d7ab35aee.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cfcc473a5f83f835.pe32	1	anti-debug:1	exit (8825 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c65b7afb05ee2b26.pe32	0	-	fault (250 instructions): fetch at 0x1dd492	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0002ab37c265250d.pe32	0	-	fault (1088612 instructions): read at 0xffefe000	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/29d6627890f7bc1f.pe64	0	-	fault (19851 instructions): write at 0x180001b7c	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/477a06dbbff57c76.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/71f23b912644e54c.pe32	0	-	fault (90 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d9b7003644fe59ee.pe32	1	anti-debug:1	exit (8836 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d511ea53f500da9e.pe32	0	-	exit (4399 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/64a9ebea1d08d0cf.pe32	0	-	fault (755 instructions): fetch at 0x80000011	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8e7b46b880092192.pe32	0	-	exit (2928 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ed78faa42b554286.pe64	0	-	fault (3 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/275adeee34085805.pe32	0	-	exit (4399 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ce6b05e2593182af.pe32	39901	mem-alloc-exec:39901	fault (3409843 instructions): write at 0xffefeffc	0	0.98
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fed976ccb46e9a66.pe32	0	-	fault (180 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f7ac72967cd614cf.elf32	4	mem-alloc-exec:1,net-connect:1,net-open:1,proc-start:1	handoff (7266 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8934aaeb65b6e6d2.pe32	0	-	fault (561 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5382c8f1ba894ca6.pe32	0	-	fault (654 instructions): fetch at 0x80000011	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3de11f9bdde5fa48.pe32	0	-	-	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d612dc0be127db50.pe64	0	-	fault (90 instructions): fetch at 0x3fef4c	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7441bb9c01414840.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f41e8435ed94d40a.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a52a70c7f00e5e0a.pe32	0	-	fault (3 instructions): fetch at 0x660035a4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/272bd53ff4d7eb63.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5fc163c4f4571d5b.elf32	9	file-open:2,mem-alloc-exec:1,net-connect:1,net-open:1,proc-fork:2,sleep:2	budget (25567232 instructions)	0	1.53
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d3ec01a6b89cd8c7.pe64	0	-	fault (16 instructions): write at 0x2c55ed	0	0.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3099795899e27892.pe32	0	-	fault (180 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f8cf70d11e4c1620.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f75fac925ae13030.pe32	0	-	fault (3 instructions): fetch at 0x6602ac91	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e3928bbb3f5c9d07.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5b3b94319381cec4.elf64	4	net-connect:1,net-open:1,proc-fork:1,proc-start:1	handoff (7168 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a399a577164bba13.pe32	1	exec-memory:1	handoff (8193258 instructions)	0	0.48
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3f1ada78b282636a.pe32	0	-	fault (2506 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ee070b928799ea62.pe32	1	anti-debug:1	exit (7661 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d0a0841d1b84ac2d.elf32	10	file-delete:1,file-open:2,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-fork:1	fault (74862 instructions): read at 0x20149824	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2488cfa1d3889701.pe32	0	-	stalled (297411099 instructions)	0	18.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/67c1e48e17bc9e35.pe32	0	-	fault (2506 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d70c543dfc4dede5.pe32	1	anti-debug:1	exit (7244 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/819d812044fccc25.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1e8441f0d32d3854.pe32	0	-	fault (55855 instructions): fetch at 0xdeadf00d	0	0.14
+/mnt/games/normtest/audit_emucrash/work/samples/ml/71ef590b32ef90a0.elf32	0	-	fault (347 instructions): write at 0xffefbfe8	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2aa0664182697254.pe64	0	-	exit (1875 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/40e3510883e097bc.pe32	0	-	exit (4399 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4841020c8bd06b08.pe32	0	-	fault (415 instructions): fetch at 0xd09de	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7d6906e1414a75bc.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8dede87659c49ec6.pe32	0	-	fault (1664 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/80fb795719141a03.pe64	0	-	fault (495 instructions): fetch at 0x23064	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f91f6196b57dc00e.pe32	0	-	exit (22 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b4aabe14ef9b5041.pe32	0	-	fault (1664 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e188218c37cc8a57.pe64	0	-	exit (2978 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7a6db8aecc2376ec.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b98be8d2e7d160da.pe32	0	-	fault (247 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4a027751d837878f.pe32	0	-	fault (2506 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/43740c1d3c1d7213.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/15c63318bd5a529e.pe32	3	anti-debug:3	exit (8836 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e756885f12abdf5c.pe32	0	-	exit (4399 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7eecd4165c6be116.pe32	0	-	fault (180 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e0e6e09142251c9f.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b9c0591d508fa3e0.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/93991708c741b6f7.elf32	9	file-open:1,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-fork:1,sleep:1	budget (42868736 instructions)	0	2.53
+/mnt/games/normtest/audit_emucrash/work/samples/bz/39cdc5994f3fea1f.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e82ef52eacd50556.pe32	0	-	exit (1812 instructions): read at 0xffffffff	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/89e906327d8e8506.elf64	3	exec-memory:1,file-open:1,mem-alloc-exec:1	handoff (32379 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/736daa65bb88e35c.pe32	0	-	exit (2928 instructions)	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/1d5d0dfa7d49213f.pe64	1	exec-memory:1	handoff (83740724 instructions)	0	3.30
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9103f68a42ba9227.pe32	0	-	-	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/7619b607d896f36e.pe32	1	file-open:1	fault (141 instructions): write at 0x1f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/db80d88aa95eadb2.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/1c53a0ee082f53f5.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/526a7193c100c20d.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e63dc60b24b94658.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/496c3a6b2ad3d6b3.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/65a66f26870a847c.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3e4204dfc05f7d98.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/8a0aa04876b1221d.pe32	0	-	-	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/db5323a9f6d3439b.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/b87b3b60b7350747.pe32	0	-	-	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3922a4af520229c3.pe32	1	exec-memory:1	fault (11986 instructions): exec at 0xfff7efc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/806b65c34b886601.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/323fb94a0e3bf79b.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/771015448d3aa4af.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/142d73a3793e9b22.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/86a894fe150c8f70.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/5ea524a6e999cc27.pe64	1	exec-memory:1	handoff (85248720 instructions)	0	3.49
+/mnt/games/normtest/audit_emucrash/work/samples/bz/64d6925c0c945e48.pe64	0	-	fault (60763 instructions): write at 0x140001000	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/bz/4b0d8aaa3f52f48c.pe32	1	exec-memory:1	handoff (38902741 instructions)	0	1.83
+/mnt/games/normtest/audit_emucrash/work/samples/bz/949274b000a50d3c.pe32	0	-	fault (101 instructions): fetch at 0xa73d8	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/dc14f1e442332012.pe32	10	exec-memory:10	fault (54836 instructions): read at 0xdead0000	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3505a8bd68b86e23.pe64	1	exec-memory:1	handoff (61769043 instructions)	0	2.51
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3bc7c8fd4bf1b9eb.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/93746932cb6d12ee.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c177e67cb8d6aa08.pe64	1	exec-memory:1	handoff (103547710 instructions)	0	4.18
+/mnt/games/normtest/audit_emucrash/work/samples/bz/51307cb85f159a0c.pe32	1	anti-debug:1	exit (7930 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f225fcb63b3f8079.pe32	0	-	fault (175 instructions): fetch at 0x1ce480	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/56e1d6bef47aedb3.pe32	1	exec-memory:1	handoff (38874694 instructions)	0	1.86
+/mnt/games/normtest/audit_emucrash/work/samples/bz/6e8536a9357f44f3.pe32	1	exec-memory:1	handoff (38658281 instructions)	0	1.86
+/mnt/games/normtest/audit_emucrash/work/samples/bz/044685cec0e984f2.pe32	1	anti-debug:1	exit (7777 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f4a8e4307944c6de.pe64	1	exec-memory:1	handoff (85393383 instructions)	0	3.35
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3fb8fc1572042469.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c3c0293fa938c1db.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/17a820edbf5361d0.pe32	1	exec-memory:1	handoff (17 instructions): write at 0	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/bz/6c34734992fedeae.pe32	0	-	fault (3533 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/ada30fda2eb4b937.pe32	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/bz/235d7b370a035400.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3ddce244c308f1ce.pe32	1	exec-memory:1	handoff (39060113 instructions)	0	1.84
+/mnt/games/normtest/audit_emucrash/work/samples/bz/59d277908b548113.pe64	1	exec-memory:1	handoff (87768364 instructions)	0	3.46
+/mnt/games/normtest/audit_emucrash/work/samples/bz/54901fc6fb3709bc.pe32	1	anti-debug:1	exit (8622 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/8e7006793b831e33.elf32	9	file-open:1,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-fork:1,sleep:1	budget (38150144 instructions)	0	2.27
+/mnt/games/normtest/audit_emucrash/work/samples/bz/749d02aacf954ce9.pe32	1	anti-debug:1	exit (7581 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/cf0fd4fc3bfc0aee.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/843eec789f90f15c.pe64	1	exec-memory:1	handoff (76676851 instructions)	0	3.15
+/mnt/games/normtest/audit_emucrash/work/samples/bz/566496a5d069886d.pe32	1	exec-memory:1	handoff (40099148 instructions)	0	1.91
+/mnt/games/normtest/audit_emucrash/work/samples/bz/60507a4f30c4b1f8.pe32	1	anti-debug:1	exit (7581 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e9625f6ad35d4f3c.pe64	1	exec-memory:1	handoff (46643739 instructions)	0	1.92
+/mnt/games/normtest/audit_emucrash/work/samples/bz/76cecb59150c7151.pe32	0	-	fault (175 instructions): fetch at 0x1ce480	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9b0b5d1775ce62eb.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/74c66faabbab048a.pe64	1	exec-memory:1	handoff (84604089 instructions)	0	3.36
+/mnt/games/normtest/audit_emucrash/work/samples/bz/498a5fedae9ec613.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/bc6e3153fb28928f.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/d0413d43220ea15b.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e564c9b85daab740.pe64	2	exec-memory:2	decryption finished (207911786 instructions)	0	8.22
+/mnt/games/normtest/audit_emucrash/work/samples/bz/a6fab9f1ac63f682.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/5cb8d41ea10ce8e7.pe64	0	-	stalled (137291654 instructions)	0	4.38
+/mnt/games/normtest/audit_emucrash/work/samples/bz/311639ca8265d952.pe32	1	file-open:1	fault (141 instructions): write at 0x1f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/a05e2a5c5b4b9344.pe64	1	exec-memory:1	handoff (60819714 instructions)	0	2.48
+/mnt/games/normtest/audit_emucrash/work/samples/bz/352533e16ebfa89c.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/fcdc56962c2473fd.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/8ca2c6237e72f889.pe64	1	exec-memory:1	handoff (84403796 instructions)	0	3.36
+/mnt/games/normtest/audit_emucrash/work/samples/bz/93af5b623fe92553.pe64	3	exec-memory:2,mem-alloc-exec:1	handoff (203571516 instructions)	0	10.45
+/mnt/games/normtest/audit_emucrash/work/samples/bz/2c31205d978561d2.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/0a857187496e9d6b.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/8aadfd93bcc81d6b.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3c09ee4956e39271.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/10505f035b1e6569.pe32	1	file-open:1	fault (141 instructions): write at 0x1f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9088ef663fe6dc4d.pe32	0	-	fault (175 instructions): fetch at 0x1ce480	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/b35fe96583ac6a09.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/00ce55babfbf971b.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/5a46ee5a130dd63c.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/56684f6ee5490d62.pe32	1	anti-debug:1	exit (7581 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/db81d1bf54265a7e.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/bee8061032291ba1.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/4d9a9a1a347b3936.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9d3fdbc176111e75.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f42c77fc05af60b8.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/8ac4a47609cd9b6e.pe64	0	-	-	0	0.28
+/mnt/games/normtest/audit_emucrash/work/samples/bz/04ce3690db03ab6d.pe32	0	-	-	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c91195ca00aeef92.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9bbf265fa6c304c8.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/2b4d1198de232fca.pe32	1	exec-memory:1	handoff (17 instructions): write at 0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/bz/183732f9222625e6.pe32	0	-	-	0	0.24
+/mnt/games/normtest/audit_emucrash/work/samples/bz/11e9209e824c97be.pe32	1	exec-memory:1	handoff (38951944 instructions)	0	1.86
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f3cfcbd8c2d33128.pe32	1	exec-memory:1	handoff (39630936 instructions)	0	1.88
+/mnt/games/normtest/audit_emucrash/work/samples/bz/7f936ffc40d08c30.pe64	2	exec-memory:2	decryption finished (206094334 instructions)	0	8.07
+/mnt/games/normtest/audit_emucrash/work/samples/bz/a6425dfd4b16d0c8.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e62e0e3e37a669e8.pe64	0	-	-	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e65a337057755cbb.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/8442930244e63022.pe64	1	exec-memory:1	handoff (71057597 instructions)	0	2.87
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c4ce4a7adb9483bf.pe64	1	exec-memory:1	handoff (81250128 instructions)	0	3.32
+/mnt/games/normtest/audit_emucrash/work/samples/bz/523cc1bf764ee9e8.pe64	1	exec-memory:1	handoff (86094650 instructions)	0	3.36
+/mnt/games/normtest/audit_emucrash/work/samples/bz/71b04e2d36fef06e.pe64	1	exec-memory:1	handoff (61177940 instructions)	0	2.51
+/mnt/games/normtest/audit_emucrash/work/samples/bz/670e15d21d6ffa4f.pe32	0	-	-	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/bz/1bd95bfb94c081d0.pe32	1	anti-debug:1	exit (7581 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/648fe5bd71f952ab.pe64	0	-	exit (80874 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/0777badf46ed08d3.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/12f663c66387fd21.elf32	2	exec-memory:1,mem-alloc-exec:1	fault (84689 instructions): write at 0xb700000c	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/be5d1ada6817536c.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/754c52330d3a560c.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/21d84db0db4441d3.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/755b59727fa54b89.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/5b896138d41d4662.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e331ae8720b8959b.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/068ad3406f5d0207.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/71f50ef4428d52a0.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/23a8568003768b2f.pe32	1	exec-memory:1	handoff (39358958 instructions)	0	1.86
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f0e29d11e1800cf4.pe64	0	-	stalled (137475571 instructions)	0	4.36
+/mnt/games/normtest/audit_emucrash/work/samples/bz/4f63222a28376097.pe64	2	anti-debug:1,proc-open:1	fault (60 instructions): fetch at 0xb9f6	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/cba6ec0f796178c4.pe64	1	anti-debug:1	fault (2683 instructions): read at 0xffffffff	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/db27fda0fb860f21.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/0fd3464c8eb3bb38.pe64	1	exec-memory:1	handoff (43108580 instructions)	0	1.74
+/mnt/games/normtest/audit_emucrash/work/samples/bz/ac3af462408f14e5.pe64	0	-	-	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9dcf4113c39cf135.pe32	0	-	fault (175 instructions): fetch at 0x1ce480	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/bz/0d298a65db890328.pe64	1	exec-memory:1	handoff (37229099 instructions)	0	1.49
+/mnt/games/normtest/audit_emucrash/work/samples/bz/d39d65f98f6139e5.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/1b71e681d2a70a43.pe64	1	exec-memory:1	handoff (62880800 instructions)	0	2.54
+/mnt/games/normtest/audit_emucrash/work/samples/bz/690582b80494b16b.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c83fdfe96031a77b.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/8d1e5f80a54df45e.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/470a41a0a6c204ac.pe32	0	-	fault (1397 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/bda47432b6edee12.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/192725e0c2fb9792.pe64	0	-	-	0	0.36
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c9c875dea57d0a64.pe32	1	exec-memory:1	handoff (39290971 instructions)	0	1.90
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f59b8960c70a15cc.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/4ca4c09f4ad1f0cb.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/bc7462c7ddd2602e.pe64	0	-	-	0	0.36
+/mnt/games/normtest/audit_emucrash/work/samples/bz/02a97b438854101f.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9df49e9a905999b0.pe32	1	anti-debug:1	exit (7930 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/82219b5a553e738d.pe32	1	anti-debug:1	exit (7581 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f28ea9198cdec37a.pe64	1	exec-memory:1	handoff (54961265 instructions)	0	2.19
+/mnt/games/normtest/audit_emucrash/work/samples/bz/5afafd748f2fdabe.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/23ce653f7c183985.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/97ecd53adfc49806.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/4299024a6d59fa7b.pe64	1	exec-memory:1	handoff (49951906 instructions)	0	1.99
+/mnt/games/normtest/audit_emucrash/work/samples/bz/57369d7d7eb1ea95.pe32	4	file-open:3,proc-start:1	exit (3357670 instructions)	0	0.19
+/mnt/games/normtest/audit_emucrash/work/samples/bz/d724e01605e8b4c2.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/18eab3bcdfa609a2.pe32	1	anti-debug:1	exit (7930 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/53f1813ac4d68299.pe64	1	exec-memory:1	handoff (49421615 instructions)	0	1.96
+/mnt/games/normtest/audit_emucrash/work/samples/bz/7e4977e65e02f140.pe64	0	-	-	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/bz/d1a7264fee945ac8.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/4d28296e8ff7f961.pe32	5	exec-memory:1,file-open:3,proc-start:1	exit (3156067 instructions)	0	0.14
+/mnt/games/normtest/audit_emucrash/work/samples/bz/9ccf9ddbda73e61b.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/46ce2eaa32c4745d.pe32	1	anti-debug:1	exit (7734 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c8e61ec813555040.pe32	0	-	fault (175 instructions): fetch at 0x1ce480	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/fff9f02f3e58b940.pe32	1	exec-memory:1	handoff (17 instructions): write at 0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/bz/fca74f116e3d48b6.pe64	1	exec-memory:1	handoff (61177940 instructions)	0	2.47
+/mnt/games/normtest/audit_emucrash/work/samples/bz/2edc5a1438a0e459.pe32	1	anti-debug:1	exit (8622 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/438a199c60026b89.pe32	1	exec-memory:1	handoff (39329215 instructions)	0	1.85
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c5e82fca91a7b814.pe32	1	anti-debug:1	exit (7777 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/4881b36375cd5240.pe64	1	exec-memory:1	handoff (39402493 instructions)	0	1.58
+/mnt/games/normtest/audit_emucrash/work/samples/bz/46595b0c27f4b7a3.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/d83ef44a44e68fd1.pe64	2	exec-memory:1,mem-alloc-exec:1	handoff (211735 instructions)	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/bz/cb5c30dca6635025.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/d2eed716bd3928c2.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/5d0352bd2fd84fcf.pe64	0	-	-	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/bz/7a3d2c381a1f2400.pe64	1	exec-memory:1	handoff (84977838 instructions)	0	3.31
+/mnt/games/normtest/audit_emucrash/work/samples/bz/da976ac2000f0856.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/7321e0ce0e219d05.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/3a1625ef4a1b4639.pe64	0	-	-	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/bz/40059d7bc4f0600a.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/0484dc1c63d66c55.pe64	1	exec-memory:1	handoff (83927880 instructions)	0	3.39
+/mnt/games/normtest/audit_emucrash/work/samples/bz/35850fc8c8d89cb0.pe64	1	exec-memory:1	handoff (85857512 instructions)	0	3.30
+/mnt/games/normtest/audit_emucrash/work/samples/bz/164283b51692f152.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/a780157c331c9cfc.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/66e549d7e9722cee.pe32	1	anti-debug:1	exit (8622 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/f7cb61d7c544cd78.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/eefacb5cf039f751.pe32	0	-	exit (1826 instructions): read at 0xffffffff	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e69af12eed31a629.pe32	1	file-open:1	fault (141 instructions): write at 0x1f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/a8574e0a1fd7cf26.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/e28c19d9dab46ec3.pe64	1	exec-memory:1	handoff (87579097 instructions)	0	3.38
+/mnt/games/normtest/audit_emucrash/work/samples/bz/cd24f0432e249235.pe32	2	exec-memory:1,file-open:1	handoff (3376971 instructions)	0	0.18
+/mnt/games/normtest/audit_emucrash/work/samples/bz/473a716d7f40573f.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/bz/cf8917e255209f53.pe32	1	anti-debug:1	exit (8622 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/eff3fa5c9c94cf2a.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/08f5afca1ab3339d.pe32	1	exec-memory:1	fault (11986 instructions): exec at 0xfff7efc4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/c7d9c7f67b761688.pe64	1	exec-memory:1	handoff (82719663 instructions)	0	3.22
+/mnt/games/normtest/audit_emucrash/work/samples/bz/d8e2cdff227e5174.pe32	1	anti-debug:1	exit (7930 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/bz/1ec25086be7fa291.pe64	1	exec-memory:1	handoff (45763975 instructions)	0	1.82
+/mnt/games/normtest/audit_emucrash/work/samples/bz/b1bdc421f4539d6a.pe32	0	-	fault (1396125 instructions): write at 0xd0029879	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/bz/48688f71bdef811c.elf32	2	exec-memory:1,mem-alloc-exec:1	fault (84689 instructions): write at 0xb700000c	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/bz/11974ece6c707759.pe32	0	-	fault (268 instructions): fetch at 0xdeadf00d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/1ee115c74ff59070.pe32	2	reg-open:2	exit (19176 instructions): write at 0xc	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/693fbe27170b14ef.pe32	1	exec-memory:1	handoff (2913207 instructions)	0	0.17
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/01e388da881c2c5b.pe32	1	anti-debug:1	fault (1197130 instructions): read at 0	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a92ef3003ca08593.pe32	1	file-open:1	exit (9619 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/3142397ba09a6832.pe32	1	exec-memory:1	handoff (3829330 instructions)	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/8de12184a006d334.pe32	1	exec-memory:1	handoff (1635009 instructions): write at 0x400000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/e5975f25c103fae9.pe32	0	-	fault (141 instructions): fetch at 0xdeadf00d	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/29d2fbf20bffee7d.pe32	4	exec-memory:4	handoff (17 instructions): write at 0	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/526ceaee94e4fae4.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/3598f876c53cf9b7.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/9549c0b0d09ab507.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/cf535982372def1b.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a623445c6d2751ba.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/8f77723249279b08.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/35b8e1959505fbf9.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/074e0d397dcdc020.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/fb7e510d6de63b31.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/916e163f00fc12a0.elf64	0	-	-	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/caf1925cbc427edd.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/53ced4979a8dfb21.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/0573512a9869f4e5.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/dfee330dad365fab.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a51c8a1f7b767777.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/f448dd9d9849d833.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/618ee03a95d76341.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/3bd4a51d50a191ea.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/79d67fce86ee3bd8.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/79e9bf8bd3d9e095.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/8bb06ac38d5222a3.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/02996188cd7548c1.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/cf5f736fdf0ea386.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/189373a76c81c1d6.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a29040e6c2b52ad5.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/b70ae20b927a9b5a.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/673d3ac06fc32cba.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/95d01f5e8f4f626b.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/55ff15a51f79c577.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/7fa2ac339a820a04.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c1f629f1c65b8f07.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c1b87f2b0420b9e6.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4b840aaec62b05a3.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/ef0ac02e0465e567.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/74c1a36cd893fc0e.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/854e8eceef19ac3b.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/323a9b500fa663e3.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/98fb5ca953088791.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/224a263209c061b3.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c978ec0a85a0cce3.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/0af0b418c767e6db.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/1c68b82dbe2ba624.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/12367a01f53dc263.elf64	3	file-open:1,thread-create:2	stalled (147363 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/62f92699ccddbf19.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/06f4663ef911e557.elf64	1	file-open:1	fault (1040 instructions): write at 0x7f0000001000	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/21c1de790cc8a0fa.elf32	19	file-delete:1,file-open:10,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-fork:2	exit (664046 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/d2ee4c98c10d1d6b.elf32	5122	net-connect:1025,net-open:1025,net-recv:1024,net-send:1024,sleep:1024	budget (34131968 instructions)	0	1.96
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/27f06e0d5c08b66a.elf32	0	-	unsupported (352 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/8ba0c887190a6ff7.elf32	0	-	unsupported (433 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/08dd551f0edc06dd.elf32	13	file-open:2,mem-alloc-exec:1,net-connect:2,net-open:2,net-recv:1,net-send:1,proc-fork:2,sleep:2	budget (70930432 instructions)	0	4.29
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/26418d383bfa8595.elf64	1	file-open:1	fault (1040 instructions): write at 0x7f0000001000	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/0c961dee0ba45e87.elf32	0	-	unsupported (352 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/aa313a14c9387d8d.elf64	5124	net-connect:1025,net-open:1026,net-recv:1024,net-send:1024,sleep:1025	budget (36769792 instructions)	0	2.17
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/418239951e671967.elf32	5124	net-connect:1025,net-open:1026,net-recv:1024,net-send:1024,sleep:1025	budget (32198656 instructions)	0	1.83
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/237063b07232c911.elf32	1979	file-delete:1,file-open:1315,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-fork:1,sleep:656	budget (41148416 instructions)	0	3.24
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/eeb0b68d4dd52077.elf32	0	-	unsupported (433 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/04813c53d1a698dd.pe32	0	-	fault (1 instructions): fetch at 0xca79a9c	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/49e95f2f47eba103.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/800f03f520cb70bf.pe32	0	-	fault (1 instructions): fetch at 0xca79ab2	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/fc02692a98927272.pe64	0	-	fault (218 instructions): fetch at 0x1d21826b4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4504ad48da7c0b4f.pe32	0	-	fault (32 instructions): fetch at 0x3624	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/91774c1e1cb38450.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/23b3344bfa7fab78.pe64	0	-	fault (59 instructions): fetch at 0x3c1fd0b64	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/90343ace902ceacf.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/36970c685c351337.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.24
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a4aa0f9613695363.pe32	0	-	fault (1 instructions): fetch at 0xca79a9c	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4af3cc00227c2a94.pe64	0	-	fault (316 instructions): fetch at 0x1c41df8c7	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/f2b7145b0521b3ee.pe64	0	-	fault (599 instructions): fetch at 0x1c58d9cfd	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/9b1bf0310a570af7.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/f11bc43f99f2d751.pe64	0	-	fault (461 instructions): fetch at 0x1d8433764	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/74b3cf6d93a3afdd.pe32	0	-	fault (1 instructions): fetch at 0xca79a9c	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c02e2b1e61535024.pe32	0	-	fault (1 instructions): fetch at 0xca79ab2	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4ff5fe4e66d8f65c.pe64	0	-	fault (599 instructions): fetch at 0x1c58d9cfd	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/badb192a3c2285c2.pe64	0	-	fault (128 instructions): fetch at 0x768c0cfa8	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/f4ac4f735b9ff260.pe32	0	-	fault (1 instructions): fetch at 0xffffffffb0d642ed	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4e8133acc2156fcf.pe32	0	-	fault (1 instructions): fetch at 0xca79ab2	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/1cd822b584795da0.pe32	0	-	fault (1 instructions): fetch at 0xffffffff8f6d6f0d	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c964a9c1f74420ab.pe32	0	-	fault (1 instructions): fetch at 0xca79ab2	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/6dbc9a6f4db478eb.pe64	0	-	fault (98 instructions): write at 0x7ff85f436484	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/cf97dedb4911bdbb.pe64	0	-	fault (10 instructions): fetch at 0x3735	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a60079b552cbeee8.pe32	0	-	fault (1 instructions): fetch at 0xca79ad8	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/8f7338402cd66a98.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/d1996e61d39f9de1.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/e9dbeca946ed1f03.pe32	0	-	fault (4 instructions): fetch at 0x6c801019	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a793e4ad27f62cb4.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/e4ce0480d600aee2.pe64	0	-	fault (431 instructions): fetch at 0x1af17292d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/ab79affe31326c3a.pe32	0	-	fault (1 instructions): fetch at 0xca79a9c	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/e64b70bbc632b834.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a11463bf176a39f7.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/fc7327b50c27e9de.pe64	0	-	fault (59 instructions): fetch at 0x3c1fd0b64	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/ea5b61bc8d140124.pe64	0	-	fault (59 instructions): fetch at 0x3c1fd0b64	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/87a171e6a749340f.pe64	0	-	fault (316 instructions): fetch at 0x1c41df8c7	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/0a4c0116d4ca5cb5.pe32	0	-	fault (1 instructions): fetch at 0xca79a9c	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/baa739eba49601b2.pe64	0	-	fault (218 instructions): fetch at 0x1d21826b4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/615a472ec89ed0f3.pe32	0	-	fault (1 instructions): fetch at 0xca79ab2	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/ac93a884236cae9c.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a536b532e5ebaa06.pe32	0	-	fault (1 instructions): fetch at 0xca79a9c	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/b5521572bfd95f01.pe32	0	-	fault (1 instructions): fetch at 0xca79af7	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/33de9369b2211243.pe64	0	-	fault (2 instructions): int3 at 0x1400e8dea	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/2b2cf3626f4d79fa.pe32	0	-	fault (1 instructions): fetch at 0xffffffff8f6d6f0d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/9db2282fa66e191e.elf64	0	-	-	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/ee9bb11d3988e4aa.elf64	0	-	exit (57567 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/477dc350841d9c13.elf64	0	-	exit (112 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c6906616389d4832.elf64	0	-	exit (315 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4c4f75a723ea56dd.elf64	0	-	fault (2724 instructions): read at 0x207080	0	0.18
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/714d6294d1ba164a.elf64	0	-	fault (6994 instructions): write at 0	0	0.49
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/e2679c40ea319a2a.elf64	0	-	exit (156 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/a57cc6d406b76adc.elf64	0	-	exit (3525 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/0717f321b1a15090.elf64	0	-	exit (282 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/1c54a06c0a8a2125.elf64	0	-	fault (237 instructions): read at 0x14090	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/d8afad22c578f482.elf64	0	-	stalled (14177385 instructions)	0	1.94
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/235876447471a682.elf64	0	-	exit (112 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/2078ac126e941282.elf64	0	-	exit (125 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/24346847689f21d3.elf64	0	-	exit (160 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/b939241b7cad5759.elf64	0	-	exit (607 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/e6bfbac3ae5afbf6.elf64	1	file-open:1	stalled (22020365 instructions)	0	2.28
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/be86b7461f60588a.elf64	0	-	fault (6084 instructions): write at 0	0	0.59
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/d6f9a33af6afbb86.elf64	0	-	exit (113 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/ddd1af5a45413090.elf64	0	-	exit (313 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4f3a5d0f0f8fc8d7.elf64	1	file-open:1	exit (463 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/644560e3d40a4f2a.elf64	0	-	exit (81 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c64b249a75f73d52.elf64	0	-	exit (152 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/567987c41e449308.elf64	0	-	exit (169 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/d4c21e8e650d178c.elf64	0	-	exit (99 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/62b97db7093fbe3f.elf64	0	-	exit (173 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4dc21a2dc6e27427.elf64	0	-	exit (88 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/80364381a30f8fd9.elf64	1	file-open:1	fault (21351 instructions)	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/1c74a1fce770d6aa.elf64	1	file-open:1	exit (239 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/d38452c97d2cf596.elf64	1	file-open:1	stalled (22020357 instructions)	0	2.28
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/adb435b487a51fa2.elf64	0	-	exit (682 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/8946dba6d4fa5c12.elf64	0	-	exit (169 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/81de382b813756f5.elf64	0	-	exit (267 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/45925f563b928632.elf64	0	-	exit (394 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4f26930da6c05d05.elf64	0	-	exit (126 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/7d44c3cc5b327f26.elf64	0	-	exit (2480 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/46b881f143f91036.elf64	2	cred-modify:1,file-open:1	exit (25987 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/73ec4dded7f0aa48.elf64	1	file-open:1	exit (1082 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/4cf784bf5b8b8634.elf64	0	-	exit (162 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c108077355f702e6.elf64	0	-	exit (341 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/3e4154f694d97189.elf64	0	-	budget (16777216 instructions)	0	1.93
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/b07e71e8a9234299.elf64	0	-	exit (2789 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/6295c00443b475f7.elf64	0	-	fault (1188 instructions): write at 0x10	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/9905605e36f3336d.elf64	0	-	exit (185 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/94d45825b66e5c83.elf64	0	-	exit (110 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/ef4239335d9b10df.elf64	0	-	exit (3993 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/emuuni3/c5119b2e96c608b0.elf64	0	-	fault (139 instructions): write at 0x8	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/92a48ca230161545.elf32	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	decode (91870 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/5e18dadcd54a9587.elf32	0	-	fault (24 instructions): read at 0x5e0a6d09	0	0.00
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/1fd0a641f63ac2e5.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094226 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/e0c475d8ec719421.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (45 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/c5b539d8221431c3.pe32	1	proc-background:1	exit (573990 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/330342f3b4a36e38.pe32	2	exec-memory:1,net-open:1	decryption finished (1238121 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/3315c4e11d9688be.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (47 instructions): write at 0	0	0.00
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/d306780aabfee4e9.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094226 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/e9fe58d6d118e236.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (45 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/75bd38f94c54e4ed.pe32	4	exec-memory:3,net-open:1	decryption finished (1052524 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/1acc877244f4e6c7.elf32	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	decode (1437 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/b7ab31533b78388d.pe64	1	exec-memory:1	decode (201 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/b77a8a03a8db5923.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (46 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/607caa8b3d35e6a5.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/4324b69d4eece5df.elf64	15	file-open:8,net-connect:1,net-open:4,net-send:2	fault (139015953 instructions): write at 0x7f0000018ed0	0	7.19
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/f9b87d0e5e5d4d58.elf32	7	exec-memory:4,mem-alloc-exec:1,net-connect:1,net-open:1	unsupported (1440 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/34a998a942ead6f6.pe64	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2075261 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/5c58491eaa70951d.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (45 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/f1cf5c9a32f06da3.pe64	0	-	fault (3 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/4f5418dd1943e889.pe32	2	exec-memory:1,net-open:1	decryption finished (1052521 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/fdae82675b0caa37.elf64	1	exec-memory:1	fault (62 instructions): write at 0x36	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/3b3da3b0d644197a.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094226 instructions): read at 0x1000	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/ba7ded6fac4c3b57.pe32	2	exec-memory:1,net-open:1	decryption finished (1048849 instructions)	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/ed527c2e1544fed7.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	decode (45 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/72e315382b52f4e4.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (45 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/bd89c98c2a010a9a.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (45 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/cb395b03a623b70e.pe32	0	-	fault (23 instructions): read at 0x90e90309	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/c92750222754a0a5.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094226 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/42406ac568834441.elf32	18	exec-memory:15,mem-alloc-exec:1,net-connect:1,net-open:1	fault (3573 instructions): read at 0xc032a8c0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/95530a50e8967502.elf32	0	-	stalled (4194337 instructions)	0	0.15
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/72c9e4409de1bd54.elf32	18	exec-memory:15,mem-alloc-exec:1,net-connect:1,net-open:1	fault (3959 instructions): read at 0xc032a8c0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/1daefcdda9dcf731.elf32	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	fault (1171 instructions): write at 0	0	0.00
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/6df8df691b8f596e.pe64	2	exec-memory:1,net-open:1	decryption finished (1048841 instructions)	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/18e30dc765e5e616.elf64	18	exec-memory:15,mem-alloc-exec:1,net-connect:1,net-open:1	fault (1585 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/7bf06a2e9fdc3627.elf32	0	-	unsupported (107 instructions)	0	0.00
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/2520d14f8cf910a0.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094226 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/a8f090550cf07e57.pe32	2	exec-memory:1,net-open:1	decryption finished (1049291 instructions)	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/274faf9f90570a7c.elf32	0	-	fault (47 instructions): read at 0xfffff0ca	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/565db4b797b4c78c.elf32	0	-	fault (28692 instructions): read at 0x1000	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/2df565de8558feb0.pe32	5	proc-control:2,proc-mem-access:2,proc-start:1	exit (1017 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/b58e04d78c02f0c6.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094222 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/b8089286442e2d02.pe64	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2075261 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/b3439d7f4265ea05.pe32	2	exec-memory:2	handoff (4107 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/917013165d5ed845.pe32	2	exec-memory:2	handoff (367 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/5b30ac873ede0393.pe32	0	-	unsupported (106 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/816a5bb10dfcffe1.pe32	0	-	fault (97 instructions): read at 0xafb6b1ce	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/4a45466a347b1f8c.elf64	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	fault (123 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/bb53db7e903042bb.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094227 instructions): read at 0x1000	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/dcf19087086b7dc3.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (47 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/9fda2e0ff71246f4.elf32	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	fault (179 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/ff8547c080588d5a.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (45 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/0f223d2901dcc421.pe32	6	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1,net-recv:2	fault (2094222 instructions): read at 0x1000	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/8733cf272a7aa0d4.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (45 instructions): fetch at 0x166f7e7d4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/msfenc/6e067c36d1b92a7d.pe32	0	-	budget (33554432 instructions)	0	1.18
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9564ed0764489c41.pe32	0	-	fault (127 instructions): fetch at 0x7342	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ebdadc3a86283191.pe32	0	-	fault (9110 instructions): fetch at 0x80000073	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1eb2aaffb8941788.elf64	11	file-open:1,net-addr:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-background:1,proc-fork:2,proc-start:1	stalled (14423968 instructions)	0	1.43
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6138054a7de11c23.elf32	4	net-addr:1,net-bind:1,net-open:1,net-recv:1	budget (16777216 instructions)	0	1.36
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1912f9a3fdddfdcc.elf64	0	-	exit (92 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/01b09b554c30675c.elf64	3	file-open:1,thread-create:2	stalled (179003 instructions)	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ae988f189b0b3349.pe64	1	file-delete:1	fault (3 instructions): fetch at 0xdeadf00d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dd16c39a23a9465b.pe32	1	exec-memory:1	handoff (17 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bc62adb9d444542a.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7377b3cab69a04e8.elf32	0	-	fault (0 instructions): exec at 0x80499c1	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1ccd0c623ed671ee.elf64	0	-	fault (11 instructions): fetch at 0x40110600	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bdf59a0b7809938b.elf64	0	-	decode (10 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c7b6db983b23a34b.elf64	0	-	decode (10 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cf1795c6c1ae2389.elf64	0	-	exit (89 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d03a97f669f94565.elf64	1	proc-start:1	exit (89 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/828f8a6e897897a3.elf32	0	-	fault (11 instructions): fetch at 0x85660804	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/30c811b8e53d943c.elf64	8	file-delete:1,file-open:1,net-addr:2,net-connect:1,net-open:1,proc-fork:2	fault (1814783 instructions)	0	0.37
+/mnt/games/normtest/audit_emucrash/work/samples/ml/daff131782302d34.elf64	8	file-delete:1,file-open:1,net-addr:2,net-connect:1,net-open:1,proc-fork:2	fault (1963804 instructions)	0	0.43
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e53ffb9a918f7fac.elf64	10	cred-modify:2,file-open:1,net-addr:2,net-connect:1,net-open:1,proc-fork:3	fault (4260012 instructions)	0	0.87
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ab858af7c622ebaa.elf64	8	file-open:1,net-addr:2,net-connect:1,net-open:1,proc-background:1,proc-fork:2	fault (1635491 instructions)	0	0.29
+/mnt/games/normtest/audit_emucrash/work/samples/ml/90021f2c943e0018.elf64	3	proc-background:1,proc-fork:2	fault (106633 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e74873b232b55268.elf64	8	file-delete:1,file-open:1,net-addr:2,net-connect:1,net-open:1,proc-fork:2	fault (1797094 instructions)	0	0.41
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bd224983ec1bde1e.elf64	17	net-addr:8,net-bind:1,net-connect:2,net-listen:1,net-open:3,net-raw:1,proc-fork:1	stalled (4414776 instructions)	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/ml/82fa7eca2b9727ee.elf32	3	file-open:1,net-connect:1,net-open:1	exit (321 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5da19b72699e3a43.elf64	6	net-bind:2,net-listen:2,net-open:2	budget (32550912 instructions)	0	1.68
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dd4b05187e2ca66b.elf64	3	file-open:1,net-connect:1,net-open:1	exit (2311 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/495dd2b389ec10ce.elf64	5	cred-modify:2,proc-fork:3	fault (106645 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6ad206327965aa0e.elf64	0	-	exit (84 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ad20861472cd20db.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ab83440fd6385ec6.elf64	0	-	exit (87 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4d507a29760796ae.elf64	126908	file-open:1,net-addr:63452,net-connect:1,net-open:31726,proc-background:1,proc-fork:2,sleep:31725	fault (8427479 instructions)	0	37.55
+/mnt/games/normtest/audit_emucrash/work/samples/ml/de0cb9b186964f28.elf64	3	proc-background:1,proc-fork:2	fault (5794 instructions): write at 0x7ffffffff000	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/66447a39c9da137e.elf64	9	file-open:1,net-addr:3,net-connect:1,net-open:1,proc-background:1,proc-fork:2	fault (2628618 instructions)	0	0.53
+/mnt/games/normtest/audit_emucrash/work/samples/ml/98baa336d5d44777.elf64	5	cred-modify:2,proc-fork:3	fault (106647 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ce375b72ad6ce5f4.elf64	1	file-open:1	stalled (14437325 instructions)	0	1.44
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8d5d7b37fbd49a72.elf64	1	file-open:1	stalled (14437316 instructions)	0	1.46
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8b304021f8bb3f09.elf64	8	file-open:1,net-addr:2,net-connect:1,net-open:1,proc-background:1,proc-fork:2	fault (1257643 instructions)	0	0.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3bfb49bcc9c3734e.elf64	24	proc-start:23,sleep:1	exit (241 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d22d3d2b095862f0.elf64	8	file-open:1,net-addr:2,net-connect:1,net-open:1,proc-background:1,proc-fork:2	fault (1631019 instructions)	0	0.27
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b14f24b3bc8faae2.elf64	0	-	exit (74 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5c48f921ba94af95.elf64	8	file-open:1,net-addr:2,net-connect:1,net-open:1,proc-background:1,proc-fork:2	fault (1766868 instructions)	0	0.33
+/mnt/games/normtest/audit_emucrash/work/samples/ml/63c4a944918d451d.elf64	0	-	exit (80 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/29bfcb073183a17f.elf64	5	cred-modify:2,proc-fork:3	fault (106645 instructions)	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a0a1ec908d168500.elf64	0	-	exit (83 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b5e439691a230bd3.elf64	0	-	exit (88 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4a9845299120e432.elf64	0	-	exit (67 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e3c1aca6d5c838b.elf64	0	-	exit (133 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7b7e1fba54ef5e09.elf64	0	-	exit (133 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5d3a5dd00255e921.elf32	0	-	fault (0 instructions): fetch at 0x34080020	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/97138b8deadd603a.elf32	0	-	fault (14 instructions): fetch at 0xca000	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d82028f250d9e2ec.elf64	0	-	exit (88 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/80cd89c90de255b6.elf64	0	-	exit (67 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/058ab7ae08723395.elf64	0	-	exit (133 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d478d42e26d63b11.elf64	2054	net-accept:1024,net-addr:2,net-bind:1,net-listen:1,net-open:1,proc-fork:1025	exit (40047 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c82982b8ff1b9c40.elf32	0	-	fault (24 instructions): fetch at 0x8dec0000	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1d883cd13505e6ea.elf32	0	-	fault (8 instructions): write at 0x8049340	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1af05832ce87c86b.elf32	0	-	fault (4 instructions): write at 0x8048620	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1179bfd7f7a85c80.elf32	0	-	fault (4 instructions): write at 0x8048780	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fa5f702533eaf24d.elf32	0	-	fault (4 instructions): write at 0x804867f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/969516c95085cfee.elf32	0	-	fault (4 instructions): write at 0x8048900	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9a2f9d6591db067e.elf32	0	-	fault (3 instructions): read at 0xe9000000	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1783aea0719a9d9d.elf32	0	-	fault (3 instructions): write at 0x8048c4f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/744f3cb29f3cefa9.elf32	0	-	fault (4 instructions): write at 0x8048f20	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2b46919d63c71f69.elf32	0	-	fault (8 instructions): write at 0x8048120	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/266477035fed8570.elf32	0	-	fault (7 instructions): fetch at 0x88ae0804	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bf33263118b1493c.elf32	0	-	fault (3 instructions): fetch at 0xfffffffff1048a92	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9f4445e4aebfeb73.elf32	0	-	fault (8 instructions): write at 0x80480c0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7eafa67e46da4d5d.elf32	0	-	fault (13 instructions): fetch at 0xfffffffffffffffc	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2b987828d67046d2.elf32	0	-	fault (11 instructions): fetch at 0xde08048d	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/24d44f0405371bae.elf32	1	io-port:1	fault (2 instructions): priv at 0x8048b12	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dc4967424fa5cc59.elf32	1	io-port:1	fault (1 instructions): priv at 0x8049a50	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/76dee839a511d342.elf32	1	io-port:1	fault (1 instructions): priv at 0x8049af0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/75546d35da17ddd8.elf32	1	io-port:1	fault (1 instructions): priv at 0x8049240	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/02b75b84284f4503.elf32	0	-	fault (786322 instructions): write at 0xffefeffc	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f1fce81704c34016.elf32	1	io-port:1	fault (2 instructions): priv at 0x8049152	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/142826b4bd319323.elf32	1	io-port:1	fault (2 instructions): priv at 0x8048d32	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bf3b8a40af6ffb91.elf32	0	-	fault (10 instructions): fetch at 0x92780000	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fd537d4d58c58eea.elf32	1	io-port:1	fault (2 instructions): priv at 0x80493f2	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6095f25e3067830f.elf32	1	io-port:1	fault (1 instructions): priv at 0x8049850	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3ee35c3d8cd81f4d.elf64	0	-	exit (177 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d8da6dd0d68d4fc.elf64	0	-	exit (124 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/08288697732ffda9.elf64	0	-	exit (282247 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4eb7b7ef95cac897.elf64	0	-	exit (178 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/51d4505b81e3f69d.elf64	0	-	exit (124 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f8fb65026ad0c7cc.elf64	0	-	exit (87 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0ccc443562e417f0.elf64	0	-	exit (78 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c7ba799fe1281068.elf64	0	-	exit (74 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eab74decf14eaea1.elf32	0	-	fault (7 instructions): read at 0x4eec91e4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a4b1a86647398e61.elf32	2	exec-memory:1,net-addr:1	fault (749 instructions): exec at 0xffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/060b01f15c7fab6c.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/06ed8158a168fa96.elf64	0	-	fault (13 instructions): write at 0xc38370	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/07d57c97f6af84f3.elf64	1	file-open:1	exit (281 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0824494fb7b70a21.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0a4b417193f63a3c.elf64	0	-	exit (657 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0b9d850ad22de9ed.elf64	0	-	fault (55 instructions): exec at 0x7e0000002600	0	0.59
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0bc9818011ff606e.elf64	1	exec-memory:1	fault (10 instructions): exec at 0x7fffffffefe0	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/123e6d1138bfd58d.elf64	1	proc-start:1	exit (648 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1328f1c2c9fe178f.elf64	1	proc-start:1	handoff (274852 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/136e41fccb8c901a.elf64	9	net-accept:1,net-bind:1,net-listen:1,net-open:1,net-recv:1,proc-background:1,proc-fork:3	exit (10486 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/139b09543494ead8.elf64	0	-	stalled (15728792 instructions)	0	2.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/14a33415e95d104c.elf64	9	net-connect:1,net-getaddr:1,net-open:1,net-recv:1,proc-background:1,proc-fork:3,sleep:1	exit (9475 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/18395b1482e6b930.elf64	0	-	fault (52 instructions): exec at 0x555555556020	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1a796f26d5d9cc76.elf64	0	-	-	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1f85b0c47432ab5a.elf64	0	-	-	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/201083e4e4e6fc5c.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2023eafb964cc555.elf64	0	-	unsupported (52 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/20e4c4893ed1faa9.elf64	0	-	fault (19729 instructions): read at 0x676e616c2d	0	0.39
+/mnt/games/normtest/audit_emucrash/work/samples/ml/213df4dddc38a71c.elf64	3	file-open:3	exit (66772110 instructions): read at 0x7f0000311004	0	3.18
+/mnt/games/normtest/audit_emucrash/work/samples/ml/24ee0e3d65b05931.elf64	0	-	fault (90 instructions): write at 0xbac730	0	0.42
+/mnt/games/normtest/audit_emucrash/work/samples/ml/251816206c8dd1ee.elf64	0	-	fault (348 instructions): read at 0x555555af4bf0	0	0.20
+/mnt/games/normtest/audit_emucrash/work/samples/ml/259f512a8e58b6c7.elf64	3	file-open:1,proc-fork:1,proc-start:1	handoff (30484 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2bc860efee229662.elf64	12	fd-redirect:2,file-open:4,pipe-create:2,proc-fork:1,proc-start:1,thread-create:2	handoff (1541 instructions)	0	0.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2c98b196a51f737f.elf64	1	file-open:1	fault (1682 instructions): read at 0xb0e508	0	0.55
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d6b53b1feb2ff94.elf64	0	-	fault (851 instructions): write at 0xffffffffffffffc8	0	0.14
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2da44d9d92507844.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2f331c4e9e33c2af.elf64	0	-	-	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/30e4b9d23bf965f5.elf64	0	-	fault (63 instructions): call0 at 0	0	0.35
+/mnt/games/normtest/audit_emucrash/work/samples/ml/329255e33f43e6e9.elf64	0	-	fault (1636 instructions): read at 0x6fdd28	0	0.34
+/mnt/games/normtest/audit_emucrash/work/samples/ml/33b7c82fc836f11e.elf64	0	-	exit (93 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/345a86f839372db0.elf64	1	exec-memory:1	fault (30 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/38f52e34fe24e135.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3993bc5c3cdfe470.elf64	0	-	exit (200 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3b4e756212ea2ed0.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3b74d5ddd75f6713.elf64	0	-	-	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3cdfdcea9f822713.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.00
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3dc67f187f2a9f40.elf64	17	file-open:7,mem-alloc-exec:2,net-connect:2,net-open:4,net-send:2	exit (17789849 instructions)	0	1.19
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3dcad97c6bc82315.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (41680896 instructions)	0	2.92
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3de32f315fd01b7b.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3e045bf2ebf9267e.elf64	8	fd-redirect:3,net-addr:2,net-connect:1,net-open:1,proc-start:1	handoff (131 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3faf70ae8564ca4f.elf64	5	file-delete:1,file-open:2,net-open:1,proc-fork:1	exit (11833 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3ffc2327a5dd1797.elf64	1	file-open:1	fault (1681 instructions): read at 0xa29668	0	0.52
+/mnt/games/normtest/audit_emucrash/work/samples/ml/409249968d7c50cb.elf64	0	-	fault (27 instructions): fetch at 0x6980	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/40c849f427686fa1.elf64	0	-	exit (244 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4289ba60e1852a9d.elf64	17	file-open:7,mem-alloc-exec:2,net-connect:2,net-open:4,net-send:2	exit (16651436 instructions)	0	1.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/43a7228b8667df13.elf64	0	-	-	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/450a7e35f13b57e1.elf64	0	-	fault (68 instructions): exec at 0x7e0000003300	0	0.15
+/mnt/games/normtest/audit_emucrash/work/samples/ml/458e3e66eff090bc.elf64	0	-	fault (64 instructions): exec at 0x7e0000002100	0	0.15
+/mnt/games/normtest/audit_emucrash/work/samples/ml/47a4ca5b1b6a2c0c.elf64	0	-	exit (5118 instructions)	0	0.32
+/mnt/games/normtest/audit_emucrash/work/samples/ml/482ca6cef1615277.elf64	0	-	fault (70 instructions): exec at 0x7e0000002100	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4a192a222de58048.elf64	0	-	-	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4c839f32e78fa11a.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42840 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4cfff3ea8fbaa293.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4e231528c4f505d5.elf64	0	-	fault (55 instructions): exec at 0x7e0000002600	0	0.96
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4ed0cda06cf81d7d.elf64	3	file-open:1,proc-fork:1,proc-start:1	handoff (30400 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4fc458c46bc0b15f.elf64	0	-	unsupported (52 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4fe20aa83452bf3b.elf64	3	file-open:1,proc-fork:1,proc-start:1	handoff (30484 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5083be49c4a8cb03.elf64	4	file-open:3,proc-fork:1	stalled (4406368 instructions)	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/ml/514cf58af53eca0f.elf64	0	-	exit (107 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/53046ec20ff41109.elf64	0	-	-	0	0.19
+/mnt/games/normtest/audit_emucrash/work/samples/ml/546a65849cd54b2a.elf64	19	file-open:8,mem-alloc-exec:2,net-connect:2,net-open:4,net-send:2,proc-fork:1	exit (8064181 instructions)	0	0.57
+/mnt/games/normtest/audit_emucrash/work/samples/ml/564a666d0a7efc39.elf64	1	file-open:1	fault (1681 instructions): read at 0xa29b48	0	0.54
+/mnt/games/normtest/audit_emucrash/work/samples/ml/56dbe1d8413afac0.elf64	0	-	fault (30 instructions): write at 0x644600	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/56e0174d76d82a1c.elf64	0	-	fault (875 instructions): write at 0xffffffffffffffa8	0	0.19
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5a628dc26dae0309.elf64	66	file-open:66	exit (20542 instructions)	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5b10a3926b4d7f83.elf64	3	file-open:3	exit (66772110 instructions): read at 0x7f0000311004	0	3.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5b4b46651ed821c1.elf64	1	exec-memory:1	fault (73 instructions): exec at 0x7fffffffef30	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5d26d6a0c4016fde.elf64	0	-	fault (350 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5f80945354ea8e28.elf64	1	thread-create:1	stalled (69857355 instructions)	0	4.71
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5fc47a22fb5f129d.elf64	0	-	-	0	0.18
+/mnt/games/normtest/audit_emucrash/work/samples/ml/63f3245f84f7f293.elf64	0	-	unsupported (8025 instructions)	0	0.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/64815d7c84c249e5.elf64	0	-	fault (8 instructions): fetch at 0x4798d6	0	0.83
+/mnt/games/normtest/audit_emucrash/work/samples/ml/64ef1e8134f02ab5.elf64	33	file-open:33	fault (2528924 instructions)	0	0.80
+/mnt/games/normtest/audit_emucrash/work/samples/ml/65c212d0eaefe881.elf64	0	-	fault (27 instructions): fetch at 0x6980	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6734f3e911fadf34.elf64	0	-	fault (1837 instructions): read at 0x9f62a8	0	0.50
+/mnt/games/normtest/audit_emucrash/work/samples/ml/683e1eb35561da89.elf64	0	-	fault (55 instructions): exec at 0x7e0000002600	0	0.51
+/mnt/games/normtest/audit_emucrash/work/samples/ml/693a833e469953ed.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6fc03c92dee363dd.elf64	0	-	fault (650 instructions): write at 0xffffffffffffffb0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/72b86cf168181480.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/741af7d54a95dd3b.elf64	3	file-open:1,thread-create:2	stalled (284836 instructions)	0	0.24
+/mnt/games/normtest/audit_emucrash/work/samples/ml/751f42e1303ba2e3.elf64	0	-	exit (107 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/75b32453bf6f3be4.elf64	9378	file-delete:1,file-open:1,proc-fork:5000,sleep:4376	budget (34058240 instructions)	0	1.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/75ea0d099494b039.elf64	12	fd-redirect:2,file-open:4,pipe-create:2,proc-fork:1,proc-start:1,thread-create:2	handoff (1542 instructions)	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/ml/77456c099facd775.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/77b881109c2141ae.elf64	1	proc-start:1	handoff (315828 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/793599165003c5f0.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7955542df199c6ce.elf64	0	-	fault (1541 instructions): read at 0xd010c8	0	0.65
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7a23a0096448c678.elf64	3	file-open:1,proc-fork:1,proc-start:1	handoff (30470 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7aed64c052435246.elf64	0	-	exit (82 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7c5c84eb86a72395.elf64	270	file-open:179,file-perm-set:89,proc-fork:1,proc-start:1	handoff (73459 instructions)	0	0.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7d1433d9dcf6dabf.elf64	8	fd-redirect:3,net-addr:2,net-connect:1,net-open:1,proc-start:1	handoff (125 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/81057aeb38ee7e7a.elf64	0	-	unsupported (52 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8156e80f934b3e6d.elf64	9	file-open:4,net-connect:1,net-open:1,net-send:3	exit (3737794 instructions)	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/83c771f927a0a5fa.elf64	4	file-open:2,pipe-create:2	exit (401713 instructions)	0	0.15
+/mnt/games/normtest/audit_emucrash/work/samples/ml/876b30a58a084752.elf64	0	-	fault (8 instructions): fetch at 0x479766	0	0.82
+/mnt/games/normtest/audit_emucrash/work/samples/ml/881df712cf015b4b.elf64	0	-	fault (51 instructions): exec at 0x7e0000003300	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/897dc8bcec881194.elf64	0	-	-	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/89a03693d401becc.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8d5fa5a775f4fb0f.elf64	8	file-open:1,net-connect:2,net-hdrincl:1,net-open:2,net-raw:1,proc-fork:1	stalled (6095241 instructions)	0	0.55
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8f6d00126d11243b.elf64	0	-	unsupported (52 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/914c68e21bee0ad3.elf64	0	-	fault (194140 instructions): read at 0xc9efee1bd8	0	0.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9937981d8395aea2.elf64	0	-	exit (599 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9a7e8ed9621c0896.elf64	0	-	fault (1764 instructions): read at 0x97b2a8	0	0.49
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9a7f32e59380deae.elf64	0	-	fault (348 instructions): read at 0x555555b82c10	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9cb463404a95bc04.elf64	1	file-open:1	fault (1681 instructions): read at 0xa2b708	0	0.52
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e87a2b19a6d1034.elf64	276	file-open:183,file-perm-set:91,proc-fork:1,proc-start:1	handoff (75275 instructions)	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e88d9dea52edb94.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (41680896 instructions)	0	2.96
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e8e79637b5d21c7.elf64	1	file-open:1	fault (1828 instructions): read at 0xa84be8	0	0.53
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9f059b341ac4e2e0.elf64	0	-	fault (90 instructions): write at 0xa21ca0	0	0.39
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9f20d2cf09860945.elf64	0	-	fault (540792 instructions): write at 0	0	0.37
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9f3d629825437af5.elf64	0	-	-	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a07bd8aedde27e77.elf64	0	-	fault (57 instructions): fetch at 0x2a0d	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a09d27c0e5ef9584.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a3a6f6af9047ef52.elf64	0	-	fault (90 instructions): write at 0x97b6d0	0	0.35
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a3b9569c4cf7fbe5.elf64	0	-	fault (27 instructions): fetch at 0x6980	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a544cd35f17b851d.elf64	2058	file-open:687,net-connect:4,net-open:1026,net-send:340,proc-fork:1	stalled (57958658 instructions)	0	4.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a6690c5a5d4e2046.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a7a197e9ed4ec989.elf64	1	proc-start:1	handoff (25164 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a8fd2b696d0d819b.elf64	0	-	fault (2267 instructions): read at 0x88fa68	0	0.47
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a944d024ac1f98d6.elf64	1	exec-memory:1	fault (10 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/aaf6ad951a8f36bd.elf64	1	file-open:1	fault (1681 instructions): read at 0xa2eba8	0	0.52
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ac5a59554e033f3e.elf64	3	file-open:1,thread-create:2	stalled (310531 instructions)	0	0.37
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ae01f922c0918a8a.elf64	174	file-open:115,file-perm-set:57,proc-fork:1,proc-start:1	handoff (56018 instructions)	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/ml/af1e65875af6ea1c.elf64	0	-	fault (13 instructions): write at 0x841cb0	0	0.19
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b2617562e8abe0ed.elf64	8	file-open:5,mem-alloc-exec:2,proc-fork:1	fault (29814113 instructions): write at 0	0	1.27
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b7a8ec1df16d9466.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b82d4d3d7f3a31bf.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bb04b1c4160c9e61.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bc5c2358e58876be.elf64	3135	file-delete:1,net-bind:1,net-connect:1010,net-listen:1,net-open:1011,net-send:1008,proc-background:1,proc-fork:1,proc-open:1,sleep:100	exit (296962 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bead7cac184a0cf6.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c03f8127377a5af6.elf64	0	-	fault (13 instructions): write at 0xa06c10	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c0fbe7b49cd7cffd.elf64	0	-	fault (27 instructions): fetch at 0x6980	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c187548577d9c3af.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c259c07eddcf5639.elf64	1	proc-start:1	exit (6567 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c34523bce4a4730a.elf64	3	mem-alloc-exec:2,proc-fork:1	fault (670303 instructions): write at 0x8c	0	0.45
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c36050a2036ff0a1.elf64	41	file-open:26,mem-alloc-exec:2,net-connect:2,net-open:5,net-raw:1,net-recv:1,net-send:3,proc-fork:1	fault (19941017 instructions): write at 0x7f000064cae8	0	1.33
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c5fae0ade42b6b22.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c6976bd8f08689d3.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (54918144 instructions)	0	3.37
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c9627a703f7ad41a.elf64	0	-	fault (348 instructions): read at 0x555555af4bf0	0	0.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c968b1bd582ec034.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ca83a2b60cbf877f.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/caa114893cf5cb21.elf64	0	-	fault (90 instructions): write at 0xe673e0	0	0.46
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cab7ea8ed3608cd7.elf64	0	-	fault (3105 instructions): read at 0x800002039c10	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cb8799e04b6a2f70.elf64	1	file-open:1	fault (1682 instructions): read at 0xa27308	0	0.51
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cc01c0c0ddb7af2c.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cce483b56b8e8a97.elf64	0	-	fault (869 instructions): write at 0x7f0000203010	0	0.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cf369684886ba629.elf64	5	file-delete:1,file-open:1,proc-fork:2,sleep:1	fault (6582 instructions): write at 0x7f0000022f20	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d0a3421d977bcce8.elf64	9	net-accept:1,net-bind:1,net-listen:1,net-open:1,net-recv:1,proc-background:1,proc-fork:3	exit (10486 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d1011fc06a9e553a.elf64	0	-	fault (13 instructions): write at 0xa06c10	0	0.24
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d16e852f979d3c7f.elf64	0	-	exit (107 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d1a95861c6b9836c.elf64	0	-	fault (21451 instructions): fetch at 0x3053b0	0	0.41
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d2fff992e40ce18f.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	exit (8245551 instructions)	0	0.52
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d4d6ab9e4aba93c1.elf64	0	-	exit (103 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d7444cf0e30f3fc3.elf64	12	fd-redirect:3,net-connect:1,net-getaddr:1,net-open:1,net-recv:1,pipe-create:4,proc-fork:1	fault (58459 instructions): read at 0x5ada0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d7bf34c345650c77.elf64	5	file-delete:1,file-open:1,proc-fork:2,sleep:1	fault (6582 instructions): write at 0x7f0000022f20	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d83e87416ac56580.elf64	0	-	-	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d9187584df10e4c3.elf64	0	-	fault (194140 instructions): read at 0xc9efee1bd8	0	0.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/da7ab0dd1e43573e.elf64	0	-	fault (14 instructions): read at 0x9f4cc	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dac55f4d3f744238.elf64	0	-	exit (398309 instructions)	0	0.31
+/mnt/games/normtest/audit_emucrash/work/samples/ml/df8262a8a7208da2.elf64	0	-	fault (1930 instructions): read at 0xf17c60	0	0.27
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e4f7493d850ccf8d.elf64	0	-	-	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e57fedf64ad5b009.elf64	0	-	fault (838 instructions): read at 0xffffffffffffffe8	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e6cd28b713bb3da3.elf64	0	-	fault (51 instructions): exec at 0x7e0000003300	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e757f1e5b3df7143.elf64	0	-	unsupported (52 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e8eb4f2a73181711.elf64	174	file-open:115,file-perm-set:57,proc-fork:1,proc-start:1	handoff (56005 instructions)	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ea5861a1f6fe1269.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eb42df7bb9526ac5.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (41680896 instructions)	0	2.90
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eb9b270fffa547c2.elf64	35577	file-delete:1,file-open:2,proc-fork:17787,proc-open:1,sleep:17786	budget (21823488 instructions)	0	1.66
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ebf904aec68b173a.elf64	1	exec-memory:1	fault (10 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ecec4df631dcebc5.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ed5557ed8c1450c3.elf64	17	file-open:7,mem-alloc-exec:2,net-connect:2,net-open:4,net-send:2	exit (17742574 instructions)	0	1.18
+/mnt/games/normtest/audit_emucrash/work/samples/ml/edfb430cb78653f1.elf64	5	fd-redirect:1,pipe-create:1,proc-fork:1,proc-open:1,proc-start:1	handoff (193 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ee22d8b31eecf2c7.elf64	1	cred-modify:1	exit (1995 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eeaa32743f69b168.elf64	0	-	fault (13 instructions): write at 0x841cb0	0	0.20
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ef715ec96b2ac89a.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/efa875506296d771.elf64	1	file-delete:1	fault (2931 instructions): write at 0x7ffffffff000	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/efacd163027d6db6.elf64	1	file-delete:1	fault (2980 instructions): write at 0x7ffffffff000	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f059d59ed143369d.elf64	0	-	fault (13 instructions): write at 0xa06c10	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f29850b1bb0e3b74.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f3e5ba2d9fc175d5.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f414ae8a6c2e908d.elf64	3	proc-background:1,proc-fork:1,thread-create:1	stalled (140535574 instructions)	0	8.15
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f6b7a01dab3a0d3b.elf64	1	file-open:1	fault (1828 instructions): read at 0xa36e48	0	0.51
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f72a6f38886d4447.elf64	2	net-connect:1,net-open:1	exit (115 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fb6b327104eb37d4.elf64	1	file-open:1	fault (1682 instructions): read at 0x7ef308	0	0.39
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fca76899eda4dae6.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fd10b45ac68f4bdc.elf64	3	file-open:1,proc-fork:1,proc-start:1	handoff (30484 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fefbc7e56c08e36d.elf64	0	-	exit (261 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/afb6ec634639a686.elf64	1	thread-create:1	stalled (69857492 instructions)	0	4.72
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9ed75805eb8caf40.elf32	8	file-open:1,mem-alloc-exec:1,net-bind:1,net-connect:1,net-listen:1,net-open:2,proc-fork:1	fault (10695 instructions): read at 0x2013e4b4	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1de46b6a031fc8eb.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4b27c0f9862d4cca.elf64	0	-	fault (55 instructions): exec at 0x7e0000002600	0	0.51
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d301fcad41523922.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fd4ec4da19191b4d.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a5d247d171c6e979.elf64	0	-	fault (1 instructions): fetch at 0xcb1ae8a	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c8fe6fc10a061abb.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b1c321b5e495473a.pe64	0	-	fault (50 instructions): fetch at 0x61fa	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f632800dc961c463.pe64	0	-	unsupported (49 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d3b310dcc6414a0.pe64	0	-	fault (50 instructions): fetch at 0xb29a	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bde64674a41c0f0c.pe32	0	-	exit (4399 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8e6eba55647c78b4.pe64	0	-	fault (186 instructions): fetch at 0x85d4e	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7989032a5a2baece.elf32	0	-	fault (45 instructions): call0 at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f359c3c4617c876d.elf64	1	exec-memory:1	fault (3 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/015e95f13223a9b6.elf64	1	exec-memory:1	fault (8 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/87e8da015e2fc093.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4c38654e08bd8d4c.elf64	0	-	fault (13 instructions): write at 0x91ffb0	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6de1e587ac4aa492.elf64	1	file-open:1	exit (821024 instructions)	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/35308b8b770d2d4f.elf64	2	file-open:2	exit (13943 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c8aeb927cd1b897a.elf64	4	net-connect:2,net-open:2	fault (709 instructions): write at 0xffffffffffffffd0	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/df3b41b28d5e7679.elf64	0	-	fault (743 instructions): write at 0xffffffffffffffc8	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f01a3c987b422cb8.elf64	0	-	fault (683 instructions): write at 0xffffffffffffffc8	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0a79399c441fca30.elf64	72628	proc-fork:72628	budget (78692352 instructions)	0	5.67
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0a569366eeec5238.elf64	0	-	-	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0ad6c635d583de49.elf64	0	-	unsupported (13 instructions)	0	0.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/00ae07c9fe63b080.elf64	1	file-open:1	fault (7932 instructions): fetch at 0x284b50	0	0.36
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0afd9f52ddada582.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	stalled (101266028 instructions)	0	7.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0b1c49ec2d53c4af.elf64	0	-	fault (2011 instructions): write at 0	0	0.18
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0b22cdc1b1b1f944.elf64	0	-	exit (100 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0d9a34fd35ea6aa0.elf64	0	-	fault (58 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0d7960a39b92dad8.elf64	1	file-open:1	fault (7872 instructions): fetch at 0x1a3d30	0	0.20
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0dcfa54a7e8a4e63.elf64	0	-	fault (1133 instructions): write at 0x7f0000001010	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0f7838d0c16c24cb.elf64	0	-	fault (56 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1ad63158b9e0f214.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42812 instructions)	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1b1a56aec5b02355.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (82390867 instructions)	0	4.24
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1ce94d788d01ae70.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1e48915f40bfdd75.elf64	27	file-open:20,mem-alloc-exec:2,proc-fork:5	fault (48779073 instructions): write at 0x7f0000097ab0	0	2.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1eb236fc4728d804.elf64	0	-	stalled (150594236 instructions)	0	9.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1f1bf32f553b9259.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (73291235 instructions)	0	3.77
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d8e89b1febe64a6.elf64	0	-	fault (63 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d39779ad930fe8c.elf64	1	file-open:1	fault (7130 instructions): fetch at 0x284a40	0	0.37
+/mnt/games/normtest/audit_emucrash/work/samples/ml/03bb1cfd9e458447.elf64	3	file-open:1,proc-fork:1,proc-start:1	handoff (31215 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3fac250cf6bdb0bf.elf64	0	-	exit (35911 instructions)	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3ff6b4287e49a017.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (63757631 instructions)	0	3.32
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4a77c23cb0f77b8b.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/04b5e29283c60fcc.elf64	39	file-open:28,mem-alloc-exec:2,net-connect:2,net-open:4,net-send:2,proc-fork:1	fault (19200109 instructions): write at 0x7f00000b5ae8	0	1.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4b060ab45f7acc1b.elf64	0	-	handoff (127 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4c33e1ec01b8ad98.elf64	0	-	fault (38 instructions): read at 0x4851361f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4d2289d8feff37ed.elf64	0	-	fault (38540 instructions): write at 0x7f0000041ac8	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4d10236d246bceeb.elf64	0	-	fault (53 instructions): exec at 0x555555558260	0	0.00
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4eae9a20919d84e1.elf64	15	file-open:8,net-connect:1,net-open:4,net-send:2	fault (57374585 instructions): write at 0x7f0000019ed0	0	3.86
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4ed5c7939fdaa8ca.elf64	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	fault (122 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4ed03737803160dc.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (82789579 instructions)	0	4.32
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5baf025c571ba362.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (79067719 instructions)	0	4.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5c5b90cd6e56fdaa.elf64	15	file-open:8,net-connect:1,net-open:4,net-send:2	fault (57399480 instructions): write at 0x7f000001eed0	0	3.94
+/mnt/games/normtest/audit_emucrash/work/samples/ml/05ca0e0228930e9e.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42812 instructions)	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5e84a3573806c279.elf64	0	-	fault (56073 instructions): write at 0	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5eb69f3b46a0df45.elf64	6	exec-memory:3,mem-alloc-exec:1,net-connect:1,net-open:1	fault (184 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6ad596bb1a7d5819.elf64	0	-	fault (4 instructions): write at 0x40244f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6ae6f5e35f0ca059.elf64	0	-	fault (29 instructions): write at 0x89ecc0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7a60c84fb34b2b3c.elf64	0	-	fault (1247 instructions): write at 0xffffffffffffffb0	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8b44e74ab90b4115.elf64	1	file-open:1	fault (7807 instructions): fetch at 0x1a57f0	0	0.20
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8e33bf25e0c68ebd.elf64	0	-	fault (69 instructions): fetch at 0x2004	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9a95d04d5c4bda20.elf64	0	-	fault (348 instructions): read at 0x555555b82c10	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9ae6e75c6c9b98b9.elf64	8	file-open:2,net-connect:1,net-open:1,net-send:1,proc-fork:2,sleep:1	budget (40258560 instructions)	0	2.76
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e7902cfe3090cd8.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (71185591 instructions)	0	3.72
+/mnt/games/normtest/audit_emucrash/work/samples/ml/16e09592a9e85cd6.elf64	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	fault (123 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/19f76bf2be3ea117.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/24f3ac76dcd4b083.elf64	15	file-open:8,net-connect:1,net-open:4,net-send:2	fault (57374428 instructions): write at 0x7f0000019ed0	0	3.86
+/mnt/games/normtest/audit_emucrash/work/samples/ml/25ba8e1e4ae88297.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/26d1a32a2bfb4bea.elf64	3	proc-background:1,proc-fork:1,thread-create:1	stalled (140535574 instructions)	0	8.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/39c33c261899f2cb.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (82186838 instructions)	0	4.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/43fab92516cdfaa8.elf64	0	-	fault (27 instructions): read at 0xffffffff2c8a44b8	0	0.30
+/mnt/games/normtest/audit_emucrash/work/samples/ml/74f122fb00599771.elf64	2567	file-open:1029,net-open:1025,net-send:512,proc-fork:1	stalled (57932581 instructions)	0	4.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/78f92857e1810787.elf64	41	file-open:27,mem-alloc-exec:2,net-connect:2,net-open:4,net-raw:1,net-recv:1,net-send:3,proc-fork:1	fault (20533649 instructions): write at 0x7f00000b9ae8	0	1.34
+/mnt/games/normtest/audit_emucrash/work/samples/ml/82fc42ee9e74f758.elf64	0	-	fault (12 instructions): write at 0x400194	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/83c6bf6541e138d2.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42798 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/89a269943b201401.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (79550489 instructions)	0	4.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/91d17b654a7658df.elf64	0	-	fault (827 instructions): write at 0xffffffffffffffc8	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/119fa2690a99f4b4.elf64	1	file-open:1	fault (125572 instructions): fetch at 0x1458e0	0	0.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/206ad8fec64661c1.elf64	6	file-open:1,net-connect:1,net-open:2,proc-fork:1,sleep:1	budget (46718976 instructions)	0	3.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/206cc0d266170571.elf64	0	-	fault (827 instructions): write at 0xffffffffffffffc8	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/240fe01d9fcce5aa.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (88078880 instructions)	0	4.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/254c675a88c9704a.elf64	0	-	fault (58 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/280cbd451329655c.elf64	0	-	fault (70 instructions): exec at 0x555555558060	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/341a49940749d5f0.elf64	6	file-open:1,net-connect:1,net-open:2,proc-fork:1,sleep:1	budget (37707776 instructions)	0	2.35
+/mnt/games/normtest/audit_emucrash/work/samples/ml/363b925df467d33f.elf64	1	mem-alloc-exec:1	stalled (4251863 instructions)	0	0.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/444d8f5a716e89b5.elf64	15	file-open:8,net-connect:1,net-open:4,net-send:2	fault (57400886 instructions): write at 0x7f000001eed0	0	3.82
+/mnt/games/normtest/audit_emucrash/work/samples/ml/513b2dbf9b4fe0f9.elf64	0	-	fault (58 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/524cd97417da8bd4.elf64	0	-	fault (38540 instructions): write at 0x7f0000041ac8	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/553ac527d6a02a84.elf64	3077	file-open:2051,net-open:1025,proc-fork:1	stalled (38639373 instructions)	0	2.59
+/mnt/games/normtest/audit_emucrash/work/samples/ml/602c435834d79694.elf64	1	file-open:1	exit (234 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/874a49ac52893d4d.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/912f27b311f90e81.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (71203490 instructions)	0	3.62
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1736d6feaa80ee3c.elf64	0	-	fault (2460 instructions): fetch at 0x1853a0	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1962e68fb660852b.elf64	0	-	fault (58 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3144e5eb401f51f9.elf64	6	file-open:4,mem-alloc-exec:2	exit (681124 instructions)	0	0.36
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3668b167f5c9083a.elf64	3077	file-open:2051,net-open:1025,proc-fork:1	stalled (66000306 instructions)	0	4.50
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4259f2da90bf3440.elf64	1065	file-open:709,file-perm-set:354,proc-fork:1,proc-start:1	handoff (239887 instructions)	0	0.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4309d17a3e237663.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (77182672 instructions)	0	3.89
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9785fb88e249a2b6.elf64	0	-	fault (12 instructions): write at 0x402703	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/58328aae115a4c64.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/74000cfe16063882.elf64	0	-	fault (12 instructions): read at 0xc5d110	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/98868e60fab80932.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/305901aa92049369.elf64	0	-	fault (1235 instructions): write at 0xffffffffffffffb0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/346599bff197dc24.elf64	28	file-open:22,mem-alloc-exec:2,net-raw:1,net-recv:1,net-send:1,proc-fork:1	fault (57972086 instructions): write at 0x7f000009dae8	0	2.65
+/mnt/games/normtest/audit_emucrash/work/samples/ml/751014e0154d219d.elf64	2055	file-open:5,net-connect:1024,net-open:1025,proc-fork:1	stalled (90441414 instructions)	0	6.32
+/mnt/games/normtest/audit_emucrash/work/samples/ml/755450bc73c984f6.elf64	1	file-open:1	stalled (14330613 instructions)	0	1.40
+/mnt/games/normtest/audit_emucrash/work/samples/ml/851787bf4039d365.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (79010997 instructions)	0	3.96
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5478799c3c412715.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/10995106e8810a43.elf64	0	-	fault (58 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a6b218a273629357.elf64	17	file-open:7,mem-alloc-exec:2,net-connect:2,net-open:4,net-send:2	exit (8750848 instructions)	0	0.56
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a6d79e8de33e14b2.elf64	0	-	fault (1133 instructions): write at 0x7f0000001010	0	0.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a9ea1f74142bca4a.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42798 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a87b133918188020.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42840 instructions)	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a663c9cc2631de03.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (82195697 instructions)	0	4.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a796c302688bee0f.elf64	1	file-open:1	exit (80786 instructions)	0	0.36
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ac6818140883e0f8.elf64	0	-	fault (27 instructions): read at 0xffffffff2c8a44b8	0	0.37
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ad881621a630f16d.elf64	1	file-open:1	fault (7948 instructions): fetch at 0x1fde50	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ae70ca051f29b058.elf64	23	exec-memory:20,mem-alloc-exec:1,net-connect:1,net-open:1	fault (1271 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b34bb82ef2a0f3d0.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (50200576 instructions)	0	3.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b74f9fa21bdb281a.elf64	0	-	fault (12 instructions): read at 0xc5d110	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b86fa7422710bfb5.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (79027099 instructions)	0	4.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b6984474b33ca3f2.elf64	8	file-open:2,net-connect:1,net-open:1,net-send:1,proc-fork:2,sleep:1	budget (40258560 instructions)	0	2.75
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c7e39dfd0f42a9a8.elf64	19	file-open:17,mem-alloc-exec:2	exit (58191053 instructions)	0	2.70
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c77ba47eb4e7a439.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42784 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cafd2c237325bffb.elf64	84	file-open:55,file-perm-set:27,proc-fork:1,proc-start:1	handoff (43339 instructions)	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cb8d3fe305a2acaa.elf64	5	exec-memory:2,mem-alloc-exec:1,net-connect:1,net-open:1	fault (124 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cbadb658ba16ad9a.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	stalled (100900479 instructions)	0	6.95
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cbf4c57000539a44.elf64	0	-	fault (54048 instructions): write at 0	0	0.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ccd51fbce7d6c4eb.elf64	0	-	exit (43283 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ccf42d518702e992.elf64	0	-	fault (934 instructions): read at 0xffffffffffffffe8	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cd1802e96d552915.elf64	1	file-open:1	stalled (14330613 instructions)	0	1.43
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d1b43124cbb766c5.elf64	0	-	exit (5506 instructions)	0	0.09
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d5a20a0f07a175b2.elf64	0	-	fault (28 instructions): write at 0x6a6828	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d28e82a8309108d3.elf64	0	-	fault (63 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d313859c242add69.elf64	2053	file-open:3,net-connect:1024,net-open:1025,proc-fork:1	stalled (42733005 instructions)	0	3.57
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dcd318efe5627e07.elf64	6	file-open:1,net-connect:1,net-open:2,proc-fork:1,sleep:1	budget (42295296 instructions)	0	2.96
+/mnt/games/normtest/audit_emucrash/work/samples/ml/de595779400e250b.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (46 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e1b415bcb23a7258.elf64	0	-	fault (54048 instructions): write at 0	0	0.12
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e2f51c4101180a9e.elf64	2053	file-open:3,net-connect:1024,net-open:1025,proc-fork:1	stalled (53147800 instructions)	0	4.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e3f90c676c4945fa.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (82551220 instructions)	0	4.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e8bab4e247f68a14.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e8d0a81b2ada3ef2.elf64	0	-	fault (348 instructions): read at 0x555555b82c10	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e2125d9ce884c0fb.elf64	20	file-open:3,net-addr:6,net-bind:2,net-listen:2,net-open:2,proc-background:1,proc-fork:3,sleep:1	fault (4711679 instructions): write at 0x619268	0	6.14
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e808760ffb94d970.elf64	0	-	fault (913 instructions): write at 0xffffffffffffffc0	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eac3bb07ccd2e505.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (46 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ecaed171d4f08894.elf64	6	fd-redirect:3,net-connect:1,net-open:1,proc-start:1	handoff (44 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ed077ecceeb2c851.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42868 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/edbee3b92100cc9a.elf64	1	proc-start:1	handoff (4689972 instructions)	0	0.19
+/mnt/games/normtest/audit_emucrash/work/samples/ml/edff1edfc410a5f4.elf64	0	-	fault (27 instructions): read at 0xffffffff2c8a44b8	0	0.25
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ee0e8516bfc431cb.elf64	3	file-open:1,thread-create:2	stalled (284850 instructions)	0	0.24
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ee999ea60252dd7f.elf64	0	-	fault (12 instructions): read at 0xcf72a8	0	0.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ef30be17cdc69e67.elf64	1	file-open:1	stalled (14330613 instructions)	0	1.40
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f04e78c1651d2139.elf64	81	file-open:53,file-perm-set:26,proc-fork:1,proc-start:1	handoff (42854 instructions)	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f12fc2ed61b61fe0.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (78818886 instructions)	0	4.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f123c0bf13d3b153.elf64	0	-	fault (851 instructions): write at 0xffffffffffffffc8	0	0.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fabfb91bec618ce6.elf64	1	file-open:1	fault (126381 instructions): fetch at 0x123c20	0	0.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fadc69995b9f8378.elf64	0	-	fault (783 instructions): write at 0xffffffffffffffb0	0	0.24
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fbba7bc092f8f36d.elf64	1	file-open:1	fault (8018 instructions): fetch at 0x282040	0	0.38
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fdcda1da780db220.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	stalled (101272332 instructions)	0	7.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fe377368c04b3b3f.elf64	6	file-open:2,net-connect:1,net-open:2,net-send:1	unsupported (75351813 instructions)	0	3.91
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ff2a39baf61e34f1.elf64	6	file-open:1,net-connect:1,net-open:2,proc-fork:1,sleep:1	budget (37707776 instructions)	0	2.41
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1b5bd0d4989c245a.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7ad29695e333a311.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7ef53aea7f4308b2.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/60a6d1e2ea4b5739.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/94d57e96cb9ba8a0.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1794cf09f4ea6987.elf64	0	-	exit (630 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/650971d785224bf9.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1822454a2f12fae1.elf64	0	-	exit (643 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4399878ba5f43539.elf64	0	-	exit (630 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/aab526b32d703fd9.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b086aa8017a7966f.elf64	0	-	exit (599 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d57c54d74ba0f94e.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/da7596a5308afdda.elf64	0	-	exit (598 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eb67c56ec1699404.elf64	0	-	exit (594 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8b8178457c0449c5.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48954880 instructions)	0	3.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8f656d525a5dee63.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (53809664 instructions)	0	3.40
+/mnt/games/normtest/audit_emucrash/work/samples/ml/25cbe9904b0d5fdf.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48134144 instructions)	0	2.98
+/mnt/games/normtest/audit_emucrash/work/samples/ml/26f7afa338d915ed.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48134144 instructions)	0	2.93
+/mnt/games/normtest/audit_emucrash/work/samples/ml/32e886709b43c504.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48789504 instructions)	0	3.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2923843a5ee9f677.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48134144 instructions)	0	3.00
+/mnt/games/normtest/audit_emucrash/work/samples/ml/45378121bc5dd703.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48134144 instructions)	0	2.91
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b91c2eeed09554ff.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (56196096 instructions)	0	3.51
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cf53d02b0c6ce006.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48134144 instructions)	0	3.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e3c0499e99e0860e.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48789504 instructions)	0	3.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e56fcff4510773a0.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48134144 instructions)	0	2.95
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f5bac6b2b5d2bd08.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48134144 instructions)	0	3.16
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1f94aa7ad1803a08.elf64	13	cred-modify:2,file-open:2,net-connect:2,net-open:2,net-send:1,proc-fork:3,proc-start:1	handoff (5811082 instructions)	0	1.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1fbfb2501ebe6e65.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43931136 instructions)	0	2.76
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2a5ef385cc4ec7b7.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43927552 instructions)	0	2.73
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2bc8694c3eba1c5f.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (77180416 instructions)	0	5.49
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d184ccea6eb9ea1.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43929600 instructions)	0	2.80
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3eb78b49994cf3a5.elf64	5124	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:2046,proc-fork:1,sleep:1	budget (53395456 instructions)	0	3.87
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4e0821c66f32229e.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48475648 instructions)	0	3.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5c5ee3d747da2a13.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (44474368 instructions)	0	2.73
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5e95c704b53d2fd8.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (50857984 instructions)	0	3.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7b7dffbdc74493f5.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43931136 instructions)	0	2.78
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7b348c2d4d67f082.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43911680 instructions)	0	2.72
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7bbb5a5ab1cff729.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (42192384 instructions)	0	2.61
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8c9de1cde4eaea62.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.43
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9b1f43aa46f02267.elf64	4	cred-modify:2,proc-fork:2	fault (111023 instructions): write at 0x7ffffffff000	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9e35f0a9eef0b597.elf64	2	file-open:1,sleep:1	budget (17383424 instructions)	0	1.20
+/mnt/games/normtest/audit_emucrash/work/samples/ml/14b898ab0df7209e.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48475648 instructions)	0	3.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/31e87fa24f5d3648.elf64	9	cred-modify:2,file-open:1,net-connect:1,net-open:1,net-recv:1,net-send:1,proc-fork:2	fault (98643 instructions): read at 0x80000203b288	0	0.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/34a6dfc92e8c2da9.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48477696 instructions)	0	3.05
+/mnt/games/normtest/audit_emucrash/work/samples/ml/49eb98a7b292918b.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (41192960 instructions)	0	2.55
+/mnt/games/normtest/audit_emucrash/work/samples/ml/50d7781fa1c1b916.elf64	5	file-open:1,net-connect:1,net-open:1,proc-fork:1,proc-start:1	handoff (3921956 instructions)	0	0.64
+/mnt/games/normtest/audit_emucrash/work/samples/ml/62d1371903d56131.elf64	10	file-delete:1,file-open:1,net-connect:2,net-open:2,net-send:1,proc-fork:2,proc-start:1	handoff (3607917 instructions)	0	0.77
+/mnt/games/normtest/audit_emucrash/work/samples/ml/68bb308572a47ab4.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59650048 instructions)	0	4.41
+/mnt/games/normtest/audit_emucrash/work/samples/ml/69d3ee3b5a34d49f.elf64	2051	file-open:1,net-connect:1,net-open:1025,proc-fork:1,sleep:1023	budget (43528192 instructions)	0	3.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/71e015753279f838.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43931136 instructions)	0	2.73
+/mnt/games/normtest/audit_emucrash/work/samples/ml/85f5636638d13bf8.elf64	9	cred-modify:2,file-open:1,net-connect:1,net-open:1,net-recv:1,net-send:1,proc-fork:2	fault (98649 instructions): read at 0x80000203b288	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/86ff6fadb1f60f87.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (41192960 instructions)	0	2.51
+/mnt/games/normtest/audit_emucrash/work/samples/ml/96c30040255234e5.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (46008320 instructions)	0	2.86
+/mnt/games/normtest/audit_emucrash/work/samples/ml/135f766d84d2c5db.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (42690048 instructions)	0	2.66
+/mnt/games/normtest/audit_emucrash/work/samples/ml/490ad8f2b205a489.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59650048 instructions)	0	4.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/525f97d2e16e8a84.elf64	4	cred-modify:2,proc-fork:2	fault (111023 instructions): write at 0x7ffffffff000	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/826ecd0af77ab858.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.11
+/mnt/games/normtest/audit_emucrash/work/samples/ml/906d346fcf5fb3dc.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.15
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2330f82c86bc1d84.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43931136 instructions)	0	2.57
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5628b9804501c47a.elf64	10	cred-modify:2,file-open:1,net-connect:1,net-open:1,net-recv:1,net-send:2,proc-fork:2	fault (100671 instructions): read at 0x80000204a788	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5880e4bbc87fbeff.elf64	9	cred-modify:2,file-open:1,net-connect:1,net-open:1,net-recv:1,net-send:1,proc-fork:2	fault (98649 instructions): read at 0x80000203b288	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9727bdee90f5dcf8.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (41192960 instructions)	0	2.40
+/mnt/games/normtest/audit_emucrash/work/samples/ml/17769e5eb8cf4011.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43927552 instructions)	0	2.60
+/mnt/games/normtest/audit_emucrash/work/samples/ml/063830221431f813.elf64	5124	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:2046,proc-fork:1,sleep:1	budget (53395456 instructions)	0	3.68
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a5f75a1bd1a96747.elf64	9	cred-modify:2,file-open:1,net-connect:1,net-open:1,net-send:1,proc-fork:3	fault (94002 instructions): read at 0x80000205df18	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a385b3b1ed6e0480.elf64	2	file-open:1,sleep:1	budget (17383424 instructions)	0	1.12
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a976e428a975a145.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (44474368 instructions)	0	2.55
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a54662aa343d0af3.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (52598784 instructions)	0	3.25
+/mnt/games/normtest/audit_emucrash/work/samples/ml/aafdb2ff0cc35717.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (55697408 instructions)	0	3.47
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b1e844dea9fa206e.elf64	5	file-open:1,net-connect:1,net-open:1,proc-fork:1,proc-start:1	handoff (3921956 instructions)	0	0.64
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b6b849e3b46e7e46.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.28
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b8a9b28b9789782a.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (42690048 instructions)	0	2.58
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c3cdb46c3d4aaa5f.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (52451840 instructions)	0	3.49
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c810f068aa602967.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48475648 instructions)	0	3.12
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f987e2af6d74601f.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (54918144 instructions)	0	3.37
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cbc62f03f6f50177.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (45387264 instructions)	0	2.83
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cc0a12445fb89a44.elf64	4	cred-modify:2,proc-fork:2	fault (111023 instructions): write at 0x7ffffffff000	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cd55c42d16b84c40.elf64	4100	file-open:1,net-connect:1025,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (45388800 instructions)	0	3.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d1dbef470a10fda8.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43927552 instructions)	0	2.88
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d3c5d5f47c7d86ba.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (45388800 instructions)	0	2.96
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d3fbb73cd1def627.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59650048 instructions)	0	4.26
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d4f541bffaf006b0.elf64	4	cred-modify:2,proc-fork:2	fault (111023 instructions): write at 0x7ffffffff000	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d8b01c6cb752281a.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (45757440 instructions)	0	2.90
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d9fe5872c2eed63e.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.31
+/mnt/games/normtest/audit_emucrash/work/samples/ml/de794a7123ec6e84.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (50857984 instructions)	0	3.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/dfc4593c221d335a.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (45388800 instructions)	0	2.85
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e83c22bc69e9980f.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.29
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e553fb0e09b49a1b.elf64	9	cred-modify:2,file-open:1,net-connect:1,net-open:1,net-recv:1,net-send:1,proc-fork:2	fault (98643 instructions): read at 0x80000203b288	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e50764e491de580f.elf64	5	file-open:1,net-connect:1,net-open:1,proc-fork:1,proc-start:1	handoff (3921956 instructions)	0	0.63
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ea31663832337955.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.33
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ecfb1afe39300599.elf64	5	file-open:1,net-connect:1,net-open:1,proc-fork:1,proc-start:1	handoff (3921956 instructions)	0	0.69
+/mnt/games/normtest/audit_emucrash/work/samples/ml/eef8b97feeca17f7.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (43980288 instructions)	0	2.67
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f7de003967a15ebf.elf64	5122	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:2046,proc-fork:1,sleep:1	budget (53868032 instructions)	0	3.87
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f33a61370ea79779.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (45757440 instructions)	0	2.83
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f99ae95f8f46e5ea.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (59649536 instructions)	0	4.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f3188c306af12c0d.elf64	4099	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48475648 instructions)	0	3.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fa9878bffe5e771b.elf64	4101	file-open:1,net-connect:1026,net-open:1026,net-recv:1023,net-send:1023,proc-fork:1,sleep:1	budget (48475648 instructions)	0	3.18
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fc79628a618c1453.elf64	6	file-open:2,net-connect:1,net-open:1,proc-fork:1,sleep:1	budget (68726784 instructions)	0	4.85
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ff4816dd923e0c7d.elf64	5122	file-open:1,net-connect:1025,net-open:1025,net-recv:1023,net-send:2046,proc-fork:1,sleep:1	budget (45790720 instructions)	0	2.73
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2e2cf458251cfeee.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/693cfa39aba6190f.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/67e38438759f34ea.elf64	6	file-open:4,mem-alloc-exec:2	exit (681124 instructions)	0	0.33
+/mnt/games/normtest/audit_emucrash/work/samples/ml/7fcc2478f10c6362.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2d422affb9727b71.elf64	0	-	fault (46 instructions): exec at 0x7e0000003300	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8bca0031f3b69142.elf64	1	proc-start:1	exit (384 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/61f02a95f14cba23.elf64	2053	file-open:3,net-connect:1024,net-open:1025,proc-fork:1	stalled (46356656 instructions)	0	2.91
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c858651c4439726c.elf64	1	file-open:1	stalled (18667987 instructions)	0	1.76
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cd85c94152d690e0.elf32	1	file-open:1	budget (20396032 instructions)	0	1.95
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f1612924814ac733.elf64	0	-	fault (618 instructions): write at 0xffffffffffffffd0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/40b5127c8cf9d6be.elf64	0	-	fault (27 instructions): fetch at 0x264c	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0b213e1f92a2613f.elf64	9	file-open:4,net-connect:2,net-open:2,net-recv:1	budget (44408832 instructions)	0	1.93
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2f0b2160470e2253.elf64	0	-	fault (33886 instructions): write at 0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/6469fcee5ede1737.elf64	0	-	fault (56 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c16c36cf0684894f.elf64	0	-	fault (65 instructions): exec at 0x555555558040	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0e492a3be57312e9.elf64	6	file-open:1,net-connect:1,net-open:2,proc-fork:1,sleep:1	budget (25821184 instructions)	0	1.64
+/mnt/games/normtest/audit_emucrash/work/samples/ml/1ea3dc626b9ccee0.elf64	5125	net-connect:1025,net-open:1026,net-recv:1024,proc-fork:1,sleep:2049	budget (19869696 instructions)	0	1.18
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5a888ae2128e398b.elf64	10	file-delete:1,file-open:3,net-connect:1,net-open:2,proc-fork:2,sleep:1	fault (1210041 instructions): read at 0x80000204aa48	0	0.24
+/mnt/games/normtest/audit_emucrash/work/samples/ml/68c67c4e38c1b5a1.elf64	10	file-delete:1,file-open:3,net-connect:1,net-open:2,proc-fork:2,sleep:1	fault (1503472 instructions): read at 0x80000205fc48	0	0.31
+/mnt/games/normtest/audit_emucrash/work/samples/ml/93952d715801eba4.elf64	7	file-open:2,net-connect:1,net-open:1,net-send:1,proc-fork:1,sleep:1	budget (28303360 instructions)	0	1.95
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a2b457dbd760b46e.elf64	4270	net-connect:1024,net-open:1026,net-recv:512,net-send:1195,proc-fork:1,sleep:512	fault (500617 instructions): read at 0x20007fffffffec38	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b3367881b8d0dad2.elf64	4270	net-connect:1024,net-open:1026,net-recv:512,net-send:1195,proc-fork:1,sleep:512	fault (500617 instructions): read at 0x20007fffffffec38	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d3ed26b4935b0548.elf64	2	net-connect:1,net-open:1	fault (1403 instructions): fetch at 0xffffffffefd494c7	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/d8878a0593c19205.elf64	4270	net-connect:1024,net-open:1026,net-recv:512,net-send:1195,proc-fork:1,sleep:512	fault (500617 instructions): read at 0x20007fffffffec38	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e6995b5428e887d7.elf64	8	file-delete:1,file-open:2,net-connect:1,net-open:2,proc-fork:1,sleep:1	fault (25161 instructions): read at 0x80000204a9c8	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e44134bde0edb60f.elf64	6	file-open:1,net-connect:1,net-open:2,proc-fork:1,sleep:1	budget (35094528 instructions)	0	2.23
+/mnt/games/normtest/audit_emucrash/work/samples/ml/14779e087a764063.elf32	0	-	fault (746 instructions): write at 0xffefbfd4	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a819b4a95f386ae3.elf64	1	file-open:1	stalled (4629000 instructions)	0	0.30
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f203c1d1068e8d7d.elf64	0	-	exit (294755 instructions)	0	0.63
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f4588a114fa72bb3.elf64	0	-	fault (630 instructions): write at 0xffffffffffffffb0	0	0.07
+/mnt/games/normtest/audit_emucrash/work/samples/ml/2133d2277ad68c3d.pe64	0	-	fault (27979 instructions): fetch at 0x30a2a	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e6574e588a65564e.pe64	0	-	decode (59948 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/87f4839026aeade3.pe64	0	-	fault (331 instructions): call0 at 0	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/121157e0fcb728eb.elf64	0	-	fault (27 instructions): fetch at 0x1fc6	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f55af21f69a183fb.elf64	0	-	fault (27 instructions): fetch at 0x1def	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a0cd554c35dee3fe.elf64	0	-	fault (27 instructions): fetch at 0x214f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/45eacba032367db7.elf64	2	file-open:2	exit (12810 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ec67bbdf55d3679f.elf64	0	-	fault (27 instructions): fetch at 0x236f	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3a987e4972535a9e.elf32	0	-	fault (394 instructions): write at 0xffefbfe8	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/25d2c4a46d3775c7.elf64	0	-	exit (462 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4116a2359f1d5489.elf64	0	-	exit (510 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/48f9471c20316b29.elf64	20	file-delete:6,file-open:7,proc-start:7	exit (15174 instructions)	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fd285c2fb4d42dde.elf64	27	file-open:11,net-connect:1,net-getaddr:1,net-open:1,sleep:12,thread-create:1	stalled (19598888 instructions)	0	2.10
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ad16989a3ebf0b41.elf64	1	file-open:1	fault (555 instructions): read at 0x70048	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3af0c352b4d6a40f.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/73376cbb9666d7a9.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c38c21120d8c1768.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/273c0a994f8b552c.elf64	0	-	exit (151 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/528d3b624ad90d06.elf64	2	exec-memory:2	fault (694 instructions): write at 0xffffffffffffffd0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/86800f9e3b563eae.elf64	20	file-open:17,mem-alloc-exec:2,proc-fork:1	exit (58894622 instructions)	0	2.74
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fe3c5c4f94b90619.elf64	1	file-open:1	fault (1120 instructions): write at 0x7f0000001010	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b6f57f8a7fba70d6.elf64	0	-	stalled (4194730 instructions)	0	0.46
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ae9d6848f3364479.elf64	0	-	exit (18784 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/da6ad48a2b680d6c.elf64	0	-	exit (18787 instructions)	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/3b378846bc429fdf.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/0f5534aca1a548bc.elf32	0	-	fault (5 instructions): fetch at 0x55554ef5	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fbb9ca11fa49427d.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8cfe7f4dbed80709.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b33b3f3a6b85be99.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ec68a69c123c965d.elf64	1	exec-memory:1	fault (7 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ca5074c99bd190f7.elf64	1	exec-memory:1	fault (7 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/017a9d7290cf3274.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e10b6febc4c0c30c.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ace38d749e2b017a.elf64	1	exec-memory:1	fault (7 instructions): exec at 0x7fffffffefe0	0	0.02
+/mnt/games/normtest/audit_emucrash/work/samples/ml/01a1aa3cd4831197.elf64	35	file-open:35	fault (3608589 instructions)	0	1.13
+/mnt/games/normtest/audit_emucrash/work/samples/ml/cb0922d8b130504b.elf64	0	-	fault (153 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/c1e3d01fef4f52e8.elf64	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/b57e5f0c857e807a.elf64	0	-	stalled (4194638 instructions)	0	0.22
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ba4be87b3747e6c0.elf64	0	-	fault (52 instructions): exec at 0x7e0000003300	0	0.21
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4bad9881d9a6c922.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (47 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/9303388c08222c3a.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (47 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4523c5a19e293ab0.elf64	8	exec-memory:5,mem-alloc-exec:1,net-connect:1,net-open:1	fault (351 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/fb0895b7dccb24eb.elf64	10	exec-memory:7,mem-alloc-exec:1,net-connect:1,net-open:1	fault (545 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/4e3aac7329986c1a.elf32	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	decode (45 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8269c71401fc72a3.elf64	4	exec-memory:1,mem-alloc-exec:1,net-connect:1,net-open:1	fault (47 instructions): write at 0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5c53d68e2bc38c8b.elf64	1	exec-memory:1	fault (65 instructions): exec at 0x7fffffffeea0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5b5f8c4611510c11.elf64	6493	net-connect:1024,net-getaddr:1024,net-open:1026,net-recv:1024,net-send:1024,proc-background:1,proc-fork:1,sleep:1369	budget (24858624 instructions)	0	6.60
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bfcc2c9c663439da.elf32	1	proc-start:1	handoff (10712 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/22e4a57ac560ebe1.elf64	0	-	-	0	0.38
+/mnt/games/normtest/audit_emucrash/work/samples/ml/31ee4c9984f3c21a.elf64	1	proc-start:1	handoff (133627 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a6d3c6b6359ae660.elf64	1	exec-memory:1	fault (6 instructions): exec at 0x7fffffffefe0	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/ca3f246d635bfa56.elf64	0	-	exit (69 instructions)	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/e16fb2a22fce5241.elf64	0	-	-	0	0.17
+/mnt/games/normtest/audit_emucrash/work/samples/ml/30b26707d5fb407e.elf64	5	cred-modify:1,file-open:1,proc-fork:1,proc-start:2	handoff (6457 instructions)	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/11c0447f524d0fcb.elf32	15	file-open:7,mem-alloc-exec:1,net-connect:1,net-open:1,proc-fork:1,proc-open:1,sleep:3	budget (34367488 instructions)	0	1.48
+/mnt/games/normtest/audit_emucrash/work/samples/ml/f0e1cf0931162529.elf64	4	file-open:1,proc-fork:1,proc-open:1,sleep:1	fault (1604 instructions): read at 0x8000020f0ce8	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/06565a0786425cbc.elf64	4	exec-memory:1,file-open:2,mem-alloc-exec:1	fault (674632 instructions): write at 0x10000000	0	0.06
+/mnt/games/normtest/audit_emucrash/work/samples/ml/26bd5b0722d1dbab.elf32	5	exec-memory:1,file-open:3,mem-alloc-exec:1	fault (634473 instructions): write at 0x20400000	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/07c2849a7bc3d19c.elf32	5	exec-memory:1,file-open:3,mem-alloc-exec:1	fault (634473 instructions): write at 0x20400000	0	0.08
+/mnt/games/normtest/audit_emucrash/work/samples/ml/54ec979ca55fd1f6.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/bf1b2c266a84cab4.pe32	0	-	fault (6 instructions): write at 0	0	0.04
+/mnt/games/normtest/audit_emucrash/work/samples/ml/8f5e94790333e101.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a3b6af1896b28425.pe32	0	-	fault (6 instructions): write at 0	0	0.03
+/mnt/games/normtest/audit_emucrash/work/samples/ml/5e44da013e141dbe.pe32	0	-	-	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/a3c03c4f0982daac.pe64	0	-	fault (164 instructions): fetch at 0x1030c	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/367436f509b14c42.pe64	0	-	fault (186 instructions): fetch at 0xaa4e	0	0.01
+/mnt/games/normtest/audit_emucrash/work/samples/ml/78e7145b9672e1a0.elf64	1	exec-memory:1	fault (7 instructions): exec at 0x7fffffffefe0	0	0.68

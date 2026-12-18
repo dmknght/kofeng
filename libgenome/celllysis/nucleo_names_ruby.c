@@ -123,7 +123,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "File.utime", .cap = KGENOME_NUCLEO_TIMESTOMP },
 	{ .name = "File.write", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "File.binwrite", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "FileUtils.cp", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "FileUtils.cp", .cap = KGENOME_NUCLEO_FILE_COPY },
 	/*
 	 * NETWORK: the socket classes of the standard library and Net::HTTP, with the same words as the other tables: TCPSocket
 	 * connects when it is made (1/338 benign, 1/5211 Metasploit), TCPServer listens, UDPSocket and Socket.new open;

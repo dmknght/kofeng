@@ -13,6 +13,7 @@
 #include "scan_int.h"
 #include "objctx_int.h"
 #include "../detectors/pattern/kofpix.h"
+#include "../databases/pack/diagform.h"
 #include "../analyzers/parsers/kofformat.h"
 #include "../analyzers/cfgsign.h"
 #include "../analyzers/parsers/scripts/script_route.h"
@@ -88,6 +89,11 @@ static int mutation_feed_func(struct mutation_feed *f, uint64_t len, uint32_t si
 	if (sc) {
 		rq.wk = sc->obj.diag.walk;              /* the table's decode, read and not made again */
 	}
+	/* SCAN-DB-PERF-1. Reusing the walk still leaves one signing attempt
+	 * per eligible function. One ELF CODE form on /usr/bin/ls took 1710
+	 * calls here (~1.07 ms CPU) in addition to ~5.29 ms in oc_funcs.
+	 * These counts include unsigned results. The cut reaches here only for a
+	 * region some reader of the object asks (feed_demand, cut_asks). */
 	if (kof_cfgsign_function(&rq, &cs) != KOF_CFGSIGN_SIGNED) {
 		if (!f->n_nosig++)
 			kof_mutation_note_unsigned(f->pc);
@@ -169,6 +175,13 @@ static int region_in_all(const struct kof_parser *fp, uint32_t rm,
 static int has_regions(const struct kof_obj_ctx *ctx, const struct kof_parser *fp)
 {
 	return fp && fp->regions && fp->n_regions && fp->region_name && !kof_obj_regionless(ctx);
+}
+
+/* Does a block ask region mask `m` of THIS object: one of the set asks it, and, when the cut carries the object's demand
+ * (sx_feed_cut), a reader the object does not rule out asks it too. */
+static int cut_asks(const struct kof_mutation_set *set, const struct kof_scan_cut *cut, uint32_t m)
+{
+	return kof_mutation_set_asks(set, m) && (!cut->has_demand || (cut->demand & m) != 0);
 }
 
 static int is_region_of(const struct kof_parser *fp, uint32_t m)
@@ -481,7 +494,7 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
 		uint32_t n;
 
 		f.mask  = KOF_SCAN_ALL;
-		f.asks = kof_mutation_set_asks(pc->set, KOF_SCAN_ALL);
+		f.asks = cut_asks(pc->set, cut, KOF_SCAN_ALL);
 		if (f.asks) {
 			struct script_cut sc_cut;
 
@@ -518,13 +531,16 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
 		}
 		fp = NULL;
 	}
+	/* KNOWN DEFECT MTN-GENERIC-REGION (2026-12-18, M) [sev H]: a block asking generic CODE/DATA/UNKNOWN (bits 25..27) is never fed: this loop asks bits 1..15, parser bits >=16 credit ALL only, the no-region fallback above asks ALL only; sx_region_mask is not consulted.
+	 * Trigger: SIMILAR block with KOF_SCAN_DATA on ELF data, KOF_SCAN_CODE on an ELF function, or DATA on a declared RAW extent. Effect: 0 keys reach the Bloom (0/0), the rule misses; the same keys under ELF_DATA/ELF_CODE/ALL score 100%.
+	 * Reproducer: /mnt/games/kofeng-matching-audit-20261218/run.sh (regions, raw, via_builder). Fix: one alias map (sx_region_mask) for walk demand (feed_wants_funcs), cut, credit and explain: per physical region, the set of masks asking it, cut once, credit each on its side; never widen to ALL (DATA must not match CODE). */
 	for (mi = 1; mi < 16u + (fp ? fp->n_regions : 0u); mi++) {
 		uint32_t m, n;
 		int own = 0, an = 0;
 
 		if (mi < 16u) {
 			m = 1u << mi;
-			own = kof_mutation_set_asks(pc->set, m);
+			own = cut_asks(pc->set, cut, m);
 		} else {
 			/* A region of the parse that is none of the sixteen
 			 * masks: it is fed for ALL and for nothing else. */
@@ -535,8 +551,10 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
 		/* (a region of the parse a block of ALL is credited from is present whenever such a block exists: st_facts resolves them, sx_regions_of_all - DF-7) */
 		if (!(present & m))
 			continue;
+		/* `own` and `an` are asked of the object's demand (cut_asks), as feed_wants_funcs asks it: a region no reader of this
+		 * object asks is not cut (SCAN-DB-INACTIVE-ALL, fixed 2026-12-18). */
 		if (fp && is_region_of(fp, m) && region_in_all(fp, m, present))
-			an = kof_mutation_set_asks(pc->set, KOF_SCAN_ALL);
+			an = cut_asks(pc->set, cut, KOF_SCAN_ALL);
 		f.mask  = (own ? m : 0u) | (an ? KOF_SCAN_ALL : 0u);
 		f.asks = own || an;
 		KOF_TRACE("[feed] region %x credited as %x, asked %d\n", (unsigned)m, (unsigned)f.mask, f.asks);
@@ -581,7 +599,7 @@ void kof_scan_mutation_feed(struct kof_mutation_ctx *pc, const struct kof_obj_ct
  * (confirmed 2026-11-05 on a real kofexaminer --blocks run before this line existed: the engine's
  * own funcs_of was unreachable for any script no matter what kgenome_mutation_by_function said).
  */
-static int feed_wants_funcs(const struct kof_mutation_set *set,
+static int feed_wants_funcs(const struct kof_mutation_set *set, const struct kof_scan_cut *cut,
 			    const struct kof_obj_ctx *ctx, uint32_t present)
 {
 	const struct kof_parser *fp = kof_parser_of(ctx->format);
@@ -591,18 +609,46 @@ static int feed_wants_funcs(const struct kof_mutation_set *set,
 		return 0;
 	if (!has_regions(ctx, fp))
 		return kgenome_mutation_by_function(ctx->format, KOF_SCAN_ALL) &&
-		       kof_mutation_set_asks(set, KOF_SCAN_ALL);
+		       cut_asks(set, cut, KOF_SCAN_ALL);
 	for (i = 0; i < fp->n_regions; i++) {
 		uint32_t rm = fp->regions[i];
 
 		if (!(present & rm) || !kgenome_mutation_by_function(ctx->format, rm))
 			continue;
-		if ((rm < (1u << 16) && kof_mutation_set_asks(set, rm)) ||
+		/* (MTN-GENERIC-REGION, see kof_scan_mutation_feed: a CODE-only block walks 0 instructions here, ELF_CODE walks 32.) */
+		if ((rm < (1u << 16) && cut_asks(set, cut, rm)) ||
 		    (region_in_all(fp, rm, present) &&
-		     kof_mutation_set_asks(set, KOF_SCAN_ALL)))
+		     cut_asks(set, cut, KOF_SCAN_ALL)))
 			return 1;
 	}
 	return 0;
+}
+
+/*
+ * WHO MAY READ THIS OBJECT'S SIMILARITY COUNTS: the regions the blocks of its possible readers ask for, made once for each feed
+ * (sx_feed_cut) and handed to the cut. Every pack block counts (mutation_pack_mask: the module that declares it is asked after
+ * its prefilter, which the feed does not wait for), and so does every form block whose diagnose this object does not rule out
+ * (oc_diag_ruled_out: nothing reads it, or its format or architecture is not this object's) - at whatever stage the form is
+ * asked, so a later reader is never lost. A form the object rules out asks nothing of it.
+ *
+ * SCAN-DB-INACTIVE-ALL (fixed 2026-12-18): the feed asked the set's union of every block (kof_mutation_set_asks), so a PHP form
+ * of ALL made an ELF whose only reader was a DATA form cut its CODE a function at a time: on /usr/bin/ls 6859 us against 475 us
+ * for the DATA form alone, 27094 instructions decoded and 1710 functions signed for nobody (tests/unit/mutation_demand.c).
+ */
+static uint32_t feed_demand(const struct kof_scanner *sc, const struct kof_obj_ctx *ctx)
+{
+	const struct kof_engine *e = sc->eng;
+	uint32_t m = e->mutation_pack_mask, i, k;
+
+	for (i = 0; i < e->n_diag; i++) {
+		const struct kof_diag *d = &e->diag[i];
+
+		if (!d->form || !d->form->n_block || oc_diag_ruled_out(sc, ctx, d))
+			continue;
+		for (k = 0; k < d->form->n_block; k++)
+			m |= d->form->block[k].mask;
+	}
+	return m;
 }
 
 int sx_mutation_loaded(const struct kof_scanner *sc)
@@ -618,7 +664,9 @@ int sx_mutation_loaded(const struct kof_scanner *sc)
 void sx_feed_cut(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t present,
 		 struct kof_scan_cut *cut)
 {
-	cut->funcs = feed_wants_funcs(sc->mutation.set, ctx, present)
+	cut->demand = feed_demand(sc, ctx);
+	cut->has_demand = 1;
+	cut->funcs = feed_wants_funcs(sc->mutation.set, cut, ctx, present)
 			     ? oc_funcs(ctx) : NULL;
 	/* STEP 2 READ BEFORE STEP 2 (fix_pipe 8b): the library spans are a product of step 2 (oc_contents), and the feed is also asked by a module of
 	 * the unpack call that declares blocks (scan_unpack.c unpack_turn), before that step; it read the last object's spans then (sc->cur is not
@@ -904,6 +952,8 @@ void sx_need_multi(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 
 void sx_need_mutation(struct kof_scanner *sc, struct kof_obj_ctx *ctx)
 {
+	/* The latch makes the feed once, for the first reader; what it cuts is what every possible reader of the object asks
+	 * (feed_demand, in sx_feed_cut), so no later reader needs a second feed. */
 	if (sc->obj.latch[KOF_OL_MUTATION])
 		return;
 	KOF_TRACE("[feed] first ask for the similarity counts of this object (format %u, present %x)\n", (unsigned)ctx->format,

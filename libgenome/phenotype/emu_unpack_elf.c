@@ -66,6 +66,11 @@ static int build_stack(struct kgenome_emu *e, uint64_t entry, uint64_t phdr_va,
 		       uint64_t phent, uint64_t phnum, uint64_t base,
 		       unsigned bits)
 {
+	/* KNOWN DEFECT EMU-ARGV0-LITERAL (2026-12-16, M) [sev M]: every ELF run gets argv[0] = "/tmp/a", and a row shows it as if the program held it:
+	 * nothing marks a string the emulator supplied. Trigger: Mirai unlink(argv[0]) prints `unlink /tmp/a`; /usr/bin/ls prints `memcpy /tmp/a` too.
+	 * Effect: a rule on the literal matches every ELF; the real fact (the program deletes its OWN path) is not said. Reproducer: kofexaminer --emu
+	 * ~/Desktop/MalwareLab/MalwareSourceCode/Linux/Mirai-Family/run1 and /usr/bin/ls (copies). Fix: flag strings read from the run's own argv/env/auxv
+	 * (a C_* bit, e.g. C_ENV) and name them by role (argv[0]), so a row says "unlink <own path>" and no rule can key on the placeholder. */
 	static const char nm[] = "/tmp/a";
 	uint8_t zero[16] = { 0 };
 	uint64_t v[32], sp, strv, vdso, rnd;
@@ -144,6 +149,11 @@ static unsigned perm_of(uint32_t p)
  * x86 and x86-64 only (the bytes are written here); a static program's own libc runs its arrays, so it is left alone. */
 enum { ELF_THUNK_MAX = 0x400, EM_386 = 3, EM_X86_64 = 62 };
 
+/* KNOWN DEFECT EMU-INIT-BEFORE-ENTRY (2026-12-16, M) [sev H]: a dynamic PROGRAM's DT_INIT/INIT_ARRAY run here BEFORE e_entry; an entry stub that
+ * decrypts .text therefore never runs, the run executes the encrypted frame_dummy. [Unverified] glibc's ld.so leaves the main program's constructors to
+ * __libc_start_main, after _start. Trigger: PIE whose entry stub decrypts .text (varlab dyn K2/K3/K4/K7: decode at insn 21-23 or fault at 29; 14 files,
+ * K7 undetected in every mode). Reproducer: /mnt/games/normtest/varlab/tools/vprobe /mnt/games/normtest/varlab/corpus/eragon.dyn.plain.K2 1000000. Fix: for a program start at e_entry and let the
+ * libc model of __libc_start_main call the constructors; keep the thunk for a shared object (verify glibc's order first). */
 static void elf_init_thunk(struct kgenome_emu *e, const struct kgenome_elf_info *info, uint64_t bias, uint64_t entry,
 			   unsigned bits)
 {
@@ -422,6 +432,10 @@ struct kgenome_emu *kgenome_emu_unp_build(const uint8_t *file, uint64_t n,
 	 * overwriting the pointer to it would break every stub that pushes. Which
 	 * registers these are is the architecture's (struct kgenome_emu_arch.seed).
 	 */
+	/* KNOWN DEFECT EMU-ELF-RDX-SEED (2026-12-16, M) [sev H]: the x86 seed sets RDX (EDX) = entry, but the SysV ABI makes it the atexit pointer
+	 * (rtld_fini; the Linux kernel starts a process with it 0). libc's exit then jumps to it: _start runs again with a return address as argc.
+	 * Trigger: any static uClibc/glibc ELF that calls exit; 5880e4bb... faults at insn 98649 (read 0x80000203b288 in __uClibc_main, 2nd entry).
+	 * Fix: for an ELF process leave RDX/EDX 0 (only the raw route keeps the buffer-register seed); re-measure the msf alpha/unicode ELF set. */
 	kgenome_emu_arch_seed(e, entry);
 
 	/* WHAT THE BUILD KNOWS, published before it returns - the run half is

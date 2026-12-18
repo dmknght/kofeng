@@ -155,16 +155,17 @@ static void t_gates(void)
 	CK(kgenome_pe_image_parse(kof_buf_make(pe.b, pe.n), itab_pe(&pi), &po));
 	eo.file_header = &ei;
 	po.file_header = &pi;
-	/* a plain small object is not a packer: whatever the answer, it is one of the documented ones */
-	w = kgenome_emu_unp_gate(&eo, &ei, e.b, e.n, NULL);
-	CK(w >= KGENOME_EMU_UNP_NO && w <= KGENOME_EMU_UNP_WHY_APPENDED);
-	w = kgenome_emu_unp_gate_pe(&po, &pi, pe.b, pe.n, NULL);
-	CK(w >= KGENOME_EMU_UNP_NO && w <= KGENOME_EMU_UNP_WHY_APPENDED);
+	/* a plain small object is not a packer: whatever the answer, it is one of the documented ones (NO, DENSE, WALK) */
+	w = kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = &eo, .file = e.b, .n = e.n }, NULL);
+	CK(w == KGENOME_EMU_UNP_NO || w == KGENOME_EMU_UNP_WHY_DENSE || w == KGENOME_EMU_UNP_WHY_WALK);
+	w = kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = &po, .file = pe.b, .n = pe.n }, NULL);
+	CK(w == KGENOME_EMU_UNP_NO || w == KGENOME_EMU_UNP_WHY_DENSE || w == KGENOME_EMU_UNP_WHY_WALK);
 	/* the refusals: NULL anything, zero length */
-	CK(kgenome_emu_unp_gate(&eo, &ei, e.b, 0, NULL) == KGENOME_EMU_UNP_NO);
-	CK(kgenome_emu_unp_gate(&eo, &ei, NULL, 0, NULL) == KGENOME_EMU_UNP_NO);
-	CK(kgenome_emu_unp_gate_pe(&po, &pi, pe.b, 0, NULL) == KGENOME_EMU_UNP_NO);
-	CK(kgenome_emu_unp_gate_pe(&po, &pi, NULL, 0, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = &eo, .file = e.b, .n = 0 }, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = &eo, .file = NULL, .n = 0 }, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = &po, .file = pe.b, .n = 0 }, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate(&(const struct kgenome_emu_unp_gate_req){ .obj = &po, .file = NULL, .n = 0 }, NULL) == KGENOME_EMU_UNP_NO);
+	CK(kgenome_emu_unp_gate(NULL, NULL) == KGENOME_EMU_UNP_NO);
 }
 
 /* ---- the PE run and the image it rebuilds ----------------------------------------------------------------- */
@@ -265,6 +266,30 @@ static void t_pe_run_and_image(void)
 						free(img);
 					}
 				}
+			}
+			/* A SNAPSHOT OLDER THAN THE SECTION (EMU-PESNAP-OLD): the run wrote a section, a snapshot was taken (an
+			 * extension's kgenome_emu_snap_written, an mprotect to X), and the run wrote the section again. The image
+			 * should be the memory at the end; today the snapshot is copied over it (by design: a payload a stub
+			 * overwrote in place after running it, objctx_emu_gather.c), so the later bytes are in no product. */
+			{
+				const uint64_t rva = pi.sec[0].mem_rva;
+				uint8_t old[16], nu[16];
+
+				memset(old, 0x11, sizeof old);
+				memset(nu, 0x22, sizeof nu);
+				CK(kgenome_emu_write(em, base + rva, old, sizeof old));
+				kgenome_emu_snap_written(em);
+				CK(kgenome_emu_write(em, base + rva, nu, sizeof nu));
+				img = NULL;
+				img_n = 0;
+				CK(kgenome_emu_unp_pe_image(em, &pi, base, 1u << 20, &img, &img_n) == 1 && img && img_n >= rva + sizeof nu);
+				if (img && img_n >= rva + sizeof nu) {
+					CK(!memcmp(img + rva, old, sizeof old));        /* what the image holds today: pinned */
+					KM_CHECK(!memcmp(img + rva, nu, sizeof nu), "the PE image holds the section's live bytes, not an older snapshot",
+						 "EMU-PESNAP-OLD");
+				}
+				free(img);
+				img = NULL;
 			}
 			kgenome_emu_free(em);
 		}

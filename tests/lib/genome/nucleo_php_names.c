@@ -45,6 +45,8 @@ int main(void)
 		/* some that were there, so that a row moved by mistake is seen */
 		{ "system", KGENOME_NUCLEO_EXEC_IMAGE }, { "base64_decode", KGENOME_NUCLEO_DECODE }, { "eval", KGENOME_NUCLEO_EVAL },
 		{ "_GET", KGENOME_NUCLEO_REQUEST }, { "unlink", KGENOME_NUCLEO_FILE_DELETE }, { "curl_exec", KGENOME_NUCLEO_HTTP_FETCH },
+		/* a copy is its own act, file-copy, in every table (owner 2026-12-18) */
+		{ "copy", KGENOME_NUCLEO_FILE_COPY },
 	};
 	/* kept out on purpose; shells of 76 / files of 1,073 of WordPress that call it */
 	static const struct { const char *name; const char *why; } out[] = {

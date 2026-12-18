@@ -379,6 +379,10 @@ uint16_t kgenome_nucleo_cap_of_syscall(unsigned bits, uint32_t nr,
 		int is_map = bits == 32 ? (nr == 90u || nr == 125u || nr == 192u)
 					: (nr == 9u || nr == 10u);
 
+/* KNOWN DEFECT NUCLEO-OLDMMAP-PROT (2026-12-18, M) [sev M]: i386 old_mmap (90) takes ONE argument, a pointer to six words,
+ * but its PROT is read from arg[2]. Trigger: a static i386 ELF mapping RW through old_mmap. Effect: a false mem-alloc-exec and
+ * W+X. Reproducer: base kofexaminer --emu bz/8e7006793b831e33.elf32 row #3 (audit_emucrash/work/samples). Fix: classify 90 from
+ * the struct (emu_sys.c old_mmap already reads it) or drop 90 from this list. */
 		if (is_map && (arg[2] & 4u)) {         /* PROT_EXEC */
 			/*
 			 * W+X IS A DIFFERENT FACT FROM EXECUTABLE, and the

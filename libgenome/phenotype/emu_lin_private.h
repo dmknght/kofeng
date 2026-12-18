@@ -68,7 +68,10 @@ int         kgenome_emu_lin_modelled(const struct kgenome_emu *e, unsigned id);
  * after it or (va_arg) the va_list that is the argument after it; the text goes to `out` (0: counted only), at most `cap`
  * bytes with the NUL, and, when `keep` is a KGENOME_EMU_OBS_D_* kind, whole to the observer's record of the call. Answers the
  * length of the whole text, as snprintf does. */
-struct kgenome_emu_lin_fmt_req { uint64_t out, cap; unsigned fmt_arg; uint8_t va_arg; uint8_t keep; };
+/* The printf family's expansion (emu_lin_libc_fmt.c). out/cap: the buffer and the units it takes, NUL included (out 0: count
+ * only); fmt_arg: the format's argument, va_arg: a va_list after it; keep: KGENOME_EMU_OBS_D_* or 0; win: a Windows call's
+ * convention (wsprintf: its arguments, a 2-byte wchar_t); wide: the format and the text are UTF-16 (wsprintfW). */
+struct kgenome_emu_lin_fmt_req { uint64_t out, cap; unsigned fmt_arg; uint8_t va_arg; uint8_t keep; uint8_t win; uint8_t wide; };
 /* The output calls (emu_lin_libc_fmt.c): what they print goes nowhere and is handed to the observer whole (KGENOME_EMU_OBS_D_PRINTED);
  * the answer is libc's. STR puts (newline 1) and fputs; BYTES fwrite (size * nmemb, answers nmemb); CHAR fputc and putchar;
  * PERROR perror ("s: " errno's text, a newline); FORMAT the printf family (fmt_arg the format, va_arg a va_list after it). */

@@ -69,7 +69,11 @@ static const struct row rows[] = {
 	/* the name reaches the OPEN, which the vocabulary says is a read (file-open); the write holds fixed bytes: not this behaviour */
 	ROW("php_request_write", "$h = fopen($_GET['p'], 'w'); fwrite($h, 'x'); fclose($h);\n", 0),
 	ROW("php_request_write", "$d = $_POST['dest']; move_uploaded_file($_FILES['u']['tmp_name'], $d);\n", 1),
-	ROW("php_request_write", "copy($_GET['from'], '/var/www/x.php');\n", 1),
+	/* a copy is file-copy, not file-write (owner 2026-12-18): php_request_copy holds it */
+	ROW("php_request_write", "copy($_GET['from'], '/var/www/x.php');\n", 0),
+	ROW("php_request_copy", "copy($_GET['from'], '/var/www/x.php');\n", 1),
+	ROW("php_request_copy", "copy('/tmp/a', $_POST['to']);\n", 1),
+	ROW("php_request_copy", "copy('/tmp/a', '/var/www/b.php');\n", 0),                                               /* nothing the request chose */
 	ROW("php_request_write", "fputs(fopen('a.php', 'w'), $_REQUEST['code']);\n", 1),
 	ROW("php_request_write", "file_put_contents('/var/log/app.log', date('c') . \"\\n\", FILE_APPEND);\n", 0),            /* nothing the request chose */
 	ROW("php_request_write", "$x = $_GET['x']; echo $x; file_put_contents('a', 'b');\n", 0),                            /* the request never reaches the write */

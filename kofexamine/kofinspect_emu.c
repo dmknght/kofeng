@@ -608,7 +608,10 @@ static void row_of(struct row *w, const struct kof_emu_obs_group *g, const uint8
 	w->role = g->kind == KOF_EMU_OBS_CALL ? KOF_INSPECT_EMU_CALL : g->kind == KOF_EMU_OBS_EXEC ? KOF_INSPECT_EMU_EXEC :
 		  g->kind == KOF_EMU_OBS_IO ? KOF_INSPECT_EMU_IO : g->kind == KOF_EMU_OBS_EXCEPTION ? KOF_INSPECT_EMU_EXCEPTION :
 		  KOF_INSPECT_EMU_RUN;
-	put(&w->c[0], KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)g->first_seq);
+	if (g->row)                     /* the engine's number of the line (kofemuprof.h `row`), not the emulator's event seq */
+		put(&w->c[0], KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)g->row);
+	else
+		put(&w->c[0], KOF_INSPECT_F_MINOR, "-");
 	if (g->repeat) {                /* the engine's record of a repeat (kof_on_emu): said, not printed again */
 		put(&w->c[1], KOF_INSPECT_F_MINOR, "-");
 		if (g->repeat_len > 1)
@@ -720,8 +723,8 @@ static void put_row_ref(struct txt *x, const struct kof_emu_profile *p, const st
 {
 	const struct kof_emu_obs_group *g = row_at(p, t);
 
-	if (g) {
-		put(x, KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)g->first_seq);
+	if (g && g->row) {
+		put(x, KOF_INSPECT_F_SEQ, "#%llu", (unsigned long long)g->row);
 		return;
 	}
 	put(x, 0, "the instruction at ");
@@ -821,7 +824,7 @@ static void summary(struct rep *r, const struct kof_emu_profile *p)
 	}
 	emit(r, KOF_INSPECT_EMU_RUN, &x);
 	if (p->first_missing_seq)
-		say(r, KOF_INSPECT_EMU_WARN, "Trace incomplete from #%llu", (unsigned long long)p->first_missing_seq);
+		say(r, KOF_INSPECT_EMU_WARN, "Trace incomplete from emulator event %llu", (unsigned long long)p->first_missing_seq);
 	if (p->overflow) {
 		memset(&x, 0, sizeof x);
 		put(&x, 0, "Events dropped:");
@@ -837,14 +840,21 @@ static void summary(struct rep *r, const struct kof_emu_profile *p)
 	for (i = 0; i < p->n_group; i++) {
 		const struct kof_emu_obs_group *g = &p->group[i];
 
+		if (g->kind == KOF_EMU_OBS_EXEC && (g->flags & KOF_EMU_X_WRITTEN) && g->row) {
+			say(r, KOF_INSPECT_EMU_LEAD, "Execution at a written byte (#%llu)", (unsigned long long)g->row);
+			break;
+		}
 		if (g->kind == KOF_EMU_OBS_EXEC && (g->flags & KOF_EMU_X_WRITTEN)) {
-			say(r, KOF_INSPECT_EMU_LEAD, "Execution at a written byte (#%llu)", (unsigned long long)g->first_seq);
+			say(r, KOF_INSPECT_EMU_LEAD, "Execution at a written byte");
 			break;
 		}
 	}
 	for (i = 0; i < p->n_group; i++)
-		if (p->group[i].cap == KGENOME_NUCLEO_ANTI_DEBUG) {
-			say(r, KOF_INSPECT_EMU_LEAD, "Lead: debugger query at #%llu", (unsigned long long)p->group[i].first_seq);
+		if (p->group[i].cap == KGENOME_NUCLEO_ANTI_DEBUG && p->group[i].row) {
+			say(r, KOF_INSPECT_EMU_LEAD, "Lead: debugger query at #%llu", (unsigned long long)p->group[i].row);
+			break;
+		} else if (p->group[i].cap == KGENOME_NUCLEO_ANTI_DEBUG) {
+			say(r, KOF_INSPECT_EMU_LEAD, "Lead: debugger query");
 			break;
 		}
 }

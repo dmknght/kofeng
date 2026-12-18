@@ -765,6 +765,25 @@ enum kgenome_nucleo_cap {
 	 */
 	KGENOME_NUCLEO_FILE_RENAME = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_FILE, KGENOME_CA_FILE_RENAME),
 	/*
+	 * A FILE COPIED: one call reads a file and writes another (CopyFile*, shutil.copy, php copy, fs.copyFile, File.Copy ...).
+	 *
+	 * Its own word (owner, 2026-12-18): it was file-write in the script tables and had no row at all in the PE table, so a dropper
+	 * that copies itself beside a host exe (a DLL side-load) said nothing. The action is appended after TIMESTAMP_SET, so no other
+	 * capability's value moved.
+	 */
+	KGENOME_NUCLEO_FILE_COPY = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_FILE, KGENOME_CA_FILE_COPY),
+	/*
+	 * THE LIBRARY SEARCH PATH CHANGED (SetDllDirectory, AddDllDirectory, SetDefaultDllDirectories): where the loader looks for the
+	 * next library, the step a side-load takes before LoadLibrary. Not lib-load: nothing is loaded by this call (owner, 2026-12-18).
+	 * The action is appended after CALL_REGISTER, so no other capability's value moved.
+	 */
+	KGENOME_NUCLEO_LIB_SEARCH_PATH = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_LIB, KGENOME_CA_LIB_SEARCH_PATH),
+	/*
+	 * THE PROGRAM'S OWN PATH (GetModuleFileName): what a self-copy asks before it copies. Not self-hide, which is the program
+	 * CHANGING its name (prctl). WSAStartup has no word: it opens nothing (owner, 2026-12-18). Appended after SELF_NAME.
+	 */
+	KGENOME_NUCLEO_SELF_PATH = KGENOME_NUCLEO_MK(KGENOME_CCTX_USER, KGENOME_CG_PROC, KGENOME_CA_PROC_SELF_PATH),
+	/*
 	 * A HEAP BUFFER, AND IT IS NOT A FINDING EITHER.
 	 *
 	 * Every C program calls malloc, so the word on its own says

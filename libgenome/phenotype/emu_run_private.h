@@ -114,6 +114,19 @@ static inline int kgenome_emu_iwatch_hit(const struct kgenome_emu *e, const uint
 	return 0;
 }
 
+/* Is the instruction about to run at an address a caller asked to pause at (kgenome_emu_break_at)? Skipped as the pattern watch is, by kgenome_emu_step. */
+static inline int kgenome_emu_brk_hit(const struct kgenome_emu *e)
+{
+	uint32_t i;
+
+	if (!e->n_brk || e->iw_skip)
+		return 0;
+	for (i = 0; i < e->n_brk; i++)
+		if (e->brk[i] == e->rip)
+			return 1;
+	return 0;
+}
+
 
 static inline void kgenome_emu_fail(struct kgenome_emu *e, const struct kgenome_emu_arch *A,
 				    enum kgenome_emu_stop s, const struct kgenome_emu_insn *ix)
@@ -823,7 +836,7 @@ KGENOME_EMU_INLINE enum kgenome_emu_stop kgenome_emu_run_core(struct kgenome_emu
 		 * The run is resumable from here - rip has not moved - so the
 		 * module reads what it wants and calls kgenome_emu_run again.
 		 */
-		if (kgenome_emu_iwatch_hit(e, st.b, st.len)) {
+		if (kgenome_emu_iwatch_hit(e, st.b, st.len) || kgenome_emu_brk_hit(e)) {
 			snprintf(e->detail, sizeof e->detail,
 				 "watched instruction at %#llx",
 				 (unsigned long long)e->rip);

@@ -108,6 +108,7 @@
 #include "phenotype/emu_unpack.h"
 #include "phenotype/diag_vocab.h"
 #include "phenotype/diag_scan.h"
+#include "phenotype/diag_walk_ep.h"   /* the walk's entry phase (diag_scan.h includes it too) */
 #include "phenotype/diag_walk_sig.h"
 #include "phenotype/diag_text_names.h"
 #include "phenotype/diag_scan_state.h"

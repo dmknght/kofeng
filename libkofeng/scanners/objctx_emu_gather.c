@@ -241,15 +241,21 @@ static void emu_trace_stop(struct kgenome_emu *e,
 			fprintf(stderr, "\n");
 		}
 	}
-	KOF_TRACE("[emu] why=%d stop=%d insn=%llu entry=%#llx "
-			"images=%u written=%u returned=%d improvised=%d "
-			"detail=%s refused=%s unmodelled=%u\n",
-			(int)rep->why, (int)rep->stop,
-			(unsigned long long)rep->insn,
-			(unsigned long long)rep->entry, rep->images, rep->written,
-			rep->returned, rep->improvised,
-			rep->detail ? rep->detail : "-",
-			kgenome_emu_unp_refused_name(rep->refused), rep->unmodelled);
+	if (KOF_TRACING) {
+		/* what counted delay loops would have run: not in insn, not charged (emu_loop.c) */
+		uint32_t dl = 0;
+		uint64_t ff = kgenome_emu_skipped_insn(e, &dl);
+
+		KOF_TRACE("[emu] why=%d stop=%d insn=%llu skipped=%llu in %u loop(s) entry=%#llx "
+				"images=%u written=%u returned=%d improvised=%d "
+				"detail=%s refused=%s unmodelled=%u\n",
+				(int)rep->why, (int)rep->stop,
+				(unsigned long long)rep->insn, (unsigned long long)ff, dl,
+				(unsigned long long)rep->entry, rep->images, rep->written,
+				rep->returned, rep->improvised,
+				rep->detail ? rep->detail : "-",
+				kgenome_emu_unp_refused_name(rep->refused), rep->unmodelled);
+	}
 }
 
 /*
@@ -824,7 +830,8 @@ static void emu_gather_charge(struct kof_scanner *sc, uint64_t img_n)
 /* The scanner's region table, from the image and the extras. */
 /* KNOWN DEFECT EMU-STRING-BUILD (2026-12-14, R) [sev M]: the emulator hands over memory only (the regions gathered here); it has no mechanism to recognise that the guest is BUILDING a string, so the strings of a run are whatever the dump holds when it is taken. Requirement from the owner: detect string handling in the emulator beside the dump, and detect the LOOP that builds a value (h -> he -> hel -> hello) so the scan reads the final result once, not once per change.
  * Trigger: a guest that concatenates or decodes a string one character at a time. Effect: a scan after each write costs one pass per character (measured: not yet), or the intermediate values are scanned as strings; a dump taken early holds only a prefix.
- * Reproducer: none yet. Fix: the emulator reports a built value when its loop ends (the writes to one destination, the loop's exit), with its address and length; the string stage reads that one value. Needs a loop-exit signal from kgenome_emu (not verified to exist). */
+ * A value may be clear only between its decode and its use: Mirai unlocks a table string in place, passes it to opendir, locks it again (Beastmode.d bot/killer.c:173-178, R), so a scan at function end or at "no further use" reads ciphertext.
+ * Reproducer: none yet (varlab Mirai variants, pending). Fix: (owner 2026-12-16, design later) collect the strings ONE FUNCTION builds or decodes (written ranges, deduplicated by content), recognise the string handling, and scan by context: at the call that consumes the buffer, frame pop, free/unmap, run end (oc_scan_limit when cut); a text already scanned is not scanned again. Needs EMU-OBS-STORE fixed and a call/ret frame signal from kgenome_emu (not verified to exist). */
 static void emu_gather_regions(struct kof_scanner *sc,
 			       const struct emu_gather *g)
 {
@@ -965,6 +972,11 @@ uint32_t oc_emu_gather(const struct kof_obj_ctx *ctx,
 	 * is the image the dump assembles (memory layout, the handover's entry); everything else is built by
 	 * oc_emu_rebuild. The steps below are the ordinary run's.
 	 */
+	/* KNOWN DEFECT EMU-AUTO-INPLACE (2026-12-17, M) [sev M]: the ordinary (AUTO) run makes no child of layers decrypted in place in one page.
+	 * Trigger: a stub the walk gate opens whose layers are all in its own page (tests/unit/emu_layers.c THREE). Effect: 459 insns run, 0
+	 * children; KOF_EMU_ONLY on the same bytes gives 1. Reached since the gate opens such stubs (before: AUTO never ran them).
+	 * Reproducer: build/test/unit_emu_layers ("three auto"). Fix: route a gate-opened run through the dispatch's capture (routine v2)
+	 * instead of the ordinary run's page-change snapshot below. */
 	if (kof_emu_stance_only(sc->obj.emu.stance)) {
 		sc->emu.n_rgn = 0;
 		if (is_pe && sc->emu.v2.state == OC_EMU_CASE_UNPACK && sc->emu.v2.handoff_to &&

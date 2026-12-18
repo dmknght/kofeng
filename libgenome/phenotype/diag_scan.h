@@ -521,6 +521,7 @@ unsigned kgenome_diag_walk_tables_for(unsigned run);
 int kgenome_diag_walk_observe(struct kgenome_diag_walk *wk, const struct kgenome_diag_walk_obs *o);
 /* The object can be walked: the test kgenome_diag_walk_ensure makes (a valid ELF; a valid PE of x86 or x64). */
 int kgenome_diag_walkable(const struct kgenome_obj *obj);
+#include <phenotype/diag_walk_ep.h>  /* the walk's entry phase (kgenome_diag_walk_ep), a part of the walk's API with a header of its own */
 struct kgenome_pe_imptab;
 struct kgenome_diag_scan;
 /*

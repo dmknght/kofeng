@@ -879,7 +879,6 @@ void kof_db_free_tables(struct kof_engine *e)
 	free(e->dblk);
 	free(e->dpool);
 	free(e->diag);
-	free(e->diag_node);
 	free(e->diag_name);
 	while (e->n_diag_arena)
 		free(e->diag_arena[--e->n_diag_arena]);

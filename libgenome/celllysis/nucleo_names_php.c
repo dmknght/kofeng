@@ -104,7 +104,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "fwrite", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "fputs", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "move_uploaded_file", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "copy", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "copy", .cap = KGENOME_NUCLEO_FILE_COPY },
 	{ .name = "unlink", .cap = KGENOME_NUCLEO_FILE_DELETE },
 	{ .name = "rmdir", .cap = KGENOME_NUCLEO_FILE_DELETE },
 	{ .name = "rename", .cap = KGENOME_NUCLEO_FILE_RENAME },

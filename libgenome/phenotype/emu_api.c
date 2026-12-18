@@ -151,6 +151,11 @@ struct kgenome_emu *kgenome_emu_new(const struct kgenome_emu_cfg *cfg)
 	(void)icache_alloc(&e->ic, KGENOME_EMU_ICACHE);
 	/* Twice the budget, so the table never passes half full and the probe
 	 * chains stay short whatever the addresses look like. */
+	/* KNOWN DEFECT EMU-PAGETAB-CEILING (2026-12-16, M) [sev M]: the table follows the CEILING (32768 pages -> 65536 slots, 3 MiB
+	 * calloc), not the pages used, and mem_protect, emu_free and next_written walk every slot. Trigger: any emulated run. Effect: a few pages pay
+	 * ~2.5M Ir (callgrind, samples/msfvenom-encr/x86_poly: protect 0.92M for ONE mprotect, free 0.92M, next_written 0.66M of a
+	 * 6.55M-Ir route; 3959 insns cost 4.09M) plus the 3 MiB zeroing. Reproducer: kofexaminer --emu on that file.
+	 * Fix: grow the table with n_pages (rehash at half full), keep max_pages as the bound; walk the VMA/page list, not slots. */
 	e->tab_mask = pow2_at_least((uint32_t)pages * 2u) - 1u;
 	e->tab = calloc((size_t)e->tab_mask + 1u, sizeof *e->tab);
 	if (!e->tab) {
@@ -650,6 +655,13 @@ int kgenome_emu_adopt(struct kgenome_emu *e, const struct kgenome_emu_cfg *cfg)
 }
 
 uint64_t kgenome_emu_insn_count(const struct kgenome_emu *e) { return e ? e->insn : 0; }
+
+uint64_t kgenome_emu_skipped_insn(const struct kgenome_emu *e, uint32_t *loops)
+{
+	if (loops)
+		*loops = e ? e->dl_skips : 0u;
+	return e ? e->ff_insn : 0u;
+}
 const char *kgenome_emu_stop_detail(const struct kgenome_emu *e) { return e->detail; }
 
 void kgenome_emu_watch(struct kgenome_emu *e, uint64_t va)
@@ -888,6 +900,36 @@ void kgenome_emu_watch_insn_len(struct kgenome_emu *e, unsigned len)
 {
 	if (e)
 		e->iw_len = len;
+}
+
+int kgenome_emu_break_at(struct kgenome_emu *e, uint64_t va)
+{
+	uint32_t i;
+
+	if (!e)
+		return 0;
+	for (i = 0; i < e->n_brk; i++)
+		if (e->brk[i] == va)
+			return 1;
+	if (e->n_brk >= KGENOME_EMU_BREAK_MAX) {
+		e->hit |= KGENOME_EMU_HIT_DECL;
+		return 0;
+	}
+	e->brk[e->n_brk++] = va;
+	return 1;
+}
+
+void kgenome_emu_break_del(struct kgenome_emu *e, uint64_t va)
+{
+	uint32_t i;
+
+	if (!e)
+		return;
+	for (i = 0; i < e->n_brk; i++)
+		if (e->brk[i] == va) {
+			e->brk[i] = e->brk[--e->n_brk];
+			return;
+		}
 }
 
 

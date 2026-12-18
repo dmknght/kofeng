@@ -87,6 +87,37 @@ static uint32_t score_of(struct kof_mutation_ctx *c, uint32_t rgn,
 	return kof_mutation_pct(c, block);
 }
 
+/* Reading a block by ID, copying it for a caller, and asking for its
+ * score must all refer to the same sketch, even after a new object. */
+static void block_api(struct kof_mutation_ctx *ctx, const uint32_t *pool, uint32_t n, const uint8_t *blk)
+{
+	uint32_t copy[KOF_MUTATION_MAX_HASH], seen = 0, total = 0;
+	const uint32_t *hashes = kof_mutation_block_hashes(ctx->set, 0, &total);
+
+	ok_(hashes && total == n && !memcmp(hashes, pool, n * sizeof *pool), "borrowed hashes for block zero");
+	ok_(kof_mutation_block_copy(ctx->set, 0, copy, &total) && total == n &&
+	    !memcmp(copy, pool, n * sizeof *pool), "owned hashes for block zero");
+	if (hashes && total == n) {
+		copy[0] = ~pool[0];
+		ok_(hashes[0] == pool[0], "writing the copy leaves the shared sketch intact");
+	}
+	ok_(!kof_mutation_block_copy(ctx->set, 1, copy, &total) && !total, "past-end block clears count");
+	total = n;
+	ok_(!kof_mutation_block_hashes(ctx->set, UINT32_MAX, &total) && !total, "invalid block has no borrowed hashes");
+
+	kof_mutation_begin(ctx);
+	ok_(kof_mutation_counts(ctx, 0, &seen, &total) && !seen && total == n, "empty object retains denominator");
+	for (unsigned i = 0; i < 3; i++)
+		kof_mutation_unit(ctx, RGN_A, KGENOME_MUTATION_SIDE_USER, blk, BLK);
+	ok_(kof_mutation_counts(ctx, 0, &seen, &total) && seen == n && total == n,
+	    "repeated unit credits each hash once");
+	ok_(kof_mutation_matched(ctx, 0) == n && kof_mutation_pct(ctx, 0) == 100, "count and percentage agree");
+	ok_(!kof_mutation_counts(ctx, 1, &seen, &total) && !seen && !total,
+	    "unknown block clears both outputs");
+	kof_mutation_begin(ctx);
+	ok_(kof_mutation_counts(ctx, 0, &seen, &total) && !seen && total == n, "no credits leak between objects");
+}
+
 int main(void)
 {
 	static uint8_t blk[BLK], hay[BLK * 4], anchor[BLK];
@@ -118,6 +149,8 @@ int main(void)
 	ok_(kof_mutation_set_asks(set, RGN_A) == 1 && kof_mutation_set_asks(set, RGN_B) == 0 &&
 	    kof_mutation_set_asks(set, 0) == 1, "the set reports the regions it asks for");
 
+	block_api(&ctx, pool, n0, blk);
+
 	/* whole, absent, and the region */
 	ok_(score_of(&ctx, RGN_A, blk, BLK, 0u) == 100u,
 	    "a unit equal to the block scores 100");
@@ -131,6 +164,13 @@ int main(void)
 	memcpy(hay, blk, BLK);
 	memset(hay, 0x00, BLK / 4u);
 	s = score_of(&ctx, RGN_A, hay, BLK, 0u);
+	{
+		uint32_t seen, total;
+
+		ok_(kof_mutation_counts(&ctx, 0, &seen, &total) && total == n0 &&
+		    seen == kof_mutation_matched(&ctx, 0) && s == (100u * seen) / total,
+		    "partial score is the integer percentage of the reported counts");
+	}
 	if (s < 45u || s > 90u) {
 		char why[96];
 

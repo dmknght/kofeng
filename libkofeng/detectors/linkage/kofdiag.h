@@ -132,6 +132,11 @@ struct kof_diag_store {
 
 int kof_diag_load(kof_buf rec, struct kof_diag *out, const struct kof_diag_store *st);
 
+/* What kof_diag_load will take of a store for this record: the nodes it declares (`*n_node`, 0 for a form) and the bytes of
+ * the string store (the answer, at least 1). Bytes that do not add up answer the record's length plus one (and no node when
+ * the node part is what does not): such a record is refused by the load anyway. */
+uint32_t kof_diag_needs_bound(kof_buf rec, uint32_t *n_node);
+
 /* Give back the detection form a loaded record holds (KDIG_SEC_FORM); a graph record holds none. The engine does this
  * for every diagnose it loaded when it is freed; a caller that loads a record itself does it when it is done. */
 void kof_diag_form_free(struct kof_diag *d);

@@ -562,6 +562,10 @@ int kgenome_emu_unp_pe_image(struct kgenome_emu *e, const struct kgenome_pe_info
 	}
 
 	/* The regions that ARE sections, each at its own address. */
+	/* KNOWN DEFECT EMU-PESNAP-OLD (2026-12-18, M) [sev M]: a snapshot is copied over the live section bytes read above, whatever its age.
+	 * Trigger: a section written, snapshotted (mprotect X, an extension), then written again. Effect: the image holds the older bytes and
+	 * the later ones are in no product (the gather skips memory inside the image). Reproducer: tests/lib/genome/api_unpack.c (KM_CHECK
+	 * EMU-PESNAP-OLD). Fix: (owner decides which copy is the image) the live bytes, and a differing snapshot kept as an extra region. */
 	for (it = 0; kgenome_emu_next_snapshot(e, &it, &va, &bytes, &len); ) {
 		if (va < base)
 			continue;

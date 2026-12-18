@@ -184,6 +184,24 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "MoveFileExA", .cap = KGENOME_NUCLEO_FILE_RENAME, KGENOME_SHAPE("path0 res=status") },
 	{ .name = "MoveFileExW", .cap = KGENOME_NUCLEO_FILE_RENAME, KGENOME_SHAPE("path0 res=status") },
 	{ .name = "MoveFileWithProgressW", .cap = KGENOME_NUCLEO_FILE_RENAME, KGENOME_SHAPE("path0 tgt2 entry2 res=status") },
+	/* A copy, file-copy (owner 2026-12-18: CopyFileA had no row, so a dropper copying a DLL beside its host said nothing). The new name (argument 1) is a
+	 * second name in one call, as for MoveFile: no role. CopyFileEx's progress routine (argument 2) is a callback; CopyFile2 answers an HRESULT. */
+	{ .name = "CopyFileA", .cap = KGENOME_NUCLEO_FILE_COPY, KGENOME_SHAPE("path0 res=status") },
+	{ .name = "CopyFileW", .cap = KGENOME_NUCLEO_FILE_COPY, KGENOME_SHAPE("path0 res=status") },
+	{ .name = "CopyFileExA", .cap = KGENOME_NUCLEO_FILE_COPY, KGENOME_SHAPE("path0 tgt2 entry2 res=status") },
+	{ .name = "CopyFileExW", .cap = KGENOME_NUCLEO_FILE_COPY, KGENOME_SHAPE("path0 tgt2 entry2 res=status") },
+	{ .name = "CopyFile2", .cap = KGENOME_NUCLEO_FILE_COPY, KGENOME_SHAPE("path0 res=status0") },
+	/* The library search path (owner, 2026-12-18): SetDllDirectory names a directory, AddDllDirectory answers a cookie (a handle), SetDefaultDllDirectories
+	 * takes flags. GetModuleFileName writes the program's own path into argument 1 and answers its length. WinHttpReceiveResponse is the
+	 * response arriving; FlushInstructionCache (region argument 1) follows code written to be run. WSAStartup has no row: it opens nothing. */
+	{ .name = "SetDllDirectoryA", .cap = KGENOME_NUCLEO_LIB_SEARCH_PATH, KGENOME_SHAPE("path0 res=status") },
+	{ .name = "SetDllDirectoryW", .cap = KGENOME_NUCLEO_LIB_SEARCH_PATH, KGENOME_SHAPE("path0 res=status") },
+	{ .name = "AddDllDirectory", .cap = KGENOME_NUCLEO_LIB_SEARCH_PATH, KGENOME_SHAPE("path0 res=handle") },
+	{ .name = "SetDefaultDllDirectories", .cap = KGENOME_NUCLEO_LIB_SEARCH_PATH, KGENOME_SHAPE("val0 res=status") },
+	{ .name = "GetModuleFileNameA", .cap = KGENOME_NUCLEO_SELF_PATH, KGENOME_SHAPE("buf1 res=value") },
+	{ .name = "GetModuleFileNameW", .cap = KGENOME_NUCLEO_SELF_PATH, KGENOME_SHAPE("buf1 res=value") },
+	{ .name = "WinHttpReceiveResponse", .cap = KGENOME_NUCLEO_HTTP_RECV, KGENOME_SHAPE("fd0 res=status") },
+	{ .name = "FlushInstructionCache", .cap = KGENOME_NUCLEO_EXEC_REG, KGENOME_SHAPE("fd1 res=status") },
 	{ .name = "RegOpenKeyExA", .cap = KGENOME_NUCLEO_REG_OPEN, KGENOME_SHAPE("fd0 path1 out4 res=status0") },
 	{ .name = "RegOpenKeyExW", .cap = KGENOME_NUCLEO_REG_OPEN, KGENOME_SHAPE("fd0 path1 out4 res=status0") },
 	{ .name = "RegOpenKeyA", .cap = KGENOME_NUCLEO_REG_OPEN, KGENOME_SHAPE("fd0 path1 out2 res=status0") },

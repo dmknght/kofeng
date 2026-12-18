@@ -443,12 +443,11 @@ struct kof_engine {
 	 * in it, which is all a pack exists to carry.
 	 */
 	struct kof_diag      *diag;
-	struct kof_diag_node *diag_node;
 	char                 *diag_name;
-	/* The string stores of the diagnoses (their signs and symbols), ONE BLOCK PER
-	 * PACK sized by the records it carries: a string takes no more store than the
-	 * record bytes it was read from, so no record overflows it. Freed with the
-	 * engine. */
+	/* The stores of the diagnoses, ONE BLOCK PER PACK sized by the records it
+	 * carries (dbloader_packs.c diag_store_new): every record's nodes, then its
+	 * strings (signs and symbols), each slice what kof_diag_needs_bound says the
+	 * record takes, so no record overflows it. Freed with the engine. */
 	char                **diag_arena;
 	uint32_t              n_diag_arena;
 	uint32_t              n_diag;
@@ -645,6 +644,10 @@ struct kof_engine {
 	uint32_t                   mutation_status;
 	uint32_t                   mutation_keys;
 	uint64_t                   mutation_bytes;
+	/* The regions some PACK block asks for: the union of the block masks of every pack's part (dbindex.c). A module that
+	 * declares blocks is a reader the scanner cannot rule out before it runs, so every object's similarity demand holds these
+	 * (scan_feed.c feed_demand); a form's blocks are not in it, a form is ruled in or out per object (SCAN-DB-INACTIVE-ALL). */
+	uint32_t                   mutation_pack_mask;
 
 	/*
 	 * The distinct region masks, densely numbered, and the id of each rng_tab

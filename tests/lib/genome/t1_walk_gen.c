@@ -1389,6 +1389,127 @@ static void r_chunk_table(void)
 	free(b);
 }
 
+/* THE DESCENT IN TWO STEPS (cfg.h ONE DESCENT IN TWO STEPS; EPWALK-GRAPH-REBUILD, 2026-12-18): what a finish refuses, each reason by itself, and a refused
+ * finish leaves the open descent as it was (a later right request continues it); the finish of every refusal case gives the same graph as one build.
+ * 0: call f (0x10); 5: jz 0x0c; 7: nop x5; 0x0c: ret ... f at 0x10: nop; ret. Opened from 0 with a bound of 2 instructions: paused after `jz`.
+ * Why the old tests missed it: (a) the two-step API is new; the reasons were reached only by the walk's corpus paths (cov: R_CUT, R_WANT, R_EXTENTS,
+ * R_REPLAY, R_NONE lines never executed by walk_ep / walk_ep_once). */
+struct steps_rd { struct kgenome_cell_insn v[64]; int ps[64]; uint32_t n; };
+static uint64_t steps_take(void *u, const struct kgenome_cell_insn *in, int path_start)
+{
+	struct steps_rd *r = u;
+
+	if (r->n < 64u) {
+		r->ps[r->n] = path_start;
+		r->v[r->n++] = *in;
+	}
+	return KGENOME_BROKEN;
+}
+static const struct kgenome_cell_insn *steps_give(void *u, uint32_t i, int *path_start)
+{
+	struct steps_rd *r = u;
+
+	*path_start = r->ps[i];
+	return &r->v[i];
+}
+static void r_steps(void)
+{
+	static uint8_t b[0x20];
+	const uint64_t s0[1] = { 0 };
+	struct xreq *x = malloc(sizeof *x), *y = malloc(sizeof *y);
+	struct steps_rd rd;
+	struct kgenome_cfg_obj g, one;
+	struct kgenome_cfg_obj_ext two[2] = { { 0, 0x10 }, { 0x10, 0x10 } }, other = { 0, 0x18 };
+	uint32_t i;
+
+	memset(b, 0x90, sizeof b);
+	memcpy(b, "\xe8\x0b\0\0\0\x74\x05", 7);
+	b[0x0c] = 0xc3;
+	b[0x11] = 0xc3;
+	xreq_init(y, b, sizeof b, sizeof b, s0, 1);
+	CKS(kgenome_cfg_obj_build(&y->rq, &one) == KGENOME_OK && one.n_b >= 3u, "the one build: %u blocks", one.n_b);
+	/* a graph that was built, not opened: nothing to continue */
+	CKS(kgenome_cfg_obj_resumable(&one, &y->rq) == KGENOME_CFG_OBJ_R_NONE && kgenome_cfg_obj_finish(&y->rq, &one) == KGENOME_BAD_INPUT &&
+	    kgenome_cfg_obj_held(&one) == 0u && kgenome_cfg_obj_terminals(&one, NULL, NULL) == 0u, "a built graph answered as an open descent");
+	CKS(kgenome_cfg_obj_resumable(NULL, &y->rq) == KGENOME_CFG_OBJ_R_NONE && kgenome_cfg_obj_more(&y->rq, NULL, NULL, 0, 0) == KGENOME_BAD_INPUT,
+	    "a NULL descent");
+	for (i = 0; i < 6u; i++) {
+		memset(&rd, 0, sizeof rd);
+		xreq_init(x, b, sizeof b, sizeof b, s0, 1);
+		x->rq.max_insn = 2;
+		x->rq.on_insn = steps_take;
+		x->rq.on_insn_user = &rd;
+		CKS(kgenome_cfg_obj_open(&x->rq, &g) == KGENOME_OVER_BUDGET && g.live_ && g.n_insn == 2u && rd.n == 2u, "open %u: %llu read", i,
+		    (unsigned long long)g.n_insn);
+		x->rq.max_insn = 0;
+		x->rq.replay = steps_give;
+		x->rq.replay_user = &rd;
+		x->rq.n_replay = rd.n;
+		switch (i) {
+		case 0: x->rq.want = KGENOME_CFG_OBJ_Q_HOLES; break;                                    /* read for what the open did not read */
+		case 1: x->rq.ext = two; x->rq.n_ext = 2; break;                                        /* other extents ... */
+		case 2: x->rq.ext = &other; break;                                                      /* ... or a shorter one */
+		case 3: x->rq.n_replay = rd.n - 1u; break;                                              /* a replay that is not whole */
+		case 4: x->rq.replay = NULL; break;                                                     /* no replay */
+		default: x->rq.anchor.root = 0x10; x->rq.anchor.main = KGENOME_BROKEN; break;           /* a library anchor */
+		}
+		{
+			static const uint32_t want[6] = { KGENOME_CFG_OBJ_R_WANT, KGENOME_CFG_OBJ_R_OK, KGENOME_CFG_OBJ_R_EXTENTS, KGENOME_CFG_OBJ_R_REPLAY,
+							  KGENOME_CFG_OBJ_R_REPLAY, KGENOME_CFG_OBJ_R_LIBRARY };
+			const uint32_t why = kgenome_cfg_obj_resumable(&g, &x->rq);
+
+			/* (two extents that cover the same bytes merge into the one the open read: the same extents, R_OK) */
+			CKS(why == want[i], "refusal %u: reason %u, want %u", i, why, want[i]);
+			if (why != KGENOME_CFG_OBJ_R_OK) {
+				CKS(kgenome_cfg_obj_finish(&x->rq, &g) == KGENOME_BAD_INPUT && g.live_ && g.n_b == 0u, "refusal %u touched the open descent", i);
+				const struct counting keep = x->cn;     /* (the same allocator: what the open holds is given back through it) */
+
+				xreq_init(x, b, sizeof b, sizeof b, s0, 1);     /* the right request continues it */
+				x->cn = keep;
+				x->rq.replay = steps_give;
+				x->rq.replay_user = &rd;
+				x->rq.n_replay = rd.n;
+			}
+		}
+		CKS(kgenome_cfg_obj_finish(&x->rq, &g) == KGENOME_OK && !g.live_ && g.n_adopted == 2u, "finish %u: status %d", i, g.status);
+		CKS(g.n_b == one.n_b && g.n_insn == one.n_insn, "finish %u: %u blocks %llu insn, one build %u %llu", i, g.n_b, (unsigned long long)g.n_insn,
+		    one.n_b, (unsigned long long)one.n_insn);
+		for (uint32_t k = 0; k < g.n_b && k < one.n_b; k++)
+			CKS(g.b[k].off == one.b[k].off && g.b[k].len == one.b[k].len && g.b[k].term == one.b[k].term && g.b[k].stop == one.b[k].stop,
+			    "finish %u: block %u differs", i, k);
+		kgenome_cfg_obj_free(&g, &x->rq.mem);
+		CKS(x->cn.live == 0, "finish %u leaks %lld", i, (long long)x->cn.live);
+	}
+	/* a finish whose bound is below what the open read reads nothing more: OVER_BUDGET, said */
+	memset(&rd, 0, sizeof rd);
+	xreq_init(x, b, sizeof b, sizeof b, s0, 1);
+	x->rq.max_insn = 2;
+	x->rq.on_insn = steps_take;
+	x->rq.on_insn_user = &rd;
+	(void)kgenome_cfg_obj_open(&x->rq, &g);
+	x->rq.max_insn = 1;
+	x->rq.replay = steps_give;
+	x->rq.replay_user = &rd;
+	x->rq.n_replay = rd.n;
+	CKS(kgenome_cfg_obj_finish(&x->rq, &g) == KGENOME_OVER_BUDGET && g.n_insn == 2u, "a finish below the open's reads: %d %llu", g.status,
+	    (unsigned long long)g.n_insn);
+	kgenome_cfg_obj_free(&g, &x->rq.mem);
+	/* an open descent given back without a finish: every byte back */
+	xreq_init(x, b, sizeof b, sizeof b, s0, 1);
+	(void)kgenome_cfg_obj_open(&x->rq, &g);
+	CKS(g.live_ && kgenome_cfg_obj_held(&g) > 0u, "an open descent holds nothing");
+	kgenome_cfg_obj_free(&g, &x->rq.mem);
+	CKS(x->cn.live == 0 && !g.live_, "an open descent given back leaks %lld", (long long)x->cn.live);
+	/* an open descent under an allowance smaller than its context: OVER_BUDGET, nothing held */
+	xreq_init(x, b, sizeof b, sizeof b, s0, 1);
+	x->bud.max_bytes = 64;
+	x->rq.budget = &x->bud;
+	CKS(kgenome_cfg_obj_open(&x->rq, &g) == KGENOME_OVER_BUDGET && !g.live_ && x->cn.live == 0, "an open under 64 bytes: %d", g.status);
+	kgenome_cfg_obj_free(&one, &y->rq.mem);
+	free(x);
+	free(y);
+}
+
 /* THE JUMP TABLE (Q_SWITCH, cfg_obj.c switch_at): 0: cmp eax, BOUND; 3: ja 0x40; 9: jmp [rax*8 + VA+0x100]; cases at 0x20.. (ret each); 0x40: ret;
  * the table at 0x100, outside the code extent [0, 0x80). */
 static void sw_bytes(uint8_t *b, uint32_t size, int bounded, uint32_t bound, uint32_t n_tab)
@@ -2139,6 +2260,7 @@ int main(int argc, char **argv)
 	r_big_refusals();
 	r_switch();
 	r_chunk_table();
+	r_steps();
 	r_switch_nomap();
 	r_extent_clip();
 	r_jtab_shapes();

@@ -124,24 +124,39 @@ static int find_lit(const uint8_t *hay, uint64_t hlen,
 			 * scan, reachable from the viewer's find box and from
 			 * any object too large for the presence table.
 			 */
+			/*
+			 * AND A CASE THAT IS PRESENT IS KEPT UNTIL `s` PASSES IT.
+			 *
+			 * Caching only the misses was not enough: with one case
+			 * frequent and the other once near the end, both calls
+			 * succeeded, the earlier hit won, the distant one was
+			 * thrown away and found again after every rejected
+			 * candidate - quadratic again (MATCH-ICASE-RESCAN,
+			 * 2026-12-17: "abc" over 128 KiB with no match, 0.68 ms
+			 * one case, 79 ms mixed). Each case's next hit is now
+			 * held and searched for again only once `s` has moved
+			 * beyond it, so every byte is read by each memchr once.
+			 * NULL in `nlo`/`nup` is "not searched yet"; a case that
+			 * is gone stays gone.
+			 */
+			const uint8_t *nlo = NULL, *nup = NULL;
 			int lo_gone = 0, up_gone = 0;
 
 			while (s <= last) {
 				size_t span = (size_t)(last - s + 1);
-				const uint8_t *q = NULL, *q2 = NULL;
+				const uint8_t *q;
 
-				if (!lo_gone) {
-					q = memchr(hay + s, lo, span);
-					if (!q)
-						lo_gone = 1;
+				if (!lo_gone && (!nlo || nlo < hay + s)) {
+					nlo = memchr(hay + s, lo, span);
+					lo_gone = !nlo;
 				}
-				if (!up_gone) {
-					q2 = memchr(hay + s, up, span);
-					if (!q2)
-						up_gone = 1;
+				if (!up_gone && (!nup || nup < hay + s)) {
+					nup = memchr(hay + s, up, span);
+					up_gone = !nup;
 				}
-				if (q2 && (!q || q2 < q))
-					q = q2;
+				q = lo_gone ? NULL : nlo;
+				if (!up_gone && (!q || nup < q))
+					q = nup;
 				if (!q)
 					return 0;
 				s = (uint64_t)(q - hay);

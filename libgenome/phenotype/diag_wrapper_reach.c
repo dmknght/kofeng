@@ -53,6 +53,8 @@ struct pre {
 	struct kgenome_cell_insn *v;
 	uint32_t n, cap;
 	struct kgenome_diag_walk *wk;
+	/* what the entry phase decoded (diag_walk_ep.c), when it decoded these bytes: answered first, so the descent decodes none of it again */
+	struct kgenome_diag_walk_epc *ep;
 };
 
 /* The address delta of the records, by offset: one interval a delta (a delta is a property of the place, the image map's), at most DSPAN_MAX. */
@@ -127,24 +129,44 @@ struct reach {
 	 * cut by its bound (OVER_BUDGET, what it read kept) before that ledger refuses one of its allocations (NOMEM) (ADV-F3, 2026-12-01). NULL outside it. */
 	struct kgenome_budget *bud;
 	uint64_t bud_cap, bud_room;     /* the walk's own bound (KGENOME_FNTAB_DERIVE_BYTES) and the ledger's room when the descent began (UINT64_MAX: none) */
+	uint64_t bud_held;              /* what the entry phase's descent the walk continues holds already (charged to the ledger: the room does not show it) */
 };
 
 /* ---- the instructions main's finder read, handed to the descent ---- */
 
 /* The cache is kept sorted by offset (an insertion: the finder adds a few hundred at most), so the descent's every fetch is a binary search. */
-static uint32_t pre_find(const struct pre *p, uint64_t off)
+uint32_t kgenome_diag_wrapper_insn_find(const struct kgenome_cell_insn *v, uint32_t n, uint64_t off)
 {
-	uint32_t lo = 0, hi = p->n;
+	uint32_t lo = 0, hi = n;
 
 	while (lo < hi) {
 		const uint32_t mid = lo + (hi - lo) / 2u;
 
-		if (p->v[mid].at < off)
+		if (v[mid].at < off)
 			lo = mid + 1u;
 		else
 			hi = mid;
 	}
 	return lo;
+}
+
+static uint32_t pre_find(const struct pre *p, uint64_t off)
+{
+	return kgenome_diag_wrapper_insn_find(p->v, p->n, off);
+}
+
+/* An instruction of a cache sorted by offset, as the decoder wrote it (cursor.c: `at` and `target` are the address's), 0 when the cache does not hold it. */
+uint32_t kgenome_diag_wrapper_insn_held(const struct kgenome_cell_insn *v, uint32_t n, uint64_t off, uint64_t va, uint32_t left, struct kgenome_cell_insn *out)
+{
+	const uint32_t i = n && off >= v[0].at && off <= v[n - 1u].at ? kgenome_diag_wrapper_insn_find(v, n, off) : n;
+
+	if (i < n && v[i].at == off && v[i].at_va == va && v[i].len <= left) {
+		*out = v[i];
+		out->at = va;
+		out->target = out->target_va;
+		return out->len;
+	}
+	return 0;
 }
 
 static void pre_add(struct pre *p, const struct kgenome_cell_insn *in)
@@ -171,19 +193,29 @@ static void pre_add(struct pre *p, const struct kgenome_cell_insn *in)
 	p->n++;
 }
 
-/* The space's `held` for the descent: an instruction main's finder decoded, as the decoder wrote it (cursor.c: `at` and `target` are the address's). */
+/* The space's `held` for the descent: an instruction the entry phase or main's finder decoded, as the decoder wrote it (cursor.c: `at` and `target` are the
+ * address's). */
 static uint32_t pre_held(void *priv, uint64_t off, uint64_t va, uint32_t left, struct kgenome_cell_insn *out)
 {
 	const struct pre *p = priv;
-	const uint32_t i = p->n && off >= p->v[0].at && off <= p->v[p->n - 1u].at ? pre_find(p, off) : p->n;
+	uint32_t n;
 
-	if (i < p->n && p->v[i].at == off && p->v[i].at_va == va && p->v[i].len <= left) {
-		*out = p->v[i];
-		out->at = va;
-		out->target = out->target_va;
-		return out->len;
+	if (p->ep && (n = kgenome_diag_wrapper_insn_held(p->ep->v, p->ep->n, off, va, left, out)) != 0) {
+		p->ep->served++;
+		return n;
 	}
-	return 0;
+	return kgenome_diag_wrapper_insn_held(p->v, p->n, off, va, left, out);
+}
+
+/* The entry phase's instructions in the order it read them (kgenome_cfg_obj_req.replay): the walk that continues its descent hands each to its readers once. */
+static const struct kgenome_cell_insn *ep_replay(void *user, uint32_t i, int *path_start)
+{
+	const struct kgenome_diag_walk_epc *ep = user;
+	const uint64_t at = ep->ro[i] & ~KGENOME_DIAG_EP_RO_PATH;
+	const uint32_t k = kgenome_diag_wrapper_insn_find(ep->v, ep->n, at);
+
+	*path_start = (ep->ro[i] & KGENOME_DIAG_EP_RO_PATH) != 0;
+	return k < ep->n && ep->v[k].at == at ? &ep->v[k] : NULL;
 }
 
 /* ---- main and the start routine ---- */
@@ -216,6 +248,10 @@ static int pc_fetch(const struct kgenome_cell_space *sp, struct pre *pre, const 
 /* The first real call (or a tail jump past the first instruction) from `off`: its target (a file offset) and the first argument it is handed - the register
  * of the ABI, the top of the stack on i386, or (x86-64, where the constant map does not carry it) the last `lea rdi,[rip+X]` / `mov edi,imm` before it.
  * The experiment's first_call_arg2 and find_main_lea (mw.c, dc2.c), read from the same cursor. */
+/* KNOWN DEFECT WALK-FINDMAIN-1 (2026-12-17, M) [sev L]: first_call_arg() reads on past a `ret` (and int3, hlt) up to FIND_MAX instructions of bytes no path reaches.
+ * Trigger: an entry, or the callee of its first call, that returns before any call. Effect: up to 96 wasted decodes an object (91 of the walk's 101 on the
+ * tests/lib/genome/walk_ep.c t_reuse fixture, 10 places), and a call in the unreached bytes may name the start routine (the T1T-7 class).
+ * Reproducer: tests/lib/genome/walk_ep.c t_reuse (`d_base > g->n_insn`). Fix: return 0 on a path's end (RET, HLT, an int3 / undecodable byte) */
 static int first_call_arg(const struct kgenome_cell_space *sp, struct pre *pre, unsigned arch, uint64_t off, uint64_t *arg, uint64_t *callee)
 {
 	struct kgenome_cell_cur k;
@@ -548,7 +584,7 @@ static void starts_set(struct reach *z, uint64_t rel)
 		if (z->bud && z->bud_room != UINT64_MAX) {
 			/* the smaller of the walk's own bound (the bitmap is outside it, as when it was taken whole first) and what the shared ledger has left */
 			z->bud_room -= cost;
-			z->bud->max_bytes = z->bud_room < z->bud_cap ? z->bud_room : z->bud_cap;
+			z->bud->max_bytes = z->bud_room + z->bud_held < z->bud_cap ? z->bud_room + z->bud_held : z->bud_cap;
 		}
 	}
 	g[b % KGENOME_DIAG_STARTS_PAGE] |= (uint8_t)(1u << (rel & 7u));
@@ -951,12 +987,39 @@ bad:
 
 /* ---- the walk ---- */
 
+uint32_t kgenome_diag_walk_spans(const struct kgenome_obj *obj, uint64_t size, struct kgenome_fntab_extent *seg, uint32_t cap)
+{
+	struct kgenome_fntab_extent tmp[KGENOME_DIAG_WALK_SEGS];
+	uint32_t n_ext, n_seg = 0, i;
+
+	if (cap > KGENOME_DIAG_WALK_SEGS)
+		cap = KGENOME_DIAG_WALK_SEGS;
+	n_ext = kgenome_fntab_code_extents(obj, size, tmp, cap);
+	for (i = 1; i < n_ext; i++) {           /* insertion sort: a section table's few code sections */
+		const struct kgenome_fntab_extent x = tmp[i];
+		uint32_t j = i;
+
+		for (; j && tmp[j - 1u].at > x.at; j--)
+			tmp[j] = tmp[j - 1u];
+		tmp[j] = x;
+	}
+	for (i = 0; i < n_ext; i++) {
+		if (n_seg && tmp[i].at <= seg[n_seg - 1u].at + seg[n_seg - 1u].len) {
+			if (tmp[i].at + tmp[i].len > seg[n_seg - 1u].at + seg[n_seg - 1u].len)
+				seg[n_seg - 1u].len = tmp[i].at + tmp[i].len - seg[n_seg - 1u].at;
+			continue;
+		}
+		seg[n_seg++] = tmp[i];
+	}
+	return n_seg;
+}
+
 int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 {
 	const struct kgenome_obj *obj = c->obj;
 	const struct kgenome_elf_info *e = obj->format == KGENOME_FMT_ELF ? kgenome_obj_elf(obj) : NULL;
 	const struct kgenome_pe_info *pe = obj->format == KGENOME_FMT_PE ? kgenome_obj_pe(obj) : NULL;
-	struct kgenome_fntab_extent ext[KGENOME_DIAG_WALK_SEGS], seg[KGENOME_DIAG_WALK_SEGS];
+	struct kgenome_fntab_extent seg[KGENOME_DIAG_WALK_SEGS];
 	struct kgenome_cfg_obj_ext cx[KGENOME_DIAG_WALK_SEGS];
 	struct kgenome_cfg_obj_req rq;
 	struct kgenome_cell_space sp;
@@ -966,7 +1029,7 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	struct kgenome_diag_wrapper_cspan cs;
 	struct mainf mf;
 	uint64_t main_off = KGENOME_BROKEN, start = KGENOME_BROKEN;
-	uint32_t n_ext, n_seg = 0, i;
+	uint32_t n_seg = 0, i;
 	unsigned want = 0;
 	int ok = 0, anchor = 0;
 
@@ -982,29 +1045,8 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	if (!(c->wk->g = calloc(1, sizeof *c->wk->g)))
 		goto out;
 	c->wk->mips_gp_known = (uint8_t)(z.mips && mips_gp_of(obj, &c->wk->mips_gp));
-	n_ext = kgenome_fntab_code_extents(obj, c->size, ext, KGENOME_DIAG_WALK_SEGS);
-	/* the trace's segments: the extents merged where they touch or overlap (.init .plt .text .fini are one run of bytes) */
-	{
-		struct kgenome_fntab_extent tmp[KGENOME_DIAG_WALK_SEGS];
-
-		memcpy(tmp, ext, (size_t)n_ext * sizeof *tmp);
-		for (i = 1; i < n_ext; i++) {           /* insertion sort: a section table's few code sections */
-			const struct kgenome_fntab_extent x = tmp[i];
-			uint32_t j = i;
-
-			for (; j && tmp[j - 1u].at > x.at; j--)
-				tmp[j] = tmp[j - 1u];
-			tmp[j] = x;
-		}
-		for (i = 0; i < n_ext; i++) {
-			if (n_seg && tmp[i].at <= seg[n_seg - 1u].at + seg[n_seg - 1u].len) {
-				if (tmp[i].at + tmp[i].len > seg[n_seg - 1u].at + seg[n_seg - 1u].len)
-					seg[n_seg - 1u].len = tmp[i].at + tmp[i].len - seg[n_seg - 1u].at;
-				continue;
-			}
-			seg[n_seg++] = tmp[i];
-		}
-	}
+	/* the trace's segments: the extents merged where they touch or overlap (kgenome_diag_walk_spans, the entry phase's too) */
+	n_seg = kgenome_diag_walk_spans(obj, c->size, seg, KGENOME_DIAG_WALK_SEGS);
 	/* the bitmap of reached starts covers the code span, from a 64-bit boundary (its words are counted a word at a time) */
 	if (n_seg) {
 		z.tr_lo = seg[0].at;
@@ -1035,6 +1077,14 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 		}
 	}
 	sp = c->sp;
+	/* WHAT THE ENTRY PHASE DECODED IS NOT DECODED AGAIN (diag_walk_ep.c): its cache of these bytes answers the descent (and main's finder) first */
+	c->wk->ep_served = 0;
+	if (c->wk->ep.n && c->wk->ep.base == c->base && c->wk->ep.size == c->size) {
+		z.pre.ep = &c->wk->ep;
+		z.pre.ep->served = 0;
+		sp.held = pre_held;
+		sp.held_priv = &z.pre;
+	}
 	/* the seeds (diag_wrapper_seed.c: the one dispatch, an ELF's by its kind) */
 	{
 		struct kgenome_diag_wrapper_seed_req x;
@@ -1094,7 +1144,51 @@ int kgenome_diag_wrapper_reach(struct kgenome_diag_wrapper_ctx *c)
 	c->wk->yield_user = &z;
 	rq.budget = &bud;
 	rq.mem = (struct kgenome_cfg_mem){ kgenome_diag_wrapper_walk_alloc, kgenome_diag_wrapper_walk_release, c->wk, kgenome_diag_wrapper_walk_resize };
-	(void)kgenome_cfg_obj_build(&rq, c->wk->g);
+	/* THE GRAPH IS BUILT ONCE (EPWALK-GRAPH-REBUILD fixed 2026-12-18; owner: "sửa chỉ dựng đồ thị đúng 1 lần duy nhất"): the entry phase kept its descent OPEN on this
+	 * holder (diag_walk_ep.c: the map, the leaders, the records, the paused paths; no block laid out). The walk continues it (kgenome_cfg_obj_finish): the phase's
+	 * instructions go to the readers once, in the order the phase read them (ep_replay), the paused paths and the pending places are read on, then the walk's own
+	 * seeds, and the blocks are laid out once. Where it cannot (kgenome_cfg_obj_resumable: a static object's library rule, a relocatable object's holes, a phase cut
+	 * by its allowance, other extents, a replay that is not whole) the phase's descent is given back and the walk builds its own from the start - the instructions
+	 * still come from the phase's cache, decoded once. Which one ran is said (ep_adopt_why, kgenome_diag_walk_ep_adopted). The final graph may differ from a walk
+	 * made alone: what is order-dependent in the descent (ADV-OVERLAP, cfg_obj.c push) sees the phase's paths first. */
+	c->wk->ep_adopt_why = KGENOME_CFG_OBJ_R_NONE;
+	c->wk->ep_adopted = 0;
+	if (c->wk->ep.g && c->wk->ep.base == c->base && c->wk->ep.size == c->size) {
+		struct kgenome_cfg_obj *pg = c->wk->ep.g;
+
+		rq.replay = ep_replay;
+		rq.replay_user = &c->wk->ep;
+		rq.n_replay = c->wk->ep.n_ro;
+		z.bud_held = kgenome_cfg_obj_held(pg);
+		if (z.bud_room != UINT64_MAX)
+			bud.max_bytes = z.bud_cap < z.bud_room + z.bud_held ? z.bud_cap : z.bud_room + z.bud_held;
+		c->wk->ep_adopt_why = kgenome_cfg_obj_resumable(pg, &rq);
+		if (c->wk->ep_adopt_why == KGENOME_CFG_OBJ_R_OK) {
+			c->wk->g_bytes += c->wk->ep.g_bytes;    /* its bytes are the walk's from here (diag_wrapper_walk.c, the allocator's two counts) */
+			c->wk->g_charged += c->wk->ep.g_charged;
+			c->wk->ep.g_bytes = c->wk->ep.g_charged = 0;
+			c->wk->ep.g = NULL;
+			free(c->wk->g);
+			c->wk->g = pg;
+			c->wk->ep_adopted = pg->n_insn;
+			KOF_TRACE("[walk] continues the entry phase's descent: %llu instructions read once\n", (unsigned long long)pg->n_insn);
+			(void)kgenome_cfg_obj_finish(&rq, c->wk->g);
+		} else {
+			KOF_TRACE("[walk] builds its graph from the start: the entry phase's descent cannot be continued (reason %u)\n", c->wk->ep_adopt_why);
+			kgenome_diag_walk_ep_drop_graph(c->wk);
+			z.bud_held = 0;
+			bud.max_bytes = KGENOME_FNTAB_DERIVE_BYTES;     /* (the walk's own allowance, as below: what the ledger has left now that the phase's bytes went back) */
+			if (c->wk->lg && kgenome_ledger_room(c->wk->lg) < bud.max_bytes)
+				bud.max_bytes = kgenome_ledger_room(c->wk->lg) ? kgenome_ledger_room(c->wk->lg) : 1u;
+			z.bud_room = c->wk->lg ? kgenome_ledger_room(c->wk->lg) : UINT64_MAX;
+			rq.replay = NULL;
+			rq.n_replay = 0;
+		}
+	}
+	if (c->wk->ep_adopt_why != KGENOME_CFG_OBJ_R_OK)
+		(void)kgenome_cfg_obj_build(&rq, c->wk->g);
+	if (z.pre.ep)
+		c->wk->ep_served = z.pre.ep->served;
 	z.bud = NULL;
 	c->wk->yield = NULL;            /* the descent is done: the records are the trace's to make */
 	c->wk->yield_user = NULL;

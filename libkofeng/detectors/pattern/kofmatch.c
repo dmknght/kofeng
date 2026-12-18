@@ -446,21 +446,20 @@ static int alt_at(kof_buf d, uint64_t at, const uint8_t *prog,
  * is satisfied by one end that does, the same way a literal is satisfied by one
  * occurrence.
  */
-static int hex_bound_ok(kof_buf d, uint64_t start, const uint64_t *ends,
+static int hex_bound_ok(kof_buf d, uint64_t lo, uint64_t start, const uint64_t *ends,
 			uint32_t n_ends, uint8_t flags)
 {
 	uint32_t k;
 
 	if (!(flags & KOF_STR_BOUNDED))
 		return 1;
-	/* The leading side is fixed: every match of this call begins at the
-	 * same offset, so it is asked once. */
-	if (start && kof_is_word_byte(d.p[start - 1u]))
-		return 0;
-	for (k = 0; k < n_ends; k++) {
-		if (ends[k] >= d.n || !kof_is_word_byte(d.p[ends[k]]))
+	/* The rule is kof_str_stands, the literal's own (TOKEN is not FULLWORD: MATCH-HEX-TOKEN), between the
+	 * edges [lo, d.n) of the extent asked about (MATCH-EXTENT). A hex program has no WIDE form, so its
+	 * neighbours are bytes. */
+	flags &= (uint8_t)~KOF_STR_WIDE;
+	for (k = 0; k < n_ends; k++)
+		if (kof_str_stands(d.p, lo, d.n, start, ends[k], flags))
 			return 1;
-	}
 	return 0;
 }
 
@@ -488,7 +487,7 @@ static int hex_bound_ok(kof_buf d, uint64_t start, const uint64_t *ends,
  * (the caller's counter, which reaches the object as KOF_BROKEN_LIMIT) and
  * answers no - it was not able to look.
  */
-static int hex_walk_wide(kof_buf d, uint64_t start, const uint8_t *prog,
+static int hex_walk_wide(kof_buf d, uint64_t lo, uint64_t start, const uint8_t *prog,
 			 uint8_t flags, uint32_t *cut)
 {
 	const struct kof_hex_hdr *h = (const void *)prog;
@@ -527,19 +526,19 @@ static int hex_walk_wide(kof_buf d, uint64_t start, const uint8_t *prog,
 
 	for (i = 0; i < h->n_steps; i++) {
 		const struct kof_hex_step *st = &steps[i];
-		uint32_t n_next = 0, lo = UINT32_MAX, hi = 0, t;
+		uint32_t n_next = 0, t_lo = UINT32_MAX, t_hi = 0, t;
 		int32_t run = 0;
 
 		memset(seen, 0, (size_t)(span / 8u + 2u));
 		for (k = 0; k < n_cur; k++) {
 			diff[cur[k] + st->gap_min]++;
 			diff[cur[k] + st->gap_max + 1u]--;
-			if (cur[k] + st->gap_min < lo)
-				lo = cur[k] + st->gap_min;
-			if (cur[k] + st->gap_max + 1u > hi)
-				hi = cur[k] + st->gap_max + 1u;
+			if (cur[k] + st->gap_min < t_lo)
+				t_lo = cur[k] + st->gap_min;
+			if (cur[k] + st->gap_max + 1u > t_hi)
+				t_hi = cur[k] + st->gap_max + 1u;
 		}
-		for (t = lo; t <= hi; t++) {
+		for (t = t_lo; t <= t_hi; t++) {
 			uint64_t at;
 			uint32_t j;
 
@@ -572,24 +571,21 @@ static int hex_walk_wide(kof_buf d, uint64_t start, const uint8_t *prog,
 		}
 		n_cur = n_next;
 	}
+	/* The same word rule as hex_bound_ok, on the ends this walk carries relative to `start`. */
 	if (!(flags & KOF_STR_BOUNDED)) {
 		ok = 1;
-	} else if (!(start && kof_is_word_byte(d.p[start - 1u]))) {
-		for (k = 0; k < n_cur; k++) {
-			uint64_t end = start + cur[k];
-
-			if (end >= d.n || !kof_is_word_byte(d.p[end])) {
-				ok = 1;
-				break;
-			}
-		}
+	} else {
+		for (k = 0; k < n_cur && !ok; k++)
+			ok = kof_str_stands(d.p, lo, d.n, start, start + cur[k],
+					    (uint8_t)(flags & ~KOF_STR_WIDE));
 	}
 out:
 	free(mem);
 	return ok;
 }
 
-static int hex_walk(kof_buf d, uint64_t start, const uint8_t *prog,
+/* `d.n` is the right edge and `lo` the left one: see kof_hex_anchor_req. */
+static int hex_walk(kof_buf d, uint64_t lo, uint64_t start, const uint8_t *prog,
 		    uint8_t flags, uint32_t *cut)
 {
 	const struct kof_hex_hdr *h = (const void *)prog;
@@ -664,7 +660,7 @@ static int hex_walk(kof_buf d, uint64_t start, const uint8_t *prog,
 						continue;
 					}
 					if (n_next >= KOF_HEX_MAX_REACH)
-						return hex_walk_wide(d, start, prog,
+						return hex_walk_wide(d, lo, start, prog,
 								     flags, cut);
 					next[n_next++] = end;
 				}
@@ -677,28 +673,98 @@ static int hex_walk(kof_buf d, uint64_t start, const uint8_t *prog,
 	}
 	/* `cur` now holds where the match ENDED, one entry per way it could -
 	 * which is what the word rule has to be asked about. */
-	return hex_bound_ok(d, start, cur, n_cur, flags);
+	return hex_bound_ok(d, lo, start, cur, n_cur, flags);
 }
 
 /*
- * Find a hex pattern in [off, off+len).
+ * ONE SEARCH, AS ONE REQUEST (2026-12-17). Three numbers used to be one: the range's base was where a match may
+ * start, the left edge of the word rule and the place the search began, and kof_match_starts, whose candidate
+ * window is not an extent, inherited a word edge it does not have (MATCH-STARTS-BOUNDARY). They are separate:
+ *
+ *   [base, base+span)   where the match lies (the bytes searched);
+ *   [lo, hi)            the EDGES: no neighbour outside them (the extent, or the object);
+ *   smax                the last start that counts (UINT64_MAX: any).
+ */
+struct match_q {
+	uint64_t       base, span, lo, hi, smax;
+	const uint8_t *bytes;
+	uint16_t       len;
+	uint8_t        kind, flags;
+};
+
+/* A range a host or a module asked about: it is the match's place and its edges. `len` is clipped. */
+static struct match_q match_q_range(const struct kof_match_ctx *m, uint64_t off, uint64_t len,
+				    const uint8_t *bytes, uint16_t plen, uint8_t kind, uint8_t flags)
+{
+	struct match_q q;
+
+	q.base = off;
+	q.span = len;
+	q.lo = off;
+	q.hi = off + len;
+	if (q.hi > m->data.n)
+		q.hi = m->data.n;
+	q.smax = UINT64_MAX;
+	q.bytes = bytes;
+	q.len = plen;
+	q.kind = kind;
+	q.flags = flags;
+	return q;
+}
+
+uint64_t kof_hex_anchor_start(const struct kof_hex_anchor_req *rq)
+{
+	const struct kof_hex_hdr *h = (const void *)rq->prog;
+	uint64_t q = rq->q, k;
+
+	if (q > rq->d.n || q < h->anchor_before_min)
+		return UINT64_MAX;
+	/*
+	 * Starts in ASCENDING order, so the first walk that holds is the earliest start for this anchor. The loop
+	 * ran the other way, the walk answered at the LATEST start, and kof_match_where reported it while an earlier
+	 * one was there (MATCH-HEX-FIRST: "AABCDE", 41 [0-1] 42 43 44 45, found 1 and not 0).
+	 */
+	k = h->anchor_before_max < q ? h->anchor_before_max : q;
+	for (k++; k-- > h->anchor_before_min;) {
+		uint64_t start = q - k;
+
+		if (start < rq->smin)
+			continue;
+		if (start > rq->smax)
+			break;
+		/* Too little left for even the shortest match, and later starts have less. */
+		if (rq->d.n - start < h->min_span)
+			break;
+		if (hex_walk(rq->d, rq->lo, start, rq->prog, rq->flags, rq->cut))
+			return start;
+	}
+	return UINT64_MAX;
+}
+
+/*
+ * Find a hex pattern in [base, base+span), the EARLIEST start.
  *
  * The anchor is what makes this a search rather than a walk from every position:
  * the compiler recorded the longest run of concrete bytes and how far into a match
  * it sits, so find_lit locates candidates at memchr speed and the walk only runs
  * where the run actually appeared.
+ *
+ * THE FIRST ANCHOR THAT ADMITS A START GIVES THE EARLIEST ONE. The walk from a start
+ * does not depend on the anchor that led to it, and a later anchor q2 > q1 admits only
+ * starts at or above q2 - anchor_before_max > q1 - anchor_before_max: an earlier start
+ * than the one q1 gave would lie in q1's own window, where kof_hex_anchor_start tried it
+ * first. So no later anchor is searched (tests/unit/match_contract.c, later_anchor).
  */
-static int hex_search(struct kof_match_ctx *m, uint64_t off, uint64_t len,
-		      const uint8_t *prog, uint8_t flags, uint64_t *hit)
+static int hex_search(struct kof_match_ctx *m, const struct match_q *mq, uint64_t *hit)
 {
-	const struct kof_hex_hdr *h = (const void *)prog;
-	const struct kof_hex_step *steps = (const void *)(prog + h->steps_off);
-	const struct kof_hex_alt *alts = (const void *)(prog + h->alts_off);
+	const struct kof_hex_hdr *h = (const void *)mq->bytes;
+	const struct kof_hex_step *steps = (const void *)(mq->bytes + h->steps_off);
+	const struct kof_hex_alt *alts = (const void *)(mq->bytes + h->alts_off);
 	const struct kof_hex_alt *aa = &alts[steps[h->anchor_step].alt_first];
-	const uint8_t *run = prog + aa->data_off + h->anchor_in_alt;
-	uint64_t at = 0, base = off;
+	const uint8_t *run = mq->bytes + aa->data_off + h->anchor_in_alt;
+	uint64_t at = 0, off = mq->base, base = off, len;
 	/*
-	 * THE RANGE'S END, and the walk is not allowed past it.
+	 * THE RIGHT EDGE, and the walk is not allowed past it.
 	 *
 	 * hex_walk and alt_at bounded their reads against the OBJECT, so a hex
 	 * match could begin inside the range and run out the other side of it -
@@ -707,25 +773,31 @@ static int hex_search(struct kof_match_ctx *m, uint64_t off, uint64_t len,
 	 * respects the range exactly. Reading outside the range one was asked
 	 * about is a bug however the bytes happen to be laid out.
 	 *
-	 * Fixed by handing the walk a view that ENDS where the range does
-	 * rather than by threading a limit through every read: alt_at already
-	 * bounds with kof_in_range against the buffer it is given, and
-	 * hex_walk's own test is `at >= d.n`, so shrinking `n` bounds every
-	 * read there is - present and future - and none can be forgotten. The
-	 * base pointer is unchanged, so offsets stay absolute.
+	 * Fixed by handing the walk a view that ENDS at the edge rather than by
+	 * threading a limit through every read: alt_at already bounds with
+	 * kof_in_range against the buffer it is given, and hex_walk's own test
+	 * is `at >= d.n`, so shrinking `n` bounds every read there is. The base
+	 * pointer is unchanged, so offsets stay absolute. The left edge is `lo`,
+	 * which the word rule reads (MATCH-EXTENT: it read the byte below it).
 	 */
-	kof_buf lim;
+	struct kof_hex_anchor_req ar;
 
 	m->n_calls++;
-	len = kof_clip_len(m->data.n, off, len);
+	len = kof_clip_len(m->data.n, off, mq->span);
 	if (len < h->min_span)
 		return 0;
 	m->n_bytes_scanned += len;
-	lim.p = m->data.p;
-	lim.n = off + len;
+	ar.d.p = m->data.p;
+	ar.d.n = mq->hi;
+	ar.lo = mq->lo;
+	ar.smin = off;
+	ar.smax = mq->smax;
+	ar.prog = mq->bytes;
+	ar.flags = mq->flags;
+	ar.cut = &m->n_hex_cut;
 
 	for (;;) {
-		uint64_t q, d;
+		uint64_t s;
 
 		/*
 		 * AND THE ANCHOR IS SOUGHT WITH THE PATTERN'S CASE OPTION.
@@ -737,45 +809,30 @@ static int hex_search(struct kof_match_ctx *m, uint64_t off, uint64_t len,
 		 * because the search that produces the candidates is the first
 		 * gate of the four and was the last one found.
 		 */
+		/* KNOWN DEFECT MATCH-ICASE-RECALL (2026-12-17, M) [sev M]: every anchor hit the walk refuses restarts find_lit, which loses its
+		 * held hits and gone flags, so an all-letter ICASE anchor rescans the rest for the other case per hit: quadratic.
+		 * Trigger: ICASE hex "61 62 63 ?? 7A" over "abc." repeated: 32/64/128/256 KiB = 1.1/4.3/17/66 ms (one case or both).
+		 * Reproducer: /mnt/games/normtest/fix_match/work/dbg/r.c (pre-existing; also match_one's literal restart).
+		 * Fix: a find_lit state (nlo/nup, gone flags) kept by this loop and match_one between calls. */
 		if (!find_lit(m->data.p + base, len, run, h->anchor_len,
-			      (flags & KOF_STR_ICASE) != 0, &at))
-			return 0;
-		q = base + at;
-
-		/*
-		 * Where the match would have to begin for the run to land here.
-		 * A window rather than a point, because a gap or an alternation of
-		 * unequal lengths before the anchor makes the distance vary; it is
-		 * one wide for a pattern whose concrete bytes come first.
-		 */
-		for (d = h->anchor_before_min; d <= h->anchor_before_max; d++) {
-			uint64_t start;
-
-			if (q < d)
-				break;
-			start = q - d;
-			if (start < off)
-				break;
-			/*
-			 * And the range's end is a cheap reject: a match needs
-			 * min_span bytes and this candidate has only
-			 * lim.n - start left, so the walk is not entered at all
-			 * when the tail is too short for the shortest match.
-			 */
-			if (lim.n - start < h->min_span)
-				continue;
-			if (hex_walk(lim, start, prog, flags, &m->n_hex_cut)) {
-				if (hit)
-					*hit = start;
-				return 1;
-			}
+			      (mq->flags & KOF_STR_ICASE) != 0, &at))
+			break;
+		ar.q = base + at;
+		/* No start of this anchor or of a later one is at or below smax (kof_match_starts): done. */
+		if (ar.q - (ar.q < h->anchor_before_max ? ar.q : h->anchor_before_max) > ar.smax)
+			break;
+		s = kof_hex_anchor_start(&ar);
+		if (s != UINT64_MAX) {
+			if (hit)
+				*hit = s;
+			return 1;
 		}
-
 		if (at + 1 >= len)
-			return 0;
+			break;
 		base += at + 1;
 		len -= at + 1;
 	}
+	return 0;
 }
 
 int kof_hex_walk(kof_buf d, uint64_t start, const uint8_t *prog)
@@ -787,19 +844,24 @@ int kof_hex_walk(kof_buf d, uint64_t start, const uint8_t *prog)
 	 * question; anything that has a descriptor goes through match_at or
 	 * match_one and gets the flags with it.
 	 */
-	return hex_walk(d, start, prog, 0u, NULL);
+	return hex_walk(d, 0, start, prog, 0u, NULL);
 }
 
 int kof_hex_walk_flags(kof_buf d, uint64_t start, const uint8_t *prog,
 		       uint8_t flags)
 {
-	return hex_walk(d, start, prog, flags, NULL);
+	/* KNOWN DEFECT MATCH-TOOL-OOM (2026-12-17, R) [sev L]: the NULL cut hides an allocation failure of hex_walk_wide, so a hit is a
+	 * miss with nothing said. The engine's paths no longer come here (kof_hex_anchor_start counts it); the viewer's find box and its
+	 * dashboard do (kv_find.c, kv_dashdata.c). Trigger: a program with more than KOF_HEX_MAX_REACH ends and a failed malloc.
+	 * Reproducer: pix_case's oom half in tests/unit/match_contract.c, through this call. Fix: take a cut counter and let the
+	 * tools show "could not look". */
+	return hex_walk(d, 0, start, prog, flags, NULL);
 }
 
 /* ---- searching ranges ----------------------------------------------------- */
 
 /*
- * Search one range for a pattern of either kind.
+ * Search one request for a pattern of either kind.
  *
  * One function rather than two because the kinds differ only in how a candidate is
  * found and verified; the walk over extents, the restart after a rejected hit and
@@ -815,83 +877,40 @@ int kof_hex_walk_flags(kof_buf d, uint64_t start, const uint8_t *prog,
  * find it itself would walk the object a byte at a time through the read vtable,
  * which is an indirect call per byte to repeat a search the host just did.
  */
-static int match_one(struct kof_match_ctx *m, uint64_t base, uint64_t span,
-		     const uint8_t *bytes, uint16_t len, uint8_t kind,
-		     uint8_t flags, uint64_t *at)
+static int match_one(struct kof_match_ctx *m, const struct match_q *q, uint64_t *at)
 {
 	uint64_t from = 0, hit;
 
-	while (span > from) {
-		if (kind == KOF_STR_HEX) {
-			/*
-			 * THE WORD RULE APPLIES TO HEX TOO, AND USED NOT TO.
-			 *
-			 * It could not: the rule needs the match's end and a
-			 * hex pattern's span varies with its gaps and groups,
-			 * so nothing outside the walk knew where the match
-			 * stopped. hex_walk now asks it where it does know -
-			 * see hex_bound_ok - and this hands the flags down
-			 * instead of dropping them.
-			 */
-			if (!hex_search(m, base + from, span - from, bytes,
-					flags, &hit))
-				return 0;
-			if (at)
-				*at = hit;
-			return 1;
-		}
-		if (!find_range(m, base + from, span - from, bytes, len,
-				(flags & KOF_STR_ICASE) != 0, &hit))
+	/*
+	 * THE WORD RULE APPLIES TO HEX TOO, AND USED NOT TO.
+	 *
+	 * It could not: the rule needs the match's end and a hex pattern's span
+	 * varies with its gaps and groups, so nothing outside the walk knew where
+	 * the match stopped. hex_walk now asks it where it does know - see
+	 * hex_bound_ok - and this hands the request down.
+	 */
+	if (q->kind == KOF_STR_HEX)
+		return hex_search(m, q, at);
+	while (q->span > from) {
+		if (!find_range(m, q->base + from, q->span - from, q->bytes, q->len,
+				(q->flags & KOF_STR_ICASE) != 0, &hit))
 			return 0;
-		if (!(flags & KOF_STR_BOUNDED)) {
+		if (hit > q->smax)
+			return 0;       /* the earliest hit left starts too late */
+		/*
+		 * The word rule is kof_str_stands, between the request's edges. `hi` is
+		 * clipped to the object: match_ranges hands extents through that claim
+		 * more than the object holds, and a match ending at the end of the
+		 * object has no following byte to break the word. A WIDE match is
+		 * bounded by characters, and the high half after it must be inside
+		 * the edges too (MATCH-EXTENT).
+		 */
+		if (kof_str_stands(m->data.p, q->lo, q->hi, hit, hit + q->len, q->flags)) {
 			if (at)
 				*at = hit;
 			return 1;
 		}
-		{
-			uint64_t end = hit + len;
-			/*
-			 * A WIDE MATCH IS BOUNDED BY CHARACTERS - see the same
-			 * test in kofmultimatch.c, and KOF_STR_WIDE for why the
-			 * leading side is the one that needed it: the byte
-			 * before a UTF-16 match is the zero high half of the
-			 * character before it, which is never a word byte.
-			 */
-			int lok = (flags & KOF_STR_WIDE)
-				? (hit < base + 2u ||
-				   m->data.p[hit - 1] != 0 ||
-				   !kof_str_abuts(m->data.p[hit - 2], flags))
-				: ((hit == base) ||
-				   !kof_str_abuts(m->data.p[hit - 1], flags));
-			/*
-			 * `end >= m->data.n` before the read, not only
-			 * `end >= base + span`.
-			 *
-			 * span is the CALLER's, and match_ranges hands the
-			 * region extents through unclipped - unlike
-			 * kof_match_in and kof_match_where, which both clip
-			 * first. An extent claiming more than the object holds
-			 * therefore let a FULLWORD match at the very last byte
-			 * read data.p[data.n]. It is also the right answer:
-			 * a match that ends at the end of the object has no
-			 * following byte, so there is nothing to break the
-			 * word.
-			 */
-			/* The trailing byte is already the next character's low
-			 * half, so this side only gains the "a whole character
-			 * has to follow" condition. */
-			int rok = (end >= base + span) || end >= m->data.n ||
-				  !kof_str_abuts(m->data.p[end], flags) ||
-				  ((flags & KOF_STR_WIDE) &&
-				   (end + 1u >= m->data.n ||
-				    m->data.p[end + 1u] != 0));
-			if (lok && rok) {
-				if (at)
-					*at = hit;
-				return 1;
-			}
-		}
-		from = (hit - base) + 1;
+		from = (hit - q->base) + 1;
 	}
 	return 0;
 }
@@ -908,8 +927,12 @@ static int match_ranges(struct kof_match_ctx *m, const struct kof_range *ext,
 		 * object it was parsed from, so it should already fit - but the
 		 * two ad-hoc entry points do not trust that either. */
 		uint64_t l = kof_clip_len(m->data.n, ext[i].off, ext[i].len);
+		struct match_q q;
 
-		if (l && match_one(m, ext[i].off, l, bytes, len, kind, flags, 0))
+		if (!l)
+			continue;
+		q = match_q_range(m, ext[i].off, l, bytes, len, kind, flags);
+		if (match_one(m, &q, NULL))
 			return 1;
 	}
 	return 0;
@@ -1152,7 +1175,7 @@ int kof_match_at(struct kof_match_ctx *m, uint64_t off,
 		if (!kof_in_range(m->data, off, h->min_span))
 			return 0;
 		m->n_bytes_scanned += h->min_span;
-		return hex_walk(m->data, off, bytes, flags, &m->n_hex_cut);
+		return hex_walk(m->data, 0, off, bytes, flags, &m->n_hex_cut);
 	}
 
 	if (!kof_in_range(m->data, off, len))
@@ -1174,40 +1197,11 @@ int kof_match_at(struct kof_match_ctx *m, uint64_t off,
 	 * treats the range edge as a boundary instead - that is the region the
 	 * module asked about, and its edge is where its text stops.
 	 *
-	 * Hex carries no word option; see the same note in match_one.
+	 * The hex branch above checks its own boundaries in the walk.
 	 */
-	if (flags & KOF_STR_BOUNDED) {
-		/*
-		 * AND A WIDE MATCH IS BOUNDED BY CHARACTERS, NOT BY BYTES.
-		 *
-		 * The same refinement match_one carries, and leaving it out
-		 * here reproduced the very fault the note above describes, one
-		 * flag further along. A byte-level leading test on a UTF-16
-		 * match reads the zero high half of the PRECEDING character,
-		 * and a zero is never a word byte - so it passed on every
-		 * match. Measured: wide FULLWORD "IEX" against UTF-16 "PIEX.",
-		 * where kof_match_in and kof_match_where both correctly answer
-		 * no, and this said yes.
-		 *
-		 * Untested until now because neither matcher test ever set
-		 * KOF_STR_WIDE; match_agree randomises FULLWORD but not this.
-		 */
-		int lok = (flags & KOF_STR_WIDE)
-			? (off < 2u || m->data.p[off - 1] != 0 ||
-			   !kof_str_abuts(m->data.p[off - 2], flags))
-			: (off == 0 ||
-			   !kof_str_abuts(m->data.p[off - 1], flags));
-		/* The trailing byte is already the next character's low half,
-		 * so this side only gains "a whole character has to follow". */
-		int rok = (off + len >= m->data.n) ||
-			  !kof_str_abuts(m->data.p[off + len], flags) ||
-			  ((flags & KOF_STR_WIDE) &&
-			   (off + len + 1u >= m->data.n ||
-			    m->data.p[off + len + 1u] != 0));
-
-		if (!lok || !rok)
-			return 0;
-	}
+	/* The same rule match_one applies (kof_str_stands), WIDE by characters; the edges are the object's. */
+	if (!kof_str_stands(m->data.p, 0, m->data.n, off, off + len, flags))
+		return 0;
 	if (flags & KOF_STR_ICASE) {
 		uint16_t i;
 
@@ -1222,10 +1216,13 @@ int kof_match_at(struct kof_match_ctx *m, uint64_t off,
 int kof_match_in(struct kof_match_ctx *m, uint64_t off, uint64_t len,
 		 const uint8_t *bytes, uint16_t plen, uint8_t kind, uint8_t flags)
 {
+	struct match_q q;
+
 	len = kof_clip_len(m->data.n, off, len);
 	if (len == 0)
 		return 0;
-	return match_one(m, off, len, bytes, plen, kind, flags, 0);
+	q = match_q_range(m, off, len, bytes, plen, kind, flags);
+	return match_one(m, &q, NULL);
 }
 
 /*
@@ -1240,11 +1237,13 @@ uint64_t kof_match_where(struct kof_match_ctx *m, uint64_t off, uint64_t len,
 			 uint8_t flags)
 {
 	uint64_t at = 0;
+	struct match_q q;
 
 	len = kof_clip_len(m->data.n, off, len);
 	if (len == 0)
 		return KGENOME_BROKEN;
-	if (!match_one(m, off, len, bytes, plen, kind, flags, &at))
+	q = match_q_range(m, off, len, bytes, plen, kind, flags);
+	if (!match_one(m, &q, &at))
 		return KGENOME_BROKEN;
 	return at;
 }
@@ -1252,17 +1251,23 @@ uint64_t kof_match_where(struct kof_match_ctx *m, uint64_t off, uint64_t len,
 int kof_match_starts(struct kof_match_ctx *m, uint64_t start, uint64_t end,
 		     const uint8_t *bytes, uint16_t plen, uint8_t kind, uint8_t flags)
 {
-	uint64_t w, len, at;
+	struct match_q q;
+	uint64_t w, len;
 
 	if (end < start || start >= m->data.n)
 		return 0;
 	/* The longest a match can be: the literal's bytes, or the hex program's widest span. */
 	w = kind == KOF_STR_HEX ? (uint64_t)((const struct kof_hex_hdr *)(const void *)bytes)->max_span : (uint64_t)plen;
 	len = end - start;
-	if (len > UINT64_MAX - w - 2u)
-		len = UINT64_MAX - w - 2u;
-	/* One byte past the longest match, so the word rule of a match that ends at the window's end reads the object's
-	 * next byte and not the window's edge. */
-	at = kof_match_where(m, start, len + w + 1u, bytes, plen, kind, flags);
-	return at != KGENOME_BROKEN && at <= end;
+	len = len > UINT64_MAX - w ? UINT64_MAX : len + w;
+	/*
+	 * The window [start, end] says where a match may START, and nothing about its neighbours: STARTS(lo, hi) is the
+	 * OR of kof_match_at(i) over the window, whose edges are the object's. Passing `start` as an extent made it a word
+	 * edge too, and "xABCD " answered FULLWORD ABCD at 1 here and not at kof_match_at (MATCH-STARTS-BOUNDARY).
+	 */
+	q = match_q_range(m, start, kof_clip_len(m->data.n, start, len), bytes, plen, kind, flags);
+	q.lo = 0;
+	q.hi = m->data.n;
+	q.smax = end;
+	return match_one(m, &q, NULL);
 }

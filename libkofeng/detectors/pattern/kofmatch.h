@@ -312,6 +312,27 @@ int kof_hex_walk(kof_buf d, uint64_t start, const uint8_t *prog);
 int kof_hex_walk_flags(kof_buf d, uint64_t start, const uint8_t *prog,
 		       uint8_t flags);
 
+/*
+ * THE MATCHES WHOSE ANCHOR RUN SITS AT `q`, the earliest of them (2026-12-17). hex_search asks it for every
+ * anchor it finds and the multi-pattern verify for the one the table found, so the two finish a candidate with
+ * one routine (they disagreed: MATCH-PIX-ICASE, MATCH-PIX-OOM).
+ *
+ * `d.n` is the right EDGE and `lo` the left one: no match runs past `d.n`, and neither edge has a neighbour
+ * beyond it for the word rule (the extent asked about, or the object for a call that has none). A start is
+ * taken only in [smin, smax]. The anchor run is compared first, with the pattern's case rule.
+ *
+ * Answers the earliest start, or UINT64_MAX for none. A walk that could not be made (its memory) adds one to
+ * `*cut`, which the caller compares: the answer is then incomplete, not "absent".
+ */
+struct kof_hex_anchor_req {
+	kof_buf        d;
+	uint64_t       lo, smin, smax, q;
+	const uint8_t *prog;
+	uint8_t        flags;
+	uint32_t      *cut;           /* required */
+};
+uint64_t kof_hex_anchor_start(const struct kof_hex_anchor_req *rq);
+
 /* Search a single ad-hoc range, for the same reason: the module computed it. */
 int kof_match_in(struct kof_match_ctx *, uint64_t off, uint64_t len,
 		 const uint8_t *bytes, uint16_t plen, uint8_t kind, uint8_t flags);

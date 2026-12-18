@@ -357,6 +357,10 @@ unsigned kgenome_emu_unp_fill_iat_pe(struct kgenome_emu *e, const struct kgenome
 		 * Reproducer: kofexaminer --emu /mnt/games/normtest/wl/window_loader.exe (#32 entry other 0x2763c, #33 fault fetch).
 		 * Fix: give msvcrt the CRT start-up names with models (_initterm runs the table, __getmainargs writes argc/argv) beside the CRT work names (emu_win_crt.c). */
 		addr = kgenome_emu_win_addr_of(e, nm);
+/* KNOWN DEFECT EMU-IAT-UNBOUND (2026-12-18, M) [sev M]: a name the environment lacks leaves its IAT slot at the hint/name RVA.
+ * Trigger: oleaut32!SysReAllocStringLen (no BSTR models). Effect: a call jumps into .text mid-instruction (`in eax, 0x8d`,
+ * a false io-port row). Reproducer: /mnt/games/normtest/audit_emucrash/work/samples/ml/f1511c275f089120.pe32; corp300 224_259.bin. Fix: bind every slot to
+ * kgenome_emu_win_miss_thunk (in audit_emucrash/emufix.patch), then model oleaut32 BSTR (Delphi exits 204 without it). */
 		if (!addr) {
 			/* Which name the environment does not have is the only
 			 * thing that says what to add to it: an unfilled thunk
@@ -438,9 +442,10 @@ unsigned kgenome_emu_unp_perm_of_pe(uint32_t p)
 }
 
 /*
- * WHY THERE IS NO WHY_LOADER HERE, AND THE MEASUREMENT THAT SETTLED IT.
+ * WHY THERE IS NO WHY_LOADER HERE, AND THE MEASUREMENT THAT SETTLED IT. (History: the ELF reason it
+ * speaks of is retired too, 2026-12-17 - the gate is dense code, else the walk's entry phase, kgenome_emu_unp_gate.)
  *
- * The ELF gate's third reason is a conjunction: a high-entropy blob in a
+ * The ELF gate's third reason was a conjunction: a high-entropy blob in a
  * non-executable segment AND the file imports something that can turn memory
  * into code. It fires on none of 846 clean ELF binaries, and the half doing
  * that work is the IMPORT one - mprotect and memfd_create are rare in ordinary

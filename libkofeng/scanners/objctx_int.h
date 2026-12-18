@@ -209,6 +209,8 @@ void oc_entry_begin(struct kof_scanner *sc);
 const uint8_t *oc_graph(const struct kof_obj_ctx *ctx, uint32_t *nbytes);
 /* The capabilities the loaded diagnoses name (their nodes' and their sequences'), for the node table's keep rule; NULL / 0 when none or refused (objctx_diag_query.c). */
 uint16_t *oc_diag_keep_caps(struct kof_scanner *sc, uint32_t *n);
+/* The object's walk holder, empty until a reader fills it (objctx_diag.c): the gate keeps the walk's entry phase on it (objctx_emu.c). */
+struct kgenome_diag_walk *oc_walk_holder(struct kof_scanner *sc);
 /* The routes the object's walk runs while it is made (E22, S4: objctx_diag_route.c), registered by oc_walk before the walk is made. */
 void oc_walk_routes(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kgenome_elf_relocs *relocs);
 /* Registers the host's collector of the walk's decode (kof_scan_option.on_insn) on the walk being made; nothing when the host gave none. */
@@ -597,6 +599,8 @@ void oc_explain_parts(const struct kof_obj_ctx *ctx, uint32_t i, struct kof_diag
 int oc_diag_form_ask(struct kof_scanner *sc, const struct kof_obj_ctx *ctx, uint32_t i);
 int oc_diag_used(const struct kof_scanner *sc, const struct kof_diag *d);
 int oc_diag_when_met(const struct kof_obj_ctx *ctx, const struct kof_diag *d);
+/* 1: this object can never ask diagnose `d` (nothing reads it, or its format or architecture condition fails); 0: it may. */
+int oc_diag_ruled_out(const struct kof_scanner *sc, const struct kof_obj_ctx *ctx, const struct kof_diag *d);
 /* One marker in one mask, for a caller that is not a module (objctx.c; the module's kof_find_str is the same search). */
 int oc_find_str_mask(const struct kof_obj_ctx *ctx, uint32_t mask, const struct kof_str_ent *e, const uint8_t *bytes);
 /* Which diagnose was called, in one greppable line (objctx_diag_trace.c). */

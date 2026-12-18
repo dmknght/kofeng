@@ -104,7 +104,7 @@ static const struct kgenome_nucleo_namerow rows[] = {
 	{ .name = "FileOutputStream", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "FileWriter", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "Files.write", .cap = KGENOME_NUCLEO_WRITE },
-	{ .name = "Files.copy", .cap = KGENOME_NUCLEO_WRITE },
+	{ .name = "Files.copy", .cap = KGENOME_NUCLEO_FILE_COPY },
 	{ .name = "File.createNewFile", .cap = KGENOME_NUCLEO_WRITE },
 	{ .name = "File.delete", .cap = KGENOME_NUCLEO_FILE_DELETE },
 	{ .name = "Files.delete", .cap = KGENOME_NUCLEO_FILE_DELETE },
